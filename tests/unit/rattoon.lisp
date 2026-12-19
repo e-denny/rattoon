@@ -821,6 +821,64 @@ to go out."
       (ok (= 1 (length (rattoon:compositor-outputs compositor)))
           "removing it leaves the first output alone"))))
 
+(deftest a-virtual-output-is-a-memory-screen-of-its-own
+  (with-rattoon (compositor :width 400 :height 300)
+    (let* ((display (cf:compositor-display compositor))
+           (outputs-before (count "wl_output" (srv:display-globals display)
+                                  :key #'srv:global-interface :test #'string=))
+           (virtual (rattoon:add-virtual-output :compositor compositor
+                                                :name "virtual-1"
+                                                :workspace-count 2)))
+      (ok (= 2 (length (rattoon:compositor-outputs compositor)))
+          "the model has the virtual output beside the first")
+      (ok (rattoon:output-virtual-p virtual)
+          "and knows it is virtual")
+      (ok (string= "virtual-1" (rattoon:output-name virtual)))
+      (ok (= 400 (rattoon:output-width virtual))
+          "it starts the size of the last screen")
+      (ok (= 400 (rattoon:output-x virtual))
+          "placed beside the first one")
+      (ok (cf:output-target (rattoon:output-headless virtual))
+          "it renders into a memory target of its own")
+      (ok (= (1+ outputs-before)
+             (count "wl_output" (srv:display-globals display)
+                    :key #'srv:global-interface :test #'string=))
+          "and is advertised as a wl_output")
+      (ok (= 2 (length (rattoon:region-groups
+                        (rattoon:output-primary-region virtual))))
+          "with regions and groups to arrange windows in")
+      (rattoon:remove-virtual-output "virtual-1" compositor)
+      (ok (= 1 (length (rattoon:compositor-outputs compositor)))
+          "removing it leaves the first screen alone")
+      (ok (= outputs-before
+             (count "wl_output" (srv:display-globals display)
+                    :key #'srv:global-interface :test #'string=))
+          "and withdraws its global"))))
+
+(deftest adding-a-virtual-output-twice-updates-it
+  (with-rattoon (compositor :width 400 :height 300)
+    (let ((first (rattoon:add-virtual-output :compositor compositor
+                                             :name "virtual-1"))
+          (second (rattoon:add-virtual-output :compositor compositor
+                                              :name "virtual-1"
+                                              :mode "640x480" :scale 2)))
+      (ok (eq first second) "the same declaration returns the same output")
+      (ok (= 2 (length (rattoon:compositor-outputs compositor)))
+          "and does not add a second one")
+      (ok (= 640 (rattoon:output-width second)) "the new mode took")
+      (ok (= 480 (rattoon:output-height second)))
+      (ok (= 2 (rattoon:output-scale second)) "and the new scale"))))
+
+(deftest a-physical-output-is-not-a-virtual-one
+  (with-rattoon (compositor :width 400 :height 300)
+    (rattoon:add-virtual-output :compositor compositor :name "virtual-1")
+    (ok (signals (rattoon:remove-virtual-output "output-1" compositor) 'error)
+        "removing a connector's screen by the virtual command is refused")
+    (ok (signals (rattoon:add-virtual-output :compositor compositor
+                                             :name "output-1")
+                 'error)
+        "and adding a virtual output over a physical name is refused")))
+
 ;;; ---------------------------------------------------------------------------
 ;;; The state file
 ;;; ---------------------------------------------------------------------------
@@ -1017,6 +1075,46 @@ to go out."
                         :directory (namestring (make-test-directory))
                         :screen-p (constantly nil) :virtual-p (constantly nil)))
                  "and a machine with no card at all answers NIL rather than a path")))
+      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
+
+(deftest a-session-with-two-cards-takes-both-with-a-screen
+  ;; A machine with two GPUs has a screen on each, and a session that took only the
+  ;; first would leave the second dark.  CHOOSE-CARDS returns every card with a
+  ;; connected connector, still preferring real cards over a virtual one (D275).
+  (let* ((directory (make-test-directory))
+         (name #'file-namestring))
+    (unwind-protect
+         (progn
+           (dolist (card '("card0" "card1" "card2"))
+             (with-open-file (stream (merge-pathnames card directory)
+                                     :direction :output :if-exists :supersede
+                                     :if-does-not-exist :create)
+               (declare (ignore stream))))
+           (flet ((choose (&key screens virtuals)
+                    (mapcar name
+                            (cf.backend.vt:choose-cards
+                             :directory (namestring directory)
+                             :screen-p (lambda (path)
+                                         (member (funcall name path) screens
+                                                 :test #'string=))
+                             :virtual-p (lambda (path)
+                                          (member (funcall name path) virtuals
+                                                  :test #'string=))))))
+             (ok (equal '("card0" "card1")
+                        (choose :screens '("card0" "card1" "card2")
+                                :virtuals '("card2")))
+                 "both real cards with a screen, and the virtual one left out")
+             (ok (equal '("card1" "card2")
+                        (choose :screens '("card1" "card2")
+                                :virtuals '("card1" "card2")))
+                 "with only virtual screens, every virtual card is taken")
+             (ok (equal '("card0")
+                        (choose :virtuals '("card0" "card1" "card2")))
+                 "a machine with no screen anywhere still names the first card")
+             (ok (null (cf.backend.vt:choose-cards
+                        :directory (namestring (make-test-directory))
+                        :screen-p (constantly nil) :virtual-p (constantly nil)))
+                 "and a machine with no card at all answers NIL")))
       (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
 
 ;;; ---------------------------------------------------------------------------
@@ -3536,6 +3634,71 @@ the groups its region starts with."
                    (first (rattoon:compositor-outputs compositor)))
                   (first (first (rattoon:client-slots surface compositor))))
               "its window came with it, filed onto the first screen"))))))
+
+(deftest screens-on-a-second-card-are-named-with-their-card
+  ;; Two cards can each report a connector called HDMI-A-1, while an output name is what
+  ;; a configuration tree, a rule and the state file key on.  The first card keeps the
+  ;; plain connector name every single-card configuration already uses; a screen on a
+  ;; later card is prefixed with its card node (D275).
+  (with-rattoon (compositor :width 400 :height 300)
+    (let ((session rattoon:*session*))
+      (setf (rattoon:session-screens session)
+            (list (rattoon:make-vt-screen
+                   :vt-output (make-instance 'cf.backend.vt:vt-output
+                                             :path "/dev/dri/card1")
+                   :output (first (rattoon:compositor-outputs compositor)))))
+      (let* ((second-vt (make-instance 'cf.backend.vt:vt-output
+                                       :path "/dev/dri/card2"))
+             (first-vt (make-instance 'cf.backend.vt:vt-output
+                                      :path "/dev/dri/card1")))
+        (setf (cf.backend.vt:vt-output-connector-name second-vt) "HDMI-A-1"
+              (cf.backend.vt:vt-output-width second-vt) 640
+              (cf.backend.vt:vt-output-height second-vt) 480
+              (cf.backend.vt:vt-output-connector-name first-vt) "DP-1"
+              (cf.backend.vt:vt-output-width first-vt) 800
+              (cf.backend.vt:vt-output-height first-vt) 600)
+        (let ((second (rattoon:add-vt-screen session second-vt))
+              (same (rattoon:add-vt-screen session first-vt)))
+          (ok (string= "card2-HDMI-A-1" (rattoon:output-name (rattoon:vt-screen-output second)))
+              "a screen on the second card carries the card node in its name")
+          (ok (string= "DP-1" (rattoon:output-name (rattoon:vt-screen-output same)))
+              "a second connector on the first card keeps its connector name"))))))
+
+(deftest removing-a-cards-root-hands-its-descriptor-to-a-sharer
+  ;; A card's root screen owns the seat descriptor while every other connector on that
+  ;; card borrows it.  Removing the owner while a borrower is still showing has to move
+  ;; the descriptor, not close the card underneath a working screen (D275).
+  (with-rattoon (compositor :width 400 :height 300)
+    (let* ((session rattoon:*session*)
+           (root-vt (make-instance 'cf.backend.vt:vt-output :path "/dev/dri/card1"))
+           (device (list :card-device)))
+      (setf (cf.backend.vt:vt-output-device root-vt) device
+            (cf.backend.vt:vt-output-device-id root-vt) 41
+            (rattoon:session-screens session)
+            (list (rattoon:make-vt-screen
+                   :vt-output root-vt
+                   :output (first (rattoon:compositor-outputs compositor)))))
+      (let* ((shared-vt (make-instance 'cf.backend.vt:vt-output
+                                       :path "/dev/dri/card1" :share root-vt))
+             (other-vt (make-instance 'cf.backend.vt:vt-output
+                                      :path "/dev/dri/card1" :share root-vt)))
+        (setf (cf.backend.vt:vt-output-connector-name shared-vt) "DP-1"
+              (cf.backend.vt:vt-output-connector-name other-vt) "DP-2")
+        (rattoon:add-vt-screen session shared-vt)
+        (rattoon:add-vt-screen session other-vt)
+        (rattoon:remove-vt-screen session (first (rattoon:session-screens session)))
+        (ok (null (cf.backend.vt:vt-output-device root-vt))
+            "the removed root no longer owns the card")
+        (ok (eq device (cf.backend.vt:vt-output-device shared-vt))
+            "the earliest sharer now owns the card's descriptor")
+        (ok (= 41 (cf.backend.vt:vt-output-device-id shared-vt))
+            "and its seat device id")
+        (ok (null (cf.backend.vt:vt-output-share-source shared-vt))
+            "so it is a root instead of a sharer")
+        (ok (eq shared-vt (cf.backend.vt:vt-output-share-source other-vt))
+            "and the other sharer now borrows from it")
+        (ok (= 2 (length (rattoon:session-screens session)))
+            "both remaining screens are still on the session")))))
 
 (defclass fake-card ()
   ((connectors :initarg :connectors :initform nil :accessor fake-card-connectors))

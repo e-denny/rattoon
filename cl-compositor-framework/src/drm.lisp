@@ -491,6 +491,17 @@ call site."
 (cffi:defcfun ("drmSyncobjTimelineSignal" %drm-syncobj-timeline-signal) :int
   (fd :int) (handles :pointer) (points :pointer) (num-handles :uint))
 
+;; DRM leases: a lease is a second DRM master over a subset of the card's
+;; objects.  drmModeCreateLease returns the new lease descriptor on success (or a
+;; negative errno) and writes the lessee id through its last argument; the
+;; descriptor is a fresh file, not a duplicate of the master's.
+(cffi:defcfun ("drmModeCreateLease" %drm-mode-create-lease) :int
+  (fd :int) (objects :pointer) (num-objects :int) (flags :uint32)
+  (lessee-id :pointer))
+
+(cffi:defcfun ("drmModeRevokeLease" %drm-mode-revoke-lease) :int
+  (fd :int) (lessee-id :uint32))
+
 (cffi:defcfun ("drmModeDestroyDumbBuffer" %drm-mode-destroy-dumb-buffer) :int
   (fd :int) (handle :uint32))
 
@@ -2132,6 +2143,24 @@ reached and NIL when the deadline passes; other kernel refusals signal DRM-ERROR
   (:documentation
    "Signal timeline POINT on HANDLE; returns true when the kernel took it."))
 
+(defgeneric drm-lease-create (device connector-ids &key flags)
+  (:documentation
+   "Create a DRM lease on DEVICE for CONNECTOR-IDS; return (values FD LESSEE-ID).
+
+The lease covers each requested connector, a CRTC that can drive it and the
+planes that CRTC may use, which is the unit the kernel needs to let a client
+program an output.  FD is a fresh lease descriptor the caller owns; LESSEE-ID is
+the kernel's name for the lease, used to revoke it.  Signals DRM-ERROR when the
+card refuses."))
+
+(defgeneric drm-lease-revoke (device lessee-id)
+  (:documentation
+   "Revoke lease LESSEE-ID on DEVICE; return true when the kernel took it.
+
+The lease descriptor already handed to the client remains valid as a file, but
+the kernel finishes its DRM master access and the compositor is free to program
+the leased connectors again."))
+
 ;;; ---------------------------------------------------------------------------
 ;;; The contract
 ;;; ---------------------------------------------------------------------------
@@ -2662,6 +2691,72 @@ still gets an idle one, because then there is nothing of its own to take."
                 return id)
         (first possible)
         (error "the card has no CRTC to program"))))
+
+;;; ---------------------------------------------------------------------------
+;;; DRM leases
+;;; ---------------------------------------------------------------------------
+
+(defun drm-lease-objects (inventory planes connector-ids)
+  "The DRM object ids a lease for CONNECTOR-IDS needs, in a stable order.
+
+Each connector contributes itself, a CRTC that can drive it and every plane that
+CRTC may use.  The kernel requires the connector and a CRTC (and a plane when
+universal planes are on) for a lease that is not empty; including the planes is
+what lets a client bring up a cursor or an overlay as well as scan out.  Returns
+a list of unique u32 ids; signals an error when a requested connector is not in
+INVENTORY."
+  (let ((objects '())
+        (crtc-ids (mapcar #'drm-crtc-id (drm-inventory-crtcs inventory))))
+    (labels ((add (id)
+               (unless (member id objects)
+                 (push id objects)))
+             (add-planes-for (crtc-id)
+               (let ((index (position crtc-id crtc-ids)))
+                 (when index
+                   (dolist (plane planes)
+                     (when (logbitp index (drm-plane-possible-crtcs plane))
+                       (add (drm-plane-id plane))))))))
+      (dolist (connector-id connector-ids)
+        (let ((connector (drm-inventory-connector inventory connector-id)))
+          (unless connector
+            (error "the card has no connector ~D to lease" connector-id))
+          (add (drm-connector-id connector))
+          (let ((crtc-id (drm-scanout-crtc inventory connector)))
+            (add crtc-id)
+            (add-planes-for crtc-id))))
+      (nreverse objects))))
+
+(defmethod drm-lease-create ((device drm-device) connector-ids
+                             &key (flags +drm-cloexec+))
+  "Create a lease on DEVICE covering CONNECTOR-IDS and return (values FD LESSEE-ID).
+
+The objects are the connectors' own, the CRTC each is on or may use, and that
+CRTC's planes; the card's planes are read once and a card without universal
+planes simply contributes none rather than refusing the lease."
+  (let* ((inventory (drm-inventory device :probe nil))
+         (planes (handler-case (drm-planes device)
+                   (drm-error () '())))
+         (objects (drm-lease-objects inventory planes connector-ids)))
+    (cffi:with-foreign-objects ((ids :uint32 (max 1 (length objects)))
+                                (lessee-id :uint32))
+      (loop for id in objects
+            for index from 0
+            do (setf (cffi:mem-aref ids :uint32 index) id))
+      (setf (cffi:mem-ref lessee-id :uint32) 0)
+      (let ((result (%drm-mode-create-lease (device-fd device) ids
+                                             (length objects) flags lessee-id)))
+        (when (minusp result)
+          (drm-failed 'drmModeCreateLease :errno (result-errno result)
+                                           :path (drm-device-path device)))
+        (values result (cffi:mem-ref lessee-id :uint32))))))
+
+(defmethod drm-lease-revoke ((device drm-device) lessee-id)
+  "Revoke lease LESSEE-ID on DEVICE; return true when the card took it."
+  (let ((result (%drm-mode-revoke-lease (device-fd device) lessee-id)))
+    (when (minusp result)
+      (drm-failed 'drmModeRevokeLease :errno (result-errno result)
+                                       :path (drm-device-path device)))
+    t))
 
 (defclass drm-scanout ()
   ((device :initarg :device :reader drm-scanout-device)

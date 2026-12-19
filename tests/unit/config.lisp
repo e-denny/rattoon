@@ -257,6 +257,34 @@
                   (first (rattoon:output-regions (rattoon:focused-output compositor)))))
         "and the region is the output's tree")))
 
+(deftest a-virtual-output-is-configured-like-a-screen
+  (with-compositor (compositor)
+    (load-text compositor
+               "(add-virtual-output :name \"virt-1\" :mode \"640x480\" :scale 2
+                                 :workspace-count 2)
+(define-region \"main\" :output \"virt-1\" :groups '(\"a\" \"b\"))")
+    (let ((output (rattoon:output-named "virt-1" compositor)))
+      (ok output "the file declared a virtual output")
+      (ok (rattoon:output-virtual-p output))
+      (ok (= 640 (rattoon:output-width output)))
+      (ok (= 480 (rattoon:output-height output)))
+      (ok (= 2 (rattoon:output-scale output)))
+      (ok (string= "main"
+                   (rattoon:region-name
+                    (first (rattoon:output-regions output))))
+          "its region tree came from the file")
+      (ok (= 2 (length (rattoon:region-groups
+                        (rattoon:output-primary-region output)))))
+      ;; A reload repeats the declaration; it must update rather than duplicate.
+      (load-text compositor
+                 "(add-virtual-output :name \"virt-1\" :mode \"800x600\" :scale 1)")
+      (ok (= 2 (length (rattoon:compositor-outputs compositor)))
+          "a reload did not add a second screen")
+      (ok (= 800 (rattoon:output-width (rattoon:output-named "virt-1" compositor)))
+          "and applied the new mode")
+      (rattoon:remove-virtual-output "virt-1" compositor)
+      (ok (= 1 (length (rattoon:compositor-outputs compositor)))))))
+
 (deftest decoration-colours-are-converted
   (with-compositor (compositor)
     (load-text compositor

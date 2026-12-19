@@ -977,3 +977,42 @@ reaching the wire."
 
 (defmethod zwp-tablet-pad-dial-v2.frame ((object zwp-tablet-pad-dial-v2) time)
   (send-event object +zwp-tablet-pad-dial-v2-frame+ time))
+
+;;; ---------------------------------------------------------------------------
+;;; DRM leasing
+;;; ---------------------------------------------------------------------------
+
+(defmethod wp-drm-lease-device-v1.drm-fd ((object wp-drm-lease-device-v1) fd)
+  (send-event object +wp-drm-lease-device-v1-drm-fd+ fd))
+
+(defmethod wp-drm-lease-device-v1.connector ((object wp-drm-lease-device-v1) id)
+  (send-event object +wp-drm-lease-device-v1-connector+ id))
+
+(defmethod wp-drm-lease-device-v1.done ((object wp-drm-lease-device-v1))
+  (send-event object +wp-drm-lease-device-v1-done+))
+
+(defmethod wp-drm-lease-device-v1.released ((object wp-drm-lease-device-v1))
+  (send-event object +wp-drm-lease-device-v1-released+))
+
+(defmethod wp-drm-lease-connector-v1.name ((object wp-drm-lease-connector-v1) name)
+  (send-event object +wp-drm-lease-connector-v1-name+ name))
+
+(defmethod wp-drm-lease-connector-v1.description
+    ((object wp-drm-lease-connector-v1) description)
+  (send-event object +wp-drm-lease-connector-v1-description+ description))
+
+(defmethod wp-drm-lease-connector-v1.connector-id
+    ((object wp-drm-lease-connector-v1) connector-id)
+  (send-event object +wp-drm-lease-connector-v1-connector-id+ connector-id))
+
+(defmethod wp-drm-lease-connector-v1.done ((object wp-drm-lease-connector-v1))
+  (send-event object +wp-drm-lease-connector-v1-done+))
+
+(defmethod wp-drm-lease-connector-v1.withdrawn ((object wp-drm-lease-connector-v1))
+  (send-event object +wp-drm-lease-connector-v1-withdrawn+))
+
+(defmethod wp-drm-lease-v1.lease-fd ((object wp-drm-lease-v1) fd)
+  (send-event object +wp-drm-lease-v1-lease-fd+ fd))
+
+(defmethod wp-drm-lease-v1.finished ((object wp-drm-lease-v1))
+  (send-event object +wp-drm-lease-v1-finished+))

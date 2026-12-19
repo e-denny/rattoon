@@ -17,14 +17,15 @@
 
   --headless            draw into memory; input comes from injection (a test backend)
   --nested              run as a window inside the compositor in WAYLAND_DISPLAY
-  --drm                 take a VT: a seat, the card it hands out, and that screen
+  --drm                 take a VT: a seat, every card with a screen, and its screens
   --gl                  draw with the GPU (EGL/GLES2); this is the default, and the flag
                         is accepted so an older command line keeps working
   --no-gl               draw with the reference renderer (pixman) instead of the GPU
-  --card PATH           the card to take with --drm (default: the first card with a
+  --card PATH           take only this card with --drm (default: every card with a
                         connector plugged into it, which is not card0 on every machine)
-  --connector NAME      which output of it to program; with none, every connected
-                        connector becomes a screen, the first one first
+  --connector NAME      which output of the first card to program; with none, every
+                        connected connector on every card becomes a screen, the first
+                        card and its connectors first
   --parent PATH         the parent's socket (implies --nested)
   --size WxH            output size in layout pixels (default 1280x800)
   --scale N             device pixels per layout pixel (default 1); 1.5 or 3/2 is
@@ -60,9 +61,11 @@ also reloads when its configuration file changes on disk.  The running image is 
 control surface: attach a REPL and call (RATTOON:WORKSPACES),
 (RATTOON:SWITCH-WORKSPACE \"2\") and the rest.
 
-A VT session drives every connected connector: each becomes a screen beside the last
-one, and a cable plugged in or pulled out is noticed within a second, which adds or
-removes a screen and lays the rest out again.
+A VT session drives every card with a screen and every connected connector on it: each
+connector becomes a screen beside the last one, and a cable plugged in or pulled out is
+noticed within a second, which adds or removes a screen and lays the rest out again.
+Screens on the first card are named after their connector (`HDMI-A-1'); a screen on a
+later card is prefixed with its card node (`card1-HDMI-A-1') so two cards cannot collide.
 ")
 
 (defun parse-size (text)

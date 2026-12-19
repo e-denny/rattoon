@@ -1103,6 +1103,9 @@ card would have been given.")
    #:drm-syncobj-timeline-wait
    #:drm-syncobj-timeline-signal
    #:drm-syncobj-timeout-nsec
+   #:drm-lease-create
+   #:drm-lease-revoke
+   #:drm-lease-objects
    #:+cap-syncobj+
    #:+cap-syncobj-timeline+
    #:+drm-format-mod-linear+
@@ -1327,6 +1330,32 @@ nested session without a DRM descriptor does not advertise it.")
    #:drm-syncobj-handle-handle
    #:ensure-syncobj-global
    #:display-offers-interface-p))
+
+(defpackage #:cf.drm-lease
+  (:use #:cl)
+  (:local-nicknames (#:drm #:cf.backend.drm)
+                    (#:ffi #:wayland.ffi)
+                    (#:srv #:wayland.server))
+  (:documentation
+   "DRM leasing's framework half: wp_drm_lease_device_v1 over a DRM card.
+
+The protocol state machine lives in cl-wayland-server/src/drm-lease.lisp.  This
+module binds its three backend generics to the DRM device's own calls, turns the
+connected connectors of a card into the offers a lease device sends, and keeps
+the offers in step with hotplug.  A backend owns the node path so the non-master
+descriptor sent to a client is a fresh open of the card, not a duplicate of the
+compositor's master descriptor.")
+  (:export
+   #:drm-lease-backend
+   #:make-drm-lease-backend
+   #:drm-lease-backend-device
+   #:drm-lease-backend-device-function
+   #:drm-lease-backend-path
+   #:drm-lease-backend-fd-function
+   #:drm-lease-connector-specs
+   #:add-drm-lease-device-global
+   #:sync-drm-lease-connectors
+   #:revoke-drm-leases))
 
 (defpackage #:cf.session
   (:use #:cl)
@@ -2003,6 +2032,7 @@ the console.")
    #:*dpms-setter*
    ;; Which card is the screen
    #:choose-card
+   #:choose-cards
    #:card-has-a-screen-p
    #:virtual-card-p
    ;; The output
@@ -2016,6 +2046,7 @@ the console.")
    #:vt-output-session
    #:vt-output-path
    #:vt-output-device
+   #:vt-output-device-id
    #:vt-output-scanout
    #:vt-output-renderer
    #:vt-output-connector-name

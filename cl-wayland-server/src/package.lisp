@@ -568,6 +568,40 @@ transitions and error replies the protocol requires.")
                 #:+wp-tearing-control-manager-v1-error-tearing-control-exists+
                 #:+wp-tearing-control-v1-presentation-hint-vsync+
                 #:+wp-tearing-control-v1-presentation-hint-async+)
+  ;; DRM leasing: the lease device, connector offers, requests and leases.  The
+  ;; protocol state machine lives in DRM-LEASE.LISP.
+  (:import-from #:drm-lease-v1
+                #:wp-drm-lease-device-v1.create-lease-request
+                #:wp-drm-lease-device-v1.release
+                #:wp-drm-lease-device-v1.drm-fd
+                #:wp-drm-lease-device-v1.connector
+                #:wp-drm-lease-device-v1.done
+                #:wp-drm-lease-device-v1.released
+                #:wp-drm-lease-connector-v1.destroy
+                #:wp-drm-lease-connector-v1.name
+                #:wp-drm-lease-connector-v1.description
+                #:wp-drm-lease-connector-v1.connector-id
+                #:wp-drm-lease-connector-v1.done
+                #:wp-drm-lease-connector-v1.withdrawn
+                #:wp-drm-lease-request-v1.request-connector
+                #:wp-drm-lease-request-v1.submit
+                #:wp-drm-lease-v1.destroy
+                #:wp-drm-lease-v1.lease-fd
+                #:wp-drm-lease-v1.finished
+                #:+wp-drm-lease-device-v1-drm-fd+
+                #:+wp-drm-lease-device-v1-connector+
+                #:+wp-drm-lease-device-v1-done+
+                #:+wp-drm-lease-device-v1-released+
+                #:+wp-drm-lease-connector-v1-name+
+                #:+wp-drm-lease-connector-v1-description+
+                #:+wp-drm-lease-connector-v1-connector-id+
+                #:+wp-drm-lease-connector-v1-done+
+                #:+wp-drm-lease-connector-v1-withdrawn+
+                #:+wp-drm-lease-v1-lease-fd+
+                #:+wp-drm-lease-v1-finished+
+                #:+wp-drm-lease-request-v1-error-wrong-device+
+                #:+wp-drm-lease-request-v1-error-duplicate-connector+
+                #:+wp-drm-lease-request-v1-error-empty-lease+)
   ;; Explicit synchronization: the manager, timeline and surface objects.  The
   ;; protocol state machine and backend contract live in SYNC-DRM.LISP.
   (:import-from #:linux-drm-syncobj-v1
@@ -1887,6 +1921,51 @@ transitions and error replies the protocol requires.")
    #:surface-tearing-commit
    #:forget-surface-tearing-control
    #:+tearing-control-version+
+   ;; DRM leasing: device records, connector offers, lease requests and leases.
+   #:+drm-lease-version+
+   #:drm-lease-device-record
+   #:drm-lease-device-record-p
+   #:drm-lease-connector-record
+   #:drm-lease-connector-record-p
+   #:drm-lease-connector-record-device
+   #:drm-lease-connector-record-name
+   #:drm-lease-connector-record-description
+   #:drm-lease-connector-record-id
+   #:drm-lease-connector-record-available-p
+   #:drm-lease-connector-record-leased-p
+   #:drm-lease-device-record-backend
+   #:drm-lease-device-record-connectors
+   #:drm-lease-device-record-resources
+   #:drm-lease-device-record-leases
+   #:drm-lease-device-record-global
+   #:drm-lease-device-record-removed-p
+   #:wp-drm-lease-device-v1
+   #:wp-drm-lease-connector-v1
+   #:wp-drm-lease-request-v1
+   #:wp-drm-lease-v1
+   #:wp-drm-lease-device-v1-device
+   #:wp-drm-lease-connector-v1-connector
+   #:wp-drm-lease-connector-v1-device-resource
+   #:wp-drm-lease-request-v1-device
+   #:wp-drm-lease-request-v1-connectors
+   #:wp-drm-lease-v1-device
+   #:wp-drm-lease-v1-connectors
+   #:wp-drm-lease-v1-lessee-id
+   #:wp-drm-lease-v1-granted-p
+   #:wp-drm-lease-v1-finished-p
+   #:wp-drm-lease-v1-revoked-p
+   #:drm-lease-device-fd
+   #:drm-lease-create
+   #:drm-lease-revoke
+   #:add-drm-lease-device-global
+   #:remove-drm-lease-device-global
+   #:drm-lease-add-connector
+   #:drm-lease-remove-connector
+   #:drm-lease-sync-connectors
+   #:revoke-drm-lease
+   #:revoke-drm-leases
+   #:drm-lease-connector-offered-p
+   #:drm-lease-connector-lease
    ;; Explicit synchronization: the protocol objects, the timeline backend
    ;; contract, the surface hooks and the frame-time wait/release calls.
    #:wp-linux-drm-syncobj-manager-v1

@@ -220,6 +220,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | a split | `(define-split DIRECTION RATIO FIRST SECOND &key OUTPUT)`; nest `(split ...)` |
 | a group's own layout | `(set-group-layout REGION NAME &rest OPTIONS)` |
 | an output's mode, scale and adaptive sync (scale may be fractional) | `(configure-output NAME &rest OPTIONS)` |
+| a virtual output | `(add-virtual-output &rest OPTIONS)`, `(remove-virtual-output NAME)` |
 | the session's chrome | `(set-decoration &rest OPTIONS)` |
 | motion: curve names, effect names, defaults and per-event tables | `(set-animations &rest OPTIONS)`, `(define-curve NAME SPEC)`, `(define-effect NAME &rest OPTIONS)` |
 | the session's spacing | `(set-gaps &rest OPTIONS)` |
@@ -420,7 +421,7 @@ its setters and the layout protocol.  A plugin's package uses `CL`, `RATTOON.CON
 
 | To | Call | Package |
 |---|---|---|
-| set the session | `set-default-layout`, `set-workspace-layout`, `define-region`, `split`, `define-split`, `set-group-layout`, `configure-output`, `set-decoration`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
+| set the session | `set-default-layout`, `set-workspace-layout`, `define-region`, `split`, `define-split`, `set-group-layout`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
 | react to an event | `add-hook`, `remove-hook`, `run-hooks`, and the six `*...-hook*` variables | `rattoon.init` |
 | change a function you do not own | `advise`, `unadvise`, `advised-p` | `rattoon.init` |
 | load another file | `load-plugin`, `plugin-unload`, `*plugin-path*` | `rattoon.init` |
@@ -552,8 +553,9 @@ be called in any order; the tree is joined once the whole file has been loaded.
 
 A region that names `:output` belongs to that output's tree, so two screens can be divided
 differently (D162).  The name is the output's -- a DRM session names its output after the
-connector it programmed, `eDP-1` or `HDMI-A-1`, and a headless or nested session calls it
-`output-1`.  `CONFIGURE-OUTPUT` names the screen's own mode and scale; `DEFINE-REGION` and
+connector it programmed, `eDP-1` or `HDMI-A-1` (on a later card, `<card>-<connector>` such
+as `card1-HDMI-A-1`, because two cards can report one connector name), and a headless or
+nested session calls it `output-1`.  `CONFIGURE-OUTPUT` names the screen's own mode and scale; `DEFINE-REGION` and
 `DEFINE-SPLIT` take `:output` and form that output's tree:
 
 ```lisp
@@ -1064,18 +1066,23 @@ plugged in later starts on one region (D162).
 output with a target and a `wl_output` global, and its own regions, groups, layout,
 exclusive zones and cascade -- and `(remove-output output)` takes it away again, moving its
 windows to the output that is left; a window maps on the output under the pointer (D181).
+`(add-virtual-output :name "virt-1" :mode "640x480" :scale 2)` is the same output into
+memory, with no card behind it: a configuration may declare it, a reload updates it
+instead of adding a duplicate, and `(remove-virtual-output "virt-1")` takes it away while
+refusing a physical output or the last screen (D273).
 The windows and the shown group are remembered under the output's name, so an output added
 again with that name is the screen it was: each window goes back to its region and group,
 and the group the output showed is shown again (D205).  `:restore-windows nil` asks for a
 fresh screen instead, which is what a caller that installs its own tree first wants.
-A VT session drives every connected connector by itself: with no `--connector` each one
-becomes a screen of its own, named after the connector and placed side by side left to
-right, and a cable plugged in or pulled out is noticed within a second -- a new screen is
-added with the tree the file describes for it, a vanished one is removed with its windows
-filed onto the first screen, and a monitor that comes back gets those windows again in the
-region and group they were in, showing the group it showed before (D192, D205).  The
-remembering lasts one session: a client cannot be given back by a state file it does not
-outlive.
+A VT session drives every card with a screen and every connected connector on it by
+itself: with no `--connector` each connector becomes a screen of its own, named after the
+connector on the first card (and `<card>-<connector>` on later cards) and placed side by
+side left to right.  A cable plugged in or pulled out is noticed within a second -- a new
+screen is added with the tree the file describes for it, a vanished one is removed with
+its windows filed onto the first screen, and a monitor that comes back gets those windows
+again in the region and group they were in, showing the group it showed before (D192,
+D205, D275).  The remembering lasts one session: a client cannot be given back by a state
+file it does not outlive.
 What does not: a themed cursor or `cursor-shape-v1`, so
 a client cannot ask for an arrow of its own, a way to name a client or an overview entry, so
 the drag and the overview's commands stay REPL calls, a dragged `master-count` (a count is discrete, not a line), a

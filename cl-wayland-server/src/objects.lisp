@@ -1814,6 +1814,72 @@ report no_surface.  The pending and committed points live on the wl_surface,
 double-buffered with its other state."))
 
 ;;; ---------------------------------------------------------------------------
+;;; DRM leasing
+;;;
+;;; wp_drm_lease_device_v1, wp_drm_lease_connector_v1, wp_drm_lease_request_v1
+;;; and wp_drm_lease_v1.  The state machine lives in DRM-LEASE.LISP; the DRM
+;;; calls themselves sit behind DRM-LEASE-DEVICE-FD, DRM-LEASE-CREATE and
+;;; DRM-LEASE-REVOKE so a recording backend can answer them without a card.
+;;; ---------------------------------------------------------------------------
+
+(defclass wp-drm-lease-device-v1 (resource)
+  ((device :initarg :device :initform nil
+           :accessor wp-drm-lease-device-v1-device)
+   (released-p :initform nil
+               :accessor wp-drm-lease-device-v1-released-p))
+  (:documentation
+   "wp_drm_lease_device_v1: one bound client's view of a DRM node.
+
+DEVICE is the DRM-LEASE-DEVICE-RECORD the global was registered for.  RELEASED-P
+records that the client sent the release request; the object is destroyed right
+after the released event, so most code never sees it set."))
+
+(defclass wp-drm-lease-connector-v1 (resource)
+  ((connector :initarg :connector :initform nil
+              :accessor wp-drm-lease-connector-v1-connector)
+   (device-resource :initarg :device-resource :initform nil
+                    :accessor wp-drm-lease-connector-v1-device-resource))
+  (:documentation
+   "wp_drm_lease_connector_v1: a DRM connector offered for lease.
+
+CONNECTOR is the DRM-LEASE-CONNECTOR-RECORD; it outlives this resource so a
+request or lease that already named the connector is unaffected by destroying
+the offer.  DEVICE-RESOURCE is the device binding that announced it, or NIL
+after a withdrawal."))
+
+(defclass wp-drm-lease-request-v1 (resource)
+  ((device :initarg :device :initform nil
+           :accessor wp-drm-lease-request-v1-device)
+   (connectors :initform nil
+               :accessor wp-drm-lease-request-v1-connectors))
+  (:documentation
+   "wp_drm_lease_request_v1: the connectors one client wants to lease.
+
+CONNECTORS is a list of DRM-LEASE-CONNECTOR-RECORDs in request order.  The
+request itself is destroyed when submit succeeds, as the protocol requires."))
+
+(defclass wp-drm-lease-v1 (resource)
+  ((device :initarg :device :initform nil
+           :accessor wp-drm-lease-v1-device)
+   (connectors :initform nil
+               :accessor wp-drm-lease-v1-connectors)
+   (lessee-id :initarg :lessee-id :initform nil
+              :accessor wp-drm-lease-v1-lessee-id)
+   (granted-p :initform nil
+              :accessor wp-drm-lease-v1-granted-p)
+   (finished-p :initform nil
+               :accessor wp-drm-lease-v1-finished-p)
+   (revoked-p :initform nil
+              :accessor wp-drm-lease-v1-revoked-p))
+  (:documentation
+   "wp_drm_lease_v1: one lease, granted or refused.
+
+LESSEE-ID is the kernel's id for the lease once granted; GRANTED-P, FINISHED-P
+and REVOKED-P keep the three events apart: a refused lease is finished without
+ever having been granted, and a revoked one was granted and already told its
+client finished, so destroying it must not revoke or re-offer twice."))
+
+;;; ---------------------------------------------------------------------------
 ;;; Pointer constraints and relative pointer
 ;;;
 ;;; zwp_pointer_constraints_v1, zwp_locked_pointer_v1, zwp_confined_pointer_v1,

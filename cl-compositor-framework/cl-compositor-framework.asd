@@ -31,6 +31,9 @@ scene graph, seat and focus policy, and the shell protocol state machines."
                (:file "src/png")
                (:file "src/drm")
                (:file "src/syncobj")
+               ;; DRM leasing: the lease device global, its connector offers and
+               ;; the backend that binds them to a card's lease calls.
+               (:file "src/drm-lease")
                (:file "src/session")
                (:file "src/vt")
                (:file "src/headless")

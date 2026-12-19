@@ -834,21 +834,39 @@ real GPU would otherwise hand a session a screen nobody is looking at."
       (drm:drm-virtual-driver-p (drm:drm-driver-at path))
     (drm:drm-error () nil)))
 
+(defun choose-cards (&key (directory "/dev/dri")
+                          (screen-p #'card-has-a-screen-p)
+                          (virtual-p #'virtual-card-p))
+  "The paths of the cards a VT session should take when nobody named one, in order.
+
+DIRECTORY is where the card nodes are, SCREEN-P the question "does this card have a
+connector plugged in" and VIRTUAL-P "is this card a test bed", both as function designators
+so a check can answer them without a card.  Every card with a screen is a candidate, but
+when at least one real card has a screen the virtual cards are left out -- vkms always
+reports a connected connector, and a session that took it beside a real GPU would draw a
+second screen nobody is looking at.  A machine with no real card but a virtual screen
+takes the virtual card; one with no screen anywhere answers the first card, a device that
+exists so that the seat's own refusal is what a person reads; and one with no card at all
+answers NIL."
+  (let* ((paths (drm:drm-device-paths :directory directory))
+         (screens (remove-if-not screen-p paths))
+         (real (remove-if virtual-p screens)))
+    (cond
+      ((consp real) real)
+      ((consp screens) screens)
+      (paths (list (first paths)))
+      (t nil))))
+
 (defun choose-card (&key (directory "/dev/dri")
                          (screen-p #'card-has-a-screen-p)
                          (virtual-p #'virtual-card-p))
   "The path of the card a VT session should take when nobody named one, or NIL.
 
-DIRECTORY is where the card nodes are, SCREEN-P the question "does this card have a
-connector plugged in" and VIRTUAL-P "is this card a test bed", both as function designators
-so a check can answer them without a card.  The preference is a real card with a screen,
-then any card with a screen, then the first card -- a device that exists, so that the
-seat's own refusal is what a person reads -- and NIL when there is no card at all."
-  (let* ((paths (drm:drm-device-paths :directory directory))
-         (screens (remove-if-not screen-p paths)))
-    (or (find-if-not virtual-p screens)
-        (first screens)
-        (first paths))))
+This is the first of CHOOSE-CARDS: the single-card answer a caller that only wants one
+card asks for.  DIRECTORY, SCREEN-P and VIRTUAL-P mean what they mean there."
+  (first (choose-cards :directory directory
+                       :screen-p screen-p
+                       :virtual-p virtual-p)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The object a compositor holds

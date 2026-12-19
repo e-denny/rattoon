@@ -33,6 +33,12 @@
    (connector-poll-at :initform nil :accessor session-connector-poll-at)
    (seat :initarg :seat :initform nil :reader session-seat)
    (input :initarg :input :initform nil :reader session-input)
+   ;; The wp_drm_lease_device_v1 records a VT session advertises, one per card it
+   ;; drives, or NIL in a headless or nested session (which has no DRM node to
+   ;; lease).  DRM-LEASE-DEVICE is the first record, kept because a single-card
+   ;; session names that one; DRM-LEASE-DEVICES holds one entry per card.
+   (drm-lease-device :initform nil :accessor session-drm-lease-device)
+   (drm-lease-devices :initform nil :accessor session-drm-lease-devices)
    ;; When a cycle last finished, on the monotonic clock, and the guard that watches it
    ;; ("The stall guard" below).  The beat is the loop's own answer to "are you alive?",
    ;; and it is the only state the guard shares with the thread it watches.
@@ -49,8 +55,9 @@
 MODE is :HEADLESS, :NESTED or :DRM.  COMPOSITOR is the policy object, and the rest are
 what that mode owns.  NESTED is the parent-side backend of a nested session, VT-OUTPUT
 is the first screen a VT session programmed and SCREENS every screen it drives -- one per
-connected connector -- SEAT is the seat it opened, and INPUT is the libinput driver
-reading the session's devices."))
+connected connector on every card -- SEAT is the seat it opened, and INPUT is the
+libinput driver reading the session's devices.  DRM-LEASE-DEVICES has one lease device
+record per card a VT session drives."))
 
 (defmethod print-object ((session session) stream)
   (print-unreadable-object (session stream :type t)
@@ -402,6 +409,94 @@ inventory is a handful of ioctls rather than a frame's work.")
       (documentation 'vt-screen-output 'function)
       "The framework output this screen renders into.")
 
+(defstruct (session-lease-entry
+            (:constructor make-session-lease-entry (&key card record)))
+  "One card's lease device record and the DRM node path it belongs to."
+  (card nil)
+  (record nil))
+
+(setf (documentation 'make-session-lease-entry 'function)
+      "One card's lease device entry, as (:CARD path :RECORD record)."
+      (documentation 'session-lease-entry-card 'function)
+      "The card node path the lease device belongs to."
+      (documentation 'session-lease-entry-record 'function)
+      "The wp_drm_lease_device_v1 record advertised for the card.")
+
+(defun vt-screen-card-path (screen)
+  "The DRM node path of SCREEN's card, or NIL when it has no VT output."
+  (let ((vt-output (vt-screen-vt-output screen)))
+    (and vt-output (vt:vt-output-path vt-output))))
+
+(defun session-card-root-screens (session)
+  "The first screen of each card SESSION drives, in session order.
+
+A card's root screen is the one that opened the card's descriptor; the other screens
+on that card share it.  The list is what a connector poll asks for new cables, because
+every card can have a connector plugged in, not just the first one."
+  (let ((seen (make-hash-table :test #'equal))
+        (roots '()))
+    (dolist (screen (session-screens session) (nreverse roots))
+      (let ((path (vt-screen-card-path screen)))
+        (when (and path (not (gethash path seen)))
+          (setf (gethash path seen) t)
+          (push screen roots))))))
+
+(defun session-card-root-screen (session card-path)
+  "The first screen of SESSION on CARD-PATH, or NIL."
+  (find card-path (session-screens session)
+        :key #'vt-screen-card-path :test #'equal))
+
+(defun session-card-device (session card-path)
+  "The open DRM device of SESSION's root screen on CARD-PATH, or NIL."
+  (let ((root (session-card-root-screen session card-path)))
+    (and root (vt:vt-output-device (vt-screen-vt-output root)))))
+
+(defun session-primary-card-path (session)
+  "The DRM node path of SESSION's first screen, or NIL.
+
+The first card a session drives keeps its output names as plain connector names, because
+that is what every single-card configuration already says; screens on later cards are
+prefixed with their own card node so two cards' `HDMI-A-1' connectors cannot collide."
+  (vt-screen-card-path (first (session-screens session))))
+
+(defun screen-output-name (session vt-output)
+  "The model output name for VT-OUTPUT's screen on SESSION.
+
+On SESSION's first card this is the connector's own name (`HDMI-A-1'), unchanged from
+the single-card sessions a configuration names.  On any other card it is the card's node
+name followed by the connector (`card2-HDMI-A-1'), because a name is what a region tree,
+a window rule and the state file key on and two cards can each report the same connector
+name.  Falls back to \"output\" while the connector is not known."
+  (let* ((connector (or (vt:vt-output-connector-name vt-output) "output"))
+         (path (vt:vt-output-path vt-output))
+         (primary (session-primary-card-path session)))
+    (cond
+      ((or (null path) (null primary) (equal path primary)) connector)
+      (t (format nil "~A-~A" (file-namestring path) connector)))))
+
+(defun install-card-lease-device (session card-path)
+  "Advertise SESSION's wp_drm_lease_device_v1 for CARD-PATH and return its record, or NIL.
+
+The device function is resolved on every call rather than capturing the screen object:
+a card's root screen can hand its descriptor to a sharer when the first cable goes away,
+and the global clients already bound has to follow the card to whichever screen now owns
+it.  The global is registered only when the card has an open device now."
+  (let* ((compositor (session-compositor session))
+         (device (session-card-device session card-path)))
+    (when device
+      (let ((record (drm-lease:add-drm-lease-device-global
+                     (cf:compositor-display compositor)
+                     :device-function (lambda () (session-card-device session card-path))
+                     :path card-path)))
+        (when record
+          (setf (session-drm-lease-devices session)
+                (append (session-drm-lease-devices session)
+                        (list (make-session-lease-entry :card card-path
+                                                        :record record))))
+          (unless (session-drm-lease-device session)
+            (setf (session-drm-lease-device session) record)))
+        record))))
+
 (defun vt-connected-connectors (vt-output)
   "The connector names VT-OUTPUT's card lists as connected, or NIL with no card.
 
@@ -446,7 +541,7 @@ scanout buffers and its own flip."
          (scale (if (output-headless first-output)
                     (cf:output-scale (output-headless first-output))
                     1))
-         (name (or (vt:vt-output-connector-name vt-output) "output"))
+         (name (screen-output-name session vt-output))
          (mode-width (vt:vt-output-width vt-output))
          (mode-height (vt:vt-output-height vt-output))
          ;; The mode is device pixels and the scale may be fractional, so the layout size
@@ -492,13 +587,70 @@ on it are filed into the first screen rather than closed, the connector's signal
 back, and the remaining screens take its place in the layout."
   (let* ((compositor (session-compositor session))
          (vt-output (vt-screen-vt-output screen))
-         (output (vt-screen-output screen)))
+         (output (vt-screen-output screen))
+         ;; Screens on this card that borrow VT-OUTPUT's descriptor.  A root screen that
+         ;; goes away while they remain has to hand the descriptor to one of them first:
+         ;; closing the owner would give the card back underneath a working screen.
+         (sharers (loop for other in (session-screens session)
+                        for other-vt = (vt-screen-vt-output other)
+                        when (and other-vt
+                                  (eq (vt:vt-output-share-source other-vt) vt-output))
+                          collect other)))
+    (when sharers
+      (let* ((successor (first sharers))
+             (successor-vt (vt-screen-vt-output successor)))
+        (setf (vt:vt-output-device successor-vt) (vt:vt-output-device vt-output)
+              (vt:vt-output-device-id successor-vt) (vt:vt-output-device-id vt-output)
+              (vt:vt-output-share-source successor-vt) nil
+              (vt:vt-output-device vt-output) nil
+              (vt:vt-output-device-id vt-output) nil)
+        (dolist (other (rest sharers))
+          (setf (vt:vt-output-share-source (vt-screen-vt-output other)) successor-vt))))
     (setf (session-screens session) (remove screen (session-screens session)))
     (when (> (length (compositor-outputs compositor)) 1)
       (remove-output output compositor))
     (ignore-errors (vt:close-vt-output vt-output))
     (sync-screen-cursor-plane session)
     (relayout-outputs compositor)))
+
+(defun add-card-connectors (session root-screen)
+  "Open a screen for each connected connector on ROOT-SCREEN's card not driven yet.
+
+ROOT-SCREEN is a card's root screen, whose vt-output holds the card's descriptor; each
+new screen borrows it with `:share'.  A connector that refuses is logged and left for the
+next poll.  Returns the list of new VT-OUTPUTs, in the order they were opened, so a
+failed start can close them again."
+  (let* ((root-vt (vt-screen-vt-output root-screen))
+         (card-path (vt:vt-output-path root-vt))
+         (held (loop for screen in (session-screens session)
+                     for vt-output = (vt-screen-vt-output screen)
+                     when (and vt-output
+                               (equal (vt:vt-output-path vt-output) card-path))
+                       collect (vt:vt-output-connector-name vt-output)))
+         (added '()))
+    (dolist (name (vt-connected-connectors root-vt))
+      (unless (member name held :test #'string-equal)
+        (handler-case
+            (let ((vt-output (vt:open-vt-output
+                              (session-seat session)
+                              :path card-path
+                              :connector name
+                              :share root-vt
+                              :renderer (vt:vt-output-renderer root-vt))))
+              (handler-case
+                  (progn
+                    (add-vt-screen session vt-output)
+                    (setf added (append added (list vt-output))))
+                (error (condition)
+                  (ignore-errors (vt:close-vt-output vt-output))
+                  (srv:log-message
+                   :warn "session: connector ~A could not be programmed: ~A"
+                   name condition))))
+          (error (condition)
+            (srv:log-message
+             :warn "session: connector ~A could not be programmed: ~A"
+             name condition)))))
+    added))
 
 (defun poll-connectors (session)
   "Notice cables arriving and leaving, and give the screens their new arrangement.
@@ -508,8 +660,9 @@ VT session has connectors, and only once a second: the poll costs an inventory p
 and a cable change can wait that long.  A screen that comes back gets its new mode, and
 the connector's name when the card moved an automatic screen to another socket; a screen
 that goes away is removed with its windows filed onto the first one; a connector no screen
-holds becomes a new screen.  The first screen is never removed -- a session keeps one to
-draw into -- and waits for its own socket instead of taking another screen's."
+holds becomes a new screen.  Every card's root screen is never removed -- a session keeps
+one screen per card to draw into and waits for its socket -- and each card's connected
+connectors are asked separately, because two cards can each have an `HDMI-A-1'."
   (let ((screens (session-screens session)))
     (unless (and (eq (session-mode session) :drm) screens)
       (return-from poll-connectors nil)))
@@ -532,8 +685,7 @@ draw into -- and waits for its own socket instead of taking another screen's."
            (setf changed t)
            (let* ((vt-output (vt-screen-vt-output screen))
                   (output (vt-screen-output screen))
-                  (name (or (vt:vt-output-connector-name vt-output)
-                            (output-name output))))
+                  (name (screen-output-name session vt-output)))
              ;; A connector's mode is device pixels and RESIZE-OUTPUT speaks layout
              ;; coordinates, so the mode is divided by the screen's scale here.  A screen
              ;; that came back from a VT switch went through this branch with the device
@@ -570,34 +722,28 @@ draw into -- and waits for its own socket instead of taking another screen's."
            (srv:log-message :info "session: ~A went away; its screen is given back"
                             (or (vt:vt-output-connector-name (vt-screen-vt-output screen))
                                 (output-name (vt-screen-output screen))))
-           (unless (eq screen (first (session-screens session)))
-             (setf changed t)
-             (push screen gone))))))
+           (setf changed t)
+           ;; A card's root screen stays: it is the screen the card's descriptor is held
+           ;; for, and the next cable makes it a screen again through the same poll.
+           (let ((path (vt-screen-card-path screen)))
+             (unless (or (eq screen (first (session-screens session)))
+                         (and path (eq screen (session-card-root-screen session path))))
+               (push screen gone)))))))
     (dolist (screen gone)
       (remove-vt-screen session screen))
-    ;; A connector nobody drives is a screen that was just plugged in.  The first screen's
-    ;; card is the one to ask: every screen of the session shares it.
-    (let* ((first-vt (vt-screen-vt-output (first (session-screens session))))
-           (held (loop for screen in (session-screens session)
-                       for name = (vt:vt-output-connector-name
-                                   (vt-screen-vt-output screen))
-                       when name collect name)))
-      (dolist (name (vt-connected-connectors first-vt))
-        (unless (member name held :test #'string-equal)
-          (handler-case
-              (let ((vt-output
-                      (vt:open-vt-output (session-seat session)
-                                         :path (vt:vt-output-path first-vt)
-                                         :connector name
-                                         :share first-vt
-                                         :renderer (vt:vt-output-renderer first-vt))))
-                (add-vt-screen session vt-output)
-                (setf changed t))
-            (error (condition)
-              (srv:log-message
-               :warn "session: connector ~A could not be programmed: ~A"
-               name condition))))))
+    ;; A connector nobody drives is a screen that was just plugged in.  Ask every card's
+    ;; root, not just the first card's: a second card has its own connectors.
+    (dolist (root (session-card-root-screens session))
+      (when (add-card-connectors session root)
+        (setf changed t)))
     (when changed
+      ;; A connector that came or went is also an offer that came or went, so
+      ;; a VR client watching each lease device sees the same list the screens do.
+      (dolist (entry (session-drm-lease-devices session))
+        (let ((device (session-card-device session (session-lease-entry-card entry))))
+          (when device
+            (drm-lease:sync-drm-lease-connectors
+             (session-lease-entry-record entry) :device device))))
       (sync-output-size compositor)
       (relayout-outputs compositor))
     changed))
@@ -629,7 +775,7 @@ how a person asks for the fallback on purpose."
                    runtime-dir
                    parent-path
                    pump
-                   (card nil) connector crtc-id
+                   (card nil) cards connector crtc-id
                    (seat-name "seat0")
                    (renderer nil)
                    (gl nil)
@@ -661,14 +807,16 @@ DISPLAY-NAME and RUNTIME-DIR name the socket clients connect to.  A nested sessi
 needs a parent, taken from PARENT-PATH or WAYLAND_DISPLAY.  PUMP is the nested
 session's escape hatch when the parent runs in the same image.
 
-CARD, CONNECTOR, CRTC-ID and SEAT-NAME are the VT session's choices: the card to take
-from the seat, the connector to program, the CRTC to use, and the seat's name.  CARD NIL
-asks the cards which of them has a screen and takes that one (VT:CHOOSE-CARD), because the
-screen is not card0 on an ordinary desktop and a default that guessed was a session that
-refused to start on a machine with its GPU enumerated as card1 (D231).  CONNECTOR
-names the first screen; with no CONNECTOR every connected connector of the card becomes a
-screen of its own, the first connected one first, placed left to right in the compositor's
-layout space.  A connector plugged in or pulled out later is noticed within a second:
+CARD, CARDS, CONNECTOR, CRTC-ID and SEAT-NAME are the VT session's choices: the card to
+take from the seat, several cards to take, the connector to program, the CRTC to use, and
+the seat's name.  CARDS, when given, is a list of card paths and takes precedence over
+CARD; CARD is one path, or NIL to ask the cards which of them have a screen
+(VT:CHOOSE-CARDS) and take all of those (D231, D275).  A machine with one GPU takes that
+one; one with two GPUs drives screens on both; and a session started with no card path
+given still names the first card when no card has a screen, so the refusal reads as a
+device that exists.  CONNECTOR names the first screen; with no CONNECTOR every connected
+connector of every chosen card becomes a screen of its own, the first card and its
+connectors first, placed left to right in the compositor's layout space.  A connector plugged in or pulled out later is noticed within a second:
 the new screen appears, the vanished one is removed with its windows filed onto the first
 screen, and every screen keeps its own buffers, its own flip and its own region tree.  RENDERER is the renderer to draw with, and GL asks
 for the GPU renderer when there is one.  GL is not START's default -- the command line is
@@ -763,7 +911,7 @@ is missing, the seat is refused, or the screen cannot be programmed."
              (error condition)))))
       (:drm
        (let ((seat nil) (output nil) (input nil) (compositor nil) (session nil)
-             (extra-outputs '()))
+             (extra-outputs '()) (card-paths '()))
          (handler-case
              (progn
                ;; The GPU is opened before the seat, so a machine that cannot draw with
@@ -780,11 +928,18 @@ is missing, the seat is refused, or the screen cannot be programmed."
                                      condition))))
                ;; The card is chosen after the seat and before the screen: a card is not
                ;; a screen, the card with the screen on it is not card0 on an ordinary
-               ;; desktop, and --card is how a person overrules the guess (D231).
-               (setf card (or card (vt:choose-card)))
-               (unless card
+               ;; desktop, and --card is how a person overrules the guess (D231).  With
+               ;; no card named, every card with a screen is taken, so a multi-GPU
+               ;; machine drives all of its screens (D275).
+               (setf card-paths (remove-duplicates
+                                 (cond (cards (copy-list cards))
+                                       (card (list card))
+                                       (t (vt:choose-cards)))
+                                 :test #'equal))
+               (unless card-paths
                  (error "a VT session needs a card, and ~A has no card* node: is the driver loaded, and is /dev/dri there?"
                         "/dev/dri"))
+               (setf card (first card-paths))
                (setf output (vt:open-vt-output seat :path card :connector connector
                                                     :crtc-id crtc-id :renderer renderer))
                (unless (vt:vt-output-enabled-p output)
@@ -864,22 +1019,51 @@ is missing, the seat is refused, or the screen cannot be programmed."
                               :vt-output output
                               :output (first (compositor-outputs compositor))))
                        (output-screen (first (compositor-outputs compositor))) output)
-                 ;; Every other connected connector becomes a screen of its own.  A
-                 ;; connector that refuses is a monitior that stays dark, not a session
-                 ;; that refuses to start.
-                 (dolist (name (rest (vt-connected-connectors output)))
+                 ;; Every other connected connector on the first card becomes a screen
+                 ;; of its own.  A connector that refuses is a monitor that stays dark,
+                 ;; not a session that refuses to start.
+                 (dolist (vt-output (add-card-connectors
+                                     session (first (session-screens session))))
+                   (setf extra-outputs (append extra-outputs (list vt-output))))
+                 ;; Every other chosen card gets its first connected connector as a root
+                 ;; screen of its own; its descriptor is opened here and shared by every
+                 ;; screen on that card.  A card that refuses is logged and left out, not
+                 ;; a session that refuses to draw the cards it already has.
+                 (dolist (path (rest card-paths))
                    (handler-case
-                       (let ((vt-output
-                               (vt:open-vt-output seat :path card
-                                                       :connector name
-                                                       :share output
-                                                       :renderer renderer)))
-                         (push vt-output extra-outputs)
-                         (add-vt-screen session vt-output))
+                       (let ((root (vt:open-vt-output seat :path path :renderer renderer)))
+                         (handler-case
+                             (progn
+                               (when (rest (vt-connected-connectors root))
+                                 (setf (vt:vt-output-connector-explicit-p root) t))
+                               (setf extra-outputs (append extra-outputs (list root)))
+                               (add-vt-screen session root)
+                               (dolist (extra (add-card-connectors session root))
+                                 (setf extra-outputs (append extra-outputs (list extra)))))
+                           (error (condition)
+                             (ignore-errors (vt:close-vt-output root))
+                             (error condition))))
                      (error (condition)
                        (srv:log-message
-                        :warn "session: connector ~A could not be programmed: ~A"
-                        name condition))))
+                        :warn "session: card ~A could not be programmed: ~A"
+                        path condition))))
+                 ;; One wp_drm_lease_device_v1 per card, offered only on a VT where this
+                 ;; process is DRM master: a client gets a fresh non-master descriptor per
+                 ;; card and can lease a connector and its CRTC as a DRM master of its own
+                 ;; (D274, D275).
+                 (dolist (root (session-card-root-screens session))
+                   (install-card-lease-device
+                    session (vt:vt-output-path (vt-screen-vt-output root))))
+                 (when (session-drm-lease-devices session)
+                   (seat:add-session-disable-hook
+                    seat (lambda (session)
+                           (declare (ignore session))
+                           ;; A VT switch takes DRM master away; a lease cannot outlive
+                           ;; it, so every live lease on every card is finished and its
+                           ;; connector offered again on the way back.
+                           (dolist (entry (session-drm-lease-devices session))
+                             (drm-lease:revoke-drm-leases
+                              (session-lease-entry-record entry))))))
                  (sync-screen-cursor-plane session)
                  session))
            (error (condition)
@@ -888,9 +1072,12 @@ is missing, the seat is refused, or the screen cannot be programmed."
              ;; would be killed by its own watchdog ten seconds later.
              (when session (ignore-errors (stop-stall-guard session)))
              (when input (ignore-errors (cf:stop-input input)))
-             (when output (ignore-errors (vt:close-vt-output output)))
-             (dolist (extra extra-outputs)
+             ;; Close every extra screen before the first card's root, and in reverse
+             ;; creation order so a sharing screen goes before the card's root that owns
+             ;; the descriptor it borrows.
+             (dolist (extra (reverse extra-outputs))
                (ignore-errors (vt:close-vt-output extra)))
+             (when output (ignore-errors (vt:close-vt-output output)))
              (when compositor
                (when (eq compositor *compositor*) (setf *compositor* nil))
                (ignore-errors (srv:close-display (cf:compositor-display compositor))))

@@ -25,6 +25,7 @@ namespace."))
                     (#:text #:cf.text)
                     (#:nested #:cf.backend.nested)
                     (#:vt #:cf.backend.vt)
+                    (#:drm-lease #:cf.drm-lease)
                     (#:seat #:cf.session)
                     (#:drm #:cf.backend.drm)
                     (#:gles2 #:cf.render.gles2)
@@ -55,6 +56,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:session-nested
    #:session-vt-output
    #:session-screens
+   #:session-drm-lease-device
+   #:session-drm-lease-devices
    #:vt-screen
    #:make-vt-screen
    #:vt-screen-vt-output
@@ -145,6 +148,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:define-split
    #:set-group-layout
    #:configure-output
+   #:add-virtual-output
+   #:remove-virtual-output
    #:set-decoration
    #:set-animations
    #:define-curve
@@ -183,6 +188,9 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:focused-output
    #:add-output
    #:remove-output
+   #:add-virtual-output
+   #:remove-virtual-output
+   #:output-virtual-p
    #:relayout-outputs
    #:set-output-mode
    #:layout-size-for-mode
@@ -572,6 +580,8 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:define-split
                 #:set-group-layout
                 #:configure-output
+                #:add-virtual-output
+                #:remove-virtual-output
                 #:set-decoration
                 #:set-animations
                 #:define-curve
@@ -595,6 +605,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:define-split
    #:set-group-layout
    #:configure-output
+   #:add-virtual-output
+   #:remove-virtual-output
    #:set-decoration
    #:set-animations
    #:define-curve

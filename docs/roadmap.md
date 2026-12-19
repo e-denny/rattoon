@@ -1088,7 +1088,42 @@ Session
       `:pen`; tablet cursor drawing and pad mode bindings are not implemented.
       `wayland.test.tablet` (23 tests) pins the state machines, cursor shapes
       and seam.
-- [ ] multi-GPU, output leasing, virtual outputs, DRM leasing
+- [x] multi-GPU: a session driving screens on more than one card (D275).
+      With no `--card`, a VT session takes every real card that has a connected
+      connector (virtual cards only when no real one does), opens each card's
+      descriptor once through the seat and drives every connected connector as a
+      screen of its own, with later cards' outputs named `<card>-<connector>` so two
+      cards cannot collide on `HDMI-A-1`.  Connector polling, hotplug and removal
+      run per card (each card keeps a root screen holding its descriptor, and a root
+      removed while sharers remain hands the descriptor to one), and each card
+      advertises its own `wp_drm_lease_device_v1` device, synced on its own hotplug
+      and revoked on VT disable.  Known limits: one renderer, dma-buf feedback and
+      the explicit-sync global still name the first card's device and plane formats;
+      a session with no card named still falls back to one card when no card has a
+      screen, and no real two-card walk has been run.
+- [ ] output leasing beyond the DRM lease protocol (only `drm-lease-v1` is
+      implemented, now one lease device per card; leasing a virtual or headless
+      output remains open)
+- [x] virtual outputs (D273).
+      `add-virtual-output` / `remove-virtual-output` in rattoon and
+      `rattoon.config` build a framework output into memory with its own target,
+      `wl_output` global, regions, groups and remembered windows; the declaration is
+      idempotent by name so a reload updates rather than duplicates it, and removing a
+      physical output by the virtual command is refused.  No command-line flag creates
+      one at start, and a reload that drops the declaration leaves it in place.
+- [x] DRM leasing (`drm-lease-v1`, D274).
+      `wp_drm_lease_device_v1`, its connector, request and lease objects in
+      `cl-wayland-server/src/drm-lease.lisp`: one lease device per DRM node, a
+      non-master `drm_fd`, per-client connector offers with name/description/connector_id,
+      `wrong_device`/`duplicate_connector`/`empty_lease` validation, withdraw-on-lease
+      with re-offer on destroy/revoke, connector hotplug reconciliation and device/lease
+      lifetimes.  `cf.backend.drm` adds `drmModeCreateLease`/`drmModeRevokeLease` over a
+      connector, its CRTC and that CRTC's planes; `cf.drm-lease` binds the backend calls
+      and offers connected connectors only; the VT session advertises one device per
+      card, revokes on a VT disable and syncs offers on the connector poll.  The real
+      kernel lease path is not automated (it needs DRM master from a VT session);
+      `wlr-output-management` remains open, and multi-GPU is the separate item below
+      (D275).
 - [x] animated workspace transitions, `:reveal`, and overview animations (D251, D252, D253)
 - [ ] sandboxed client sockets, per-client logging, crash reporting
 

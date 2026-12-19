@@ -51,7 +51,11 @@ that is running rather than naming it on every call.")
    ;; The card's screen behind it, when a VT session drives this output: the object whose
    ;; connector is programmed and whose mode a configuration may change.  NIL for a
    ;; headless or nested output, which has no connector.
-   (screen :initform nil :accessor output-screen))
+   (screen :initform nil :accessor output-screen)
+   ;; True for an output this compositor made of memory rather than found on a card:
+   ;; ADD-VIRTUAL-OUTPUT's, so REMOVE-VIRTUAL-OUTPUT can tell one it may take away from
+   ;; a connector's screen it must not, and a reload leaves it out of a physical setup.
+   (virtual-p :initarg :virtual-p :initform nil :accessor output-virtual-p))
   (:documentation
    "One output of the compositor and the regions it shows.
 
@@ -65,7 +69,8 @@ output behind it, or NIL for one only this model knows."))
 
 (defun make-rattoon-output (&key (name "output-1") (x 0) (y 0) (width 1280) (height 800)
                                  (scale 1) (workspace-count 9) (grouping :desktops)
-                                 (lifecycle :fixed) (minimum 1) layout headless screen)
+                                 (lifecycle :fixed) (minimum 1) layout headless screen
+                                 virtual-p)
   "An output named NAME at X, Y, WIDTH by HEIGHT, with WORKSPACE-COUNT groups.
 
 X and Y place the output in the compositor's layout space and default to the origin, so
@@ -92,6 +97,7 @@ WORKSPACE-COUNT must be positive.  Returns the output."
                                  :name name :x x :y y :width width :height height
                                  :scale scale
                                  :headless headless
+                                 :virtual-p (and virtual-p t)
                                  :regions (list region))))
       (setf (region-output region) output
             (output-screen output) screen)
@@ -677,7 +683,7 @@ the WORKSPACE, or NIL when no group of that region has this name."
 
 (defun add-output (&key (compositor *compositor*) (name nil) (x nil) (y nil)
                         (width nil) (height nil) (scale 1) (description nil)
-                        (target t) screen (restore-windows t)
+                        (target t) screen (restore-windows t) virtual-p
                         (workspace-count 9) (grouping :desktops)
                         (lifecycle :fixed) (minimum 1))
   "Give COMPOSITOR another output, with regions and groups of its own; return it.
@@ -723,12 +729,14 @@ the default tree a new output starts with may not have them."
                   :y (cf:output-y headless)
                   :width (cf:output-width headless)
                   :height (cf:output-height headless)
+                  :scale (cf:output-scale headless)
                   :workspace-count workspace-count
                   :grouping grouping
                   :lifecycle lifecycle
                   :minimum minimum
                   :headless headless
-                  :screen screen)))
+                  :screen screen
+                  :virtual-p virtual-p)))
     (setf (compositor-outputs compositor)
           (append (compositor-outputs compositor) (list output)))
     (sync-usable-area compositor)
@@ -777,6 +785,85 @@ framework's own answer is the output that is left."
     (sync-usable-area compositor)
     (apply-layout compositor)
     output))
+
+(defun next-virtual-output-name (&optional (compositor *compositor*))
+  "The first free \"virtual-N\" name on COMPOSITOR, starting at 1."
+  (loop for index from 1
+        for name = (format nil "virtual-~D" index)
+        unless (output-named name compositor)
+          return name))
+
+(defun add-virtual-output (&key (compositor (config-compositor)) name
+                                width height mode scale
+                                (workspace-count 9) (grouping :desktops)
+                                (lifecycle :fixed) (minimum 1))
+  "Add a virtual output to COMPOSITOR and return it.
+
+A virtual output is an ordinary framework output rendered into memory -- the
+headless backend's target, a wl_output global, its own regions and groups, its
+own exclusive zones and cascade -- so it can be placed, split, targeted by rules
+and captured like a physical screen, but it is not on any card and no connector
+controls its mode.  NAME defaults to the first free \"virtual-N\"; WIDTH and
+HEIGHT default to the last output's, or MODE may name them as \"WIDTHxHEIGHT\" or
+(WIDTH HEIGHT); SCALE may be fractional.  WORKSPACE-COUNT, GROUPING, LIFECYCLE
+and MINIMUM mean what they mean in MAKE-RATTOON-OUTPUT.
+
+The call is idempotent by name so a configuration reload that repeats the same
+declaration does not add a second screen: an existing virtual output is resized
+or rescaled when the new options ask for it, and a name that belongs to a
+physical output is an error.  REGION definitions for the output name apply to
+it, as they do to a screen plugged in later."
+  (let* ((compositor (or compositor (config-compositor)))
+         (name (if name
+                   (config-name-string name)
+                   (next-virtual-output-name compositor)))
+         (existing (output-named name compositor))
+         (mode-size (and mode (or (parse-size-value mode)
+                                  (error "~S is not an output mode; write WIDTHxHEIGHT or (WIDTH HEIGHT)"
+                                         mode))))
+         (parsed-scale (and scale (or (parse-scale-value scale)
+                                      (error "~S is not a scale; write a positive number such as 2, 3/2 or 1.5"
+                                             scale))))
+         (width (or (first mode-size) width))
+         (height (or (second mode-size) height)))
+    (when existing
+      (unless (output-virtual-p existing)
+        (error "~A is a physical output, not a virtual one" name))
+      (when (or width height)
+        (set-output-mode existing (or width (output-width existing))
+                                 (or height (output-height existing))))
+      (when parsed-scale
+        (set-output-scale existing parsed-scale))
+      (relayout-outputs compositor)
+      (return-from add-virtual-output existing))
+    (let ((output (add-output :compositor compositor
+                              :name name
+                              :width width :height height
+                              :scale (or parsed-scale 1)
+                              :workspace-count workspace-count
+                              :grouping grouping
+                              :lifecycle lifecycle
+                              :minimum minimum
+                              :target t
+                              :virtual-p t
+                              :restore-windows nil)))
+      (install-output-region-tree compositor output)
+      (restore-output-windows compositor output)
+      (relayout-outputs compositor)
+      output)))
+
+(defun remove-virtual-output (name &optional (compositor *compositor*))
+  "Remove the virtual output called NAME from COMPOSITOR and return it.
+
+The last output is refused, as REMOVE-OUTPUT does, and a physical output (a
+connector's screen or the compositor's own) is refused too: a cable's screen is
+the connector poll's to remove.  Its windows are filed onto the first output as
+any removed output's are, and an output added again under the same name later
+gets them back."
+  (let ((output (output-designator name compositor)))
+    (unless (output-virtual-p output)
+      (error "~A is not a virtual output" (output-name output)))
+    (remove-output output compositor)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; A screen that comes back

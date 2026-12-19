@@ -16933,3 +16933,200 @@ coloured corner files and asserts each `:nw`/`:ne`/`:sw`/`:se` picture comes fro
 matching file, and the floating-window pointer test now checks all four corners
 select `:nw`, `:ne`, `:sw` and `:se`.  The rattoon suite reports 305 tests, 0 failed;
 the full suite reports 52 suites, 1542 tests, 0 failed, 0 skipped.
+
+
+## D273 — Virtual outputs are memory screens, declared by a configuration setter
+
+**Context.**  Phase 7's remaining output work included virtual outputs: a screen that
+can be placed, split, target by rules and captured, but is not a connector on a card.
+The framework already knew how to add an output of memory (`add-output-global` and
+`make-headless-output`), and rattoon's model already added a second output through
+`add-output`; what was missing was a word in the configuration and control surface
+that says "make me a virtual screen" without pretending it is a cable, and a way to
+take one away that does not refuse a physical output or survive a reload as a
+duplicate.  A configuration file is evaluated again on every reload, so a setter
+that appended a screen every time it was called would make a reload grow the
+session by one screen.
+
+**Decision.**  Add `ADD-VIRTUAL-OUTPUT` and `REMOVE-VIRTUAL-OUTPUT` to rattoon and
+re-export them from `RATTOON.CONFIG`, and mark such outputs on the model with
+`OUTPUT-VIRTUAL-P`.
+
+`ADD-VIRTUAL-OUTPUT` takes `:name` (default the first free `virtual-N`), `:width`,
+`:height`, `:mode` (`"WIDTHxHEIGHT"` or a pair), `:scale` (integer or fractional),
+`:workspace-count`, `:grouping`, `:lifecycle` and `:minimum`.  It builds an ordinary
+framework output into memory -- a target, a `wl_output` global, a position and a
+usable area -- then a `RATTOON-OUTPUT` with its own region tree and groups, applies
+the configuration's region definitions for that name and restores any windows
+remembered under it.  The call is idempotent by name: calling it for an existing
+virtual output resizes or rescales that output rather than adding a second one, and a
+name belonging to a physical output (a connector's screen or the compositor's own) is
+refused.  `REMOVE-VIRTUAL-OUTPUT` takes a name or the object, refuses a physical
+output and otherwise delegates to `REMOVE-OUTPUT`, so its windows are filed onto the
+first screen and the remembered arrangement can come back if the name is added
+again.
+
+`ADD-OUTPUT` also starts copying the framework output's scale into the model output;
+it constructed the model with the default scale 1 before, which a virtual output
+configured with a fractional scale exposed at once.
+
+**Consequences.**  A configuration can declare a virtual screen with
+`(add-virtual-output :name "virt-1" :mode "640x480" :scale 2)` and define regions on
+it like any other output; a reload updates it instead of duplicating it; a REPL or
+the eval channel can add and remove one while the session runs, and clients receive
+the ordinary `wl_output` global and geometry events for it.  Known limits: a reload
+that drops the declaration leaves the virtual output in place (the setter is
+imperative, like `add-output`, not a reconciled schema), there is no command-line
+flag that creates one at start, and a virtual output has no mode restrictions because
+it has no connector to ask.
+
+**Evidence.**  `wayland.test.rattoon` gains `a-virtual-output-is-a-memory-screen-of-its-own`,
+`adding-a-virtual-output-twice-updates-it` and `a-physical-output-is-not-a-virtual-one`;
+`wayland.test.config` gains `a-virtual-output-is-configured-like-a-screen`, which
+loads a file that declares one with a mode, scale, region and groups, reloads it with
+a different mode and checks there is still one virtual screen.  The rattoon and config
+suites report 335 tests, 0 failed.
+
+
+## D274 — DRM leasing (`drm-lease-v1`) over a card's own lease calls
+
+**Context.**  The other half of Phase 7's output item was DRM leasing: a VR runtime or
+a kiosk asks the compositor to lend it a connector so it can become DRM master of that
+output itself.  The protocol XML (`wp_drm_lease_device_v1`, its connector, request and
+lease objects) was vendored but not compiled, there was no server state machine, the
+DRM backend had no lease calls, and the VT session had no way to advertise a lease
+node.  The existing explicit-sync slice had already established the shape for a DRM
+protocol with kernel calls behind generic functions: the server owns the protocol
+state machine and a recording backend can exercise it without a card.
+
+**Decision.**  Implement `drm-lease-v1` at version 1 across the server, framework and
+VT session.
+
+1. **Protocol state machine in `cl-wayland-server/src/drm-lease.lisp`.**  A lease
+   device record is one DRM node's shared state: a backend implementing
+   `DRM-LEASE-DEVICE-FD`, `DRM-LEASE-CREATE` and `DRM-LEASE-REVOKE`, the connector
+   records it can offer, the live per-client device bindings and the live leases.
+   Binding the global sends `drm_fd`, one connector event and its name, description,
+   connector_id and done per available connector, then device done; each binding gets
+   its own server-allocated connector objects because the event names a new id in
+   that client's range.  `create_lease_request` makes a request carrying the node;
+   `request_connector` rejects a connector from another device with `wrong_device`,
+   a repeated one with `duplicate_connector`, and `submit` with no connector is
+   `empty_lease`.  A submitted request becomes a lease object and is destroyed at
+   once, as the protocol requires; the backend either returns a descriptor and
+   lessee id, in which case the connectors are marked leased and withdrawn from every
+   binding before `lease_fd`, or the client gets `finished` with no descriptor and the
+   offers stay in place.  Destroying a granted lease revokes the kernel lease and
+   re-offers its connectors; a lease already revoked or never granted is not revoked
+   twice.  Connector withdrawal keeps the offered object alive and destroyable, and
+   destroying an offer never affects a request or lease that already named its
+   connector record.  Hotplug helpers add, update, remove and reconcile connectors;
+   removing a connector or the whole node finishes the leases that used it, and
+   `release` sends `released` and destroys only the device binding, leaving existing
+   connectors, requests and leases working.
+2. **DRM calls in `cl-compositor-framework/src/drm.lisp`.**  `drm-lease-create`
+   builds the kernel's object list from `DRM-LEASE-OBJECTS` -- each requested
+   connector, a CRTC that can drive it and the planes that CRTC may use -- and calls
+   `drmModeCreateLease`, which returns the lease descriptor and writes the lessee id.
+   `drm-lease-revoke` calls `drmModeRevokeLease`.  Both are generic functions over a
+   DRM device so a recording card can check the arguments and lessee id without a
+   GPU.  The framework module `cf.drm-lease` binds the server's three backend calls to
+   these: a fresh non-master open of the card node for `drm_fd`, the lease create and
+   revoke calls, and a connector list built from the card's connected connectors.
+3. **The VT session advertises one lease device per card.**  When a DRM session has
+   programmed its card, it registers `wp_drm_lease_device_v1` through the framework,
+   passing the card's node path and a device function so a VT re-enable does not need
+   a new global.  The connector poll reconciles the lease device's offers with the
+   cable state after a connector change, and a seat disable hook revokes every live
+   lease because a VT switch takes DRM master away; a re-enable offers the connectors
+   again.  A headless or nested session has no card and advertises nothing.
+
+**Consequences.**  A client on a VT session can bind `wp_drm_lease_device_v1`, inspect
+the card through the non-master descriptor, request a set of connectors, receive a
+lease descriptor when the card grants one or `finished` when it does not, and lose the
+lease cleanly when it destroys it, when the connector goes away or when the VT is
+switched away.  The protocol state machine, the libdrm argument list, the hotplug
+reconciliation and the VT hook are covered by recording backends.  Known limits: the
+kernel lease path has not been exercised against a real card from an automated test
+(creating a lease needs DRM master, which needs a VT session); multi-GPU -- one
+session driving screens on more than one card, with a lease device for each -- and
+`wlr-output-management` remain open; a lease device is not relocated or re-created
+across a seat disable, it stays advertised and simply finishes its leases.
+
+**Evidence.**  `wayland.test.drm-lease` (18 tests) pins the global and its initial
+descriptor/connector burst, per-client connector objects, request errors
+(`wrong_device`, `duplicate_connector`, `empty_lease`), a granted lease and the
+withdrawn connector, a second client being refused a leased connector, a refused
+lease, lease destruction revoking and re-offering, revocation and device removal,
+device release and connector destruction leaving existing requests intact, the kernel
+object list, the recording-card backend calls, connected-only offers and hotplug
+syncing.  The targeted `drm-lease drm rattoon config schema` run reports 7 suites,
+576 tests, 0 failed, 0 skipped.
+
+
+## D275 — Multi-GPU: one session drives screens on every card with a screen
+
+**Context.**  A VT session could already drive every connector on one card (D192) and
+advertise that card for DRM leasing (D274), but the card itself was a single choice:
+`choose-card` returned one path, `start` opened one root screen and shared it among
+that card's connectors, the connector poll asked only the first card for new cables,
+and the session held one lease device record.  A machine with two GPUs therefore left
+the second card's screens dark, and a connector name such as `HDMI-A-1` is not unique
+across cards even though output names key region trees, rules and state.
+
+**Decision.**  Take every card with a connected connector and treat each card as its
+own descriptor and lease-device unit.
+
+1. **Card choice.**  `cf.backend.vt:choose-cards` returns every card with a connected
+   connector, in card order; when at least one real card has a screen the virtual
+   cards are left out (vkms always claims a connected connector), and when no card
+   has a screen it returns the first card so a refusal still names a device that
+   exists.  `choose-card` is its first element, keeping the single-card answer.  A VT
+   session with no `--card`/`:card` takes all of them; `:card PATH` restricts the
+   session to that one card, and the programmatic `:cards` list names several
+   explicitly (duplicates are dropped).
+2. **One root screen per card.**  `start` opens the first chosen card as it did
+   before, then for each remaining card opens a root `vt-output`, pins its first
+   connector when that card has more than one, adds every other connected connector
+   with `:share`.  The shared helper `add-card-connectors` is used both at start and
+   by the connector poll, and `poll-connectors` asks every card's root rather than the
+   first card's.  Every card's root screen stays when its cable goes away -- it holds
+   the card's descriptor and waits for a connector -- while non-root screens are
+   removed as before.  If a root screen is removed through `remove-vt-screen` while
+   sharers remain, the descriptor and seat device id move to the earliest sharer and
+   the other sharers are rewired to it before the old root closes.
+3. **Output names stay unique.**  A screen on the session's first card keeps its
+   connector name (`HDMI-A-1`), which leaves single-card configurations unchanged.  A
+   screen on a later card is named `<card-node>-<connector>` (`card2-HDMI-A-1`).  The
+   naming is recomputed on a hotplug rename too, so an automatic connector following
+   its card to another socket still gets a name the configuration can match.
+4. **One lease device per card.**  The session records a `session-lease-entry` (card
+   path and lease record) per card; the legacy `session-drm-lease-device` slot holds
+   the first record.  Each lease device's backend resolves its card's current device
+   dynamically through `session-card-device`, so a root handoff does not break the
+   global clients already bound.  The connector poll syncs each record against its
+   own card's device, and the seat disable hook revokes every card's leases.
+
+**Consequences.**  A VT session on a machine with two GPUs programs the connected
+connectors of both cards as screens in one layout, names them uniquely, polls both
+cards for hotplug, and offers one `wp_drm_lease_device_v1` per card whose connector
+list follows that card.  A single-card session behaves as before: one card chosen,
+plain connector output names, one lease device.  Known limits: the compositor still
+has one renderer, one dma-buf feedback advertisement and one explicit-sync global,
+all built from the first card's device and primary-plane formats, so a client
+allocating through dma-buf feedback may choose the first card for a screen on the
+second, and explicit-sync timeline handles live on the first card; a card whose
+programming fails is logged and left out; no two-card hardware walk has been run
+(this machine has one GPU and only HDMI-A-1 connected).  Output leasing beyond
+`drm-lease-v1` -- leasing a virtual or headless output -- is still not implemented.
+
+**Evidence.**  Four new tests: `wayland.test.rattoon` gains
+`a-session-with-two-cards-takes-both-with-a-screen` (real cards preferred, virtual
+cards only when no real screen exists, first-card fallback, no-card nil),
+`screens-on-a-second-card-are-named-with-their-card` and
+`removing-a-cards-root-hands-its-descriptor-to-a-sharer`;
+`wayland.test.drm-lease` gains `each-card-gets-its-own-lease-device-and-sync` (two
+device globals, independent connector lists, syncing one leaves the other alone).
+The targeted `rattoon config drm-lease` run reports 3 suites, 357 tests, 0 failed, 0
+skipped; the full suite reports 53 suites, 1568 tests, 0 failed, 0 skipped; and
+`./scripts/purity-check.sh` reports `purity: ok`.

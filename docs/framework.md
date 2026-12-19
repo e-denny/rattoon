@@ -20,7 +20,7 @@ decomposition is the part worth copying.
 | `cf.backend.headless` | `wlr_backend_headless` | 2 | fake output(s), frame timer, deterministic pixels |
 | `cf.backend.nested` | `wlr_backend_wayland` | 3 | our compositor as a client of a parent compositor |
 | `cf.backend.drm` | `wlr_backend_drm` (dumb path) | 4 | the card, connectors, encoders, CRTCs, mode choice, dumb buffers (D54), and the screen: master, SETCRTC, page flips and restore (D55); the cursor is in the scanout (D58); adopting a descriptor somebody else opened is here too (D59) |
-| `cf.backend.vt` | `wlr_backend_session` + the DRM half of `BACKEND_DRM` | 4 | the card a seat hands out: a `vt-output` that enables itself from the seat's callbacks, programs the screen on every enable and gives it back on every disable, plus the two frame hooks a compositor renders through (D59); one card drives every connector, each screen with its own buffers, flip and signal switch (D192) |
+| `cf.backend.vt` | `wlr_backend_session` + the DRM half of `BACKEND_DRM` | 4 | the card a seat hands out: a `vt-output` that enables itself from the seat's callbacks, programs the screen on every enable and gives it back on every disable, plus the two frame hooks a compositor renders through (D59); one card drives every connector, each screen with its own buffers, flip and signal switch (D192), and a session takes every card with a screen (D275) |
 | `cf.backend.libinput` | `wlr_backend_libinput` | 4 | device enumeration and hotplug (udev), one flat event stream decoded into seat calls, pointer accumulation and clamping, key naming (D56) |
 | `cf.backend.multi` | `wlr_backend_multi` | 4 | several backends in one session (DRM + nested for debugging) |
 | `cf.backend.xcursor` | `wlr_util`'s xcursor reader | 2 | X cursor theme files read without a library: the little-endian container, premultiplied pixels, the picture nearest the size asked for, and the theme's directories (D197) |
@@ -50,6 +50,7 @@ decomposition is the part worth copying.
 | `cf.dbus` | (none) | 6 | the D-Bus wire protocol, spoken rather than linked: authenticate, negotiate descriptor passing, call, and listen for logind's signals (D175, D176) |
 | `cf.types.activation`, `.foreign-toplevel`, `.output-management`, `.idle-inhibit`, `.shortcuts-inhibit` | same | 6 | desktop integration |
 | `cf.types.color` | `wlr_color_management` / output colour metadata | 7 | `wp_color_manager_v1` state machine in `cl-wayland-server/src/color-management.lisp`, the framework's output description and preference hooks in `src/color.lisp`, and the renderer's gamut/transfer tone mapping in `cf.render` (D259); the DRM connector's `HDR_OUTPUT_METADATA`/`Colorspace` programming is still open |
+| `cf.types.drm-lease` / `cf.drm-lease` | `wlr_drm_lease_v1` | 7 | `wp_drm_lease_device_v1` and its connector, request and lease state machine in `cl-wayland-server/src/drm-lease.lisp`; libdrm `drmModeCreateLease`/`drmModeRevokeLease` in `cf.backend.drm`, the card's connector offers and backend calls in `src/drm-lease.lisp`, and VT-session advertisement with revoke on disable and hotplug sync, one device per card (D274, D275) |
 | `cf.types.tearing` | `wlr_tearing_control` / output VRR | 7 | `wp_tearing_control_manager_v1` state machine in `cl-wayland-server/src/tearing-control.lisp`, output `adaptive-sync-p` metadata and its backend hook in `src/tearing.lisp`, and asynchronous flips through `drm-scanout-present`'s `:async-p` (D260) |
 | `cf.types.syncobj` | `wlr_linux_drm_syncobj_v1` | 7 | `wp_linux_drm_syncobj_manager_v1` state machine in `cl-wayland-server/src/sync-drm.lisp`, DRM timeline calls in `cf.backend.drm` and the backend/advertise gate in `src/syncobj.lisp` (D261) |
 | `cf.types.pointer-constraints` | `wlr_pointer_constraints_v1` | 7 | `zwp_pointer_constraints_v1` state machine in `cl-wayland-server/src/pointer-constraints.lisp` (lock/confine activation over pointer focus, motion and commit); the framework's `src/headless.lisp` freezes the scene cursor under a lock and clamps it into a confine region (D266) |
@@ -290,16 +291,22 @@ Four things are worth knowing about it.
   and logged once per reason (`vt-note-reprogram-failure`), because the poll retries every
   second and a dark screen with a silent log is not a report. A hook on the seat's availability
   that fails is logged too -- that is the same moment failing one layer up (D238).
-* **One card, several connectors.** A seat grants DRM master to one descriptor per activation,
-  so a session that drives more than one connector opens the card once and every further screen
-  borrows that descriptor (`open-vt-output :share`): a sharing screen never opens or closes the
-  card, and on a switch back it enables the screen it borrows from first. Each screen has its
-  own frame seam -- the hooks belong to the framework output (`install-vt-frame-hooks ... :state`),
-  not to the compositor -- so each connector has its own scanout buffers, its own debt, its own
-  flip and its own signal switch: a blank switches every connector off, not the first one. The
-  compositor's own slots stay the primary screen's seam, which is what a one-screen backend
-  installs. The pointer is an honest exception: the cursor plane hook is the compositor's, so a
-  second screen draws the pointer into its frames instead of moving a plane (D192).
+* **One card, several connectors, and several cards.** A seat grants DRM master to one
+  descriptor per activation, so a session that drives more than one connector on a card opens
+  the card once and every further screen borrows that descriptor (`open-vt-output :share`): a
+  sharing screen never opens or closes the card, and on a switch back it enables the screen it
+  borrows from first. Each screen has its own frame seam -- the hooks belong to the framework
+  output (`install-vt-frame-hooks ... :state`), not to the compositor -- so each connector has
+  its own scanout buffers, its own debt, its own flip and its own signal switch: a blank
+  switches every connector off, not the first one. The compositor's own slots stay the primary
+  screen's seam, which is what a one-screen backend installs. The pointer is an honest
+  exception: the cursor plane hook is the compositor's, so a second screen draws the pointer
+  into its frames instead of moving a plane (D192). `choose-cards` returns every card with a
+  connected connector (virtual cards only when no real one does), and a session opens one root
+  `vt-output` per card and shares it across that card's connectors, so screens on two cards are
+  programmed and flipped through their own descriptors (D275). A screen on the first card keeps
+  the connector name; a screen on a later card is named `<card>-<connector>` so two cards'
+  `HDMI-A-1` cannot collide.
 * **The frame hooks are the compositor seam, and each scanout buffer keeps its own damage.** The
   preparer answers a target over the buffer the next flip will show, at the driver's pitch (D58),
   and the least that buffer may still be trusted to keep: a buffer the card has never been given
@@ -1249,6 +1256,24 @@ proximity serial and surface, and it withdraws any cursor surface the tool had s
 framework draws pointer shapes only; tablet cursor drawing remains a compositor policy.
 Not every CSS name has unique art -- aliases share the nearest picture -- and a compositor
 with its own theme is expected to replace the default.
+
+**drm-lease-v1** (D274): a client on a DRM session binds one
+`wp_drm_lease_device_v1` per card, gets a fresh non-master descriptor and the card's
+connected connectors, and asks for a lease over one or more of them.  The server state
+machine is `cl-wayland-server/src/drm-lease.lisp`: one lease device record per node,
+per-client connector offers, `wrong_device`/`duplicate_connector`/`empty_lease`
+validation, withdraw-on-grant and re-offer on destroy or revoke, hotplug
+reconciliation, and `released` leaving connectors, requests and leases alive.
+`cf.backend.drm` adds the two libdrm calls -- `drmModeCreateLease` over each connector,
+a CRTC that can drive it and that CRTC's planes, and `drmModeRevokeLease` -- and
+`cf.drm-lease` binds the server's three backend generics to the card, opening the node
+again for `drm_fd` and offering connected connectors only.  A VT session registers the
+device once its card is programmed, syncs its offers with the connector poll and
+revokes every live lease when the seat is disabled.  A multi-GPU session advertises one
+lease device per card, each synced from its own card's connected connectors (D275).
+Known limits: no real kernel lease has been created from an automated test (it needs DRM
+master from a VT session), a VT switch leaves the globals advertised and finishes their
+leases, and leases on later cards share the first card's renderer and dma-buf feedback.
 
 **color-management-v1** (D259): a client can query an output's image description, declare
 a surface's colour encoding, and ask for the preferred encoding with `surface_feedback`.
