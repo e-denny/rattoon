@@ -27,7 +27,8 @@
   ((key :initarg :key :reader keybinding-key)
    (modifiers :initarg :modifiers :initform 0 :reader keybinding-modifiers)
    (function :initarg :function :reader keybinding-function)
-   (description :initarg :description :initform nil :reader keybinding-description))
+   (description :initarg :description :initform nil :reader keybinding-description)
+   (reserved :initarg :reserved :initform nil :reader keybinding-reserved-p))
   (:documentation
    "One binding: KEY pressed with exactly MODIFIERS runs FUNCTION.
 
@@ -36,7 +37,9 @@ that must be depressed at the press, with no other modifier bits set, and
 defaults to 0.  FUNCTION is called with no arguments; whatever it needs it
 closes over, which is what makes a config file and a REPL session the same
 thing.  DESCRIPTION is an optional human-readable label, so a table can be
-listed back or checked against what was bound."))
+listed back or checked against what was bound.  RESERVED-P marks a shortcut the
+compositor keeps even while a focused client holds a keyboard-shortcuts
+inhibitor, such as rattoon's console VT switch chord."))
 
 (defclass keybinding-table ()
   ((bindings :initarg :bindings :initform nil :accessor keybinding-table-bindings))
@@ -52,17 +55,20 @@ builds an empty table, or one over a copy of a supplied binding list."))
 (defun make-keybinding-table (&key (bindings nil))
   (make-instance 'keybinding-table :bindings (copy-list bindings)))
 
-(defun add-keybinding (table key function &key (modifiers 0) description)
+(defun add-keybinding (table key function &key (modifiers 0) description reserved)
   "Bind KEY with MODIFIERS to FUNCTION in TABLE, and return TABLE.
 
 KEY is a cf.input key name, MODIFIERS the exact mask that must be depressed
 (default 0), and FUNCTION called with no arguments.  DESCRIPTION is an optional
-human-readable label.  A binding for the same KEY and MODIFIERS is replaced; the
-new binding goes to the front of the table, which is where lookup starts."
+human-readable label.  RESERVED, when true, marks the binding as one the
+compositor keeps while a client inhibits keyboard shortcuts.  A binding for the
+same KEY and MODIFIERS is replaced; the new binding goes to the front of the
+table, which is where lookup starts."
   (setf (keybinding-table-bindings table)
         (cons (make-instance 'keybinding :key key :modifiers modifiers
                                         :function function
-                                        :description description)
+                                        :description description
+                                        :reserved reserved)
               (remove-if (lambda (binding)
                            (and (string-equal key (keybinding-key binding))
                                 (= modifiers (keybinding-modifiers binding))))
@@ -82,28 +88,32 @@ true when a binding was removed and NIL when there was nothing to drop."
                      (keybinding-table-bindings table)))
     (/= before (length (keybinding-table-bindings table)))))
 
-(defun binding-for (table key modifiers)
+(defun binding-for (table key modifiers &key reserved-only)
   "Return the binding for KEY pressed with exactly MODIFIERS, or NIL.
 
 KEY is a cf.input key name, compared with STRING-EQUAL, so case does not matter.
 MODIFIERS is the exact mask depressed at the press: a binding for Alt+Escape is
-not found while Alt+Shift is held."
+not found while Alt+Shift is held.  RESERVED-ONLY restricts the lookup to
+bindings that a keyboard-shortcuts inhibitor does not suppress."
   (find-if (lambda (binding)
              (and (string-equal key (keybinding-key binding))
-                  (= modifiers (keybinding-modifiers binding))))
+                  (= modifiers (keybinding-modifiers binding))
+                  (or (not reserved-only)
+                      (keybinding-reserved-p binding))))
            (keybinding-table-bindings table)))
 
-(defun dispatch-keybinding (table key modifiers)
+(defun dispatch-keybinding (table key modifiers &key reserved-only)
   "Run the binding for KEY pressed with exactly MODIFIERS, and return true when
 one ran.
 
 KEY is a cf.input key name, MODIFIERS the exact mask depressed at the press,
-and TABLE the table to consult.  True means the key was consumed, so the
-caller forwards the key to the focused client only when this returns NIL.  A
-binding whose function returns NIL still consumed the key: whether the
-function did something and whether the client got the key are different
-questions, and the second one is the question here."
-  (let ((binding (binding-for table key modifiers)))
+and TABLE the table to consult.  RESERVED-ONLY asks for a shortcut the
+compositor keeps even while a focused surface inhibits keyboard shortcuts.
+True means the key was consumed, so the caller forwards the key to the focused
+client only when this returns NIL.  A binding whose function returns NIL still
+consumed the key: whether the function did something and whether the client got
+the key are different questions, and the second one is the question here."
+  (let ((binding (binding-for table key modifiers :reserved-only reserved-only)))
     (when binding
       (funcall (keybinding-function binding))
       t)))

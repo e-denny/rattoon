@@ -37,10 +37,14 @@
 (defconstant +f-setfd+ 2)
 (defconstant +f-getfl+ 3)
 (defconstant +f-setfl+ 4)
+(defconstant +f-add-seals+ 1033)
+(defconstant +f-get-seals+ 1034)
 (defconstant +fd-cloexec+ 1)
 (defconstant +o-nonblock+ #x800)
 
 (defconstant +mfd-cloexec+ 1)
+(defconstant +mfd-allow-sealing+ 2)
+(defconstant +f-seal-shrink+ 2)
 
 (defconstant +unix-path-max+ 108
   "sizeof(sun_path) in struct sockaddr_un on Linux, including the NUL.")
@@ -376,17 +380,20 @@ bug, but not one worth a debugger entry in a teardown path."
       (syscall-failed 'fcntl (errno))))
   fd)
 
-(defun memfd-create (name &key (cloexec t))
+(defun memfd-create (name &key (cloexec t) (allow-sealing nil))
   "Create an anonymous file for a wl_shm pool and return its descriptor.
 
 NAME is only a label, visible in /proc/self/fd and in debugging output.
 CLOEXEC defaults to true and passes MFD_CLOEXEC, so a pool can never leak into
-Xwayland or a spawned client."
-  (let ((fd (%retry-on-eintr
-             (lambda () (%memfd-create name (if cloexec +mfd-cloexec+ 0))))))
-    (when (minusp fd)
-      (syscall-failed 'memfd-create (errno)))
-    fd))
+Xwayland or a spawned client.  ALLOW-SEALING passes MFD_ALLOW_SEALING, which a
+shm pool creator uses so the compositor can protect the file against truncation;
+a descriptor created without it refuses SEAL-FILE-SHRINK."
+  (let ((flags (logior (if cloexec +mfd-cloexec+ 0)
+                       (if allow-sealing +mfd-allow-sealing+ 0))))
+    (let ((fd (%retry-on-eintr (lambda () (%memfd-create name flags)))))
+      (when (minusp fd)
+        (syscall-failed 'memfd-create (errno)))
+      fd)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Connecting
@@ -662,6 +669,25 @@ A memfd needs a size before it is mapped."
   (when (minusp (%ftruncate fd size))
     (syscall-failed 'ftruncate (errno)))
   fd)
+
+(defun file-seals (fd)
+  "Return the seal mask on FD's file, or NIL when the file cannot be asked.
+
+A non-memfd file, or an older kernel without F_GET_SEALS, answers NIL rather
+than an error: sealing is opportunistic, not a requirement for a pool."
+  (let ((result (%fcntl fd +f-get-seals+ 0)))
+    (and (>= result 0) result)))
+
+(defun seal-file-shrink (fd)
+  "Try to prevent FD's file from shrinking, and return true when it is sealed.
+
+F_SEAL_SHRINK is added when the file was created with MFD_ALLOW_SEALING.  Growth
+is still allowed, which is why a wl_shm pool can keep resizing after this; a
+file that cannot be sealed (a plain temp file, or one whose creator did not ask
+for sealing) leaves the remaining SIGBUS risk documented in
+memory-and-rendering.md.  This is best effort: the fcntl failure is the answer,
+not a condition."
+  (>= (%fcntl fd +f-add-seals+ +f-seal-shrink+) 0))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Device numbers

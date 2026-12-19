@@ -47,6 +47,7 @@ Not a libwayland-server binding: the wire format and the object model are ours."
                (:file "src/xdg-decoration")
                (:file "src/layer-shell")
                (:file "src/idle-inhibit")
+               (:file "src/keyboard-shortcuts-inhibit")
                (:file "src/xdg-output")
                (:file "src/presentation-time")
                (:file "src/viewporter")

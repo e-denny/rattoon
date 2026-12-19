@@ -907,6 +907,7 @@ than one modifier set adds more bindings.")
    #:keybinding-modifiers
    #:keybinding-function
    #:keybinding-description
+   #:keybinding-reserved-p
    #:keybinding-table
    #:keybinding-table-bindings
    #:make-keybinding-table
@@ -1909,6 +1910,7 @@ the INJECT-* calls stand in for an input device.")
    #:stack-layer-surface
    #:shell-takes-keyboard-focus
    #:layer-exclusive-focus-held-p
+   #:keyboard-shortcuts-inhibited-p
    #:idle-inhibited-p
    #:on-surface-commit
    #:on-surface-pruned
@@ -2400,6 +2402,7 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:stack-layer-surface
                 #:shell-takes-keyboard-focus
                 #:layer-exclusive-focus-held-p
+                #:keyboard-shortcuts-inhibited-p
                 #:idle-inhibited-p
                 #:on-surface-commit
                 #:on-surface-pruned
@@ -2730,6 +2733,7 @@ defines it.")
    #:stack-layer-surface
    #:shell-takes-keyboard-focus
    #:layer-exclusive-focus-held-p
+   #:keyboard-shortcuts-inhibited-p
    #:idle-inhibited-p
    #:on-surface-commit
    #:on-surface-pruned

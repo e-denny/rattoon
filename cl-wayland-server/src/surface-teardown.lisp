@@ -24,6 +24,7 @@ not been released yet.  Idle inhibitors become inert but keep their ids;
 presentation feedback is answered discarded, because the commit it named can never
 be presented.  Returns NIL."
   (forget-surface-idle-inhibitors surface)
+  (forget-surface-keyboard-shortcuts-inhibitors surface)
   (forget-surface-presentation-feedbacks surface)
   (forget-surface-fractional-scale surface)
   (forget-surface-color-management surface)

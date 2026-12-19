@@ -1028,6 +1028,11 @@ global stays at version 3 rather than naming a device that does not exist."
     ;; because there is no idle timer; IDLE-INHIBITED-P is the state one will
     ;; read.  The protocol lives in the server's IDLE-INHIBIT.LISP.
     (srv:add-idle-inhibit-manager-global display)
+    ;; Keyboard shortcuts inhibition: a focused client asks that its keys not be taken
+    ;; for compositor shortcuts.  The server state machine lives in
+    ;; KEYBOARD-SHORTCUTS-INHIBIT.LISP; HANDLE-KEY consults the focused surface and
+    ;; still lets a :RESERVED binding (the VT chord) through.
+    (srv:add-keyboard-shortcuts-inhibit-manager-global display)
     ;; Presentation timing: a client asks when a commit's pixels became visible and
     ;; this compositor answers from the frame that drew them, naming the output the
     ;; client bound.  The protocol state machine is the server's.
@@ -2217,6 +2222,18 @@ in LAYER-SHELL.LISP reads the surface's keyboard interactivity.")
               (not (layer-exclusive-focus-held-p compositor))))
         (t nil)))))
 
+(defun keyboard-shortcuts-inhibited-p (compositor &optional surface)
+  "Whether a focused surface has asked COMPOSITOR to leave its keyboard keys alone.
+
+SURFACE defaults to the seat's keyboard focus.  True when that surface is mapped
+and holds a live, active keyboard-shortcuts inhibitor for the seat.  An inhibitor
+on an unfocused or unmapped surface does not count: the protocol makes it
+irrelevant in those states without sending `inactive'."
+  (let* ((seat (compositor-seat compositor))
+         (target (or surface (and seat (srv:seat-keyboard-focus seat)))))
+    (and seat target
+         (srv:surface-keyboard-shortcuts-inhibited-p target seat))))
+
 (defun window-title (surface)
   "SURFACE's window title: the client's title, else its app id, else NIL.
 
@@ -2277,14 +2294,16 @@ type error at the worst possible moment, the click that focuses a menu.  Returns
 ;; on its own here, so a modifier that is not itself bound still goes to the client;
 ;; a client that never saw the Alt release would think Alt was still held.
 
-(defun add-keybinding (compositor key function &key (modifiers 0) description)
+(defun add-keybinding (compositor key function &key (modifiers 0) description reserved)
   "Bind KEY with MODIFIERS to FUNCTION in COMPOSITOR's table, and return that table.
 
 KEY is a key name as CF.INPUT spells it, MODIFIERS the exact mask that must be
 depressed (0 by default), and FUNCTION is called with no arguments.  DESCRIPTION is an
-optional human-readable label.  A binding for the same KEY and MODIFIERS is replaced."
+optional human-readable label.  RESERVED marks a shortcut the compositor keeps while
+a focused surface has inhibited shortcuts, such as a console VT switch.  A binding
+for the same KEY and MODIFIERS is replaced."
   (kb:add-keybinding (compositor-keybindings compositor) key function
-                     :modifiers modifiers :description description))
+                     :modifiers modifiers :description description :reserved reserved))
 
 (defun remove-keybinding (compositor key &key (modifiers 0))
   "Drop COMPOSITOR's binding for KEY with MODIFIERS; returns true when one was there.
@@ -2471,8 +2490,10 @@ answer the default keymap, so a decoder never has to ask whether there is a sess
 NAME is a key name as CF.INPUT spells it and STATE is :pressed or :released.  The
 modifier mask is updated from the keymap's own table first, so a binding sees the mask
 this press produced; after that the order is a switcher, a grab, a binding, and finally
-the focused client.  Returns true when the key was consumed, in which case nothing is
-sent to a client; otherwise returns the result of sending the key event.
+the focused client.  A focused surface with a keyboard-shortcuts inhibitor skips the
+switcher and ordinary bindings, but grabs and `:reserved` bindings such as the VT chord
+still run.  Returns true when the key was consumed, in which case nothing is sent to a
+client; otherwise returns the result of sending the key event.
 
 CODE, when given, is the evdev code the device reported.  It is what a client is sent,
 because a keysym can sit on more than one key and a layout is the client's too; without
@@ -2484,7 +2505,8 @@ one thing the lock exists to prevent."
   (let* ((seat (compositor-seat compositor))
          (modifiers (compositor-modifiers compositor))
          (pressed-p (eq state :pressed))
-         (grab (compositor-grab compositor)))
+         (grab (compositor-grab compositor))
+         (shortcuts-inhibited (keyboard-shortcuts-inhibited-p compositor)))
     (input:update-modifiers modifiers name pressed-p)
     (cond
       ((compositor-locked-p compositor)
@@ -2502,9 +2524,11 @@ one thing the lock exists to prevent."
        (push name (compositor-consumed-keys compositor))
        t)
       ;; A held-switcher key is compositor state, not a client's input, so it is asked
-      ;; first: a menu that swallowed Alt+Tab would make the switcher unreachable
-      ;; exactly when a menu is up.
-      ((switcher-key compositor name state)
+      ;; before grabs and bindings: a menu that swallowed Alt+Tab would make the
+      ;; switcher unreachable exactly when a menu is up.  A focused client that
+      ;; inhibited shortcuts has asked us not to take that key, so it is skipped for
+      ;; that client.
+      ((and (not shortcuts-inhibited) (switcher-key compositor name state))
        ;; The same bookkeeping a binding does: a key the switcher consumed must not
        ;; have its release delivered to a client that never saw its press.
        (if pressed-p
@@ -2515,6 +2539,27 @@ one thing the lock exists to prevent."
        t)
       ((and grab (grab:grab-key grab name state))
        t)
+      ;; A focused client that inhibited shortcuts hears every key except the
+      ;; compositor's reserved escape hatch.  A reserved press is consumed and its
+      ;; release swallowed; anything else goes straight to the client.
+      ((and shortcuts-inhibited pressed-p
+            (kb:dispatch-keybinding (compositor-keybindings compositor)
+                                    name (input:modifiers-depressed modifiers)
+                                    :reserved-only t))
+       (push name (compositor-consumed-keys compositor))
+       t)
+      ((and shortcuts-inhibited (not pressed-p)
+            (member name (compositor-consumed-keys compositor) :test #'string-equal))
+       (setf (compositor-consumed-keys compositor)
+             (remove name (compositor-consumed-keys compositor) :test #'string-equal))
+       t)
+      (shortcuts-inhibited
+       (srv:send-key-event seat (or code (input:keycode name (compositor-effective-keymap compositor)))
+                           state
+                           :mods-depressed (input:modifiers-depressed modifiers)
+                           :mods-latched (input:modifiers-latched modifiers)
+                           :mods-locked (input:modifiers-locked modifiers)
+                           :group (input:modifiers-group modifiers)))
       ((and pressed-p
             (kb:dispatch-keybinding (compositor-keybindings compositor)
                                     name (input:modifiers-depressed modifiers)))

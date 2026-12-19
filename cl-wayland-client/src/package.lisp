@@ -98,7 +98,8 @@ about.")
                 #:flush-buffer
                 #:input-buffer
                 #:make-input-buffer
-                #:pump)
+                #:pump
+                #:surplus-descriptors)
   (:import-from #:wayland.reactor
                 #:make-reactor
                 #:close-reactor

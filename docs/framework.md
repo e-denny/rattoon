@@ -48,7 +48,7 @@ decomposition is the part worth copying.
 | `cf.types.screencopy` | `wlr_screencopy` | 6 | capture, portals |
 | `cf.types.session-lock` | `wlr_session_lock` | 6 | lock screens; the state machine is `cl-wayland-server/src/session-lock.lisp`, the policy `cf.backend.headless`'s `src/session-lock.lisp` (D173), and the flow -- idle clock, blank (and a VT screen's DPMS through the CRTC's ACTIVE property, D182/D185), lock request, child supervision, unlock restore -- is `src/idle.lisp` and rattoon's `src/lock.lisp` (D174); logind's sleep and session lock signals arrive through `src/dbus.lisp` and `src/logind.lisp` (D175) |
 | `cf.dbus` | (none) | 6 | the D-Bus wire protocol, spoken rather than linked: authenticate, negotiate descriptor passing, call, and listen for logind's signals (D175, D176) |
-| `cf.types.activation`, `.foreign-toplevel`, `.output-management`, `.idle-inhibit`, `.shortcuts-inhibit` | same | 6 | desktop integration |
+| `cf.types.activation`, `.foreign-toplevel`, `.output-management`, `.idle-inhibit`, `.shortcuts-inhibit` | same | 6 | desktop integration; `idle-inhibit` (D167), `xdg-activation`/`foreign-toplevel` (D172) and `keyboard-shortcuts-inhibit` (D280) are implemented, `wlr-output-management` remains open |
 | `cf.types.color` | `wlr_color_management` / output colour metadata | 7 | `wp_color_manager_v1` state machine in `cl-wayland-server/src/color-management.lisp`, the framework's output description and preference hooks in `src/color.lisp`, and the renderer's gamut/transfer tone mapping in `cf.render` (D259); the DRM connector's `HDR_OUTPUT_METADATA`/`Colorspace` programming is still open |
 | `cf.types.drm-lease` / `cf.drm-lease` | `wlr_drm_lease_v1` | 7 | `wp_drm_lease_device_v1` and its connector, request and lease state machine in `cl-wayland-server/src/drm-lease.lisp`; libdrm `drmModeCreateLease`/`drmModeRevokeLease` in `cf.backend.drm`, the card's connector offers and backend calls in `src/drm-lease.lisp`, and VT-session advertisement with revoke on disable and hotplug sync, one device per card (D274, D275) |
 | `cf.types.security-context` | `wlr_security_context_v1` | 7 | `wp_security_context_manager_v1` and `wp_security_context_v1` state machines in `cl-wayland-server/src/security-context.lisp`; display-owned committed listeners, accepted clients tagged with sandbox metadata, and the manager global hidden from sandboxed clients (D276); the headless compositor advertises the manager global |
@@ -913,9 +913,10 @@ focus stack, cursor shapes and touch are still ahead.*
   that saw Alt go down must see it come up.
 - **Keybindings** come before the client (D33): the key path is grab, then table, then focused
   window. `(add-keybinding compositor key function :modifiers mask)` — exact mask match, so
-  Alt+Escape does not fire with Alt+Shift held. A consumed press never reaches the client and its
-  release is swallowed; an unbound modifier is still forwarded, which is a v0 simplification
-  (there is no device to suppress it from). The framework's defaults are Alt+Esc (stop the loop),
+  Alt+Escape does not fire with Alt+Shift held; `:reserved t` keeps a binding (the VT chord)
+  runnable while a focused client inhibits shortcuts (D280).  A consumed press never reaches
+  the client and its release is swallowed; an unbound modifier is still forwarded, which is a
+  v0 simplification (there is no device to suppress it from). The framework's defaults are Alt+Esc (stop the loop),
   Alt+Tab (cycle the focus stack) and Alt+F1 (the bottom window in draw order to the top, and
   focus it); the default Alt+Tab deliberately keeps the invisible cycle, because an overlay is a
   compositor's statement about its own screen (D51). cl-tinywl binds six: Alt+Esc, Alt+Tab
@@ -959,9 +960,9 @@ focus stack, cursor shapes and touch are still ahead.*
   `image-node`, composited **last** and after everything else, at the pointer's position, with
   `PIXMAN_OP_OVER` so its transparent pixels do not erase what is under it. It is a sibling of
   the root, not a child, so it can never be hit-tested: the pointer cannot stand on the pointer.
-  Client-provided cursor *surfaces* (`wl_pointer.set_cursor`, accepted and recorded since
-  phase 3b), hotspots, theme lookup via `wp_cursor_shape_v1` and a hardware plane are phase 5;
-  the node, the position and the composite-last rule do not change.
+  Client-provided cursor *surfaces* (`wl_pointer.set_cursor`), hotspots, theme lookup via
+  `wp_cursor_shape_v1` (D169) and the Xcursor theme (D197), and the DRM hardware plane
+  (D83) all land on the same node, position and composite-last rule.
 
 ## 6. Shell state machines
 
@@ -1067,6 +1068,16 @@ answer: a zero size means "compositor assigns it", and only the compositor knows
 One output is the framework's model today, so an exclusive zone is the whole output's.  Full
 layer rules -- a namespace choosing a layer, a named bar's placement -- remain the roadmap's
 "layer rules" item and need a configuration consumer.
+
+**keyboard-shortcuts-inhibit** (D280): the server's
+`cl-wayland-server/src/keyboard-shortcuts-inhibit.lisp` implements
+`zwp_keyboard_shortcuts_inhibit_manager_v1` and `zwp_keyboard_shortcuts_inhibitor_v1`:
+one active inhibitor per surface and seat (`already_inhibited` for a duplicate,
+`active` sent on creation, surface destruction/unmapping making it irrelevant
+without `inactive`, manager destruction leaving inhibitors alive).  The headless
+compositor advertises the global; `cf:keyboard-shortcuts-inhibited-p` answers for
+the keyboard-focused surface, and `handle-key` routes keys to an inhibited client
+while still running `:reserved` bindings (rattoon marks its VT chord reserved).
 
 **idle-inhibit**: a client creates a `zwp_idle_inhibitor_v1` for one of its surfaces, and
 while it lives the compositor should not blank, dim, lock or power down the output showing
@@ -1428,6 +1439,7 @@ ranges, initial events and the protocol set to compile:
    (xdg-wm-base       :version 6)
    (wlr-layer-shell   :version 4)
    (idle-inhibit      :version 1)
+   (keyboard-shortcuts-inhibit :version 1)
    (presentation-time :version 3)
    (tearing-control   :version 1)
    (cursor-shape      :version 2)

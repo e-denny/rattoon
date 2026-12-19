@@ -67,12 +67,12 @@ ASDF. Assertions are Rove's own: `(ok FORM "description")` for a predicate, and
 `(ok (signals FORM 'condition-type))` for an expected error; a failure prints the test name,
 the assertion, its source location and the arguments' values.
 
-The scripts go through `wayland.test.runner`, which names the fifty-four suites instead of
+The scripts go through `wayland.test.runner`, which names the fifty-five suites instead of
 letting Rove find them from the system. Rove's lookup maps each fasl back to its source, which
 only holds when the fasl is in ASDF's user cache; a build with a different output translation
 (a cold-cache check, a packager) would otherwise run zero suites and report success. The runner
 also fails when a named suite is missing or empty, so "green" always means the whole suite --
-1,577 tests at the time of writing -- ran.
+1,593 tests at the time of writing -- ran.
 
 `wayland.test.data-device` is the newest suite and the reason it exists is worth a sentence:
 GDK binds `wl_seat` only after it has seen `wl_compositor` **and** `wl_data_device_manager`
@@ -1056,6 +1056,17 @@ sockets -- metadata and protocol errors, display-owned listeners surviving creat
 and the sandbox fields in a client log line. `wayland.test.rattoon` adds three tests for
 `cf:dump-state`, `rattoon:write-crash-report` and the session loop's automatic report.
 
+The keyboard-shortcuts and transport-hardening slice has no hardware gate either.
+`wayland.test.keyboard-shortcuts-inhibit` (9 tests) drives
+`zwp_keyboard_shortcuts_inhibit_manager_v1` over a raw connection and a headless
+compositor: `active` on creation, one inhibitor per surface and seat, destroy and
+surface-loss lifetimes, manager destruction, and the framework key path delivering
+`wl_keyboard.key` while suppressing an ordinary binding and still running a `:reserved`
+binding.  `wayland.test.io` adds surplus-descriptor cases, `wayland.test.server` adds
+the server-side surplus refusal, pool sealing and invalid surface scale/transform
+errors, and `wayland.test.client` adds the client-side surplus protocol error.
+`./scripts/fuzz.sh 10000` and `./scripts/fuzz-client.sh 10000` both pass after D278.
+
 ## 3. Wire codec
 
 - **Byte-exact vectors**: hand-written expected bytes for every argument type, including
@@ -1132,9 +1143,11 @@ the same `sb-ext:with-timeout` watchdog as the decoder fuzzer.
 
 Descriptors: the fuzzer's "plausible" case picks real requests, and since phase 2a
 `wl_shm.create_pool` is one of them, so a real descriptor rides along with a random message
-(its other arguments are nonsense, which is the point). What is still not covered is a
-descriptor arriving on a request that declares none — surplus-fd detection, a phase-0
-leftover that now has a place to be tested.
+(its other arguments are nonsense, which is the point). A descriptor arriving on a
+request that declares none is now the surplus-descriptor case (D278): the transport
+closes it and rejects the stream, the decoder fuzzer counts it as rejected, and the
+unit suites in `wayland.test.io`, `wayland.test.server` and `wayland.test.client` pin
+the server and client endings.
 
 Not yet covered *by the fuzzers* -- the requests themselves are implemented and gated: the
 protocol content of phases 2b and later (`wl_region`, `set_buffer_transform`,

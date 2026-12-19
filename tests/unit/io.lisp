@@ -322,6 +322,66 @@
         (close-descriptors originals)
         (close-descriptors received)))))
 
+(defun open-fd-count ()
+  (length (uiop:directory-files #p"/proc/self/fd/")))
+
+(deftest surplus-descriptors-are-refused-and-closed
+  ;; A message that declares no descriptor still arrived with one.  Keeping it
+  ;; queued would hand it to a later message that never asked for it, and
+  ;; dropping it would leak it; the transport closes it and refuses the stream.
+  (with-socket-pair (writer reader)
+    (with-memfd (fd)
+      (let ((buffer (encode 1 0 (lambda (b) (wire:put-uint b 42))))
+            (input (io:make-input-buffer :capacity 256))
+            (before (open-fd-count)))
+        (ffi:send-with-ancillary writer
+                                 (wire:buffer-octets buffer)
+                                 0 (wire:buffer-size buffer)
+                                 (list fd))
+        (let ((condition
+                (handler-case
+                    (progn (io:pump reader input (lambda (&rest arguments)
+                                                   (declare (ignore arguments))))
+                           nil)
+                  (io:surplus-descriptors (condition) condition))))
+          (ok condition "the unclaimed descriptor is a protocol error")
+          (ok (eql 1 (io:surplus-descriptors-count condition)))
+          (ok (null (io:input-buffer-pending-fds input))
+              "the descriptor was closed, not left queued"))
+        (ok (= before (open-fd-count))
+            "the receiver's duplicate is closed; only the sender's original remains")
+        (ok (ffi:fd-open-p fd) "the sender's descriptor is still its own")))))
+
+(deftest a-descriptor-for-the-next-message-is-not-surplus
+  ;; Descriptors travel with the first octets of a write, and one write can carry
+  ;; several messages.  A descriptor consumed by the later message is not surplus
+  ;; while the earlier message is being dispatched.
+  (with-socket-pair (writer reader)
+    (with-memfd (fd)
+      (let ((buffer (wire:make-message-buffer)))
+        (let ((start (wire:begin-message buffer 1 0)))
+          (wire:put-uint buffer 1)
+          (wire:end-message buffer start))
+        (let ((start (wire:begin-message buffer 2 3)))
+          (wire:put-fd buffer fd)
+          (wire:end-message buffer start))
+        (io:flush-buffer writer buffer))
+      (let ((input (io:make-input-buffer :capacity 256))
+            (received '())
+            (claimed nil))
+        (ok (eql 2 (io:pump reader input
+                            (lambda (object-id opcode message)
+                              (if (= object-id 2)
+                                  (progn
+                                    (setf claimed t)
+                                    (push (wire:read-fd message) received))
+                                  (progn
+                                    (ok (= 1 (wire:read-uint message)))
+                                    (ok (not claimed)
+                                        "the first message consumed no descriptor")))))))
+        (ok (eql 1 (length received)))
+        (close-descriptors received)))))
+
 (deftest truncated-descriptors-are-refused
   ;; A control message carrying 29 descriptors is legal, but the receiver made
   ;; room for only 28.  A descriptor dropped without notice would leak where no

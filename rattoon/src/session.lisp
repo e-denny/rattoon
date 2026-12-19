@@ -281,7 +281,11 @@ that crashed on an unanswerable switch request would lose the screen for good."
                     (srv:log-message :warn "rattoon: VT ~D was not granted: ~A"
                                      vt condition))))
               :modifiers (logior input:+modifier-control+ input:+modifier-mod1+)
-              :description (format nil "switch to VT ~D" vt))))
+              :description (format nil "switch to VT ~D" vt)
+              ;; The protocol lets a compositor keep a rescue combination while a
+              ;; client inhibits shortcuts.  Losing the console chord to a stuck
+              ;; fullscreen client would take the keyboard away from the kernel.
+              :reserved t)))
   compositor)
 
 ;;; ---------------------------------------------------------------------------

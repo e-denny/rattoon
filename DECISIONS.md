@@ -17268,3 +17268,141 @@ omits the state dump because the main thread may still be mutating it.
 line.  The targeted `security-context rattoon config drm-lease` run reports 4
 suites, 366 tests, 0 failed, 0 skipped; the full suite reports 54 suites, 1,577
 tests, 0 failed, 0 skipped; and `./scripts/purity-check.sh` reports `purity: ok`.
+
+
+## D278 — A descriptor no message claims is a surplus and closes the connection
+
+**Context.**  Phase 0's robustness checklist had `MSG_CTRUNC` and missing-fd
+tested, but surplus-fd handling stayed open because the transport does not know
+how many descriptors a schema message declares.  `wayland.io:pump` handed the
+whole queued descriptor list to each message reader and kept whatever the
+handler did not consume; a descriptor that arrived on a message with no fd
+argument therefore leaked onto the next message, or stayed queued until
+teardown.  The server and client both check leftover bytes after decoding, but
+neither checked leftover descriptors.
+
+**Decision.**  `wayland.io:pump` checks the descriptor queue after dispatching
+every complete message.  If complete messages consumed their descriptors and no
+partial message remains in the input buffer, any descriptor still queued belongs
+to no argument: `reset-input-buffer` closes it, and the pump signals a new
+`wayland.io:surplus-descriptors` condition carrying the count.  The check runs
+after `drain-input`, so one write carrying several messages still works when a
+descriptor consumed by a later message arrives with the first bytes.  A partial
+message with descriptors waits: once that message completes, the same check
+decides whether its descriptors were claimed.  The server maps the condition to
+`wl_display.error` (`invalid_method`) and disconnects (and no longer counts it
+as an internal error); the client maps it to `PROTOCOL-ERROR`.
+
+**Consequences.**  A peer that attaches a descriptor to a request or event that
+declares none is disconnected after its descriptors are closed, and no
+unclaimed descriptor can be mistaken for the next message's argument.  The
+fuzzer's transport case now treats the condition as a rejection and counts the
+descriptors the pump closed.  There is still no numeric expectation of how many
+descriptors a message should carry from its signature ahead of time: a message
+that claims more descriptors than arrived is already refused by `read-fd`, and
+a message that claims fewer leaves the remainder surplus only at the end of the
+stream.
+
+**Evidence.**  `wayland.test.io` gains
+`surplus-descriptors-are-refused-and-closed` and
+`a-descriptor-for-the-next-message-is-not-surplus`; `wayland.test.server` gains
+`a-surplus-descriptor-is-refused`; `wayland.test.client` gains
+`a-surplus-descriptor-is-a-protocol-error`.  `scripts/fuzz.sh 10000` reports
+`10000 cases ... 3300 surplus descriptors closed` and `PASSED`;
+`scripts/fuzz-client.sh 10000` reports `PASSED`.  The full suite reports 55
+suites, 1,593 tests, 0 failed, 0 skipped; `./scripts/purity-check.sh` reports
+`purity: ok`.
+
+
+## D279 — A shm pool asks its memfd to refuse a shrinking truncate
+
+**Context.**  `docs/memory-and-rendering.md` §4 promised that a `wl_shm` pool
+fd created with `MFD_ALLOW_SEALING` would opportunistically receive
+`F_SEAL_SHRINK`, closing most of the SIGBUS hole left by a client that
+`ftruncate`s its file after the compositor maps it.  The code had only the
+study and the `lseek` check on `wl_shm_pool.resize`; no code added the seal, and
+our own client did not create pool memfds with `MFD_ALLOW_SEALING`.
+
+**Decision.**  `wayland.ffi` gains the seal constants, `file-seals` and
+`seal-file-shrink`; `memfd-create` accepts `:allow-sealing`, and the client's
+`make-client-pool` passes it.  The server calls `seal-file-shrink` on the fd
+when `wl_shm.create_pool` succeeds.  Failure is expected for a plain file or a
+descriptor whose creator did not allow sealing and is ignored.  `F_SEAL_SHRINK`
+forbids shrinking but permits growth, so the seal is added once at creation and
+does not interfere with `wl_shm_pool.resize` or with buffers still mapped from
+the pool; the previous documentation's caution about resize was based on a
+misreading of the seal.
+
+**Consequences.**  Pools from libwayland-style clients and our own client
+cannot be truncated below their current size after the compositor maps them,
+removing the common `ftruncate` path to SIGBUS while keeping pool growth legal.
+A client that creates a plain file or a memfd without sealing permission still
+has the residual risk documented in §4; full mitigation remains out of scope.
+
+**Evidence.**  `wayland.test.server` gains
+`a-pool-is-sealed-against-shrinking-but-can-still-grow`, which observes the
+seal through `file-seals`, confirms a shrinking `ftruncate` is refused with
+`io-error`, and then grows the sealed pool through `wl_shm_pool.resize`; the
+existing pool-resize tests still pass.  The full suite reports 55 suites, 1,593
+tests, 0 failed, 0 skipped; `./scripts/purity-check.sh` reports `purity: ok`.
+
+
+## D280 — A focused client can inhibit compositor shortcuts, with a reserved escape chord
+
+**Context.**  The Phase 6 protocol row for `keyboard-shortcuts-inhibit` had only
+its XML vendored.  A fullscreen game, remote-desktop viewer or presentation
+client that needs Alt+Tab, Super bindings or the switcher to reach it had no way
+to ask; conversely a client must not be able to take away the one chord that
+lets a person leave a wedged VT session.  The protocol allows the compositor to
+keep reserved shortcuts, so rattoon's VT chord needs to remain reachable while
+an inhibitor is active.
+
+**Decision.**  Implement `keyboard-shortcuts-inhibit-unstable-v1` at version 1.
+
+1. **Server state machine** (`cl-wayland-server/src/keyboard-shortcuts-inhibit.lisp`,
+   resources in `objects.lisp`, events in `events.lisp`):
+   `zwp_keyboard_shortcuts_inhibit_manager_v1.inhibit_shortcuts` validates that
+   surface and seat belong to the manager's client, refuses a second live
+   inhibitor on the same surface and underlying seat with
+   `already_inhibited`, creates a `zwp_keyboard_shortcuts_inhibitor_v1` linked
+   from the surface and manager, and sends `active` immediately.  Destroying the
+   inhibitor unlinks it and clears its state; destroying the manager only drops
+   its pointer to the inhibitors, leaving them active; destroying the surface
+   makes its inhibitors inert but keeps their ids alive and sends no `inactive`,
+   as the protocol specifies.  `surface-keyboard-shortcuts-inhibited-p` asks
+   whether a mapped surface holds a live active inhibitor (optionally for a
+   given seat).
+2. **Framework key path** (`cl-compositor-framework/src/headless.lisp`):
+   `make-headless-compositor` advertises the manager global and exports
+   `cf:keyboard-shortcuts-inhibited-p`, true when the seat's keyboard-focused
+   surface has an active inhibitor.  `handle-key` keeps the lock, drag-escape
+   and active-grab paths first, then, while shortcuts are inhibited, sends the
+   key to the focused client and skips the switcher and normal bindings; a
+   binding marked `:reserved t` still runs (and its release stays consumed).
+   The keybinding structure and `add-keybinding` accept `:reserved`.
+3. **Rattoon's escape hatch**: `install-vt-bindings` marks Ctrl+Alt+F1..F12
+   reserved, so a stuck inhibited client cannot take away the console chord.
+
+**Consequences.**  A focused client can bind the manager, inhibit shortcuts on
+its surface and seat, receive its keys directly, and still has the compositor's
+reserved VT chord available.  An unfocused or unmapped surface's inhibitor has
+no effect and produces no event when focus or mapping changes, matching the
+protocol.  Known limits: there is no user-facing mechanism to deactivate an
+inhibitor and therefore `inactive` is never sent after creation; the server does
+not re-send `active` on a later focus change (the inhibitor remains active in
+the state machine); one seat is assumed by rattoon though the protocol API
+carries the seat; and no real game or fullscreen client has been exercised
+against it.
+
+**Evidence.**  New suite `wayland.test.keyboard-shortcuts-inhibit` (9 tests):
+manager global, active on creation and linkage, `already_inhibited` even across
+two client seat bindings, destroy restoring shortcuts, unmap/remap without
+`inactive`, surface destruction leaving a destroyable inert inhibitor, manager
+destruction leaving inhibitors in force, and the framework key path suppressing
+an ordinary binding while delivering `wl_keyboard.key` to the client and still
+running a `:reserved` binding.  `wayland.test.input` gains
+`function-keys-and-the-keypad-can-be-bound`, and `wayland.test.server` gains
+`invalid-surface-scale-and-transform-are-refused`.  The targeted
+`input input-method server client io keyboard-shortcuts-inhibit` run reports 6
+suites, 173 tests, 0 failed, 0 skipped; the full suite reports 55 suites, 1,593
+tests, 0 failed, 0 skipped; and `./scripts/purity-check.sh` reports `purity: ok`.

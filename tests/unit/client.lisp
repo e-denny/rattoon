@@ -320,6 +320,26 @@ way, so the caller checks the state it was waiting for rather than the return va
     (emit peer 99 0 :uint 1)
     (ok (signals (wc:dispatch display :timeout 2) 'wc:unknown-object))))
 
+(deftest a-surplus-descriptor-is-a-protocol-error
+  ;; The server sent a wl_display.delete_id event, which declares no descriptor,
+  ;; with a descriptor attached.  The client must close the duplicate and refuse
+  ;; the stream rather than leave the descriptor queued for an unrelated event.
+  (with-display (display peer)
+    (let ((fd (ffi:memfd-create "cl-wayland-client-surplus"))
+          (buffer (wire:make-message-buffer)))
+      (unwind-protect
+           (progn
+             (let ((start (wire:begin-message buffer 1 1)))
+               (wire:put-uint buffer 99)
+               (wire:end-message buffer start))
+             (ffi:send-with-ancillary peer
+                                      (wire:buffer-octets buffer)
+                                      0 (wire:buffer-size buffer)
+                                      (list fd))
+             (ok (signals (wc:dispatch display :timeout 0.5)
+                          'wc:protocol-error)))
+        (ffi:close-fd fd)))))
+
 (deftest a-partial-message-waits-for-its-tail
   (with-display (display peer)
     (let* ((registry (wc:wl-display.get-registry display))

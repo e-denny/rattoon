@@ -202,11 +202,18 @@ when DISPLAY is already closed."
   "Read everything the socket offers and dispatch each complete message in it.
 
 Bytes that do not yet make up a whole message stay in the input buffer until the
-next readable event."
-  (pump (display-socket display)
-        (display-input display)
-        (lambda (object-id opcode reader)
-          (dispatch-message display object-id opcode reader))))
+next readable event.  A descriptor no decoded event claimed is a protocol
+mismatch rather than a timeout: the stream cannot be trusted, so the client
+signals PROTOCOL-ERROR instead of leaving the descriptor queued."
+  (handler-case
+      (pump (display-socket display)
+            (display-input display)
+            (lambda (object-id opcode reader)
+              (dispatch-message display object-id opcode reader)))
+    (surplus-descriptors (condition)
+      (error 'protocol-error
+             :interface "wl_display"
+             :message (princ-to-string condition)))))
 
 (defun dispatch-message (display object-id opcode reader)
   "Decode one message on DISPLAY and hand it to the object it names.

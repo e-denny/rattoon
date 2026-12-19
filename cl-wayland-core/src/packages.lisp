@@ -152,6 +152,9 @@ mis-sized msghdr leaks descriptors without any call reporting it.")
    #:copy-octets-to-pointer
    #:set-file-size
    #:file-size
+   #:file-seals
+   #:seal-file-shrink
+   #:+f-seal-shrink+
    #:device-number
    #:make-dev-t
    #:dev-t-major
@@ -220,7 +223,9 @@ descriptors and socket errors meet.")
    #:reset-input-buffer
    #:pump
    #:truncated-descriptors
-   #:truncated-descriptors-count))
+   #:truncated-descriptors-count
+   #:surplus-descriptors
+   #:surplus-descriptors-count))
 
 (defpackage #:wayland.object
   (:use #:cl)

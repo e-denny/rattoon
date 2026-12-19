@@ -496,8 +496,10 @@ Every item is a test, not an aspiration.
 - [x] Request opcode above resource version → `invalid_method`
 - [x] Wrong argument types (e.g. string with absurd length) → error before reading
 - [x] `new_id` already in use, or outside the client range → `invalid_object`
-- [ ] fd count mismatch (missing or surplus) → close fds, error — missing is done; surplus
-      still needs per-message descriptor counts from the schema
+- [x] fd count mismatch (missing or surplus) → close fds, error — missing was already
+      refused by `read-fd`; D278 makes `wayland.io:pump` detect surplus descriptors once
+      complete messages have been dispatched with no partial message left to own them,
+      close them and refuse the connection (server and client both test it)
 - [x] `SCM_RIGHTS` with more than 28 fds → error, close all
 - [x] Client writes 1 byte then stalls → no blocking, no unbounded buffer
 - [x] Client never reads → interest drops to write-only above a 64 KiB watermark, no growth

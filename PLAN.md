@@ -1104,8 +1104,9 @@ explicit sync (`linux-drm-syncobj-v1`), tablet/touch/gestures, input methods
 (`text-input`/`input-method`), Xwayland polish (on-demand `-listenfd` activation, crash
 supervision, X settings), virtual outputs, DRM leasing (`drm-lease-v1`), multi-GPU
 (D275), sandboxed client sockets (`security-context-v1`, D276), per-client log metadata
-and crash reports (D277), and the “overview”/exposé class of features.  Output leasing
-beyond `drm-lease-v1` remains open.
+and crash reports (D277), keyboard shortcuts inhibition (`keyboard-shortcuts-inhibit`,
+D280), and the “overview”/exposé class of features.  Output leasing beyond
+`drm-lease-v1` remains open.
 
 ## 6. Protocol coverage matrix
 
@@ -1129,7 +1130,8 @@ Versions are the ones shipped by `wayland.xml` and `wayland-protocols` on this m
 | `wlr-layer-shell` | 6 | bars, panels, notifications |
 | `xdg-output`, `fractional-scale`, `viewporter` | 6 | scaling correctness; `viewporter` also required by `xwayland-satellite` |
 | `cursor-shape-v1` | 6 | modern cursor API |
-| `idle-inhibit`, `keyboard-shortcuts-inhibit` | 6 | |
+| `idle-inhibit` | 6 | v1 landed (D167), manager/inhibitor state, surface lifetime and `cf:idle-inhibited-p` |
+| `keyboard-shortcuts-inhibit` | 6 | v1 landed (D280), manager/inhibitor state, active on creation, one per surface/seat, `cf:keyboard-shortcuts-inhibited-p` and `:reserved` bindings in the key path |
 | `primary-selection`, `data-control` | 6 | |
 | `presentation-time` | 6 | also useful for frame timing |
 | `wlr-screencopy` | 6 | screenshots, portals |

@@ -793,7 +793,7 @@ Returns (values FD SIZE).  FD is open and the caller closes it; SIZE is the byte
 length of the file, which is what a wl_shm pool is created with."
   (let* ((stride (* width 4))
          (size (* stride height))
-         (fd (ffi:memfd-create "cl-wayland-shm-test")))
+         (fd (ffi:memfd-create "cl-wayland-shm-test" :allow-sealing t)))
     (ffi:set-file-size fd size)
     (let ((mapping (ffi:map-file fd size
                                  :protection (logior ffi:+prot-read+ ffi:+prot-write+))))
@@ -930,6 +930,34 @@ without a nested flet, and the unwind-protect is easier to get right in one plac
                                     before (fd-count))))
                    (ffi:close-fd fd)))))
         (ffi:close-fd socket)))))
+
+(deftest a-surplus-descriptor-is-refused
+  ;; wl_display.sync declares no descriptor, but one arrived with its octets.
+  ;; The server must close the duplicate and refuse the connection rather than
+  ;; leave the descriptor queued for a later request that never asked for it.
+  (with-display (display)
+    (let ((socket (raw-connect display))
+          (fd (ffi:memfd-create "cl-wayland-surplus-test")))
+      (unwind-protect
+           (progn
+             (let ((buffer (wire:make-message-buffer)))
+               (let ((start (wire:begin-message buffer 1 0)))
+                 (wire:put-new-id buffer 2)
+                 (wire:end-message buffer start))
+               (ffi:send-with-ancillary socket
+                                        (wire:buffer-octets buffer)
+                                        0 (wire:buffer-size buffer)
+                                        (list fd)))
+             (run-server display)
+             (destructuring-bind (object-id code message)
+                 (error-reply (read-events socket))
+               (ok (= 1 object-id) "the error is on wl_display")
+               (ok (= 1 code) "wl_display.error.invalid_method")
+               (ok (search "descriptor" message)))
+             (ok (null (srv:display-clients display))
+                 "the client is disconnected"))
+        (ffi:close-fd socket)
+        (ffi:close-fd fd)))))
 
 (deftest a-pool-outlives-its-object-while-a-buffer-uses-it
   ;; wl_shm's own words: "a buffer will keep a reference to the pool it was
@@ -1240,6 +1268,39 @@ arrived, xdg_toplevel.configure on object 12 and xdg_surface.configure on 11."
                (ok (= 0 code) "xdg_wm_base.error.role")
                (ok (search "already has the toplevel role" message))))
         (ffi:close-fd socket)))))
+
+(deftest invalid-surface-scale-and-transform-are-refused
+  ;; wl_surface.set_buffer_scale 0 and set_buffer_transform 8 are the two
+  ;; protocol errors a client can provoke on the compositor object itself.
+  ;; Bind wl_compositor at version 3 so both requests exist on the surface.
+  (dolist (case '((8 0 0 "buffer scale")
+                  (7 8 1 "transform")))
+    (destructuring-bind (opcode argument code needle) case
+      (with-display (display)
+        (srv:add-global display
+                        :interface "wl_compositor"
+                        :version 3
+                        :resource-class 'srv:compositor)
+        (let ((socket (raw-connect display)))
+          (unwind-protect
+               (progn
+                 (send-get-registry socket 2)
+                 (run-server display)
+                 (read-events socket)
+                 (send-bind socket 2 1 "wl_compositor" 3 3)
+                 (send-message socket 3 0
+                               (lambda (buffer) (wire:put-new-id buffer 10)))
+                 (run-server display)
+                 (send-message socket 10 opcode
+                               (lambda (buffer) (wire:put-int buffer argument)))
+                 (run-server display)
+                 (destructuring-bind (object-id received-code message)
+                     (error-reply (read-events socket))
+                   (ok (= 10 object-id) "the error names the surface")
+                   (ok (= code received-code)
+                       (format nil "the protocol error code for ~A" needle))
+                   (ok (search needle message))))
+            (ffi:close-fd socket)))))))
 
 (deftest a-roleless-bufferless-commit-does-not-block-get-xdg-surface
   ;; xwayland-satellite 0.8.3 translates an X11 window by creating a wl_surface,
@@ -1966,6 +2027,32 @@ keymap event."
                           (ok (= 4 object-id))
                           (ok (= srv:+wl-shm-error-invalid-fd+ code))
                           (ok (search "only grow" message)))))
+                 (ffi:close-fd fd))))
+        (ffi:close-fd socket)))))
+
+(deftest a-pool-is-sealed-against-shrinking-but-can-still-grow
+  (with-shm-display (display)
+    (let ((socket (raw-connect display)))
+      (unwind-protect
+           (progn
+             (bind-shm display socket)
+             (multiple-value-bind (fd size) (make-client-pool 8 4 #xFF00FF00)
+               (unwind-protect
+                    (progn
+                      (send-create-pool socket 4 fd size)
+                      (run-server display)
+                      (ok (logtest ffi:+f-seal-shrink+ (or (ffi:file-seals fd) 0))
+                          "the compositor sealed the pool against a shrinking ftruncate")
+                      (ok (signals (ffi:set-file-size fd (1- size)) 'ffi:io-error)
+                          "the client can no longer shrink its mapped file")
+                      ;; Sealing shrink must not block legitimate growth: the
+                      ;; pool resize path is still legal after the seal.
+                      (ffi:set-file-size fd (* 2 size))
+                      (send-message socket 4 2
+                                    (lambda (buffer) (wire:put-int buffer (* 2 size))))
+                      (run-server display)
+                      (ok (null (read-events socket))
+                          "growing a sealed pool is accepted"))
                  (ffi:close-fd fd))))
         (ffi:close-fd socket)))))
 

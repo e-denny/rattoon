@@ -323,6 +323,12 @@ with wl_shm.error.invalid_fd."
               (shm-pool-size pool) size
               (shm-pool-mapping pool) mapping
               (shm-pool-mapping-length pool) size)
+        ;; A client may shrink or truncate its file after mapping it, which would
+        ;; turn the next renderer read into SIGBUS.  Sealing F_SEAL_SHRINK closes
+        ;; that hole wherever the creator allowed sealing; growth stays legal, so
+        ;; wl_shm_pool.resize is unaffected.  Failure is expected for a plain file
+        ;; and is not an error.
+        (wayland.ffi:seal-file-shrink fd)
         pool))))
 
 (defmethod wl-shm-pool.create-buffer ((pool shm-pool) offset width height stride format)

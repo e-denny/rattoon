@@ -116,6 +116,8 @@ error to the client first; end of stream returns what TEARDOWN-CLIENT returns."
         (fail-client client condition))
       (truncated-descriptors (condition)
         (fail-client client (as-protocol-error client condition)))
+      (surplus-descriptors (condition)
+        (fail-client client (as-protocol-error client condition)))
       (wire-error (condition)
         (fail-client client (as-protocol-error client condition)))
       (connection-closed (condition)
@@ -235,13 +237,14 @@ what keeps one client's exit from stopping the compositor."
 (defun unexpected-error-p (condition)
   "True for a condition the connection layer neither expects nor maps itself.
 
-WL-PROTOCOL-ERROR, WIRE-ERROR, TRUNCATED-DESCRIPTORS and IO-ERROR all have a
-handler in SERVICE-CLIENT; anything else came from the server's own code, and
-SERVICE-CLIENT logs it with its backtrace before reporting it to the client as
-`implementation'."
+WL-PROTOCOL-ERROR, WIRE-ERROR, TRUNCATED-DESCRIPTORS, SURPLUS-DESCRIPTORS and
+IO-ERROR all have a handler in SERVICE-CLIENT; anything else came from the
+server's own code, and SERVICE-CLIENT logs it with its backtrace before reporting
+it to the client as `implementation'."
   (not (or (typep condition 'wl-protocol-error)
            (typep condition 'wire-error)
            (typep condition 'truncated-descriptors)
+           (typep condition 'surplus-descriptors)
            (typep condition 'io-error))))
 
 #+sbcl

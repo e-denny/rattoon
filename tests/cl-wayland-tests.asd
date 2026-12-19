@@ -68,6 +68,7 @@
                              (:file "data-device")
                              (:file "layer-shell")
                              (:file "idle-inhibit")
+                             (:file "keyboard-shortcuts-inhibit")
                              (:file "idle")
                              (:file "dbus")
                              (:file "logind")

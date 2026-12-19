@@ -54,6 +54,7 @@
     wayland.test.data-device
     wayland.test.layer-shell
     wayland.test.idle-inhibit
+    wayland.test.keyboard-shortcuts-inhibit
     wayland.test.idle
     wayland.test.dbus
     wayland.test.logind

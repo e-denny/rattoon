@@ -420,6 +420,12 @@ output can change while a client is bound to it."))
    ;; the compositor may do to the output while the surface is visible.  More
    ;; than one client object may inhibit the same surface, so this is a list.
    (idle-inhibitors :initform nil :accessor surface-idle-inhibitors)
+   ;; The live zwp_keyboard_shortcuts_inhibitor_v1 objects for this surface, one
+   ;; per seat at most; the protocol refuses a second inhibitor for the same seat
+   ;; and surface.  An inhibitor is not a role either: it only tells the
+   ;; compositor to leave the focused surface's keys alone while it is mapped.
+   (keyboard-shortcuts-inhibitors :initform nil
+                                  :accessor surface-keyboard-shortcuts-inhibitors)
    ;; wp_presentation_feedback objects armed for the next commit, and those a
    ;; commit has submitted and that are still waiting for their pixels to be
    ;; presented.  A newer commit discards the submitted set; presentation
@@ -1282,6 +1288,49 @@ The protocol has no events and no double-buffered state.  Creating the object is
 the request taking effect; destroying it is the request ending.  Whether the
 compositor honours it also depends on the surface being visible, which is the
 query SURFACE-IDLE-INHIBITED-P answers."))
+
+;;; ---------------------------------------------------------------------------
+;;; Keyboard shortcuts inhibition
+;;;
+;;; zwp_keyboard_shortcuts_inhibit_manager_v1 creates a
+;;; zwp_keyboard_shortcuts_inhibitor_v1 for a surface on a seat.  The inhibitor
+;;; is effective only while the surface has that seat's keyboard focus, and it
+;;; tells the compositor to let the surface hear the keys it would normally take
+;;; for its own shortcuts.  One surface may have at most one inhibitor per seat;
+;;; a second is the manager's already_inhibited error.
+;;; ---------------------------------------------------------------------------
+
+(defclass zwp-keyboard-shortcuts-inhibit-manager-v1 (resource)
+  ((inhibitors :initform nil
+               :accessor zwp-keyboard-shortcuts-inhibit-manager-v1-inhibitors))
+  (:documentation
+   "zwp_keyboard_shortcuts_inhibit_manager_v1: the global a client binds to ask
+for a surface's keys not to be taken by compositor shortcuts.
+
+The manager remembers the inhibitors it made only so that destroying the manager
+can unlink them from it; the inhibitors themselves survive their manager, as the
+objects made by a Wayland manager outlive the manager's own destructor."))
+
+(defclass zwp-keyboard-shortcuts-inhibitor-v1 (resource)
+  ((manager :initarg :manager :initform nil
+            :accessor zwp-keyboard-shortcuts-inhibitor-v1-manager)
+   (surface :initarg :surface :initform nil
+            :accessor zwp-keyboard-shortcuts-inhibitor-v1-surface)
+   (seat :initarg :seat :initform nil
+         :accessor zwp-keyboard-shortcuts-inhibitor-v1-seat)
+   (active-p :initform t
+             :accessor zwp-keyboard-shortcuts-inhibitor-v1-active-p)
+   ;; NIL once the wl_surface it named is gone.  The client's id stays legal and
+   ;; destroyable; it simply no longer inhibits anything.
+   (live-p :initform t :accessor zwp-keyboard-shortcuts-inhibitor-v1-live-p))
+  (:documentation
+   "zwp_keyboard_shortcuts_inhibitor_v1: one surface's inhibitor on one seat.
+
+SURFACE is NIL once the surface is destroyed, and LIVE-P is then NIL too; the
+object remains destroyable.  ACTIVE-P is the inhibitor's own state: it starts
+true and the active event is sent on creation.  Whether shortcuts are actually
+suspended also requires the surface to be mapped and focused, which
+SURFACE-KEYBOARD-SHORTCUTS-INHIBITED-P answers."))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Presentation feedback

@@ -107,7 +107,7 @@ one fd per pool costs little."
   (unless (and (integerp size) (plusp size))
     (error 'client-error
            :detail (format nil "a pool needs a positive size, got ~S" size)))
-  (let ((fd (memfd-create "cl-wayland-pool"))
+  (let ((fd (memfd-create "cl-wayland-pool" :allow-sealing t))
         (pointer (cffi:null-pointer)))
     (handler-case
         (progn

@@ -979,6 +979,18 @@ reaching the wire."
   (send-event object +zwp-tablet-pad-dial-v2-frame+ time))
 
 ;;; ---------------------------------------------------------------------------
+;;; Keyboard shortcuts inhibition
+;;; ---------------------------------------------------------------------------
+
+(defmethod zwp-keyboard-shortcuts-inhibitor-v1.active
+    ((object zwp-keyboard-shortcuts-inhibitor-v1))
+  (send-event object +zwp-keyboard-shortcuts-inhibitor-v1-active+))
+
+(defmethod zwp-keyboard-shortcuts-inhibitor-v1.inactive
+    ((object zwp-keyboard-shortcuts-inhibitor-v1))
+  (send-event object +zwp-keyboard-shortcuts-inhibitor-v1-inactive+))
+
+;;; ---------------------------------------------------------------------------
 ;;; DRM leasing
 ;;; ---------------------------------------------------------------------------
 

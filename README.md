@@ -72,9 +72,11 @@ that is Lisp loaded into the image: each setter changes the running compositor, 
 definitions and hooks apply as they are evaluated.  `--check-config` evaluates the file
 against a throwaway session (D137-D141, D222).
 
-Three roadmap quality items are still open and are not gate clauses: fixed-size in/out
-rings, `WAYLAND_DEBUG`-compatible tracing, and surplus-descriptor detection (which needs a
-protocol layer that knows a message's descriptor count).
+Surplus-descriptor detection landed in D278 and shm pools are opportunistically sealed
+against shrinking in D279.  Two roadmap quality items remain open and are not gate clauses:
+`WAYLAND_DEBUG`-compatible tracing and the 50 ms cycle watchdog/dispatch budget; fixed-size
+in/out rings are not planned because the dynamic buffer is bounded by the maximum message size
+and the server's 64 KiB output high-water mark already supplies backpressure.
 
 What exists:
 

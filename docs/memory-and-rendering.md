@@ -135,12 +135,18 @@ What we do:
 
 1. Validate at pool creation and at every buffer creation/commit (§3).
 2. Keep the pool size we were told and re-check on commit; a `resize` updates it.
-3. When the pool fd is a `memfd` created with `MFD_ALLOW_SEALING`, opportunistically add
-   `F_SEAL_SHRINK` — but only if the client has not used `wl_shm_pool.resize`, because
-   sealing shrink would break legitimate growth.
-4. Residual risk is accepted and documented, as it is in wlroots/sway. Full mitigation is a
-   candidate for the Rust shim: a small `memcpy`-under-`sigsetjmp` helper that turns a fault
-   during a copy into an error return. Not worth doing until phase 6.
+3. When the pool fd is a `memfd` created with `MFD_ALLOW_SEALING`, the server
+   opportunistically adds `F_SEAL_SHRINK` at pool creation (D279).  `F_SEAL_SHRINK`
+   forbids a shrinking `ftruncate` and still allows growth, so `wl_shm_pool.resize`
+   keeps working; our own client creates its pools with `MFD_ALLOW_SEALING` so this
+   protection applies to them too.
+4. Residual risk is accepted and documented, as it is in wlroots/sway.  A client
+   whose file cannot be sealed (not a memfd, or created without
+   `MFD_ALLOW_SEALING`) can still shrink it after mapping and provoke SIGBUS in a
+   renderer read.  Full mitigation is a candidate for the Rust shim: a small
+   `memcpy`-under-`sigsetjmp` helper that turns a fault during a copy into an error
+   return.  Not worth doing until a renderer reads untrusted files without that
+   seal.
 
 ## 5. Formats
 

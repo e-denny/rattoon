@@ -165,8 +165,12 @@ Receiving also stops at EAGAIN and at end of stream.
 Returns the number of messages dispatched.  Signals TRUNCATED-DESCRIPTORS, after
 closing the descriptors that did arrive, when the kernel had to drop some: an
 argument has been lost, so the connection cannot be trusted and the complete
-messages already buffered are not dispatched.  Signals
-WAYLAND.FFI:CONNECTION-CLOSED at end of stream, after dispatching what arrived."
+messages already buffered are not dispatched.  Signals SURPLUS-DESCRIPTORS,
+after closing every descriptor still queued, when complete messages have been
+dispatched and no partial message remains to own them: descriptors are attached
+to message arguments, and one the schema never names is a peer the server must
+not keep reading.  Signals WAYLAND.FFI:CONNECTION-CLOSED at end of stream,
+after dispatching what arrived."
   (let ((eof nil))
     (loop repeat max-receives
       do (ensure-input-room input-buffer 1)
@@ -192,7 +196,16 @@ WAYLAND.FFI:CONNECTION-CLOSED at end of stream, after dispatching what arrived."
           (return))
         (when (zerop count)
           (return))))                   ; EAGAIN: nothing more yet.
-    (let ((dispatched (drain-input input-buffer handler)))
+    (let ((dispatched (drain-input input-buffer handler))
+          (leftover (input-buffer-pending-fds input-buffer)))
+      (when (and leftover (zerop (input-buffer-size input-buffer)))
+        ;; A descriptor rides with the octets of the message that declares it.
+        ;; Complete messages have consumed theirs and no partial message is
+        ;; waiting to claim the rest, so these belong to no argument at all.
+        ;; Close them rather than leak them, and refuse the connection because
+        ;; the sender and the schema disagree about what the stream contains.
+        (let ((count (reset-input-buffer input-buffer)))
+          (error 'surplus-descriptors :count count)))
       (when eof
         (error 'wayland.ffi:connection-closed
                :operation 'pump
@@ -205,6 +218,13 @@ WAYLAND.FFI:CONNECTION-CLOSED at end of stream, after dispatching what arrived."
              (format stream
                      "received descriptors were truncated (~D arrived, more were dropped); the connection cannot be trusted"
                      (truncated-descriptors-count condition)))))
+
+(define-condition surplus-descriptors (error)
+  ((count :initarg :count :reader surplus-descriptors-count))
+  (:report (lambda (condition stream)
+             (format stream
+                     "received ~D descriptor~:P that no message claimed; the connection cannot be trusted"
+                     (surplus-descriptors-count condition)))))
 
 (defun drain-input (input-buffer handler)
   "Dispatch every complete message in INPUT-BUFFER, keeping the partial tail.

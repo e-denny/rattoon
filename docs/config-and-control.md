@@ -552,7 +552,9 @@ the pointer: Tab and j/k walk every client, h/l jump to the next tile with a cli
 chooses the window under the ring, `c` closes it, Escape hides the overview, and a key it does
 not use is swallowed rather than typed into a window the person cannot see.  The one press it
 does not take is one the configuration has bound: a binding is the compositor's own key, so
-the console chord (Ctrl+Alt+F1..F12) and a screenshot binding still run behind the overlay.  The pointer
+the console chord (Ctrl+Alt+F1..F12) and a screenshot binding still run behind the overlay.
+The console chord is also `:reserved` in the binding table, so it keeps working while a focused
+client holds a `zwp_keyboard_shortcuts_inhibitor_v1` (D280).  The pointer
 presses and releases are its too: a click chooses the picture it landed on, a drag of more than
 four pixels carries the window to the frame under the pointer (a drop into another region is a
 membership change, so the single-display rule applies), and a drag also carries the window's
@@ -1103,8 +1105,7 @@ its windows filed onto the first screen, and a monitor that comes back gets thos
 again in the region and group they were in, showing the group it showed before (D192,
 D205, D275).  The remembering lasts one session: a client cannot be given back by a state
 file it does not outlive.
-What does not: a themed cursor or `cursor-shape-v1`, so
-a client cannot ask for an arrow of its own, a way to name a client or an overview entry, so
+What does not: a way to name a client or an overview entry, so
 the drag and the overview's commands stay REPL calls, a dragged `master-count` (a count is discrete, not a line), a
 snap while a pointer drag is in flight (a continuous gesture that jumps fights the hand, so
 snapping is what a key press does), a

@@ -220,7 +220,12 @@ is a rejection and is only counted."
         ;; left so the next iteration starts from a known place, and close the
         ;; descriptors it had queued, which nobody else will.
         (incf (getf state :rejected))
-        (incf (getf state :fds-closed) (close-pending-fds input))))
+        (incf (getf state :fds-closed) (close-pending-fds input)))
+      (io:surplus-descriptors (condition)
+        ;; The pump has already closed the unclaimed descriptors; count them as
+        ;; closed rather than trying to close them a second time.
+        (incf (getf state :rejected))
+        (incf (getf state :fds-closed) (io:surplus-descriptors-count condition))))
     (incf (getf state :fds-closed) (close-pending-fds input))
     ;; Invariants: pending octets stay under twice the maximum message size, and
     ;; the buffer, which only ever doubles from its 64 KiB start, stays under four

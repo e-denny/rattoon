@@ -125,6 +125,18 @@ whether BODY returns or signals.  Returns the value of BODY."
       "names are matched case-insensitively, like a config file would")
   (ok (= 60 (input:keycode "f2"))))
 
+(deftest function-keys-and-the-keypad-can-be-bound
+  ;; The key table is the session's xkb keymap, not a short list of terminal
+  ;; keys: every function key and the numeric keypad have names a binding can
+  ;; use, and keycode resolves them through the same keymap a client receives.
+  (let ((keymap (input:default-keymap)))
+    (dolist (name '("F5" "F6" "F7" "F8" "F9" "F10" "F11" "F12"
+                    "KP_0" "KP_1" "KP_2" "KP_3" "KP_4" "KP_5" "KP_6"
+                    "KP_7" "KP_8" "KP_9" "KP_Add" "KP_Subtract"
+                    "KP_Multiply" "KP_Divide" "KP_Decimal" "KP_Enter"))
+      (ok (integerp (input:keycode name keymap))
+          (format nil "~A resolves to an evdev keycode" name)))))
+
 (deftest a-name-the-layout-does-not-produce-is-an-error-with-the-name-in-it
   (ok (signals (input:keycode "no-such-keysym") 'error))
   (handler-case (input:keycode "no-such-keysym")

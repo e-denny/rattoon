@@ -115,7 +115,8 @@ transitions and error replies the protocol requires.")
                 #:make-input-buffer
                 #:reset-input-buffer
                 #:pump
-                #:truncated-descriptors)
+                #:truncated-descriptors
+                #:surplus-descriptors)
   (:import-from #:wayland.ffi
                 #:close-fd
                 #:fd-open-p
@@ -920,6 +921,17 @@ transitions and error replies the protocol requires.")
                 #:zwp-idle-inhibit-manager-v1.destroy
                 #:zwp-idle-inhibit-manager-v1.create-inhibitor
                 #:zwp-idle-inhibitor-v1.destroy)
+  ;; Keyboard shortcuts inhibition.  The objects are in OBJECTS.LISP and the
+  ;; state machine in KEYBOARD-SHORTCUTS-INHIBIT.LISP.
+  (:import-from #:keyboard-shortcuts-inhibit-unstable-v1
+                #:zwp-keyboard-shortcuts-inhibit-manager-v1.destroy
+                #:zwp-keyboard-shortcuts-inhibit-manager-v1.inhibit-shortcuts
+                #:zwp-keyboard-shortcuts-inhibitor-v1.destroy
+                #:zwp-keyboard-shortcuts-inhibitor-v1.active
+                #:zwp-keyboard-shortcuts-inhibitor-v1.inactive
+                #:+zwp-keyboard-shortcuts-inhibit-manager-v1-error-already-inhibited+
+                #:+zwp-keyboard-shortcuts-inhibitor-v1-active+
+                #:+zwp-keyboard-shortcuts-inhibitor-v1-inactive+)
   ;; Presentation timing.  Its objects are in OBJECTS.LISP and the state machine
   ;; in PRESENTATION-TIME.LISP; output identity and refresh are compositor answers.
   (:import-from #:presentation-time
@@ -1312,6 +1324,8 @@ transitions and error replies the protocol requires.")
    #:surface-destroyed
    #:surface-idle-inhibitors
    #:surface-idle-inhibited-p
+   #:surface-keyboard-shortcuts-inhibitors
+   #:surface-keyboard-shortcuts-inhibited-p
    #:surface-pending-presentation-feedbacks
    #:surface-submitted-presentation-feedbacks
    #:surface-commit-noted
@@ -1454,6 +1468,17 @@ transitions and error replies the protocol requires.")
    #:zwp-idle-inhibitor-v1-surface
    #:zwp-idle-inhibitor-v1-live-p
    #:add-idle-inhibit-manager-global
+   ;; Keyboard shortcuts inhibition: the manager, the inhibitors and the question
+   ;; a compositor asks about the keyboard-focused surface.
+   #:zwp-keyboard-shortcuts-inhibit-manager-v1
+   #:zwp-keyboard-shortcuts-inhibitor-v1
+   #:zwp-keyboard-shortcuts-inhibit-manager-v1-inhibitors
+   #:zwp-keyboard-shortcuts-inhibitor-v1-manager
+   #:zwp-keyboard-shortcuts-inhibitor-v1-surface
+   #:zwp-keyboard-shortcuts-inhibitor-v1-seat
+   #:zwp-keyboard-shortcuts-inhibitor-v1-active-p
+   #:zwp-keyboard-shortcuts-inhibitor-v1-live-p
+   #:add-keyboard-shortcuts-inhibit-manager-global
    ;; Presentation timing: the global, the feedback objects, and the compositor
    ;; questions about which output showed a surface and how fast it refreshes.
    #:wp-presentation
