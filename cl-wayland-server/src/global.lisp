@@ -45,8 +45,19 @@ otherwise fail at the client's first request, the worst place to find out."
                              interface version (interface-version schema))))
     schema))
 
+(defun global-visible-to-client-p (global client)
+  "True when GLOBAL should be announced to CLIENT's registries.
+
+GLOBAL's visible filter is consulted when it has one; the filter is a function
+of (GLOBAL CLIENT).  A global with no filter is visible to everyone.  This
+decides announcements only; the bind path still validates the client through the
+global's bind function when its policy needs a protocol-specific error."
+  (let ((filter (global-visible-filter global)))
+    (or (null filter) (funcall filter global client))))
+
 (defun add-global (display &key interface version
-                                (resource-class 'resource) bind data)
+                                (resource-class 'resource) bind data
+                                visible-filter)
   "Register a global on DISPLAY and announce it to every connected registry.
 
 INTERFACE is the wire name a client binds, such as wl_compositor, and VERSION is
@@ -55,7 +66,9 @@ schema and that VERSION is within it.  RESOURCE-CLASS defaults to RESOURCE and
 is the class instantiated when a client binds.  BIND is a function of the new
 resource, called right after allocation, and is where the interface's initial
 events go.  DATA is the compositor's own slot for whatever state the global
-needs.
+needs.  VISIBLE-FILTER, when given, is a function of (GLOBAL CLIENT) deciding
+whether that client's registries are told about the global (see
+GLOBAL-VISIBLE-TO-CLIENT-P).
 
 The name comes from DISPLAY-NEXT-GLOBAL-NAME and bumps it.  Returns the new
 GLOBAL.  The announcement is queued at once, in registration order, so a client
@@ -67,16 +80,18 @@ that has not yet synced sees it before its callback fires."
                                :version version
                                :resource-class resource-class
                                :bind bind
-                               :data data)))
+                               :data data
+                               :visible-filter visible-filter)))
     (incf (display-next-global-name display))
     (setf (display-globals display)
           (append (display-globals display) (list global)))
     (dolist (client (display-clients display))
-      (dolist (registry (client-registries client))
-        (wl-registry.global registry
-                            (global-name global)
-                            (global-interface global)
-                            (global-version global))))
+      (when (global-visible-to-client-p global client)
+        (dolist (registry (client-registries client))
+          (wl-registry.global registry
+                              (global-name global)
+                              (global-interface global)
+                              (global-version global)))))
     global))
 
 (defun remove-global (display global)
@@ -89,6 +104,7 @@ not be registered on DISPLAY, in which case the list is unchanged and the
 removal is still announced."
   (setf (display-globals display) (remove global (display-globals display)))
   (dolist (client (display-clients display))
-    (dolist (registry (client-registries client))
-      (wl-registry.global-remove registry (global-name global))))
+    (when (global-visible-to-client-p global client)
+      (dolist (registry (client-registries client))
+        (wl-registry.global-remove registry (global-name global)))))
   global)

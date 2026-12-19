@@ -237,6 +237,10 @@ that cannot be emulated in-process, and a build without them has no escape hatch
                        (funcall on-stall session age)
                        (progn
                          (report-stall age)
+                         (write-crash-report
+                          nil
+                          (format nil "the session loop made no progress for ~,1Fs" age)
+                          :reason "session loop stalled")
                          (sb-ext:exit :code 70 :abort t)))
                    (return)))))
            :name "rattoon stall guard")))
@@ -1157,13 +1161,25 @@ its parent gets a new layout."
 
 It stops on Alt+Escape, on a stop signal, when a nested session's parent closes the
 window or goes away, and when REACTOR:REQUEST-STOP is called.  TIMEOUT is how long
-each cycle waits for work, in seconds."
+each cycle waits for work, in seconds.  An unhandled condition from a cycle is
+written to a crash report with the live backtrace before it is signalled again, so
+a session that disappears leaves evidence for a bug report."
   (let ((reactor (srv:display-reactor
                   (cf:compositor-display (session-compositor session))))
-        (nested (session-nested session)))
-    (loop until (or (reactor:stopped-p reactor)
-                    (and nested (nested:nested-closing-p nested)))
-          do (advance session :timeout timeout)))
+        (nested (session-nested session))
+        (backtrace nil))
+    (handler-case
+        (handler-bind ((error (lambda (condition)
+                                (declare (ignore condition))
+                                (setf backtrace (capture-backtrace)))))
+          (loop until (or (reactor:stopped-p reactor)
+                          (and nested (nested:nested-closing-p nested)))
+                do (advance session :timeout timeout)))
+      (error (condition)
+        (write-crash-report (session-compositor session) condition
+                            :reason "unhandled error in the session loop"
+                            :backtrace backtrace)
+        (error condition))))
   session)
 
 (defun stop (session)

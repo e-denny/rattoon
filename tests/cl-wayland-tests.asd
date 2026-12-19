@@ -84,6 +84,7 @@
                              (:file "tablet")
                              (:file "syncobj")
                              (:file "drm-lease")
+                             (:file "security-context")
                              (:file "viewporter")
                              (:file "subsurface")
                              (:file "damage-buffer")

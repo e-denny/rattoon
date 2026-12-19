@@ -122,6 +122,8 @@ transitions and error replies the protocol requires.")
                 #:effective-uid
                 #:listen-unix-socket
                 #:accept-unix-socket
+                #:listening-socket-p
+                #:set-fd-nonblocking
                 #:open-lock-file
                 #:io-error
                 #:io-error-errno
@@ -570,6 +572,21 @@ transitions and error replies the protocol requires.")
                 #:+wp-tearing-control-v1-presentation-hint-async+)
   ;; DRM leasing: the lease device, connector offers, requests and leases.  The
   ;; protocol state machine lives in DRM-LEASE.LISP.
+  ;; Client security contexts: sandbox listener setup and metadata.  The state
+  ;; machine lives in SECURITY-CONTEXT.LISP.
+  (:import-from #:security-context-v1
+                #:wp-security-context-manager-v1.destroy
+                #:wp-security-context-manager-v1.create-listener
+                #:wp-security-context-v1.destroy
+                #:wp-security-context-v1.set-sandbox-engine
+                #:wp-security-context-v1.set-app-id
+                #:wp-security-context-v1.set-instance-id
+                #:wp-security-context-v1.commit
+                #:+wp-security-context-manager-v1-error-invalid-listen-fd+
+                #:+wp-security-context-manager-v1-error-nested+
+                #:+wp-security-context-v1-error-already-used+
+                #:+wp-security-context-v1-error-already-set+
+                #:+wp-security-context-v1-error-invalid-metadata+)
   (:import-from #:drm-lease-v1
                 #:wp-drm-lease-device-v1.create-lease-request
                 #:wp-drm-lease-device-v1.release
@@ -1225,6 +1242,8 @@ transitions and error replies the protocol requires.")
    #:client-output
    #:client-registries
    #:client-resources
+   #:client-security-context
+   #:client-sandboxed-p
    #:client-closed-p
    #:client-congested-p
    #:teardown-client
@@ -1921,6 +1940,19 @@ transitions and error replies the protocol requires.")
    #:surface-tearing-commit
    #:forget-surface-tearing-control
    #:+tearing-control-version+
+   ;; Client security contexts: the manager global, the context record and
+   ;; the metadata accessors a compositor or log line reads.
+   #:+security-context-version+
+   #:security-context-record
+   #:security-context-record-p
+   #:security-context-engine
+   #:security-context-app-id
+   #:security-context-instance-id
+   #:add-security-context-manager-global
+   #:wp-security-context-manager-v1
+   #:wp-security-context-v1
+   #:wp-security-context-v1-context
+   #:global-visible-to-client-p
    ;; DRM leasing: device records, connector offers, lease requests and leases.
    #:+drm-lease-version+
    #:drm-lease-device-record
@@ -2261,6 +2293,7 @@ transitions and error replies the protocol requires.")
    #:input-panel-surface-output
    #:input-panel-surface-position
    #:display-input-methods
+   #:display-security-contexts
    #:add-input-method-global
    #:input-methods-on-display
    #:send-input-method-activate
@@ -2307,6 +2340,8 @@ transitions and error replies the protocol requires.")
    #:*log-level*
    #:*log-stream*
    #:log-message
+   #:client-log
+   #:dump-display-state
    ;; A ready-made display with wl_compositor and wl_output, enough for
    ;; wayland-info to talk to.
    #:make-demo-display))

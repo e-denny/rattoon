@@ -6736,3 +6736,75 @@ the point of the fake is that nobody has to remember to pass anything."
                   "when the switch ends the effect is cleared")
               (ok (null (scene:node-effect node2))))))))))
 
+
+;;; ---------------------------------------------------------------------------
+;;; State dumps and crash reports
+;;;
+;;; A compositor that ends with an unhandled condition should leave more than a
+;;; line on a terminal; these tests pin the state dump, the report contents and
+;;; the loop's automatic report on the way out.
+
+(deftest a-state-dump-includes-clients-outputs-and-surfaces
+  (with-rattoon (compositor :width 320 :height 240)
+    (let* ((display (cf:compositor-display compositor))
+           (peer (wayland.ffi:connect-unix-socket (srv:display-socket-path display))))
+      (unwind-protect
+           (progn
+             (srv:run-once display :timeout 0)
+             (let ((text (with-output-to-string (stream)
+                           (cf:dump-state compositor stream))))
+               (ok (search "compositor: RATTOON-COMPOSITOR" text)
+                   "the dump names the compositor class")
+               (ok (search "display " text) "and includes the server display")
+               (ok (search "client " text) "and its connected clients")
+               (ok (search "output HEADLESS-1:" text)
+                   "and each output with its geometry")
+               (ok (search "surfaces:" text) "and the surface count")))
+        (ignore-errors (wayland.ffi:close-fd peer))
+        (srv:run-once display :timeout 0)))))
+
+(deftest a-crash-report-carries-condition-reason-backtrace-and-state
+  (let ((directory (make-test-directory)))
+    (unwind-protect
+         (with-rattoon (compositor :width 320 :height 240)
+           (let ((target (merge-pathnames "crashes/" directory)))
+             (let ((path (rattoon:write-crash-report
+                          compositor "synthetic failure"
+                          :reason "unit test"
+                          :backtrace (format nil "frame one~%frame two")
+                          :directory target)))
+               (ok (pathnamep path) "a report path is returned")
+               (ok (probe-file path) "and the report exists")
+               (let ((text (uiop:read-file-string path)))
+                 (ok (search "reason: unit test" text)
+                     "the report carries the reason")
+                 (ok (search "condition: synthetic failure" text)
+                     "and the condition")
+                 (ok (search "frame one" text)
+                     "and the captured backtrace")
+                 (ok (search "compositor: RATTOON-COMPOSITOR" text)
+                     "and the framework state dump")
+                 (ok (search "output HEADLESS-1:" text)
+                     "which includes the outputs")))))
+      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
+
+(deftest a-session-loop-error-writes-a-crash-report-and-resignals
+  (let ((directory (make-test-directory)))
+    (unwind-protect
+         (let ((rattoon:*crash-report-directory*
+                 (merge-pathnames "crashes/" directory)))
+           (with-rattoon (compositor :width 320 :height 240)
+             (let ((session rattoon:*session*)
+                   (display (cf:compositor-display compositor)))
+               (srv:close-display display)
+               (ok (signals (rattoon:run session :timeout 0.01) 'error)
+                   "the failed cycle is signalled again")
+               (let ((reports (directory (merge-pathnames "*.txt"
+                                                          (merge-pathnames "crashes/" directory)))))
+                 (ok (= 1 (length reports)) "exactly one crash report was written")
+                 (let ((text (uiop:read-file-string (first reports))))
+                   (ok (search "reason: unhandled error in the session loop" text)
+                       "the report names the session loop")
+                   (ok (search "compositor: RATTOON-COMPOSITOR" text)
+                       "and includes the state dump"))))))
+      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))

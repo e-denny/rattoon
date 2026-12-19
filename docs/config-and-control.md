@@ -196,6 +196,26 @@ That is the trade: no schema, no sandbox, full power.
   so forms are expected to be short.  A form that runs long is interrupted and answered with
   the error, and the session keeps its state -- including whatever the form had changed.
 
+**Sandboxed Wayland sockets.**  A sandbox engine (Flatpak, a portal wrapper, a test) can use
+`wp_security_context_manager_v1` to hand the compositor a separate listening socket.  The
+listener is validated and then owned by the display, so clients accepted on it are tagged
+with the sandbox engine, application id and instance id even after the creating client
+disconnects; `close_fd` hangup ends accepting.  Those clients do not see the
+security-context manager global and cannot create a nested context (the bind request
+answers `nested`).  Their log lines carry `sandbox <engine>, app <id>, instance <id>` beside
+the connection id and pid.  There is no configuration setter for this global and no
+per-sandbox restriction of other globals yet; a compositor can inspect
+`client-sandboxed-p` and the `security-context-*` accessors if it wants a policy.
+
+**Crash reports and state dumps.**  An unhandled error in the session loop writes a crash
+report to `$XDG_STATE_HOME/rattoon/crashes/` (mode 0600) before the condition is signalled
+again, and the process exits 70 rather than printing the command-line usage as if the
+arguments were wrong.  The report names the time, reason, condition, backtrace and a state
+dump of the clients, resources, globals, outputs and surfaces; a stalled loop writes a
+reason-only report before its emergency exit.  From a live REPL, `(cf:dump-state
+*compositor*)` prints the same snapshot.  The report directory is independent of
+`--state-file`, and tests or embedders can bind `rattoon:*crash-report-directory*`.
+
 ## 5. Configuration (D11, D141)
 
 **Status (D139, D141, D183, D188, D222).**  Implemented and tested: the evaluated Lisp

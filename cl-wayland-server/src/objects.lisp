@@ -58,6 +58,41 @@ Ids, versions and lifetimes are this class's business; what the interface means
 is the subclass's."))
 
 ;;; ---------------------------------------------------------------------------
+;;; Security-context records
+;;;
+;;; A committed security-context listener's metadata and descriptors.  It lives
+;;; here so a CLIENT can name the record type and the logging code can read its
+;;; fields before the security-context protocol module is loaded.
+;;; ---------------------------------------------------------------------------
+
+(defstruct (security-context-record
+            (:constructor %make-security-context-record
+                (&key sandbox-engine app-id instance-id listen-fd close-fd resource)))
+  "One security context's metadata and display-owned listener state.
+
+SANDBOX-ENGINE, APP-ID and INSTANCE-ID are immutable once committed, so a
+client accepted on the listener can keep the record after the creator's resource
+is destroyed.  LISTEN-FD and CLOSE-FD are the descriptors the compositor
+received; they are set to NIL when the listener closes.  LISTEN-SOURCE and
+CLOSE-SOURCE are the reactor registrations alive only after COMMIT.  RESOURCE is
+the creator's wp_security_context_v1 object while it lives, or NIL; destroyed
+resources do not stop a committed listener."
+  sandbox-engine
+  app-id
+  instance-id
+  listen-fd
+  close-fd
+  display
+  (committed-p nil)
+  (closed-p nil)
+  listen-source
+  close-source
+  resource)
+
+(setf (documentation 'security-context-record-p 'function)
+      "True when OBJECT is a SECURITY-CONTEXT-RECORD.")
+
+;;; ---------------------------------------------------------------------------
 ;;; Clients
 ;;; ---------------------------------------------------------------------------
 
@@ -88,6 +123,12 @@ is the subclass's."))
    ;; wl_display.sync callbacks that must fire once this batch of requests is
    ;; done, in the order the syncs arrived.
    (pending-callbacks :initform nil :accessor client-pending-callbacks)
+   ;; The SECURITY-CONTEXT-RECORD this connection was accepted under, or NIL for
+   ;; a connection on the compositor's own socket.  The record is immutable
+   ;; metadata after commit, so the client may outlive the creator's context
+   ;; object and still know its sandbox engine, app id and instance id.
+   (security-context :initarg :security-context :initform nil
+                     :reader client-security-context)
    (closed-p :initform nil :accessor client-closed-p))
   (:documentation
    "One connection: a socket, its peer's credentials, an object table and the
@@ -97,8 +138,10 @@ CLIENT-ID is the display's number for the connection and CLIENT-FD its socket.
 CLIENT-OBJECTS maps every id the client knows to its resource; CLIENT-INPUT and
 CLIENT-OUTPUT are the wire buffers it is read from and written to;
 CLIENT-RESOURCES lists the live resources in creation order, which is the order
-teardown walks backwards.  All of it dies together in TEARDOWN-CLIENT, the only
-function allowed to free per-client state (docs/architecture.md §7)."))
+teardown walks backwards.  SECURITY-CONTEXT is the sandbox metadata attached by
+security-context-v1 when the connection came through a context listener, and NIL
+otherwise.  All of it dies together in TEARDOWN-CLIENT, the only function
+allowed to free per-client state (docs/architecture.md §7)."))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The display
@@ -165,6 +208,11 @@ function allowed to free per-client state (docs/architecture.md §7)."))
    ;; interface has no manager request; binding the global is what makes the
    ;; object, and the list is the display's record of them.
    (input-methods :initform nil :accessor display-input-methods)
+   ;; Committed security-context listeners.  They are display-owned rather than
+   ;; context-resource-owned because the protocol requires them to keep accepting
+   ;; after the Wayland client that created the context disconnects; each record
+   ;; disappears when its close_fd signals hangup or the display closes.
+   (security-contexts :initform nil :accessor display-security-contexts)
    (closed-p :initform nil :accessor display-closed-p))
   (:documentation
    "The server: a listening socket, the clients connected to it, the globals it
@@ -192,7 +240,12 @@ idempotent."))
    (resource-class :initarg :resource-class :initform 'resource
                    :reader global-resource-class)
    (bind-function :initarg :bind :initform nil :reader global-bind-function)
-   (data :initarg :data :initform nil :reader global-data))
+   (data :initarg :data :initform nil :reader global-data)
+   ;; A function of (GLOBAL CLIENT) answering whether this client's registries
+   ;; are told about the global.  NIL means every client; security-context-v1
+   ;; uses it to hide the manager global from sandboxed clients.
+   (visible-filter :initarg :visible-filter :initform nil
+                   :reader global-visible-filter))
   (:documentation
    "Something the compositor offers to every client: a name, an interface and a
 version.
@@ -203,7 +256,10 @@ GLOBAL-RESOURCE-CLASS is the class instantiated on bind, and GLOBAL-DATA is the
 compositor's own slot for whatever state the global needs.  BIND-FUNCTION, when
 present, is called with the newly created resource after a bind succeeds, and is
 where a global sends its initial events (wl_output's geometry, wl_seat's
-capabilities)."))
+capabilities).  VISIBLE-FILTER, when present, decides per client whether the
+global is announced; it does not by itself prevent a client from guessing the
+global's numeric name and binding it, so a policy that hides a global also
+checks the client in its bind function."))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The protocol objects
@@ -1812,6 +1868,32 @@ replaced or released, as the protocol requires."))
 SURFACE is NIL once the wl_surface dies, which makes requests on the object
 report no_surface.  The pending and committed points live on the wl_surface,
 double-buffered with its other state."))
+
+;;; ---------------------------------------------------------------------------
+;;; Client security contexts
+;;;
+;;; wp_security_context_manager_v1 and wp_security_context_v1.  The state
+;;; machine and display-owned listener records live in SECURITY-CONTEXT.LISP;
+;;; the classes here only carry each client-visible object's link to its record.
+;;; ---------------------------------------------------------------------------
+
+(defclass wp-security-context-manager-v1 (resource)
+  ()
+  (:documentation
+   "wp_security_context_manager_v1: the factory for sandboxed connections.
+
+The global is hidden from clients that already have a security context, and its
+bind callback refuses them with the protocol's nested error."))
+
+(defclass wp-security-context-v1 (resource)
+  ((context :initarg :context :initform nil
+            :accessor wp-security-context-v1-context))
+  (:documentation
+   "wp_security_context_v1: one sandbox listener being described and committed.
+
+CONTEXT is the SECURITY-CONTEXT-RECORD that owns the received listen_fd and
+close_fd and, once committed, lives on the display independently of this
+resource."))
 
 ;;; ---------------------------------------------------------------------------
 ;;; DRM leasing

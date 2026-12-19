@@ -48,7 +48,9 @@ system is written by hand."
          (:module "linux-drm-syncobj"
           :components ((:wayland-protocol "linux-drm-syncobj-v1")))
          (:module "drm-lease"
-          :components ((:wayland-protocol "drm-lease-v1")))))
+          :components ((:wayland-protocol "drm-lease-v1")))
+         (:module "security-context"
+          :components ((:wayland-protocol "security-context-v1")))))
        (:module "unstable"
         :components
         ((:module "xdg-decoration"

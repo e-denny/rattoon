@@ -261,7 +261,16 @@ ARGUMENTS defaults to the process command line.  Returns 0 after a normal stop o
                                (focused-output (session-compositor session)))))
               (finish-output)
               (unwind-protect
-                   (progn (run session) 0)
+                   (handler-case (progn (run session) 0)
+                     (error (condition)
+                       ;; RUN has already written the crash report and signalled the
+                       ;; original condition again; this is the program's short account
+                       ;; of it, without printing the usage text as if the command line
+                       ;; had been wrong.
+                       (format *error-output* "rattoon: the session stopped with an error: ~A~%"
+                               condition)
+                       (finish-output *error-output*)
+                       70))
                 (stop session)
                 (format t "rattoon: stopped~%")
                 (finish-output))))))

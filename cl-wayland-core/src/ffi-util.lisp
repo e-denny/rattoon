@@ -103,6 +103,9 @@
 
 ;; getsockopt(SO_PEERCRED): who owns the other end of the connection.
 (defconstant +so-peercred+ 17)
+;; getsockopt(SO_ACCEPTCONN): whether a socket is in the listening state,
+;; which is what security-context-v1's listen_fd must be.
+(defconstant +so-acceptconn+ 30)
 
 ;; mmap(2).  A wl_shm pool is read-only shared memory: the client writes, the
 ;; compositor reads.
@@ -488,6 +491,21 @@ signalled."
       (error (condition)
         (close-fd fd)
         (error condition)))))
+
+(defun listening-socket-p (fd)
+  "True when FD is an open socket in the listening state.
+
+Reads SO_ACCEPTCONN with getsockopt(2).  A non-socket, a closed descriptor, a
+connected socket and a bound-but-not-listening socket all answer NIL; only a
+socket on which listen(2) has been called (and which has not been shut down)
+answers true.  Used to validate a security-context listener before taking
+ownership of it."
+  (cffi:with-foreign-object (value :int)
+    (cffi:with-foreign-object (length :unsigned-int)
+      (setf (cffi:mem-ref length :unsigned-int)
+            (cffi:foreign-type-size :int))
+      (and (zerop (%getsockopt fd +sol-socket+ +so-acceptconn+ value length))
+           (not (zerop (cffi:mem-ref value :int)))))))
 
 (defun accept-unix-socket (listening-fd)
   "Accept one connection on LISTENING-FD and return it with its peer

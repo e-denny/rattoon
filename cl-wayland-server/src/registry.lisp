@@ -36,10 +36,11 @@ Returns the new REGISTRY resource."
                                        :version 1
                                        :class 'registry)))
       (dolist (global (display-globals (client-display client)))
-        (wl-registry.global registry
-                            (global-name global)
-                            (global-interface global)
-                            (global-version global)))
+        (when (global-visible-to-client-p global client)
+          (wl-registry.global registry
+                              (global-name global)
+                              (global-interface global)
+                              (global-version global))))
       registry)))
 
 (defmethod wl-display.sync ((display display-resource))

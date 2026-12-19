@@ -72,6 +72,11 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:session-input
    #:start
    #:run
+   ;; crash reports: what a failed session leaves on disk for a bug report
+   #:*crash-report-directory*
+   #:default-crash-directory
+   #:write-crash-report
+   #:capture-backtrace
    #:advance
    #:stop
    #:main

@@ -12,14 +12,21 @@ Not a libwayland-server binding: the wire format and the object model are ours."
   :depends-on ("cl-wayland-core" "cl-wayland-protocols")
   :serial t
   :components ((:file "src/package")
-               (:file "src/conditions")
+               ;; OBJECTS holds the classes and the security-context record that
+               ;; the logging and condition policy reads; it depends on neither.
                (:file "src/objects")
+               (:file "src/conditions")
                (:file "src/socket")
                (:file "src/resource")
                (:file "src/messages")
                (:file "src/client")
-               (:file "src/display")
+               ;; Globals come before the security-context module, whose bind
+               ;; function registers a global, and before DISPLAY, whose close
+               ;; stops the display-owned security-context listeners.  DISPLAY
+               ;; itself only needs the classes and client teardown.
                (:file "src/global")
+               (:file "src/security-context")
+               (:file "src/display")
                ;; Text-input focus follows the seat's keyboard focus and its
                ;; version-2 cursor rectangle is applied at wl_surface.commit, so
                ;; the state machine is loaded before SURFACE and SEAT.

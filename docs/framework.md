@@ -51,6 +51,8 @@ decomposition is the part worth copying.
 | `cf.types.activation`, `.foreign-toplevel`, `.output-management`, `.idle-inhibit`, `.shortcuts-inhibit` | same | 6 | desktop integration |
 | `cf.types.color` | `wlr_color_management` / output colour metadata | 7 | `wp_color_manager_v1` state machine in `cl-wayland-server/src/color-management.lisp`, the framework's output description and preference hooks in `src/color.lisp`, and the renderer's gamut/transfer tone mapping in `cf.render` (D259); the DRM connector's `HDR_OUTPUT_METADATA`/`Colorspace` programming is still open |
 | `cf.types.drm-lease` / `cf.drm-lease` | `wlr_drm_lease_v1` | 7 | `wp_drm_lease_device_v1` and its connector, request and lease state machine in `cl-wayland-server/src/drm-lease.lisp`; libdrm `drmModeCreateLease`/`drmModeRevokeLease` in `cf.backend.drm`, the card's connector offers and backend calls in `src/drm-lease.lisp`, and VT-session advertisement with revoke on disable and hotplug sync, one device per card (D274, D275) |
+| `cf.types.security-context` | `wlr_security_context_v1` | 7 | `wp_security_context_manager_v1` and `wp_security_context_v1` state machines in `cl-wayland-server/src/security-context.lisp`; display-owned committed listeners, accepted clients tagged with sandbox metadata, and the manager global hidden from sandboxed clients (D276); the headless compositor advertises the manager global |
+| `cf.diagnostics` | (none) | 7 | `cf:dump-state` in `src/diagnostics.lisp`: a readable snapshot of the server's clients/resources/globals, outputs and surface count for a bug report or crash report (D277) |
 | `cf.types.tearing` | `wlr_tearing_control` / output VRR | 7 | `wp_tearing_control_manager_v1` state machine in `cl-wayland-server/src/tearing-control.lisp`, output `adaptive-sync-p` metadata and its backend hook in `src/tearing.lisp`, and asynchronous flips through `drm-scanout-present`'s `:async-p` (D260) |
 | `cf.types.syncobj` | `wlr_linux_drm_syncobj_v1` | 7 | `wp_linux_drm_syncobj_manager_v1` state machine in `cl-wayland-server/src/sync-drm.lisp`, DRM timeline calls in `cf.backend.drm` and the backend/advertise gate in `src/syncobj.lisp` (D261) |
 | `cf.types.pointer-constraints` | `wlr_pointer_constraints_v1` | 7 | `zwp_pointer_constraints_v1` state machine in `cl-wayland-server/src/pointer-constraints.lisp` (lock/confine activation over pointer focus, motion and commit); the framework's `src/headless.lisp` freezes the scene cursor under a lock and clamps it into a confine region (D266) |
@@ -1275,6 +1277,21 @@ Known limits: no real kernel lease has been created from an automated test (it n
 master from a VT session), a VT switch leaves the globals advertised and finishes their
 leases, and leases on later cards share the first card's renderer and dma-buf feedback.
 
+**security-context-v1** (D276): a sandbox engine binds `wp_security_context_manager_v1`
+(the headless compositor advertises it for every mode), sends a listening socket and a
+close-signal descriptor, sets sandbox engine/application/instance metadata and commits.
+The server (`cl-wayland-server/src/security-context.lisp`) validates the listener with
+`SO_ACCEPTCONN`, takes ownership of both descriptors, enforces `already_used`,
+`already_set`, `invalid_metadata`, `invalid_listen_fd` and `nested`, and moves the
+committed listener to the display so it keeps accepting after the creating client
+disconnects; `close_fd` hangup or closing the display stops it.  Accepted connections
+pass the same peer-uid check and carry an immutable context record; `GLOBAL`'s
+`visible-filter` hides the manager global from them in registries, and binding it by
+name still gives `nested`.  Client log lines include the sandbox engine and identifiers
+through the server's `client-log`.  Known limits: no out-of-band metadata validation, no
+per-sandbox restriction policy for other globals, no real sandbox engine exercised, and a
+sandboxed client running as another uid is refused.
+
 **color-management-v1** (D259): a client can query an output's image description, declare
 a surface's colour encoding, and ask for the preferred encoding with `surface_feedback`.
 `wp_color_manager_v1` v3 is implemented in `cl-wayland-server/src/color-management.lisp`:
@@ -1440,6 +1457,7 @@ advertised version is exercised.
 | `xcursor` | theme loading (`libxcursor` via CFFI), image at scale, hotspot |
 | `time` | monotonic clock in µs, vblank timestamps, deadline arithmetic |
 | `log` | structured, levelled, per-object prefixes; `WAYLAND_DEBUG`-compatible mode |
+| `diagnostics` | `cf:dump-state` snapshots clients, resources, globals, outputs and surfaces; `rattoon:write-crash-report` writes the condition, backtrace and state dump on a failed or stalled session (D277) |
 
 ## 9. What a compositor author writes
 

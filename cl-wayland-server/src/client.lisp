@@ -26,11 +26,13 @@
 ;;; Accept
 ;;; ---------------------------------------------------------------------------
 
-(defun create-client (display fd &key pid uid gid)
+(defun create-client (display fd &key pid uid gid security-context)
   "Wrap an accepted descriptor in a CLIENT and start serving it.
 
 DISPLAY owns the new connection, FD is the accepted socket, and PID, UID and GID
-are the peer credentials the kernel reported at accept time.  CLIENT joins
+are the peer credentials the kernel reported at accept time.  SECURITY-CONTEXT,
+when given, is the SECURITY-CONTEXT-RECORD the connection was accepted under;
+the client keeps it for global filtering and log attribution.  CLIENT joins
 DISPLAY's client list and gets a reactor source that reads and flushes it.
 
 The wl_display resource (id 1) exists before any message can arrive, because
@@ -45,7 +47,8 @@ Returns the new CLIENT."
                                 :fd fd
                                 :pid pid
                                 :uid uid
-                                :gid gid)))
+                                :gid gid
+                                :security-context security-context)))
     ;; Oldest first: dispatch order, and the order CLOSE-DISPLAY tears down in.
     (setf (display-clients display)
           (append (display-clients display) (list client)))

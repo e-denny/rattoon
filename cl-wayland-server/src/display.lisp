@@ -78,6 +78,10 @@ Returns T."
     (when (display-source display)
       (remove-source (display-reactor display) (display-source display))
       (setf (display-source display) nil))
+    ;; Security-context listeners are display-owned and stop accepting before
+    ;; their clients are torn down, so the reactor never keeps a source for a
+    ;; descriptor whose owner is gone.
+    (close-display-security-contexts display)
     (dolist (client (copy-list (display-clients display)))
       (teardown-client client))
     (close-display-socket (display-socket-path display)

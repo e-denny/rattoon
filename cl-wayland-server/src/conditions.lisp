@@ -146,11 +146,66 @@ pay to build strings for the :DEBUG messages it would throw away
 (defun client-log (client level control &rest arguments)
   "Write a log line attributed to CLIENT.
 
-The client's connection number and its peer pid prefix the message.  LEVEL,
-CONTROL and ARGUMENTS mean what they do in LOG-MESSAGE, and the line is written
-under the same level check.  Returns NIL."
+The client's connection number and its peer pid prefix the message; a client
+accepted under a security context also carries its sandbox engine and, when set,
+its application and instance ids, so a line from a sandboxed client is still
+identifiable after the creator has gone.  LEVEL, CONTROL and ARGUMENTS mean what
+they do in LOG-MESSAGE, and the line is written under the same level check.
+Returns NIL."
   (when (log-enabled-p level)
-    (apply #'log-message level
-           (concatenate 'string "client ~D (pid ~D): " control)
-           (client-id client) (client-pid client) arguments))
+    (let ((context (client-security-context client)))
+      (if context
+          (apply #'log-message level
+                 (concatenate
+                  'string
+                  "client ~D (pid ~D, sandbox ~A~@[, app ~A~]~@[, instance ~A~]): "
+                  control)
+                 (client-id client) (client-pid client)
+                 (or (security-context-record-sandbox-engine context) "?")
+                 (security-context-record-app-id context)
+                 (security-context-record-instance-id context)
+                 arguments)
+          (apply #'log-message level
+                 (concatenate 'string "client ~D (pid ~D): " control)
+                 (client-id client) (client-pid client) arguments))))
+  nil)
+
+(defun dump-display-state (display &optional (stream *log-stream*))
+  "Write a readable snapshot of DISPLAY's clients, resources and globals.
+
+This is the server-side state a crash report, a bug report or a debugging REPL
+wants: the clients with their ids, peer credentials and security-context
+metadata, each client's live resources with ids and versions, and the globals the
+display currently offers.  Nothing is mutated.  Returns NIL."
+  (format stream "display ~A (~A): ~D client~:P, ~D global~:P, ~D security context~:P~%"
+          (display-name display)
+          (display-socket-path display)
+          (length (display-clients display))
+          (length (display-globals display))
+          (length (display-security-contexts display)))
+  (dolist (client (display-clients display))
+    (let ((context (client-security-context client)))
+      (if context
+          (format stream "  client ~D pid=~D uid=~D gid=~D resources=~D sandbox=~A~@[ app=~A~]~@[ instance=~A~]~%"
+                  (client-id client) (client-pid client)
+                  (client-uid client) (client-gid client)
+                  (length (client-resources client))
+                  (or (security-context-record-sandbox-engine context) "?")
+                  (security-context-record-app-id context)
+                  (security-context-record-instance-id context))
+          (format stream "  client ~D pid=~D uid=~D gid=~D resources=~D~%"
+                  (client-id client) (client-pid client)
+                  (client-uid client) (client-gid client)
+                  (length (client-resources client)))))
+    (dolist (resource (reverse (client-resources client)))
+      (unless (resource-destroyed-p resource)
+        (format stream "    resource ~D ~A v~D~%"
+                (resource-id resource)
+                (interface-name (resource-interface resource))
+                (resource-version resource)))))
+  (dolist (global (display-globals display))
+    (format stream "  global ~D ~A v~D~%"
+            (global-name global)
+            (global-interface global)
+            (global-version global)))
   nil)

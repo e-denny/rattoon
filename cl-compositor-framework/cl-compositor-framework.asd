@@ -37,6 +37,8 @@ scene graph, seat and focus policy, and the shell protocol state machines."
                (:file "src/session")
                (:file "src/vt")
                (:file "src/headless")
+               ;; Readable state snapshots for crash reports and debugging.
+               (:file "src/diagnostics")
                ;; The input-method bridge: activates a context on a bound input
                ;; method and translates its preedit and commit requests into the
                ;; text-input events the focused application sees.

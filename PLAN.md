@@ -1103,8 +1103,9 @@ clipping, GLSL effect presets), HDR and colour management, VRR/adaptive sync, te
 explicit sync (`linux-drm-syncobj-v1`), tablet/touch/gestures, input methods
 (`text-input`/`input-method`), Xwayland polish (on-demand `-listenfd` activation, crash
 supervision, X settings), virtual outputs, DRM leasing (`drm-lease-v1`), multi-GPU
-(D275), sandboxed client sockets, and the “overview”/exposé class of features.  Output
-leasing beyond `drm-lease-v1` remains open.
+(D275), sandboxed client sockets (`security-context-v1`, D276), per-client log metadata
+and crash reports (D277), and the “overview”/exposé class of features.  Output leasing
+beyond `drm-lease-v1` remains open.
 
 ## 6. Protocol coverage matrix
 
@@ -1142,6 +1143,7 @@ Versions are the ones shipped by `wayland.xml` and `wayland-protocols` on this m
 | `tablet` | 7 | v2 landed (D271), state machines in `cl-wayland-server/src/tablet.lisp`, framework `cf:inject-tablet-*`/`handle-tablet-input` and libinput tool/pad decode; cursor shapes for tools and corrected libinput caps; no real tablet hardware or coordinate hit-test policy yet |
 | `text-input`, `input-method` | 7 | v3 text-input (version 2) and v1 input-method landed (D270), state machines in `cl-wayland-server/src/text-input.lisp` and `input-method.lisp`, framework bridge in `cl-compositor-framework/src/input-method.lisp`; input panel role state and activation/deactivation/commit translation; panel placement and key forwarding are hooks, no real IME exercised |
 | `drm-lease` | 7 | v1 landed (D274), per-card `wp_drm_lease_device_v1`, connector offers and lease state in `cl-wayland-server/src/drm-lease.lisp`; libdrm `drmModeCreateLease`/`drmModeRevokeLease` in `cf.backend.drm`, `cf.drm-lease` backend and VT advertisement, revoke on VT disable and hotplug sync; multi-GPU (D275) opens several cards in one session and advertises one lease device per card; real kernel lease path untested on a card |
+| `security-context` | 7 | v1 landed (D276), `wp_security_context_manager_v1`/`wp_security_context_v1` in `cl-wayland-server/src/security-context.lisp`; listener validation, metadata errors, display-owned listeners surviving creator disconnect, sandboxed clients tagged and manager global hidden; headless compositor advertises the manager global; per-client logs include sandbox engine/app/instance; no real sandbox engine exercised |
 | `tearing-control` | 7 | v1 landed (D260), per-surface vsync/async hint; async flips and VRR `VRR_ENABLED` programming in `cf.backend.drm`/`vt`, `configure-output :adaptive-sync` |
 | `wp-color-management` | 7 | v3 landed (D259), parametric + Windows presets, output metadata and tone mapping; DRM HDR blob signalling open |
 | `wlr-virtual-pointer`, `virtual-keyboard` | 7 | testing/automation |

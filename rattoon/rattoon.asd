@@ -59,6 +59,9 @@ and a control surface that is just the running Lisp image."
                ;; a reactor safe point.  After CONFIG (a read-only channel asks the command
                ;; registry what mutates) and before SESSION, which owns its lifetime.
                (:file "src/eval-channel")
+               ;; Crash reports read the framework state dump and the server's
+               ;; display log state; SESSION's loop and MAIN write one on failure.
+               (:file "src/crash")
                (:file "src/session")
                (:file "src/main")
                ;; The configuration a session falls back on, and the example plugin a

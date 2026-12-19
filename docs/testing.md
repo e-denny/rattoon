@@ -67,12 +67,12 @@ ASDF. Assertions are Rove's own: `(ok FORM "description")` for a predicate, and
 `(ok (signals FORM 'condition-type))` for an expected error; a failure prints the test name,
 the assertion, its source location and the arguments' values.
 
-The scripts go through `wayland.test.runner`, which names the forty-seven suites instead of
+The scripts go through `wayland.test.runner`, which names the fifty-four suites instead of
 letting Rove find them from the system. Rove's lookup maps each fasl back to its source, which
 only holds when the fasl is in ASDF's user cache; a build with a different output translation
 (a cold-cache check, a packager) would otherwise run zero suites and report success. The runner
 also fails when a named suite is missing or empty, so "green" always means the whole suite --
-1,424 tests at the time of writing -- ran.
+1,577 tests at the time of writing -- ran.
 
 `wayland.test.data-device` is the newest suite and the reason it exists is worth a sentence:
 GDK binds `wl_seat` only after it has seen `wl_compositor` **and** `wl_data_device_manager`
@@ -1048,6 +1048,13 @@ restart that serves a second `xprop`, and stopping the session removes the socke
 It reports 16 checks and answers 77 (SKIP) without `xwayland-satellite` or `xprop`; the unit
 suite `wayland.test.xwayland` pins the lock/socket allocation, on-demand launching, backoff,
 `DISPLAY` and configuration reload without touching `/tmp/.X11-unix`.
+
+The sandbox, logging and crash-report slice has no hardware gate: `wayland.test.security-context`
+(6 tests) drives the `wp_security_context_manager_v1` listener over real descriptors and raw
+sockets -- metadata and protocol errors, display-owned listeners surviving creator disconnect,
+`close_fd` teardown, accepted-client metadata, hidden manager global and `nested` bind,
+and the sandbox fields in a client log line. `wayland.test.rattoon` adds three tests for
+`cf:dump-state`, `rattoon:write-crash-report` and the session loop's automatic report.
 
 ## 3. Wire codec
 

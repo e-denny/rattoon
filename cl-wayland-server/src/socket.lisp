@@ -100,8 +100,12 @@ guarded by the display's closed flag.  Returns NIL."
 ;;; Accepting
 ;;; ---------------------------------------------------------------------------
 
-(defun accept-peer (display)
-  "Accept one connection from DISPLAY's listening socket.
+(defun accept-peer (display &key (listening-fd (display-socket-fd display)))
+  "Accept one connection from DISPLAY's listening socket or a context listener.
+
+LISTENING-FD defaults to DISPLAY's own socket; security-context-v1 passes the
+listening descriptor of a committed context so its connections get tagged.  The
+peer-credential rule is the same on both.
 
 Returns (values FD PID UID GID): the peer's descriptor and credentials, or NIL
 when nobody is waiting or the connection died before accept.  A peer whose uid
@@ -109,7 +113,7 @@ is not this process's effective uid is logged, closed, and reported as NIL: a
 client from another user has no business talking to this compositor, and
 accepting it only to disconnect it later would let it queue messages first."
   (multiple-value-bind (fd pid uid gid)
-      (wayland.ffi:accept-unix-socket (display-socket-fd display))
+      (wayland.ffi:accept-unix-socket listening-fd)
     (when fd
       (if (/= uid (wayland.ffi:effective-uid))
           (progn

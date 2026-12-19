@@ -1100,6 +1100,10 @@ global stays at version 3 rather than naming a device that does not exist."
     ;; privilege separation yet, so the global is offered to every client.
     (srv:add-primary-selection-manager-global display)
     (srv:add-data-control-manager-global display)
+    ;; Sandboxed client sockets: a sandbox engine creates a second listener and
+    ;; this compositor accepts its clients there, tagging them with the context
+    ;; metadata and hiding this manager global from them so contexts cannot nest.
+    (srv:add-security-context-manager-global display)
     (setf (compositor-keymap compositor) (input:default-keymap))
     (srv:set-seat-keymap seat (input:keymap-text (compositor-keymap compositor))
                          :repeat-rate 25 :repeat-delay 600)

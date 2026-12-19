@@ -129,6 +129,7 @@ mis-sized msghdr leaks descriptors without any call reporting it.")
    #:connect-unix-socket
    #:listen-unix-socket
    #:accept-unix-socket
+   #:listening-socket-p
    #:unix-socket-peer-credentials
    #:open-path
    #:open-lock-file

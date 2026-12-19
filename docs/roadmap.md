@@ -1125,7 +1125,27 @@ Session
       `wlr-output-management` remains open, and multi-GPU is the separate item below
       (D275).
 - [x] animated workspace transitions, `:reveal`, and overview animations (D251, D252, D253)
-- [ ] sandboxed client sockets, per-client logging, crash reporting
+- [x] sandboxed client sockets, per-client logging, crash reporting (D276, D277).
+      `wp_security_context_manager_v1` version 1 in
+      `cl-wayland-server/src/security-context.lisp`: listener validation over
+      `SO_ACCEPTCONN`, metadata setters and the `already_used`/`already_set`/
+      `invalid_metadata` errors, `invalid_listen_fd`/`nested`, display-owned
+      committed listeners that keep accepting after the creator disconnects and
+      stop on `close_fd` hangup, accepted clients tagged with the context, and
+      the manager global hidden from sandboxed clients (with `nested` if they
+      bind it anyway).  `make-headless-compositor` advertises the manager
+      global.  Client log lines carry the sandbox engine, application id and
+      instance id alongside the connection id and pid; `client-log` is
+      exported.  `srv:dump-display-state` and `cf:dump-state` snapshot clients,
+      resources, globals, outputs and surfaces; `rattoon:write-crash-report`
+      writes a 0600 report with condition, live backtrace and state to
+      `$XDG_STATE_HOME/rattoon/crashes/`, `run` writes one before re-signalling
+      a loop error, `main` exits 70 for that case, and the stall guard writes a
+      reason-only report before exiting.  Known limits: metadata is validated
+      only for presence/non-emptiness, no per-sandbox global restriction policy
+      or config setter, no real Flatpak/sandbox engine exercised, no native
+      signal crash capture, and a sandboxed client running as another uid is
+      still refused by the peer-credential check.
 
 ---
 

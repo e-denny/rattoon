@@ -70,6 +70,7 @@
     wayland.test.tablet
     wayland.test.syncobj
     wayland.test.drm-lease
+    wayland.test.security-context
     wayland.test.viewporter
     wayland.test.subsurface
     wayland.test.damage-buffer

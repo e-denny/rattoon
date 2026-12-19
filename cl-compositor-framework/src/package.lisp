@@ -1753,6 +1753,7 @@ the INJECT-* calls stand in for an input device.")
   (:export
    #:headless-compositor
    #:make-headless-compositor
+   #:dump-state
    #:request-frame
    #:render-frame
    #:frame-pixel
@@ -2244,6 +2245,7 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
   (:import-from #:cf.backend.headless
                 #:headless-compositor
                 #:make-headless-compositor
+                #:dump-state
                 #:request-frame
                 #:write-frame-png
                 #:render-frame
@@ -2576,6 +2578,7 @@ defines it.")
    ;; The headless compositor
    #:headless-compositor
    #:make-headless-compositor
+   #:dump-state
    #:request-frame
    #:render-frame
    #:frame-pixel
