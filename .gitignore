@@ -13,3 +13,7 @@
 # asdf:make for the demo systems
 cl-wayland-client/demo-globals
 cl-wayland-server/wayland-server-demo
+
+# local agent skills (installed outside the repo)
+.agents/
+skills-lock.json
