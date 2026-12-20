@@ -84,6 +84,14 @@
 (defconstant +event-pointer-scroll-wheel+ 404)
 (defconstant +event-pointer-scroll-finger+ 405)
 (defconstant +event-pointer-scroll-continuous+ 406)
+;; Touch events.  DOWN starts a point, UP ends it, CANCEL cancels the device's
+;; stream and FRAME terminates one sample's group of points; MOTION moves a
+;; point without changing which surface it grabbed.
+(defconstant +event-touch-down+ 500)
+(defconstant +event-touch-up+ 501)
+(defconstant +event-touch-motion+ 502)
+(defconstant +event-touch-cancel+ 503)
+(defconstant +event-touch-frame+ 504)
 ;; Touchpad gestures.  Swipe and pinch start at 800, hold follows at 806; libinput
 ;; emits a gesture as begin, zero or more updates and an end.
 (defconstant +event-gesture-swipe-begin+ 800)
@@ -283,6 +291,28 @@
 
 (cffi:defcfun ("libinput_event_pointer_get_scroll_value" %pointer-get-scroll-value) :double
   (event :pointer) (axis :int))
+
+;; touch events.  The seat slot is the seat-wide non-negative point id (slot is
+;; per-device and may be -1 on a single-touch device); coordinates are
+;; transformed into the driver's output size.  A frame event carries no id or
+;; coordinates, and libinput warns if those getters are called on it.
+(cffi:defcfun ("libinput_event_get_touch_event" %get-touch-event) :pointer
+  (event :pointer))
+
+(cffi:defcfun ("libinput_event_touch_get_time" %touch-get-time) :uint32
+  (event :pointer))
+
+(cffi:defcfun ("libinput_event_touch_get_slot" %touch-get-slot) :int32
+  (event :pointer))
+
+(cffi:defcfun ("libinput_event_touch_get_seat_slot" %touch-get-seat-slot) :int32
+  (event :pointer))
+
+(cffi:defcfun ("libinput_event_touch_get_x_transformed" %touch-get-x) :double
+  (event :pointer) (width :uint32))
+
+(cffi:defcfun ("libinput_event_touch_get_y_transformed" %touch-get-y) :double
+  (event :pointer) (height :uint32))
 
 ;; gesture events.  dx/dy exist on swipe and pinch updates, scale and angle delta only
 ;; on pinch updates, cancelled only on the three end events; calling the others on an
@@ -548,6 +578,11 @@
     (404 . :scroll-wheel)
     (405 . :scroll-finger)
     (406 . :scroll-continuous)
+    (500 . :touch-down)
+    (501 . :touch-up)
+    (502 . :touch-motion)
+    (503 . :touch-cancel)
+    (504 . :touch-frame)
     (800 . :gesture-swipe-begin)
     (801 . :gesture-swipe-update)
     (802 . :gesture-swipe-end)
@@ -723,6 +758,8 @@ test can build these without a device, a descriptor or a library."
   (kind nil)
   (key 0 :type integer)
   (key-state nil)
+  ;; Touch point id (libinput's seat slot) for touch events other than frame.
+  (touch-id 0 :type integer)
   ;; Gesture fields: the finger count and timestamp belong to every gesture event,
   ;; the cancelled flag to the end events, scale and rotation to pinch updates.
   (fingers 0 :type integer)
@@ -852,6 +889,7 @@ teleports."
    (gestures :initform 0 :accessor input-driver-gesture-count)
    (tablet-tool-events :initform 0 :accessor input-driver-tablet-tool-count)
    (tablet-pad-events :initform 0 :accessor input-driver-tablet-pad-count)
+   (touch-events :initform 0 :accessor input-driver-touch-count)
    (ignored :initform 0 :accessor input-driver-ignored-count)
    (unknown-keys :initform 0 :accessor input-driver-unknown-key-count)
    (added :initform 0 :accessor input-driver-device-added-count)
@@ -1382,6 +1420,28 @@ kind only counts as ignored."
                       :phase :end
                       :time (raw-event-time raw)
                       :cancelled (raw-event-cancelled raw))))
+      (:touch-down
+       (incf (input-driver-touch-count driver))
+       (deliver driver :touch-down
+                (list :time (raw-event-time raw)
+                      :id (raw-event-touch-id raw)
+                      :x (raw-event-absolute-x raw)
+                      :y (raw-event-absolute-y raw))))
+      (:touch-motion
+       (incf (input-driver-touch-count driver))
+       (deliver driver :touch-motion
+                (list :time (raw-event-time raw)
+                      :id (raw-event-touch-id raw)
+                      :x (raw-event-absolute-x raw)
+                      :y (raw-event-absolute-y raw))))
+      ((:touch-up :touch-cancel)
+       (incf (input-driver-touch-count driver))
+       (deliver driver kind
+                (list :time (raw-event-time raw)
+                      :id (raw-event-touch-id raw))))
+      (:touch-frame
+       (incf (input-driver-touch-count driver))
+       (deliver driver :touch-frame (list :time (raw-event-time raw))))
       ((:tablet-tool-axis :tablet-tool-proximity :tablet-tool-tip
         :tablet-tool-button)
        (incf (input-driver-tablet-tool-count driver))
@@ -1559,6 +1619,22 @@ not later: libinput owns the event until it is destroyed."
                       (raw-event-tool-button-state raw)
                       (button-state-keyword
                        (%tablet-tool-get-button-state tool-event)))))))
+          ((:touch-down :touch-up :touch-motion :touch-cancel :touch-frame)
+           (let ((touch-event (%get-touch-event event)))
+             (setf (raw-event-time raw) (%touch-get-time touch-event))
+             (unless (eq kind :touch-frame)
+               (let ((seat-slot (%touch-get-seat-slot touch-event)))
+                 (setf (raw-event-touch-id raw)
+                       (if (minusp seat-slot)
+                           (max 0 (%touch-get-slot touch-event))
+                           seat-slot)))
+               (when (member kind '(:touch-down :touch-motion))
+                 (setf (raw-event-absolute-x raw)
+                       (%touch-get-x touch-event
+                                     (max 1 (input-driver-width driver)))
+                       (raw-event-absolute-y raw)
+                       (%touch-get-y touch-event
+                                     (max 1 (input-driver-height driver))))))))
           ((:tablet-pad-button :tablet-pad-ring :tablet-pad-strip
             :tablet-pad-key :tablet-pad-dial)
            (let* ((pad-event (%get-tablet-pad-event event))
@@ -1871,6 +1947,8 @@ focused client, and a tablet event takes the path a tablet from a test does."
                    :cancelled (field :cancelled)))
         ((:device-added :device-removed :tablet-tool :tablet-pad)
          (cf:handle-tablet-input compositor kind payload))
+        ((:touch-down :touch-motion :touch-up :touch-frame :touch-cancel)
+         (cf:handle-touch-input compositor kind payload))
         (t nil)))))
 
 (defun start-input (compositor &key (seat-name "seat0") (udev t) session sink)

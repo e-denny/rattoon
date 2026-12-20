@@ -85,7 +85,12 @@ so the recording is reversed to recover arrival order."
       "the legacy axis event is deliberately not decoded: libinput >= 1.19 also
        sends it in addition to the new scroll events, so decoding both scrolls
        twice")
-  (ok (null (li:event-kind 500)) "touch is not in this slice"))
+  (ok (eq :touch-down (li:event-kind 500)))
+  (ok (eq :touch-up (li:event-kind 501)))
+  (ok (eq :touch-motion (li:event-kind 502)))
+  (ok (eq :touch-cancel (li:event-kind 503)))
+  (ok (eq :touch-frame (li:event-kind 504)))
+  (ok (null (li:event-kind 505)) "no touch event above frame is decoded"))
 
 (deftest gesture-event-types-have-kinds
   (ok (eq :gesture-swipe-begin (li:event-kind li:+event-gesture-swipe-begin+)))
@@ -364,7 +369,7 @@ so the recording is reversed to recover arrival order."
     (li:apply-raw-event driver (raw nil))
     (ok (= 1 (li:input-driver-ignored-count driver)))
     (ok (= 1 (li:input-driver-event-count driver))
-        "it was seen and counted as ignored, which is what a touch event is")
+        "it was seen and counted as ignored")
     (ok (null (delivered :key)))))
 
 (deftest a-sink-that-signals-does-not-stop-decoding

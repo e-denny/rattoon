@@ -79,5 +79,6 @@ system is written by hand."
         :components
         ((:wayland-protocol "wlr-layer-shell-unstable-v1")
          (:wayland-protocol "wlr-screencopy-unstable-v1")
-         (:wayland-protocol "wlr-foreign-toplevel-management-unstable-v1"))))))))
+         (:wayland-protocol "wlr-foreign-toplevel-management-unstable-v1")
+         (:wayland-protocol "wlr-output-management-unstable-v1"))))))))
 )

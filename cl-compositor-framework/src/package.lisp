@@ -1472,6 +1472,7 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    #:input-driver-gesture-count
    #:input-driver-tablet-tool-count
    #:input-driver-tablet-pad-count
+   #:input-driver-touch-count
    #:input-driver-ignored-count
    #:input-driver-unknown-key-count
    #:input-driver-device-added-count
@@ -1548,6 +1549,7 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    #:raw-event-dial-delta
    #:raw-event-pad-mode
    #:raw-event-pad-mode-group
+   #:raw-event-touch-id
    #:event-kind
    #:button-name
    #:key-state-keyword
@@ -1575,6 +1577,11 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    #:+event-pointer-scroll-wheel+
    #:+event-pointer-scroll-finger+
    #:+event-pointer-scroll-continuous+
+   #:+event-touch-down+
+   #:+event-touch-up+
+   #:+event-touch-motion+
+   #:+event-touch-cancel+
+   #:+event-touch-frame+
    #:+event-gesture-swipe-begin+
    #:+event-gesture-swipe-update+
    #:+event-gesture-swipe-end+
@@ -1805,6 +1812,11 @@ the INJECT-* calls stand in for an input device.")
    #:output-width
    #:output-height
    #:output-scale
+   #:output-enabled-p
+   #:output-transform
+   #:output-refresh
+   #:output-physical-width
+   #:output-physical-height
    #:output-target
    #:output-last-items
    #:output-frame-history-p
@@ -1985,6 +1997,12 @@ the INJECT-* calls stand in for an input device.")
    #:inject-tablet-pad-dial
    #:inject-tablet-pad-mode-switch
    #:handle-tablet-input
+   #:inject-touch-down
+   #:inject-touch-motion
+   #:inject-touch-up
+   #:inject-touch-frame
+   #:inject-touch-cancel
+   #:handle-touch-input
    #:compositor-target
    #:compositor-frame-count
    #:compositor-frame-preparer
@@ -2303,6 +2321,11 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:output-width
                 #:output-height
                 #:output-scale
+                #:output-enabled-p
+                #:output-transform
+                #:output-refresh
+                #:output-physical-width
+                #:output-physical-height
                 #:output-target
                 #:output-last-items
                 #:output-frame-history-p
@@ -2476,6 +2499,12 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:inject-tablet-pad-dial
                 #:inject-tablet-pad-mode-switch
                 #:handle-tablet-input
+                #:inject-touch-down
+                #:inject-touch-motion
+                #:inject-touch-up
+                #:inject-touch-frame
+                #:inject-touch-cancel
+                #:handle-touch-input
                 #:compositor-frame-count
                 #:compositor-output-power
                 #:call-output-power
@@ -2633,6 +2662,11 @@ defines it.")
    #:output-width
    #:output-height
    #:output-scale
+   #:output-enabled-p
+   #:output-transform
+   #:output-refresh
+   #:output-physical-width
+   #:output-physical-height
    #:output-target
    #:output-last-items
    #:output-frame-history-p
@@ -2804,6 +2838,12 @@ defines it.")
    #:inject-tablet-pad-dial
    #:inject-tablet-pad-mode-switch
    #:handle-tablet-input
+   #:inject-touch-down
+   #:inject-touch-motion
+   #:inject-touch-up
+   #:inject-touch-frame
+   #:inject-touch-cancel
+   #:handle-touch-input
    #:start-input
    #:stop-input
    #:suspend-input

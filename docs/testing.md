@@ -67,12 +67,12 @@ ASDF. Assertions are Rove's own: `(ok FORM "description")` for a predicate, and
 `(ok (signals FORM 'condition-type))` for an expected error; a failure prints the test name,
 the assertion, its source location and the arguments' values.
 
-The scripts go through `wayland.test.runner`, which names the fifty-five suites instead of
+The scripts go through `wayland.test.runner`, which names the fifty-seven suites instead of
 letting Rove find them from the system. Rove's lookup maps each fasl back to its source, which
 only holds when the fasl is in ASDF's user cache; a build with a different output translation
 (a cold-cache check, a packager) would otherwise run zero suites and report success. The runner
 also fails when a named suite is missing or empty, so "green" always means the whole suite --
-1,593 tests at the time of writing -- ran.
+1,615 tests at the time of writing -- ran.
 
 `wayland.test.data-device` is the newest suite and the reason it exists is worth a sentence:
 GDK binds `wl_seat` only after it has seen `wl_compositor` **and** `wl_data_device_manager`
@@ -1066,6 +1066,19 @@ binding.  `wayland.test.io` adds surplus-descriptor cases, `wayland.test.server`
 the server-side surplus refusal, pool sealing and invalid surface scale/transform
 errors, and `wayland.test.client` adds the client-side surplus protocol error.
 `./scripts/fuzz.sh 10000` and `./scripts/fuzz-client.sh 10000` both pass after D278.
+
+The touch and output-management slice likewise has no hardware gate on this machine.
+`wayland.test.touch` (9 tests) covers the touch-capability seat, `get_touch` and its
+refusal, down/motion/up/frame ordering and serials, cancel and surface-destruction
+cleanup, per-client implicit grabs across two connections, the framework's hit test and
+grabbed-surface motion, and libinput's decoded touch payloads and C symbols.
+`wayland.test.output-management` (13 tests) covers the version-4 manager, head/mode/done
+announcement, custom-mode/scale/position/transform/adaptive-sync apply, test without
+mutation, disable/enable and state replay, stale serial cancellation, hotplug head finish,
+and the protocol errors for duplicate/unconfigured/used configurations, repeated
+properties, invalid enums and a mode belonging to another head.  `wayland.test.libinput`'s
+event-type table now includes touch 500–504.  No touch device or external output tool is
+exercised.
 
 ## 3. Wire codec
 

@@ -73,7 +73,11 @@ definitions and hooks apply as they are evaluated.  `--check-config` evaluates t
 against a throwaway session (D137-D141, D222).
 
 Surplus-descriptor detection landed in D278 and shm pools are opportunistically sealed
-against shrinking in D279.  Two roadmap quality items remain open and are not gate clauses:
+against shrinking in D279.  Touch input landed in D281 (per-point `wl_touch` seat state,
+framework injection and libinput touch decode, tested without touch hardware) and basic
+`wlr-output-management` in D282 (v4 head/mode/configuration state machine, framework head
+properties and apply/test, tested headless without an external output tool).  Two roadmap
+quality items remain open and are not gate clauses:
 `WAYLAND_DEBUG`-compatible tracing and the 50 ms cycle watchdog/dispatch budget; fixed-size
 in/out rings are not planned because the dynamic buffer is bounded by the maximum message size
 and the server's 64 KiB output high-water mark already supplies backpressure.

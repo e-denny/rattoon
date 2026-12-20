@@ -30,6 +30,7 @@ be presented.  Returns NIL."
   (forget-surface-color-management surface)
   (forget-surface-tearing-control surface)
   (forget-surface-pointer-constraints surface)
+  (forget-surface-touch-points surface)
   (forget-surface-syncobj surface)
   (forget-surface-viewport surface)
   ;; A sub-surface is a role, but one whose wl_subsurface object may outlive the

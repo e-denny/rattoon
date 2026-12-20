@@ -17406,3 +17406,125 @@ running a `:reserved` binding.  `wayland.test.input` gains
 `input input-method server client io keyboard-shortcuts-inhibit` run reports 6
 suites, 173 tests, 0 failed, 0 skipped; the full suite reports 55 suites, 1,593
 tests, 0 failed, 0 skipped; and `./scripts/purity-check.sh` reports `purity: ok`.
+
+
+## D281 — Touch input: per-point wl_touch focus, synthetic injection and libinput touch decode
+
+**Context.** `wl_seat.get_touch` created an inert object, no compositor advertised the touch
+capability, the framework had no way to inject or route a touch point, and `libinput.lisp` did
+not decode touch events 500–504.  The Phase 4 checklist's "touch and switch decoding" item and
+the Phase 6/7 `wl_touch` row both noted the gap.  There is no touch device on this machine, but
+the user asked for `wl_touch` now and will test it later on another device.
+
+**Decision.** Implement `wl_touch` end to end without requiring hardware.
+
+1. **Server seat state machine** (`cl-wayland-server/src/seat.lisp`, `objects.lisp`,
+   `events.lisp`, `surface-teardown.lisp`): a `touch-point` record lives on the seat and on the
+   surface its down event named, giving each active id an implicit grab of that surface's
+   client.  `srv:send-touch-down`/`-motion`/`-up`/`-frame`/`-cancel` and
+   `srv:seat-touch-point`/`seat-touch-points`/`seat-touch-for-client` are the seam.  Down/up
+   issue fresh display serials; down carries the surface and point id, motion/up route to the
+   grabbed client's live `wl_touch` objects only, and an active id cannot be reused until up or
+   cancel.  Each `wl_touch` object records whether it owes a `wl_touch.frame` so a batch
+   touching two clients gives each one frame; cancel clears that flag and removes every point
+   of the client (no frame follows).  Destroying a surface cancels and forgets its points;
+   destroying the client's last touch object drops its points without an event.  The missing
+   `wl_touch.frame` event method was added and exported; `get_touch` still refuses a seat
+   without the capability.
+2. **Framework seam** (`cl-compositor-framework/src/touch.lisp`): the headless seat now
+   advertises `pointer|keyboard|touch`, so clients can obtain a `wl_touch` object on a machine
+   with no device and tests can inject.  `cf:inject-touch-down` hit-tests layout coordinates
+   through the scene (the lock surface while locked) and sends surface-local coordinates;
+   motion/up are converted through the grabbed surface's scene transform so they keep going
+   to the same surface even outside its bounds; the pointer focus and cursor node are not
+   touched.  `cf:inject-touch-frame`/`-cancel` and `cf:handle-touch-input` complete the seam.
+3. **Libinput decode** (`cl-compositor-framework/src/libinput.lisp`): event types 500–504 map
+   to `:touch-down`/`:touch-up`/`:touch-motion`/`:touch-cancel`/`:touch-frame`; the seat slot is
+   the point id (falling back to the device slot when absent), time and transformed x/y are
+   copied into `raw-event` (new `touch-id`), the driver counts touch events, and the compositor
+   sink routes them to `cf:handle-touch-input`.
+
+**Consequences.** A client binding a touch-capable seat can create `wl_touch`, receive ordered
+down/motion/up/frame events with surface-local coordinates and per-point implicit grabs,
+receive cancel on surface destruction or explicit cancellation, and hear independent frames
+when a multi-touch batch spans clients.  Tests can inject the same path headless through
+`cf:inject-touch-*`, and a real touch device's libinput events reach it through
+`cf:handle-touch-input`.  Known limits: no real touch hardware or touch toolkit client has
+been exercised; the nested backend does not forward a parent's touch stream; there is no
+touch-to-output mapping policy beyond the scene hit test and no palm rejection or cross-surface
+hand-off; and switch events (libinput type 900) remain undecoded.
+
+**Evidence.** New suite `wayland.test.touch` (9 tests) pins touch capability and `get_touch`
+refusal, down/motion/up/frame order and payloads, cancel and surface destruction, per-client
+implicit grabs on two connections, the framework hit test and out-of-bounds motion, libinput
+payload delivery and every touch CFFI symbol.  `wayland.test.libinput` now classifies touch
+types 500–504 instead of calling type 500 ignored.  The full suite reports 57 suites, 1,615
+tests, 0 failed, 0 skipped; `./scripts/purity-check.sh` reports `purity: ok`.
+
+
+## D282 — wlr-output-management version 4: heads, modes, configurations and framework apply
+
+**Context.** The Phase 6 `wlr-output-management` row had only its XML vendored under
+`protocols/wlr-protocols/unstable/`.  A display configuration tool needs a manager that
+enumerates outputs including disabled ones, advertises each output's name, description, modes,
+enabled state, current mode, position, transform, scale and adaptive sync, and accepts a
+serial-checked configuration that can be tested or applied.  The framework already had output
+size/scale/adaptive-sync setters and rattoon's output model, but no protocol state machine or
+head/apply seam.  The user asked for basic `wlr-output-management`.
+
+**Decision.** Compile the vendored XML and implement version 4 across the server and framework.
+
+1. **Protocol metadata**: `cl-wayland-protocols` now generates
+   `wlr-output-management-unstable-v1` (five interfaces); `objects.lisp` gains the manager,
+   head, mode, configuration and configuration-head resource classes, and `events.lisp` sends
+   their events.
+2. **Server state machine** (`cl-wayland-server/src/output-management.lisp`): the manager
+   registers on the display, announces every head and its mode objects (server-chosen ids)
+   followed by `done` with a serial, and on every output notification diffs each head's
+   dynamic state and mode list so only changed properties go out and a fresh serial is sent.
+   A server-allocated head tracks its output key, its mode objects and last sent state; a
+   finished head/mode stays destroyable and inert.  Configurations record one entry per head
+   (`enable_head` creates a configuration head, `disable_head` a disabled marker), refuse
+   duplicates (`already_configured_head`), repeated properties (`already_set`), invalid custom
+   modes/transforms/scales/adaptive-sync states, foreign modes (`invalid_mode`), omitted heads
+   (`unconfigured_head`), reuse after apply/test (`already_used`) and invalid object types.
+   Apply/test compare the configuration serial with the manager's current serial, answering
+   `cancelled` when outputs changed in between.  The compositor answers three generics:
+   `output-management-heads`, `output-management-head-info` and `output-management-apply`
+   (default: no heads, no info, refuse).  `notify-output-management-changed` is the hook and
+   is suppressed around apply so `succeeded` precedes the head events; `configured` state is
+   transferred atomically through the compositor's validation.
+3. **Framework answer** (`cl-compositor-framework/src/output-management.lisp` and
+   `headless.lisp`): `make-headless-compositor` advertises the manager global.  `headless-output`
+   gains enabled, transform, refresh and physical-size slots; its head info derives one mode
+   from layout size times scale and the recorded refresh, omits `physical_size` when zero and
+   sends optional make/model/serial only if present.  Apply validates all changes first,
+   converts a requested mode back to layout coordinates at the requested scale, writes scale,
+   mode, refresh, position, transform, adaptive sync and enabled state, and calls
+   `update-output-events` for position/transform/enable changes.  Disabled outputs skip
+   rendering; `output-at` prefers enabled outputs; `send-output-events` carries the output
+   transform in `wl_output.geometry`; output creation, removal, resize, scale and adaptive
+   sync notify managers.
+
+**Consequences.** A raw client (or a tool speaking `zwlr_output_manager_v1`) binding the
+headless compositor sees its outputs and modes, can test a configuration without changing
+anything, can apply custom modes, scale, position, transform, adaptive sync and
+enable/disable with the protocol's atomic `done` updates, and receives cancelled for stale
+serial state and the protocol's errors for malformed requests.  Rattoon and tinywl inherit
+the global through the headless compositor.  Known basic limits: transform is recorded and
+reported but does not rotate rendered pixels; each head advertises only its derived current
+mode rather than a DRM connector's full mode list; physical size and make/model/serial are
+optional and unset for virtual outputs; disabling a head only skips rendering (it does not
+remove its `wl_output` or migrate windows); a requested mode's refresh is metadata only; the
+VT path does not reprogram a connector from this apply seam; make/model/serial are not read
+from hardware; and no external display configuration tool or real output hardware was
+exercised.
+
+**Evidence.** New suite `wayland.test.output-management` (13 tests) pins the version-4
+global, initial head/mode/done events and properties, custom mode/scale/position/transform/
+adaptive-sync apply (both wire and framework output state), test without mutation,
+disable/enable with state replay and skipped rendering, stale-serial cancellation, hotplug
+head/mode finish, and the protocol errors for duplicate/unconfigured/already-used
+configurations, duplicate properties, invalid custom mode/transform/scale/adaptive-sync, and
+a mode object belonging to another head.  The full suite reports 57 suites, 1,615 tests,
+0 failed, 0 skipped; `./scripts/purity-check.sh` reports `purity: ok`.

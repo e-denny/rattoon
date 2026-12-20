@@ -48,11 +48,17 @@ scene graph, seat and focus policy, and the shell protocol state machines."
                ;; them.
                (:file "src/tablet")
                (:file "src/tearing")
+               ;; The framework answers wlr-output-management's head list, head
+               ;; properties and apply/test through this file.
+               (:file "src/output-management")
                (:file "src/color")
                (:file "src/layer-shell")
                (:file "src/idle")
                (:file "src/logind")
                (:file "src/session-lock")
+               ;; Touch injection and libinput touch translation to the seat's
+               ;; per-point wl_touch seam.
+               (:file "src/touch")
                (:file "src/idle-inhibit")
                (:file "src/presentation-time")
                (:file "src/libinput")

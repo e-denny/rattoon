@@ -319,8 +319,8 @@ applies them, D49); `wl_shm_pool.resize` that grows and checks the file (D30); a
 input events need because they are produced outside any client's readable event. Gate clause
 12: `weston-eventdemo` prints the motion, button, scroll and key events we inject — including
 keycode 16 translated to "Q" with the shift mask — and a libxkbcommon probe parses the keymap
-we sent (`scripts/seat-gate.sh`). `wl_pointer.frame`, `wl_seat.release`, grabs and touch are
-the rest of the seat work.
+we sent (`scripts/seat-gate.sh`). `wl_pointer.frame` and `wl_seat.release` landed with
+D237, and the `wl_touch` state machine and injection seam with D281.
 
 **Phase 3c** adds the scene (`cf.scene` v0): `buffer`, `rect` and `image` nodes with positions
 in parent space, stacking by placement order, a front-to-back hit test that honours the
@@ -488,8 +488,9 @@ is answered with the `input` group: a permission on the device nodes, not on the
 nothing is grabbed and a live compositor keeps its keys. Clause 23 checks it -- the seat, every
 event node libinput will open, and an evdev code through the decoder into a real compositor's
 seat (34 checks, 1 skip: the live session's seat, which logind will not hand to a second
-controller). What it deliberately does not have yet: touch/tablet/gesture decoding, libxkbcommon
-keymaps, VT callbacks exercised live, hotplug inside a running compositor.
+controller). What that slice deliberately left for later: touch/tablet/gesture/switch decoding,
+libxkbcommon keymaps, VT callbacks exercised live, hotplug inside a running compositor (the
+decoders, keymap and live VT/hotplug work landed in later slices; switch decoding remains open).
 
 **4d** started with the keymap, which landed as D57: `cf.input` is libxkbcommon now -- the map
 compiled from the session's rules (`XKB_DEFAULT_LAYOUT` and friends) and serialized for clients,
@@ -1105,7 +1106,8 @@ explicit sync (`linux-drm-syncobj-v1`), tablet/touch/gestures, input methods
 supervision, X settings), virtual outputs, DRM leasing (`drm-lease-v1`), multi-GPU
 (D275), sandboxed client sockets (`security-context-v1`, D276), per-client log metadata
 and crash reports (D277), keyboard shortcuts inhibition (`keyboard-shortcuts-inhibit`,
-D280), and the “overview”/exposé class of features.  Output leasing beyond
+D280), touch input (`wl_touch`, D281), output management (`wlr-output-management`,
+D282), and the “overview”/exposé class of features.  Output leasing beyond
 `drm-lease-v1` remains open.
 
 ## 6. Protocol coverage matrix
@@ -1122,7 +1124,7 @@ Versions are the ones shipped by `wayland.xml` and `wayland-protocols` on this m
 | `wl_subcompositor`, `wl_subsurface` | 3 | landed (D177); needed by toolkits and lock screens |
 | `wl_compositor` v4, `damage_buffer` | 3 | landed (D178); swaylock, waybar and swaybg bind it |
 | `wl_seat`, `wl_pointer`, `wl_keyboard` | 3 | v11, incl. frame events |
-| `wl_touch` | 4 | with touch input |
+| `wl_touch` | 4 | landed (D281): per-point implicit grab, down/up/motion/frame/cancel, framework injection and libinput touch decode; synthetic/raw tests only, no touch hardware exercised |
 | `xdg-shell` | 3 | v7 XML, global advertised at v2 (tiled states, needed by `xwayland-satellite`); popups/grab polish in 6 |
 | `wl_data_device_manager` | 6 | clipboard/DnD |
 | `wl_fixes` | 6 | optional |
@@ -1137,7 +1139,7 @@ Versions are the ones shipped by `wayland.xml` and `wayland-protocols` on this m
 | `wlr-screencopy` | 6 | screenshots, portals |
 | `xdg-activation`, `wlr-foreign-toplevel` | 6 | launchers, taskbars |
 | `ext-session-lock` | 6 | lock screens |
-| `wlr-output-management` | 6 | display config tools |
+| `wlr-output-management` | 6 | v4 landed (D282): manager/head/mode/configuration state machine, framework head properties and apply/test; one derived mode per head, transform recorded but not rotated, disabled outputs skip rendering; no external tool or VT connector walk exercised |
 | `linux-dmabuf` | 5 | with GL renderer |
 | `linux-drm-syncobj-v1` | 7 | v1 landed (D261), explicit sync over DRM timeline syncobjs; advertise gate on dmabuf + timeline capability, CPU acquire wait and release signal |
 | `pointer-constraints`, `relative-pointer` | 7 | v1 landed (D266, D267), lock/confine state machine in `cl-wayland-server/src/pointer-constraints.lisp`, framework cursor freeze/clamp; relative motion with accelerated and unaccelerated deltas |
@@ -1191,7 +1193,7 @@ and CF already owned, so the port calls them instead of writing them again.
 | blur, shadows, rounded corners, animations | frame radius | 6 / 7 | rounded frame corners D163; blur, shadows and animations in 7 |
 | GLSL effect presets | no | 7 | requires GL renderer + shader loading |
 | HDR, VRR, tearing, direct scanout, explicit sync | no | 7 | |
-| keyboard, touchpad gestures, touch, tablets | keyboard/pointer | 6 | touch 4; pointer gestures forwarded through `pointer-gestures-v1` (D269); tablet-v2 and tool/pad decode landed (D271), no rattoon tablet policy yet |
+| keyboard, touchpad gestures, touch, tablets | keyboard/pointer | 6 | touch 4 landed (D281: seat state machine, framework injection, libinput decode; no touch hardware yet); pointer gestures forwarded through `pointer-gestures-v1` (D269); tablet-v2 and tool/pad decode landed (D271), no rattoon tablet policy yet |
 | input methods | no | 7 | `text-input-v3` + `input-method-v1` state machines and framework bridge (D270); no rattoon IME policy or on-screen keyboard placement yet |
 | pointer lock/confinement | yes | 7 | `pointer-constraints-v1` + `relative-pointer-v1` (D266, D267) |
 | Xwayland (on demand) | yes | 7 | `xwayland-satellite` needs only `xdg-shell` + `wp-viewporter` (D12); rattoon owns the lock/sockets, on-demand `-listenfd` start, `DISPLAY` and crash restart (D262) |

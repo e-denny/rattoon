@@ -39,7 +39,7 @@ decomposition is the part worth copying.
 | `cf.util.output-layout` | `wlr_output_layout` | 2 | arrangement in layout coordinates |
 | `cf.types.compositor`, `.surface`, `.region` | `wlr_compositor`, `wlr_surface` | 2 | core protocol objects + surface state machine; advertised at version 4, so `damage_buffer` is converted at commit and a buffer a surface still shows outlives its resource (D178) |
 | `cf.types.output` | `wlr_output` protocol side | 2 | `wl_output`, `zxdg_output_v1` |
-| `cf.types.seat`, `.cursor` | `wlr_seat`, `wlr_cursor` | 3 | focus, capabilities, pointer/keyboard/touch, cursor |
+| `cf.types.seat`, `.cursor` | `wlr_seat`, `wlr_cursor` | 3 | focus, capabilities, pointer/keyboard/touch, cursor; touch injection and libinput translation in `src/touch.lisp` (D281) |
 | `cf.types.xdg-shell` | `wlr_xdg_shell` | 3 | policy over the v1 state machine in `cl-wayland-server`; popups and positioners in 3f (D44); the global is advertised at v2, whose only addition is the tiled state values xwayland-satellite requires (D262) |
 | `cf.types.subcompositor` | `wlr_subcompositor` | 3 | the state machine and commit rule are `cl-wayland-server/src/subcompositor.lisp` (D177); the scene gathers a surface's sub-surfaces around its node every frame, so a window's place stays the compositor's |
 | `cf.types.layer-shell` | `wlr_layer_shell_v1` | 6 | panels, notifications, exclusive zones; the state machine is `cl-wayland-server/src/layer-shell.lisp`, the placement policy `cf.backend.headless`'s `src/layer-shell.lisp`, with the two policy seams a compositor answers -- `effective-layer`, `effective-exclusive-zone` and `layer-surface-hidden-p` (D180, D189) |
@@ -48,7 +48,7 @@ decomposition is the part worth copying.
 | `cf.types.screencopy` | `wlr_screencopy` | 6 | capture, portals |
 | `cf.types.session-lock` | `wlr_session_lock` | 6 | lock screens; the state machine is `cl-wayland-server/src/session-lock.lisp`, the policy `cf.backend.headless`'s `src/session-lock.lisp` (D173), and the flow -- idle clock, blank (and a VT screen's DPMS through the CRTC's ACTIVE property, D182/D185), lock request, child supervision, unlock restore -- is `src/idle.lisp` and rattoon's `src/lock.lisp` (D174); logind's sleep and session lock signals arrive through `src/dbus.lisp` and `src/logind.lisp` (D175) |
 | `cf.dbus` | (none) | 6 | the D-Bus wire protocol, spoken rather than linked: authenticate, negotiate descriptor passing, call, and listen for logind's signals (D175, D176) |
-| `cf.types.activation`, `.foreign-toplevel`, `.output-management`, `.idle-inhibit`, `.shortcuts-inhibit` | same | 6 | desktop integration; `idle-inhibit` (D167), `xdg-activation`/`foreign-toplevel` (D172) and `keyboard-shortcuts-inhibit` (D280) are implemented, `wlr-output-management` remains open |
+| `cf.types.activation`, `.foreign-toplevel`, `.output-management`, `.idle-inhibit`, `.shortcuts-inhibit` | same | 6 | desktop integration; `idle-inhibit` (D167), `xdg-activation`/`foreign-toplevel` (D172), `keyboard-shortcuts-inhibit` (D280) and `wlr-output-management` (D282) are implemented |
 | `cf.types.color` | `wlr_color_management` / output colour metadata | 7 | `wp_color_manager_v1` state machine in `cl-wayland-server/src/color-management.lisp`, the framework's output description and preference hooks in `src/color.lisp`, and the renderer's gamut/transfer tone mapping in `cf.render` (D259); the DRM connector's `HDR_OUTPUT_METADATA`/`Colorspace` programming is still open |
 | `cf.types.drm-lease` / `cf.drm-lease` | `wlr_drm_lease_v1` | 7 | `wp_drm_lease_device_v1` and its connector, request and lease state machine in `cl-wayland-server/src/drm-lease.lisp`; libdrm `drmModeCreateLease`/`drmModeRevokeLease` in `cf.backend.drm`, the card's connector offers and backend calls in `src/drm-lease.lisp`, and VT-session advertisement with revoke on disable and hotplug sync, one device per card (D274, D275) |
 | `cf.types.security-context` | `wlr_security_context_v1` | 7 | `wp_security_context_manager_v1` and `wp_security_context_v1` state machines in `cl-wayland-server/src/security-context.lisp`; display-owned committed listeners, accepted clients tagged with sandbox metadata, and the manager global hidden from sandboxed clients (D276); the headless compositor advertises the manager global |
@@ -808,7 +808,8 @@ preset reaches the picture-bearing leaves of the tree (D258).
 
 *Phase 3b implements the seat, the keymap, focus and the pointer/keyboard events. Phase 3c adds
 pointer focus that follows the pointer, click-to-focus and a drawn cursor (D32). Grabs, the
-focus stack, cursor shapes and touch are still ahead.*
+focus stack and cursor shapes landed in later slices (D51, D169); touch's seat state machine
+and framework seam landed with D281.*
 
 - **Focus** is explicit: `(set-keyboard-focus seat surface serial)`,
   `(set-pointer-focus seat surface x y serial)`. Enter/leave, `set_activated` on the toplevel,
@@ -852,6 +853,22 @@ focus stack, cursor shapes and touch are still ahead.*
   sends protocol events, `cf:handle-tablet-input` translates libinput device and
   tool/pad payloads into the same calls, and `set_cursor` / the cursor-shape tool
   half are gated on the tool's proximity serial.
+- **Touch** (D281): `cl-wayland-server/src/seat.lisp` owns one active point record
+  per touch id, held on both the seat and the surface it went down on.  A point
+  implicitly grabs that surface's client until `up`, `cancel` or surface destruction;
+  motion and up carry surface-local coordinates and route only to that client's
+  `wl_touch` objects.  Each object remembers whether it owes a `wl_touch.frame`, so a
+  batch touching two clients gives each exactly one terminator; `cancel` applies to a
+  client's whole active set and clears the flag.  `src/touch.lisp` implements
+  `cf:inject-touch-down`/`-motion`/`-up`/`-frame`/`-cancel` and
+  `cf:handle-touch-input`: a down hit-tests layout coordinates to a surface (the lock
+  surface while locked), does not move the pointer, and motion converted through the
+  grabbed surface's scene transform keeps adding coordinates to the same surface even
+  when the finger leaves its bounds.  libinput touch types 500–504 decode in
+  `src/libinput.lisp` using the seat slot as the point id and transformed output
+  coordinates.  Known limits: no real touch device has been exercised, the nested
+  backend does not forward a parent's touch stream, and there is no touch-to-output
+  policy beyond the scene hit test.
 - **Pointer constraints and relative motion** (D266, D267): the constraint state machine
   lives in `cl-wayland-server/src/pointer-constraints.lisp`, and the seat evaluates a
   surface's constraint at the three moments its answer can change -- pointer focus, motion,
@@ -924,9 +941,10 @@ focus stack, cursor shapes and touch are still ahead.*
   bare **Print**, which writes the frame to a PNG under `$XDG_CACHE_HOME/rattoon/` (D76) --
   a screenshot without a screencopy protocol, because the frame the CRTC is showing is in this
   process's own memory, and comparing two compositors' pixels needs both sides to have a file.
-- **Capabilities** are recomputed from actual devices and re-advertised on change. Today the
-  headless backend advertises `pointer|keyboard`; touch is not advertised and `get_touch` is
-  refused with `missing_capability`, which is what the protocol asks for.
+- **Capabilities** are recomputed from actual devices and re-advertised on change. The
+  headless backend advertises `pointer|keyboard|touch`, so a client can obtain a `wl_touch`
+  object on a machine with no touch device and tests can inject touch points; a seat without
+  the touch bit still refuses `get_touch` with `missing_capability`, as the protocol asks.
 - **Keymap**: one keymap per seat, compiled with libxkbcommon and sent via
   `wl_keyboard.keymap` as a sealed memfd, with `repeat_info` after it (D28). The keymap is
   compiled from the *rules* — `evdev` model, and the layout, variant and options the session
@@ -1330,6 +1348,28 @@ rectangle because there is no per-manager damage log, and `overlay_cursor` canno
 honoured in the exclusion direction because the frame is the composited frame.  A second
 advertised output has no frame behind it and answers `failed`.
 
+**wlr-output-management** (D282): `cl-wayland-server/src/output-management.lisp` owns
+`zwlr_output_manager_v1` at version 4, its server-allocated head and mode objects, and the
+configuration/configuration-head state machine.  Bind announces every head, its modes and
+its properties followed by `done` with a serial; later output changes send only what changed
+and a fresh serial, while a configuration made from an old serial is answered `cancelled`.
+Apply and test validate that every current head was configured and answer exactly one of
+`succeeded`, `failed` or `cancelled`; duplicate heads, unconfigured heads, reused
+configurations, duplicate properties, invalid modes/transforms/scales/adaptive-sync states
+and foreign mode objects produce the protocol's errors.  The server asks the compositor
+three questions -- `output-management-heads`, `output-management-head-info` and
+`output-management-apply` -- implemented in `src/output-management.lisp` for every
+headless output (its mode is its layout size times scale, refresh recorded; a custom mode
+defines the layout size back from the new scale, and position, transform, adaptive sync and
+enable/disable write the output model).  Framework output setters call
+`srv:notify-output-management-changed`, and the protocol suppresses that notification while
+applying so `succeeded` precedes the resulting head events.  Known basic limits: transform
+is recorded and reported but does not rotate pixels; a head advertises one derived mode
+rather than a connector's full DRM mode list; physical size and make/model/serial are
+optional and only sent when the compositor supplies them; a disabled head skips rendering
+but is not removed from `wl_output` or its windows migrated; and no external tool or VT
+connector walk has been exercised.
+
 **xdg-activation and wlr-foreign-toplevel**: one asks the compositor to bring a window
 forward, the other lets a bar see the windows and ask for things.  The activation token
 is a display-wide, single-use, expiring string: a launcher makes it from an input
@@ -1447,6 +1487,7 @@ ranges, initial events and the protocol set to compile:
    (fractional-scale  :version 1)
    (viewporter        :version 1)
    (wlr-screencopy    :version 3)
+   (wlr-output-management :version 4)
    (xdg-activation    :version 1)
    (wlr-foreign-toplevel :version 3)
    (ext-session-lock  :version 1)

@@ -181,6 +181,9 @@ allowed to free per-client state (docs/architecture.md §7)."))
                               :accessor display-foreign-toplevel-managers)
    (foreign-toplevel-toplevels :initform nil
                                :accessor display-foreign-toplevel-toplevels)
+   ;; The zwlr_output_manager_v1 resources bound to this display, so an output
+   ;; change made by the compositor reaches every display configuration client.
+   (output-managers :initform nil :accessor display-output-managers)
    ;; The compositor serving this display, when there is one.  A display is
    ;; created before the compositor object that drives it, so the link is filled
    ;; in afterwards; it exists so a protocol request that names no surface -- a
@@ -415,6 +418,11 @@ output can change while a client is bound to it."))
    ;; the links so no later event names a destroyed surface.
    (tablet-tools :initform nil :accessor surface-tablet-tools)
    (tablet-pads :initform nil :accessor surface-tablet-pads)
+   ;; The active touch points currently focused on this surface.  A touch point
+   ;; belongs to the surface it went down on for the whole sequence (an implicit
+   ;; grab), so a multi-touch gesture can span surfaces; this reverse list lets
+   ;; surface destruction cancel and forget the points it owned.
+   (touch-points :initform nil :accessor surface-touch-points)
    ;; The live zwp_idle_inhibitor_v1 objects made for this surface.  An idle
    ;; inhibitor is not a role: it does not change what the surface is, only what
    ;; the compositor may do to the output while the surface is visible.  More
@@ -859,6 +867,10 @@ and it does not: what changed, and whether anything changed at all."))
    (pointer-focus :initform nil :accessor seat-pointer-focus)
    (pointer-x :initform 0 :accessor seat-pointer-x)
    (pointer-y :initform 0 :accessor seat-pointer-y)
+   ;; The active touch points, newest first.  Touch has no single seat focus:
+   ;; each point implicitly grabs the surface its down event named, so focus is
+   ;; tracked per point and motion/up route back to that surface's client.
+   (touch-points :initform nil :accessor seat-touch-points)
    ;; Keycodes physically down, so a focus change can tell the new client
    ;; which presses it is not seeing (wl_keyboard.enter carries the array).
    (pressed-keys :initform nil :accessor seat-pressed-keys)
@@ -975,15 +987,44 @@ client's last set_cursor request."))
 
 Keymap, repeat_info, enter, leave, key and modifiers are the events carried."))
 
+(defstruct (touch-point
+            (:constructor make-touch-point (seat id surface x y)))
+  "One active touch point on a seat.
+
+SEAT owns the point; ID is the wl_touch point id the client was given, SURFACE
+is the surface the down event named (and the implicit grab target for the whole
+sequence), and X and Y are the latest surface-local coordinates the backend
+reported.  The point lives on both the seat and its surface so an up event and
+surface destruction each find it without scanning every seat."
+  seat
+  id
+  surface
+  x
+  y)
+
 (defclass touch (resource)
   ((seat :initarg :seat :initform nil :accessor touch-seat)
-   (surface :initform nil :accessor touch-surface))
+   (surface :initform nil :accessor touch-surface)
+   ;; Whether this touch object has received an event since the last
+   ;; wl_touch.frame it was sent.  Frames are per wl_touch object, and a frame
+   ;; batch may touch several clients (one finger on each of two surfaces), so
+   ;; each object remembers whether it is owed a frame instead of the seat
+   ;; guessing from active points: an up can empty the point list before the
+   ;; frame goes out.
+   (frame-needed-p :initform nil :accessor touch-frame-needed-p)
+   ;; The point ids this object has been told about with a down event and not
+   ;; yet up/cancel.  A client may create a second wl_touch while a sequence is
+   ;; active; it must not receive motion or up for an id whose down it never
+   ;; saw, so each object tracks the ids it owns.
+   (active-ids :initform nil :accessor touch-active-ids))
   (:documentation
-   "wl_touch: the object that exists so a capability-less seat never answers
-with an implementation error.
+   "wl_touch: down, up, motion, frame and cancel for one client.
 
-No compositor capability advertises touch and no backend injects it, so the
-object exists, receives nothing, and is released normally."))
+SURFACE records the surface of the most recent down routed to this object, for
+inspection; the seat tracks active points per id, because one client may hold
+several points over several surfaces.  ACTIVE-IDS are the point ids whose down
+this object heard and whose up has not arrived.  FRAME-NEEDED-P is set whenever
+an event is queued on this object and cleared when wl_touch.frame is sent."))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The data device, wl_data_device_manager version 3
@@ -1514,6 +1555,100 @@ its layout coordinates.  BUFFER-WIDTH and BUFFER-HEIGHT are the size the client
 must allocate, already multiplied by SCALE.  The frame answers exactly one copy
 request: STATE says whether it is still waiting, has been filled, or has
 nothing to give."))
+
+;;; ---------------------------------------------------------------------------
+;;; Output management
+;;;
+;;; zwlr_output_manager_v1, zwlr_output_head_v1, zwlr_output_mode_v1,
+;;; zwlr_output_configuration_v1 and zwlr_output_configuration_head_v1.  The
+;;; state machine is OUTPUT-MANAGEMENT.LISP; head identity and the actual
+;;; applying of a configuration are compositor answers.
+;;; ---------------------------------------------------------------------------
+
+(defclass zwlr-output-manager-v1 (resource)
+  ((compositor :initform nil :accessor zwlr-output-manager-v1-compositor)
+   ;; The head resources this manager has announced, in the order they were
+   ;; created.  A head that disappears is sent finished and removed from this
+   ;; list, though the client still owns its id until it releases it.
+   (heads :initform nil :accessor zwlr-output-manager-v1-heads)
+   ;; The serial last sent in done; a configuration made from an older serial
+   ;; is cancelled when applied or tested.
+   (serial :initform 0 :accessor zwlr-output-manager-v1-serial)
+   (stopped-p :initform nil :accessor zwlr-output-manager-v1-stopped-p))
+  (:documentation
+   "zwlr_output_manager_v1: one client's view of the compositor's heads.
+
+Serial numbers the current configuration snapshot.  STOP sends finished and
+retires the manager; existing head and mode resources remain the client's
+responsibility to release."))
+
+(defclass zwlr-output-head-v1 (resource)
+  ((manager :initform nil :accessor zwlr-output-head-v1-manager)
+   ;; The compositor's opaque head key this resource describes; NIL once the
+   ;; head has finished or the manager is gone.
+   (output :initform nil :accessor zwlr-output-head-v1-output)
+   ;; Modes announced on this head, as (mode-plist . mode-resource) pairs.
+   (modes :initform nil :accessor zwlr-output-head-v1-modes)
+   ;; The dynamic head state last sent, used to send only what changed.
+   (state :initform nil :accessor zwlr-output-head-v1-state)
+   (finished-p :initform nil :accessor zwlr-output-head-v1-finished-p))
+  (:documentation
+   "zwlr_output_head_v1: one readonly view of a compositor output.
+
+OUTPUT is the compositor's head key, MODES are the mode objects advertised for
+it, and STATE is the snapshot last sent so a change sends only the changed
+properties.  A finished head becomes inert until the client releases it."))
+
+(defclass zwlr-output-mode-v1 (resource)
+  ((head :initform nil :accessor zwlr-output-mode-v1-head)
+   (mode :initform nil :accessor zwlr-output-mode-v1-mode)
+   (finished-p :initform nil :accessor zwlr-output-mode-v1-finished-p))
+  (:documentation
+   "zwlr_output_mode_v1: one mode of a head.
+
+MODE is the plist that was announced (:WIDTH :HEIGHT :REFRESH :PREFERRED-P).
+A finished mode stays destroyable and receives no further events."))
+
+(defclass zwlr-output-configuration-v1 (resource)
+  ((manager :initform nil :accessor zwlr-output-configuration-v1-manager)
+   (compositor :initform nil :accessor zwlr-output-configuration-v1-compositor)
+   (serial :initform 0 :accessor zwlr-output-configuration-v1-serial)
+   ;; Each configured head is (head-resource . configuration-head-resource) for
+   ;; enable_head, or (head-resource . :disabled) for disable_head.
+   (heads :initform nil :accessor zwlr-output-configuration-v1-heads)
+   (used-p :initform nil :accessor zwlr-output-configuration-v1-used-p))
+  (:documentation
+   "zwlr_output_configuration_v1: one pending output configuration.
+
+HEADS records which heads were enabled or disabled and at most one
+configuration_head object per enabled head.  USED-P becomes true once apply or
+test has answered; every request but destroy is then a protocol error."))
+
+(defclass zwlr-output-configuration-head-v1 (resource)
+  ((configuration :initform nil
+                  :accessor zwlr-output-configuration-head-v1-configuration)
+   (head :initform nil :accessor zwlr-output-configuration-head-v1-head)
+   (mode-set-p :initform nil :accessor zwlr-output-configuration-head-v1-mode-set-p)
+   (mode :initform nil :accessor zwlr-output-configuration-head-v1-mode)
+   (position-set-p :initform nil
+                   :accessor zwlr-output-configuration-head-v1-position-set-p)
+   (position :initform nil :accessor zwlr-output-configuration-head-v1-position)
+   (transform-set-p :initform nil
+                    :accessor zwlr-output-configuration-head-v1-transform-set-p)
+   (transform :initform 0 :accessor zwlr-output-configuration-head-v1-transform)
+   (scale-set-p :initform nil
+                :accessor zwlr-output-configuration-head-v1-scale-set-p)
+   (scale :initform 1 :accessor zwlr-output-configuration-head-v1-scale)
+   (adaptive-sync-set-p :initform nil
+                        :accessor zwlr-output-configuration-head-v1-adaptive-sync-set-p)
+   (adaptive-sync-p :initform nil
+                    :accessor zwlr-output-configuration-head-v1-adaptive-sync-p))
+  (:documentation
+   "zwlr_output_configuration_head_v1: the requested changes for one head.
+
+Each property has a SET-P flag because the protocol makes setting the same
+property twice `already_set`; MODE and the custom mode share one flag because
+only one mode may be chosen."))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Activation and the taskbar's view of the windows

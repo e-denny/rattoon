@@ -118,6 +118,20 @@ with."))
    (description :initarg :description
                 :initform "cl-compositor-framework headless output"
                 :accessor output-description)
+   ;; Physical dimensions in millimetres when known, or zero for a virtual
+   ;; output.  Output management omits physical_size rather than inventing one
+   ;; for an output that has no panel behind it.
+   (physical-width :initarg :physical-width :initform 0 :accessor output-physical-width)
+   (physical-height :initarg :physical-height :initform 0 :accessor output-physical-height)
+   ;; Whether this output is enabled.  A disabled output remains advertised by
+   ;; wlr-output-management as a head but is not rendered; enabling it resumes
+   ;; its frames.
+   (enabled-p :initarg :enabled-p :initform t :accessor output-enabled-p)
+   ;; The head's transform, 0..7 as wl_output.transform spells it, and its
+   ;; mode's refresh in mHz (zero means unspecified).  Transform is recorded and
+   ;; reported; rotating rendered pixels is not implemented yet.
+   (transform :initarg :transform :initform 0 :accessor output-transform)
+   (refresh :initarg :refresh :initform 60000 :accessor output-refresh)
    ;; The output's rectangle in the compositor's layout space.  Two outputs side by
    ;; side are (0, 0) and (width, 0); the scene is one tree in that space and each
    ;; output draws the part of it inside its own rectangle.
@@ -534,8 +548,10 @@ agreeing about one number."
 
 A pointer outside every output -- which a stale injected event can produce -- answers
 the primary output rather than nothing: placement has to put a window somewhere."
-  (or (find-if (lambda (output) (output-contains-p output x y))
+  (or (find-if (lambda (output) (and (output-enabled-p output)
+                                     (output-contains-p output x y)))
                (compositor-outputs compositor))
+      (find-if #'output-enabled-p (compositor-outputs compositor))
       (compositor-primary-output compositor)))
 
 (defun output-client-resource (output client)
@@ -597,6 +613,7 @@ means the size it passed, so the output exists without being announced anywhere.
 
 (defun send-output-events (output width height &key (scale 1) (x 0) (y 0)
                                                 (name "HEADLESS-1")
+                                                (transform 0)
                                                 (description
                                                  "cl-compositor-framework headless output"))
   "Send the output events for a WIDTH x HEIGHT output, ending with wl_output.done.
@@ -620,7 +637,7 @@ can change while a client is bound."
         ;; layout region into device pixels with it; only the protocol's scale event
         ;; is a whole number, and that is rounded up below.
         (srv:output-scale output) scale)
-  (wl-output.geometry output 0 0 0 0 0 "rattoon" "headless" 0)
+  (wl-output.geometry output 0 0 0 0 0 "rattoon" "headless" transform)
   (wl-output.mode output 1 (round (* width scale)) (round (* height scale)) 60000)
   ;; wl_output.scale is an integer, and the ceiling is the useful one: a client without
   ;; fractional-scale draws at that density and this compositor samples it down, which
@@ -645,10 +662,13 @@ have changed, but the message is idempotent and the size has).  Returns COMPOSIT
                                    :scale (output-scale state)
                                    :x (output-x state) :y (output-y state)
                                    :name (output-name state)
+                                   :transform (output-transform state)
                                    :description (output-description state))
                (srv:notify-xdg-output-changed resource))))
   (dolist (surface (compositor-surfaces compositor))
     (srv:notify-fractional-scale-changed surface))
+  (when (slot-boundp compositor 'display)
+    (srv:notify-output-management-changed (compositor-display compositor)))
   compositor)
 
 (defun make-headless-output (compositor &key (name "HEADLESS-1")
@@ -657,7 +677,9 @@ have changed, but the message is idempotent and the size has).  Returns COMPOSIT
                                            (x 0) (y 0) width height (scale 1)
                                            (primary-p nil) (target t)
                                            (color-description nil)
-                                           (adaptive-sync-p nil))
+                                           (adaptive-sync-p nil)
+                                           (physical-width 0) (physical-height 0)
+                                           (transform 0) (refresh 60000))
   "Make one output on COMPOSITOR, announce it, and return it.
 
 NAME and DESCRIPTION are what wl_output and xdg-output say, X and Y are the output's
@@ -684,6 +706,9 @@ layout size times it, rounded to whole device pixels."
                                 :name name :description description
                                 :x x :y y :width width :height height :scale scale
                                 :target target
+                                :physical-width physical-width
+                                :physical-height physical-height
+                                :transform transform :refresh refresh
                                 :color-description (or color-description
                                                        (srv:color-description-srgb))
                                 :adaptive-sync-p (and adaptive-sync-p t)
@@ -710,6 +735,7 @@ layout size times it, rounded to whole device pixels."
                                               :x (output-x output)
                                               :y (output-y output)
                                               :name (output-name output)
+                                              :transform (output-transform output)
                                               :description (output-description output))))))
     (setf (output-global output) global
           (compositor-outputs-list compositor)
@@ -718,13 +744,17 @@ layout size times it, rounded to whole device pixels."
       (setf (compositor-primary-output compositor) output))
     (when (and target (not (output-primary-p output)))
       (render:fill-target target (compositor-background compositor)))
+    (when (slot-boundp compositor 'display)
+      (srv:notify-output-management-changed (compositor-display compositor)))
     output))
 
 (defun add-output-global (compositor &key (name "HEADLESS-2")
                                           (description "cl-compositor-framework headless output")
                                           (x nil) (y 0) width height (scale 1) (target t)
                                           (color-description nil)
-                                          (adaptive-sync-p nil))
+                                          (adaptive-sync-p nil)
+                                          (physical-width 0) (physical-height 0)
+                                          (transform 0) (refresh 60000))
   "Advertise and render an extra output on COMPOSITOR; return its wl_output GLOBAL.
 
 WIDTH, HEIGHT and SCALE default to the primary output's, and X defaults to the primary
@@ -750,7 +780,11 @@ is also on COMPOSITOR-OUTPUTS."
                            :scale scale
                            :target target
                            :color-description color-description
-                           :adaptive-sync-p adaptive-sync-p))))
+                           :adaptive-sync-p adaptive-sync-p
+                           :physical-width physical-width
+                           :physical-height physical-height
+                           :transform transform
+                           :refresh refresh))))
 
 (defun remove-output-global (compositor global)
   "Withdraw a wl_output GLOBAL from COMPOSITOR's display and stop drawing it.
@@ -773,6 +807,7 @@ GLOBAL."
         (when (eq (surface-output-state surface) output)
           (setf (surface-output surface) (compositor-primary-output compositor))))
       (srv:remove-global (compositor-display compositor) global)
+      (srv:notify-output-management-changed (compositor-display compositor))
       (setf (compositor-dirty-p compositor) t))
     global))
 
@@ -947,7 +982,8 @@ global stays at version 3 rather than naming a device that does not exist."
          (seat (srv:make-seat display
                               :name "seat0"
                               :capabilities (logior srv:+wl-seat-capability-pointer+
-                                                    srv:+wl-seat-capability-keyboard+)))
+                                                    srv:+wl-seat-capability-keyboard+
+                                                    srv:+wl-seat-capability-touch+)))
          (scale (max 1 scale))
          (renderer (or renderer (render:reference-renderer)))
          (compositor (make-instance compositor-class
@@ -1078,6 +1114,9 @@ global stays at version 3 rather than naming a device that does not exist."
     ;; protocol lives in the server's WLR-SCREENCOPY.LISP; the pixels and the output's
     ;; geometry are the two methods above.
     (srv:add-screencopy-manager-global display)
+    ;; Output management: display configuration tools list the heads, modes and
+    ;; geometry and ask for a validated configuration to be tested or applied.
+    (srv:add-output-management-manager-global display)
     ;; Activation tokens: a launcher hands another client the right to raise itself,
     ;; and this compositor shows and focuses the window it names.  The state machine
     ;; is the server's XDG-ACTIVATION.LISP.
@@ -3379,6 +3418,8 @@ with one output installs it on the compositor, and a backend driving several
 connectors installs it on each output, so every connector has its own buffers, its own
 repairer and its own flip.  An output with neither draws into its TARGET and presents
 nothing, which is what the framework itself owns."
+  (unless (output-enabled-p output)
+    (return-from render-output-frame nil))
   (let* ((primary-p (eq output (compositor-primary-output compositor)))
          (preparer (or (output-frame-preparer output)
                        (and primary-p (compositor-frame-preparer compositor))))

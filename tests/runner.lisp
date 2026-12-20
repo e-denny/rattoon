@@ -62,10 +62,12 @@
     wayland.test.cursor-shape
     wayland.test.xcursor
     wayland.test.output-protocols
+    wayland.test.output-management
     wayland.test.color-management
     wayland.test.tearing-control
     wayland.test.pointer-constraints
     wayland.test.pointer-gestures
+    wayland.test.touch
     wayland.test.text-input
     wayland.test.input-method
     wayland.test.tablet

@@ -436,9 +436,11 @@ explicitly authorized step (it maps a window on the user's desktop).
 - [x] a session's own acceleration speed and profile and its scrolling direction: the
       settings are written to every pointer as it arrives and to the ones already open,
       which is why the driver keeps a reference to each device (D194)
-- [ ] touch and switch decoding — still open (`cf.backend.libinput` decodes
-      gestures and tablet tools/pads since D269/D271, but libinput touch and switch
-      events are not decoded; `wl_touch` is served only as an inert object)
+- [ ] touch and switch decoding — touch decoding and the framework `wl_touch` seam
+      landed in D281 (`cf.backend.libinput` decodes touch types 500–504, `src/touch.lisp`
+      injects and hit-tests touch points, and the seat advertises touch); libinput
+      switch events (type 900) are still not decoded.  No real touch hardware has
+      been exercised yet.
 - [x] xkb keymap compile, state, mods, keysyms, repeat (D57)
 - [x] keymap memfd to clients: the rules-compiled map, parsed back and by a real client (D57)
 - [ ] device-specific keymaps — still open; one xkb keymap per seat, which is
@@ -927,8 +929,16 @@ Protocols (PLAN §6 "phase 6" rows)
       rectangle, the two protocol errors, and the compositor's two answers (an output's frame
       size and scale, and its pixels).  A second advertised output answers `failed`, because
       only one scene is rendered
-- [ ] `wlr-output-management` (basic) — still open; the XML is vendored but no
-      manager/head/configuration state machine exists
+- [x] `wlr-output-management` (basic) (D282): `cl-wayland-server/src/output-management.lisp`
+      implements manager/head/mode/configuration/configuration-head at version 4 with
+      mode and property validation, serials, stale-configuration cancellation and the
+      protocol's errors; `cl-compositor-framework/src/output-management.lisp` answers the
+      head list, head properties and apply/test for each headless output, advertises the
+      manager global, and skips rendering a disabled output.  Limits: transform is
+      recorded and reported but not rotated; a head advertises its one derived mode
+      (layout size times scale, refresh); disable skips rendering without migrating
+      windows or removing its `wl_output`; and no external tool or VT connector walk has
+      been exercised.
 - [x] `xdg-activation` v1 and `wlr-foreign-toplevel-management` v3 (D172): a
       display-wide, single-use, expiring token redeemed for a surface's activation; the
       manager and handles a taskbar binds, with title, application id, outputs, state and
@@ -946,8 +956,12 @@ Protocols (PLAN §6 "phase 6" rows)
       restore and the input policy while locked -- landed with D174; logind's sleep
       and session lock signals landed with D175 (the D-Bus client in `src/dbus.lisp`,
       the subscription in `src/logind.lisp`)
-- [ ] `wl_touch` if a touch device is available — still open: `wl_seat.get_touch`
-      creates an inert object and no touch device decode or injection exists
+- [x] `wl_touch` (D281): the seat tracks per-point implicit grabs (down/up/motion/frame/
+      cancel), `srv:send-touch-*` and `cf:inject-touch-*` provide the injection seam, the
+      headless seat advertises `pointer|keyboard|touch`, hit testing converts layout
+      coordinates to surface-local coordinates, and libinput types 500–504 decode into
+      the same path.  Tested with synthetic injection and raw libinput events; a real touch
+      device (and nested-parent touch forwarding) was not available on this machine.
 
 Decorations and text
 - [x] `SET-DECORATION` and per-rule `:decoration` overrides: active/inactive border and
@@ -1188,8 +1202,8 @@ Session
       and offers connected connectors only; the VT session advertises one device per
       card, revokes on a VT disable and syncs offers on the connector poll.  The real
       kernel lease path is not automated (it needs DRM master from a VT session);
-      `wlr-output-management` remains open, and multi-GPU is the separate item below
-      (D275).
+      `wlr-output-management` landed separately in D282, and multi-GPU is the separate
+      item below (D275).
 - [x] animated workspace transitions, `:reveal`, and overview animations (D251, D252, D253)
 - [x] sandboxed client sockets, per-client logging, crash reporting (D276, D277).
       `wp_security_context_manager_v1` version 1 in

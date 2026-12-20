@@ -266,6 +266,9 @@ reaching the wire."
 (defmethod wl-touch.motion ((touch touch) time id x y)
   (send-event touch +wl-touch-motion+ time id x y))
 
+(defmethod wl-touch.frame ((touch touch))
+  (send-event touch +wl-touch-frame+))
+
 (defmethod wl-touch.cancel ((touch touch))
   (send-event touch +wl-touch-cancel+))
 
@@ -977,6 +980,85 @@ reaching the wire."
 
 (defmethod zwp-tablet-pad-dial-v2.frame ((object zwp-tablet-pad-dial-v2) time)
   (send-event object +zwp-tablet-pad-dial-v2-frame+ time))
+
+;;; ---------------------------------------------------------------------------
+;;; Output management
+;;; ---------------------------------------------------------------------------
+
+(defmethod zwlr-output-manager-v1.head ((manager zwlr-output-manager-v1) head)
+  (send-event manager +zwlr-output-manager-v1-head+ head))
+
+(defmethod zwlr-output-manager-v1.done ((manager zwlr-output-manager-v1) serial)
+  (send-event manager +zwlr-output-manager-v1-done+ serial))
+
+(defmethod zwlr-output-manager-v1.finished ((manager zwlr-output-manager-v1))
+  (send-event manager +zwlr-output-manager-v1-finished+))
+
+(defmethod zwlr-output-head-v1.name ((head zwlr-output-head-v1) name)
+  (send-event head +zwlr-output-head-v1-name+ name))
+
+(defmethod zwlr-output-head-v1.description ((head zwlr-output-head-v1) description)
+  (send-event head +zwlr-output-head-v1-description+ description))
+
+(defmethod zwlr-output-head-v1.physical-size ((head zwlr-output-head-v1) width height)
+  (send-event head +zwlr-output-head-v1-physical-size+ width height))
+
+(defmethod zwlr-output-head-v1.mode ((head zwlr-output-head-v1) mode)
+  (send-event head +zwlr-output-head-v1-mode+ mode))
+
+(defmethod zwlr-output-head-v1.enabled ((head zwlr-output-head-v1) enabled)
+  (send-event head +zwlr-output-head-v1-enabled+ enabled))
+
+(defmethod zwlr-output-head-v1.current-mode ((head zwlr-output-head-v1) mode)
+  (send-event head +zwlr-output-head-v1-current-mode+ mode))
+
+(defmethod zwlr-output-head-v1.position ((head zwlr-output-head-v1) x y)
+  (send-event head +zwlr-output-head-v1-position+ x y))
+
+(defmethod zwlr-output-head-v1.transform ((head zwlr-output-head-v1) transform)
+  (send-event head +zwlr-output-head-v1-transform+ transform))
+
+(defmethod zwlr-output-head-v1.scale ((head zwlr-output-head-v1) scale)
+  (send-event head +zwlr-output-head-v1-scale+ scale))
+
+(defmethod zwlr-output-head-v1.finished ((head zwlr-output-head-v1))
+  (send-event head +zwlr-output-head-v1-finished+))
+
+(defmethod zwlr-output-head-v1.make ((head zwlr-output-head-v1) make)
+  (send-event head +zwlr-output-head-v1-make+ make))
+
+(defmethod zwlr-output-head-v1.model ((head zwlr-output-head-v1) model)
+  (send-event head +zwlr-output-head-v1-model+ model))
+
+(defmethod zwlr-output-head-v1.serial-number ((head zwlr-output-head-v1) serial-number)
+  (send-event head +zwlr-output-head-v1-serial-number+ serial-number))
+
+(defmethod zwlr-output-head-v1.adaptive-sync ((head zwlr-output-head-v1) state)
+  (send-event head +zwlr-output-head-v1-adaptive-sync+ state))
+
+(defmethod zwlr-output-mode-v1.size ((mode zwlr-output-mode-v1) width height)
+  (send-event mode +zwlr-output-mode-v1-size+ width height))
+
+(defmethod zwlr-output-mode-v1.refresh ((mode zwlr-output-mode-v1) refresh)
+  (send-event mode +zwlr-output-mode-v1-refresh+ refresh))
+
+(defmethod zwlr-output-mode-v1.preferred ((mode zwlr-output-mode-v1))
+  (send-event mode +zwlr-output-mode-v1-preferred+))
+
+(defmethod zwlr-output-mode-v1.finished ((mode zwlr-output-mode-v1))
+  (send-event mode +zwlr-output-mode-v1-finished+))
+
+(defmethod zwlr-output-configuration-v1.succeeded
+    ((configuration zwlr-output-configuration-v1))
+  (send-event configuration +zwlr-output-configuration-v1-succeeded+))
+
+(defmethod zwlr-output-configuration-v1.failed
+    ((configuration zwlr-output-configuration-v1))
+  (send-event configuration +zwlr-output-configuration-v1-failed+))
+
+(defmethod zwlr-output-configuration-v1.cancelled
+    ((configuration zwlr-output-configuration-v1))
+  (send-event configuration +zwlr-output-configuration-v1-cancelled+))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Keyboard shortcuts inhibition

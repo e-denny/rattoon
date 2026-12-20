@@ -26,7 +26,11 @@ policy query observe.  Returns OUTPUT."
       (setf (output-adaptive-sync-p output) enabled)
       (let ((hook (output-adaptive-sync-hook output)))
         (when hook
-          (funcall hook enabled)))))
+          (funcall hook enabled)))
+      (let ((compositor (output-compositor output)))
+        (when (and compositor (slot-boundp compositor 'display))
+          (srv:notify-output-management-changed
+           (compositor-display compositor))))))
   output)
 
 (defmethod srv:presentation-vsync-p ((surface cf-surface))

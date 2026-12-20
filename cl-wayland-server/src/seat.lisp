@@ -24,7 +24,7 @@
 ;;;;   wl_seat      get_pointer / get_keyboard / get_touch, and the initial events
 ;;;;   wl_pointer   set_cursor (recorded, and announced: SEAT-CURSOR-CHANGED)
 ;;;;   wl_keyboard  keymap fd plus repeat_info, enter/leave/key/modifiers
-;;;;   wl_touch     created and released; nothing injects it
+;;;;   wl_touch     per-point focus, down/up/motion/frame/cancel
 ;;;;
 ;;;; Input policy lives elsewhere on purpose: which surface is focused, what a
 ;;;; key means, and whether a click starts a grab are the compositor's business.
@@ -520,6 +520,232 @@ Returns true when the seat has a pointer focus, and NIL when it has none."
     t))
 
 ;;; ---------------------------------------------------------------------------
+;;; wl_touch: per-point focus and the injector a backend calls
+;;;
+;;; Touch has no single seat focus the way the pointer does: every active point
+;;; implicitly grabs the surface its down event named, and a multi-touch gesture
+;;; can span several surfaces and clients.  The point record lives on the seat and
+;;; on its surface; events for an id travel only to the touch objects of the client
+;;; that surface belongs to, and wl_touch.frame is per touch object so each client
+;;; that heard part of a batch gets one terminator.
+;;; ---------------------------------------------------------------------------
+
+(defun seat-touch-for-client (seat client)
+  "The live wl_touch objects CLIENT has on SEAT, gathered through its bindings.
+
+A client may call wl_seat.get_touch more than once; every touch object of the
+client hears a point that client implicitly grabbed."
+  (remove-if #'resource-destroyed-p
+             (seat-client-resources seat client #'seat-resource-touches)))
+
+(defun seat-touch-point (seat id)
+  "The active touch point numbered ID on SEAT, or NIL.
+
+An active point lasts from its wl_touch.down until its wl_touch.up, cancel, or
+the destruction of the surface it grabbed."
+  (find id (seat-touch-points seat) :key #'touch-point-id :test #'eql))
+
+(defun touch-point-live-p (point)
+  "True when POINT's surface still exists."
+  (let ((surface (touch-point-surface point)))
+    (and surface (not (resource-destroyed-p surface)) t)))
+
+(defun remove-touch-point (seat point)
+  "Remove POINT from SEAT and its surface and return POINT."
+  (setf (seat-touch-points seat)
+        (remove point (seat-touch-points seat) :test #'eq))
+  (let ((surface (touch-point-surface point)))
+    (when surface
+      (setf (surface-touch-points surface)
+            (remove point (surface-touch-points surface) :test #'eq))))
+  point)
+
+(defun cancel-client-touches (seat client)
+  "Cancel CLIENT's active touches on SEAT and return how many touch objects heard it.
+
+Every touch point whose surface belongs to CLIENT is removed before the cancel
+event is queued, and every live wl_touch object of CLIENT receives one cancel.
+No frame follows: the protocol says a cancel needs none, and any pending frame
+flag is cleared so a later frame does not arrive for a gesture the client was
+told is over."
+  (dolist (point (copy-list (seat-touch-points seat)))
+    (let ((surface (touch-point-surface point)))
+      (when (and surface (eq client (resource-client surface)))
+        (remove-touch-point seat point))))
+  (let ((count 0))
+    (dolist (touch (seat-touch-for-client seat client))
+      (when (touch-active-ids touch)
+        (wl-touch.cancel touch)
+        (setf (touch-frame-needed-p touch) nil
+              (touch-surface touch) nil
+              (touch-active-ids touch) nil)
+        (incf count)))
+    count))
+
+(defun forget-surface-touch-points (surface)
+  "SURFACE is being destroyed: cancel and forget the touches it had grabbed.
+
+The client is told cancel once for the sequence, because the surface its down
+named is gone and no later motion or up can name it.  Called from
+SURFACE-DESTROYED.  Returns NIL."
+  (let ((points (copy-list (surface-touch-points surface)))
+        (clients '()))
+    (dolist (point points)
+      (let* ((seat (touch-point-seat point))
+             (client (and seat (resource-client surface))))
+        (when (and seat client (not (member client clients :test #'eq)))
+          (push client clients)
+          (cancel-client-touches seat client))))
+    (setf (surface-touch-points surface) nil))
+  nil)
+
+(defun drop-client-touch-points (seat client)
+  "Forget every active point of CLIENT on SEAT without sending an event.
+
+Used when CLIENT loses its last wl_touch object: no object remains to hear a
+cancel, and leaving the points on the seat would keep routing motion to a client
+that cannot receive it.  Returns the number of points removed."
+  (let ((removed 0))
+    (dolist (point (copy-list (seat-touch-points seat)))
+      (let ((surface (touch-point-surface point)))
+        (when (and surface (eq client (resource-client surface)))
+          (remove-touch-point seat point)
+          (incf removed))))
+    removed))
+
+(defun send-touch-down (seat surface id x y &key (time (seat-time)))
+  "Start touch point ID on SURFACE at surface-local (X, Y) and return its serial.
+
+SURFACE must be a live surface whose client has at least one wl_touch object;
+otherwise nothing is sent and NIL returned.  An ID that is already active is
+refused (NIL): the protocol assigns ids that are unique until up or cancel.  The
+point implicitly grabs SURFACE's client for the whole sequence, so later motion
+and up for ID go to that client even if the finger crosses another surface.  One
+fresh display serial is shared by every wl_touch object of the client, and each
+object is marked as owing a frame.  Returns the serial, or NIL."
+  (unless (and (typep surface 'surface)
+               (not (resource-destroyed-p surface)))
+    (return-from send-touch-down nil))
+  (when (seat-touch-point seat id)
+    (log-message :debug "seat ~A: touch point ~D is already active"
+                 (seat-name seat) id)
+    (return-from send-touch-down nil))
+  (let* ((client (resource-client surface))
+         (targets (seat-touch-for-client seat client)))
+    (unless targets
+      (return-from send-touch-down nil))
+    (let ((serial (display-next-serial (seat-display seat)))
+          (now (or time (seat-time)))
+          (point (make-touch-point seat id surface x y)))
+      (push point (seat-touch-points seat))
+      (push point (surface-touch-points surface))
+      (dolist (touch targets)
+        (wl-touch.down touch serial now surface id x y)
+        (pushnew id (touch-active-ids touch) :test #'eql)
+        (setf (touch-surface touch) surface
+              (touch-frame-needed-p touch) t))
+      (log-message :debug "seat ~A: touch ~D down on surface ~D at ~D,~D (serial ~D)"
+                   (seat-name seat) id (resource-id surface) x y serial)
+      serial)))
+
+(defun send-touch-motion (seat id x y &key (time (seat-time)))
+  "Move active touch point ID to surface-local (X, Y); return how many objects heard it.
+
+The coordinates are in the coordinates of the surface the point went down on,
+not a fresh hit test: the sequence owns that surface until up or cancel."
+  (let ((point (seat-touch-point seat id)))
+    (unless point
+      (return-from send-touch-motion 0))
+    (unless (touch-point-live-p point)
+      (remove-touch-point seat point)
+      (return-from send-touch-motion 0))
+    (setf (touch-point-x point) x
+          (touch-point-y point) y)
+    (let ((surface (touch-point-surface point))
+          (now (or time (seat-time)))
+          (count 0))
+      (dolist (touch (seat-touch-for-client seat (resource-client surface)))
+        (when (member id (touch-active-ids touch) :test #'eql)
+          (wl-touch.motion touch now id x y)
+          (setf (touch-frame-needed-p touch) t)
+          (incf count)))
+      count)))
+
+(defun send-touch-up (seat id &key (time (seat-time)))
+  "End active touch point ID and return its serial, or NIL when ID was not active.
+
+Every wl_touch object of the implicitly grabbed client hears up with one fresh
+serial and is marked as owing a frame.  The point is removed before the events
+are queued, so a client that immediately reuses the id on the next message sees
+it free."
+  (let ((point (seat-touch-point seat id)))
+    (unless point
+      (return-from send-touch-up nil))
+    (remove-touch-point seat point)
+    (let ((surface (touch-point-surface point)))
+      (when (or (null surface) (resource-destroyed-p surface))
+        (return-from send-touch-up nil))
+      (let* ((client (resource-client surface))
+             (targets (remove-if-not
+                       (lambda (touch)
+                         (member id (touch-active-ids touch) :test #'eql))
+                       (seat-touch-for-client seat client)))
+             (now (or time (seat-time))))
+        (unless targets
+          (return-from send-touch-up nil))
+        (let ((serial (display-next-serial (seat-display seat)))
+              (next-surface (loop for remaining in (seat-touch-points seat)
+                                  for remaining-surface = (touch-point-surface remaining)
+                                  when (and remaining-surface
+                                            (not (resource-destroyed-p remaining-surface))
+                                            (eq (resource-client remaining-surface) client))
+                                    return remaining-surface)))
+          (dolist (touch targets)
+            (wl-touch.up touch serial now id)
+            (setf (touch-active-ids touch)
+                  (remove id (touch-active-ids touch) :test #'eql)
+                  (touch-surface touch) next-surface
+                  (touch-frame-needed-p touch) t))
+          (log-message :debug "seat ~A: touch ~D up (serial ~D)"
+                       (seat-name seat) id serial)
+          serial)))))
+
+(defun send-touch-frame (seat)
+  "Send wl_touch.frame to every touch object that received events since the last one.
+
+Returns the number of objects told.  A frame batch can include events for more
+than one client (two fingers on two surfaces), and each client's touch objects
+get their own frame exactly once for the events queued for them."
+  (let ((count 0))
+    (dolist (binding (seat-bindings seat))
+      (dolist (touch (seat-resource-touches binding))
+        (when (and (not (resource-destroyed-p touch))
+                   (touch-frame-needed-p touch))
+          (wl-touch.frame touch)
+          (setf (touch-frame-needed-p touch) nil)
+          (incf count))))
+    count))
+
+(defun send-touch-cancel (seat)
+  "Cancel every active touch sequence on SEAT; return how many touch objects heard it.
+
+Every client with an active point receives one wl_touch.cancel (which applies to
+all of that client's active points) and all points are forgotten.  No frame is
+sent after a cancel."
+  (let ((clients '())
+        (count 0))
+    (dolist (point (seat-touch-points seat))
+      (let ((surface (touch-point-surface point)))
+        (when surface
+          (pushnew (resource-client surface) clients :test #'eq))))
+    (dolist (client clients)
+      (incf count (cancel-client-touches seat client)))
+    (when (plusp count)
+      (log-message :debug "seat ~A: touch cancelled (~D object~:P)"
+                   (seat-name seat) count))
+    count))
+
+;;; ---------------------------------------------------------------------------
 ;;; wl_seat
 ;;; ---------------------------------------------------------------------------
 
@@ -609,11 +835,9 @@ named."
 
 Signals a protocol error (+WL-SEAT-ERROR-MISSING-CAPABILITY+) when the seat's
 current capability bitmask lacks the touch bit.  The object takes the binding's
-version and is recorded on the binding.
-
-No compositor advertises the touch capability yet and no backend injects touch
-events, so this object receives nothing; it exists so that a client asking for
-one is answered rather than refused.  See the TOUCH class docstring."
+version and is recorded on the binding.  Existing active touch points are not
+replayed: a new touch object joins the next down its client's surface receives,
+not a sequence whose down it never heard."
   (let* ((seat (seat-resource-seat binding))
          (client (resource-client binding)))
     (unless (logtest +wl-seat-capability-touch+ (seat-capabilities seat))
@@ -741,9 +965,21 @@ next keyboard, still belongs to the focused surface."
   (destroy-resource touch))
 
 (defun destroy-touch (touch)
+  "Remove TOUCH from its seat's bindings and drop it from any pending frame.
+
+When that was the client's last wl_touch object on the seat, its active touch
+points are forgotten without an event: no object remains to hear a cancel or an
+up, and leaving them behind would keep routing motion to a dead target.  Returns
+NIL."
   (let ((seat (touch-seat touch)))
+    (setf (touch-frame-needed-p touch) nil
+          (touch-active-ids touch) nil
+          (touch-surface touch) nil)
     (when seat
       (dolist (candidate (seat-bindings seat))
         (setf (seat-resource-touches candidate)
-              (remove touch (seat-resource-touches candidate))))))
+              (remove touch (seat-resource-touches candidate) :test #'eq)))
+      (let ((client (resource-client touch)))
+        (when (null (seat-touch-for-client seat client))
+          (drop-client-touch-points seat client)))))
   nil)

@@ -222,6 +222,7 @@ transitions and error replies the protocol requires.")
                 #:wl-touch.down
                 #:wl-touch.up
                 #:wl-touch.motion
+                #:wl-touch.frame
                 #:wl-touch.cancel
                 ;; The data device: manager, source, device and offer.
                 #:wl-data-device-manager.create-data-source
@@ -294,6 +295,7 @@ transitions and error replies the protocol requires.")
                 #:+wl-touch-down+
                 #:+wl-touch-up+
                 #:+wl-touch-motion+
+                #:+wl-touch-frame+
                 #:+wl-touch-cancel+
                 ;; The opcodes of the data-device events the server sends.
                 #:+wl-data-source-target+
@@ -1013,6 +1015,83 @@ transitions and error replies the protocol requires.")
                 #:+zwlr-screencopy-frame-v1-damage+
                 #:+zwlr-screencopy-frame-v1-error-already-used+
                 #:+zwlr-screencopy-frame-v1-error-invalid-buffer+)
+  ;; Output management.  The state machine is OUTPUT-MANAGEMENT.LISP; the
+  ;; compositor supplies its head list, head properties and the apply/test.
+  (:import-from #:wlr-output-management-unstable-v1
+                #:zwlr-output-manager-v1.create-configuration
+                #:zwlr-output-manager-v1.stop
+                #:zwlr-output-manager-v1.head
+                #:zwlr-output-manager-v1.done
+                #:zwlr-output-manager-v1.finished
+                #:zwlr-output-head-v1.release
+                #:zwlr-output-head-v1.name
+                #:zwlr-output-head-v1.description
+                #:zwlr-output-head-v1.physical-size
+                #:zwlr-output-head-v1.mode
+                #:zwlr-output-head-v1.enabled
+                #:zwlr-output-head-v1.current-mode
+                #:zwlr-output-head-v1.position
+                #:zwlr-output-head-v1.transform
+                #:zwlr-output-head-v1.scale
+                #:zwlr-output-head-v1.finished
+                #:zwlr-output-head-v1.make
+                #:zwlr-output-head-v1.model
+                #:zwlr-output-head-v1.serial-number
+                #:zwlr-output-head-v1.adaptive-sync
+                #:+zwlr-output-head-v1-adaptive-sync-state-disabled+
+                #:+zwlr-output-head-v1-adaptive-sync-state-enabled+
+                #:zwlr-output-mode-v1.release
+                #:zwlr-output-mode-v1.size
+                #:zwlr-output-mode-v1.refresh
+                #:zwlr-output-mode-v1.preferred
+                #:zwlr-output-mode-v1.finished
+                #:zwlr-output-configuration-v1.enable-head
+                #:zwlr-output-configuration-v1.disable-head
+                #:zwlr-output-configuration-v1.apply
+                #:zwlr-output-configuration-v1.test
+                #:zwlr-output-configuration-v1.destroy
+                #:zwlr-output-configuration-v1.succeeded
+                #:zwlr-output-configuration-v1.failed
+                #:zwlr-output-configuration-v1.cancelled
+                #:+zwlr-output-configuration-v1-error-already-configured-head+
+                #:+zwlr-output-configuration-v1-error-unconfigured-head+
+                #:+zwlr-output-configuration-v1-error-already-used+
+                #:zwlr-output-configuration-head-v1.set-mode
+                #:zwlr-output-configuration-head-v1.set-custom-mode
+                #:zwlr-output-configuration-head-v1.set-position
+                #:zwlr-output-configuration-head-v1.set-transform
+                #:zwlr-output-configuration-head-v1.set-scale
+                #:zwlr-output-configuration-head-v1.set-adaptive-sync
+                #:+zwlr-output-configuration-head-v1-error-already-set+
+                #:+zwlr-output-configuration-head-v1-error-invalid-mode+
+                #:+zwlr-output-configuration-head-v1-error-invalid-custom-mode+
+                #:+zwlr-output-configuration-head-v1-error-invalid-transform+
+                #:+zwlr-output-configuration-head-v1-error-invalid-scale+
+                #:+zwlr-output-configuration-head-v1-error-invalid-adaptive-sync-state+
+                #:+zwlr-output-manager-v1-head+
+                #:+zwlr-output-manager-v1-done+
+                #:+zwlr-output-manager-v1-finished+
+                #:+zwlr-output-head-v1-name+
+                #:+zwlr-output-head-v1-description+
+                #:+zwlr-output-head-v1-physical-size+
+                #:+zwlr-output-head-v1-mode+
+                #:+zwlr-output-head-v1-enabled+
+                #:+zwlr-output-head-v1-current-mode+
+                #:+zwlr-output-head-v1-position+
+                #:+zwlr-output-head-v1-transform+
+                #:+zwlr-output-head-v1-scale+
+                #:+zwlr-output-head-v1-finished+
+                #:+zwlr-output-head-v1-make+
+                #:+zwlr-output-head-v1-model+
+                #:+zwlr-output-head-v1-serial-number+
+                #:+zwlr-output-head-v1-adaptive-sync+
+                #:+zwlr-output-mode-v1-size+
+                #:+zwlr-output-mode-v1-refresh+
+                #:+zwlr-output-mode-v1-preferred+
+                #:+zwlr-output-mode-v1-finished+
+                #:+zwlr-output-configuration-v1-succeeded+
+                #:+zwlr-output-configuration-v1-failed+
+                #:+zwlr-output-configuration-v1-cancelled+)
   ;; Activation: a one-shot token handed between clients.  The state machine is
   ;; XDG-ACTIVATION.LISP; what activating a surface means is a compositor answer.
   (:import-from #:xdg-activation-v1
@@ -1542,6 +1621,58 @@ transitions and error replies the protocol requires.")
    #:+screencopy-version+
    #:+zwlr-screencopy-frame-v1-error-already-used+
    #:+zwlr-screencopy-frame-v1-error-invalid-buffer+
+   ;; Output management: the manager, head, mode, configuration and
+   ;; configuration-head objects, the compositor's head/apply questions and the
+   ;; notification a compositor sends after an output changes.
+   #:zwlr-output-manager-v1
+   #:zwlr-output-head-v1
+   #:zwlr-output-mode-v1
+   #:zwlr-output-configuration-v1
+   #:zwlr-output-configuration-head-v1
+   #:zwlr-output-manager-v1-compositor
+   #:zwlr-output-manager-v1-heads
+   #:zwlr-output-manager-v1-serial
+   #:zwlr-output-manager-v1-stopped-p
+   #:zwlr-output-head-v1-manager
+   #:zwlr-output-head-v1-output
+   #:zwlr-output-head-v1-modes
+   #:zwlr-output-head-v1-state
+   #:zwlr-output-head-v1-finished-p
+   #:zwlr-output-mode-v1-head
+   #:zwlr-output-mode-v1-mode
+   #:zwlr-output-mode-v1-finished-p
+   #:zwlr-output-configuration-v1-manager
+   #:zwlr-output-configuration-v1-compositor
+   #:zwlr-output-configuration-v1-serial
+   #:zwlr-output-configuration-v1-heads
+   #:zwlr-output-configuration-v1-used-p
+   #:zwlr-output-configuration-head-v1-configuration
+   #:zwlr-output-configuration-head-v1-head
+   #:zwlr-output-configuration-head-v1-mode-set-p
+   #:zwlr-output-configuration-head-v1-mode
+   #:zwlr-output-configuration-head-v1-position-set-p
+   #:zwlr-output-configuration-head-v1-position
+   #:zwlr-output-configuration-head-v1-transform-set-p
+   #:zwlr-output-configuration-head-v1-transform
+   #:zwlr-output-configuration-head-v1-scale-set-p
+   #:zwlr-output-configuration-head-v1-scale
+   #:zwlr-output-configuration-head-v1-adaptive-sync-set-p
+   #:zwlr-output-configuration-head-v1-adaptive-sync-p
+   #:add-output-management-manager-global
+   #:output-management-heads
+   #:output-management-head-info
+   #:output-management-apply
+   #:notify-output-management-changed
+   #:+output-management-version+
+   #:+zwlr-output-configuration-v1-error-already-configured-head+
+   #:+zwlr-output-configuration-v1-error-unconfigured-head+
+   #:+zwlr-output-configuration-v1-error-already-used+
+   #:+zwlr-output-configuration-head-v1-error-already-set+
+   #:+zwlr-output-configuration-head-v1-error-invalid-mode+
+   #:+zwlr-output-configuration-head-v1-error-invalid-custom-mode+
+   #:+zwlr-output-configuration-head-v1-error-invalid-transform+
+   #:+zwlr-output-configuration-head-v1-error-invalid-scale+
+   #:+zwlr-output-configuration-head-v1-error-invalid-adaptive-sync-state+
    ;; Activation and the taskbar's view of the windows.
    #:xdg-activation-v1
    #:xdg-activation-token-v1
@@ -1694,6 +1825,16 @@ transitions and error replies the protocol requires.")
    #:seat-pointer-focus
    #:seat-pointer-x
    #:seat-pointer-y
+   #:seat-touch-points
+   #:seat-touch-point
+   #:seat-touch-for-client
+   #:touch-point
+   #:make-touch-point
+   #:touch-point-seat
+   #:touch-point-id
+   #:touch-point-surface
+   #:touch-point-x
+   #:touch-point-y
    #:seat-pressed-buttons
    #:seat-pressed-keys
    #:seat-mods-depressed
@@ -1722,6 +1863,8 @@ transitions and error replies the protocol requires.")
    #:touch
    #:touch-seat
    #:touch-surface
+   #:touch-frame-needed-p
+   #:touch-active-ids
    #:seat-focus-changed
    #:seat-cursor-changed
    #:set-keyboard-focus
@@ -1730,6 +1873,11 @@ transitions and error replies the protocol requires.")
    #:send-pointer-motion
    #:send-pointer-button
    #:send-pointer-axis
+   #:send-touch-down
+   #:send-touch-motion
+   #:send-touch-up
+   #:send-touch-frame
+   #:send-touch-cancel
    #:send-keymap
    #:keymap-memfd
    #:seat-time
