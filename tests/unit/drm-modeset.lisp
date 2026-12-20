@@ -414,6 +414,37 @@ and SIGNATURE is the user-data the kernel echoes back."
   (ok (eq :flip-complete (drm:drm-event-type 2)))
   (ok (eq :other (drm:drm-event-type 99))))
 
+(deftest a-card-descriptor-source-wakes-each-watcher-and-unregisters-with-the-last
+  ;; Triple buffering's completion wakeup is one reactor source per card descriptor,
+  ;; shared by every output on that card: adding a watcher registers the source, a
+  ;; readable descriptor calls the watcher, and removing the last watcher takes the
+  ;; source out of the reactor.
+  (let* ((reactor (wayland.reactor:make-reactor))
+         (fd (ffi:make-event-fd))
+         (called 0)
+         (device (make-instance 'recording-screen-device
+                                :fd fd :path "fake" :driver-name "vkms"
+                                :inventory (make-inventory)))
+         (watcher (lambda ()
+                    (when (plusp (ffi:read-event-fd fd))
+                      (incf called)))))
+    (unwind-protect
+         (progn
+           (drm:drm-watch-device device reactor watcher)
+           (ok (not (null (drm::drm-device-watch-source device)))
+               "watching a card registers one descriptor source")
+           (ffi:signal-event-fd fd)
+           (wayland.reactor:run-once reactor :timeout 0)
+           (ok (= 1 called) "a readable descriptor calls the watcher")
+           (drm:drm-unwatch-device device watcher)
+           (ok (null (drm::drm-device-watch-source device))
+               "removing the last watcher removes the source")
+           (ffi:signal-event-fd fd)
+           (wayland.reactor:run-once reactor :timeout 0)
+           (ok (= 1 called) "and a later wakeup has nobody to call"))
+      (ffi:close-fd fd)
+      (wayland.reactor:close-reactor reactor))))
+
 (deftest only-vkms-is-a-virtual-card
   (ok (drm:drm-virtual-driver-p "vkms"))
   (ok (drm:drm-virtual-driver-p "VKMS"))
@@ -685,6 +716,58 @@ and SIGNATURE is the user-data the kernel echoes back."
                "the buffer that was drawn is the one presented")
            (ok (eq (drm:drm-scanout-buffer scanout 0)
                    (drm:drm-scanout-next-buffer scanout))))
+      (drm:drm-close-scanout scanout))))
+
+(deftest a-triple-buffered-scanout-keeps-a-free-buffer-while-a-flip-is-pending
+  ;; Three buffers exist so a frame can be drawn while the previous flip is still in
+  ;; the kernel.  Front stays the displayed buffer until the queued flip retires; the
+  ;; next frame takes a buffer that is neither displayed nor queued.
+  (let* ((device (new-screen-device :events (list (flip-event :user-data 1 :sequence 10)
+                                                  (flip-event :user-data 2 :sequence 11))))
+         (scanout (drm:drm-open-scanout device :buffer-count 3)))
+    (unwind-protect
+         (progn
+           (ok (= 3 (drm:drm-scanout-buffer-count scanout)))
+           (let ((first (drm:drm-scanout-next-buffer scanout)))
+             (ok (eq first (drm:drm-scanout-buffer scanout 1))
+                 "the first frame still takes buffer 1, away from the programmed buffer 0")
+             (drm:drm-scanout-queue-flip scanout first)
+             (ok (drm:drm-scanout-pending-p scanout)
+                 "the flip is queued, not waited for")
+             (ok (= 0 (drm:drm-scanout-front scanout))
+                 "front remains the buffer the display is reading")
+             (ok (zerop (drm:drm-scanout-frames scanout))
+                 "a queued flip is not a completed frame")
+             (ok (eq (drm:drm-scanout-buffer scanout 2)
+                     (drm:drm-scanout-next-buffer scanout))
+                 "the next frame takes the free third buffer while the flip is pending")
+             (let ((event (drm:drm-scanout-await-flip scanout)))
+               (ok (= 10 (getf event :sequence)))
+               (ok (= 1 (drm:drm-scanout-front scanout))
+                   "awaiting the flip makes its buffer current")
+               (ok (= 1 (drm:drm-scanout-frames scanout)))
+               (ok (not (drm:drm-scanout-pending-p scanout))))
+             (ok (eq (drm:drm-scanout-buffer scanout 2)
+                     (drm:drm-scanout-next-buffer scanout))
+                 "with the flip retired the same free buffer is still the next one")))
+      (drm:drm-close-scanout scanout))))
+
+(deftest a-completion-for-another-crtc-is-kept-for-the-next-waiter
+  ;; Three buffers on one card can have flips in flight on more than one CRTC.  An
+  ;; event read while waiting for ours belongs to another output and must survive that
+  ;; wait, in arrival order, rather than being dropped.
+  (let* ((device (new-screen-device :events (list (flip-event :crtc-id 999 :sequence 1)
+                                                  (flip-event :crtc-id 33 :sequence 2)
+                                                  (flip-event :crtc-id 999 :sequence 3))))
+         (scanout (drm:drm-open-scanout device)))
+    (unwind-protect
+         (progn
+           (ok (= 2 (getf (drm:drm-scanout-present scanout
+                                                    (drm:drm-scanout-buffer scanout 1))
+                          :sequence)))
+           (let ((foreign (drm:drm-next-event device :timeout-ms 0)))
+             (ok (= 999 (getf foreign :crtc-id)) "the first foreign completion is still there")
+             (ok (= 1 (getf foreign :sequence)) "and keeps its arrival order")))
       (drm:drm-close-scanout scanout))))
 
 (deftest a-flip-for-another-crtc-is-not-mistaken-for-ours
@@ -976,6 +1059,14 @@ waiting for a switch."
     (ok (= 1 (session:session-open-device-count session))
         "and the seat knows exactly one device is open")))
 
+(deftest a-vt-output-defaults-to-three-scanout-buffers
+  (let* ((session (make-seat))
+         (output (vt:open-vt-output session :path "/dev/dri/card0")))
+    (unwind-protect
+         (ok (= 3 (drm:drm-scanout-buffer-count (vt:vt-output-scanout output)))
+             "a VT screen gets the triple-buffered default")
+      (vt:close-vt-output output))))
+
 (deftest a-disable-restores-the-screen-before-giving-the-card-back
   (let* ((session (make-seat))
          (output (vt:open-vt-output session :path "/dev/dri/card0"))
@@ -1261,6 +1352,7 @@ always pads, so a target built from width x 4 would shear."))
 
 (defmacro with-vt-frames ((output compositor &key (width 200) (height 150)
                                           (background #xFF000000)
+                                          (buffer-count 2)
                                           ;; A form quoted once more than it looks: a
                                           ;; macro's &key default is *evaluated*, so this
                                           ;; yields the form (quote CLASS) either way.
@@ -1279,7 +1371,8 @@ descriptor back."
            (srv:*log-level* :warn))
        (unwind-protect
             (let* ((,session (make-seat :card-class ,device-class))
-                   (,output (vt:open-vt-output ,session :path "/dev/dri/card0"))
+                   (,output (vt:open-vt-output ,session :path "/dev/dri/card0"
+                                               :buffer-count ,buffer-count))
                    (,compositor (cf:make-headless-compositor
                                  :width ,width :height ,height
                                  :background ,background
@@ -2140,6 +2233,60 @@ check that a frame drawn into one buffer was not flipped over another."
     (ok (search "flip=ud=41/41 kseq=987 draw=3.4ms wait=16.8ms gap=16.7ms" line)
         (format nil "and the flip's own numbers: ~A" line))))
 
+(deftest a-triple-buffered-frame-defers-callbacks-until-its-flip-retires
+  (with-vt-frames (output compositor :width 200 :height 150 :buffer-count 3)
+    (let* ((buffer (make-client-buffer 60 40 #xFF202020))
+           (surface (client-surface compositor buffer :x 20 :y 20))
+           (scanout (vt:vt-output-scanout output)))
+      (declare (ignore surface))
+      (cf:render-frame compositor)          ; 1: queued into buffer 1
+      (ok (= 3 (drm:drm-scanout-buffer-count scanout)))
+      (ok (drm:drm-scanout-pending-p scanout)
+          "the first frame's flip is queued and not waited for")
+      (ok (= 0 (drm:drm-scanout-frames scanout)))
+      (ok (= 0 (cf:compositor-presented-count compositor))
+          "the client's frame callback waits for the flip, not for the queue")
+      (cf:render-frame compositor)          ; 2: drawn into buffer 2, retires flip 1
+      (ok (= 1 (drm:drm-scanout-frames scanout))
+          "the second frame's presenter retires the first flip")
+      (ok (= 1 (cf:compositor-presented-count compositor))
+          "and answers the first frame's callback")
+      (ok (drm:drm-scanout-pending-p scanout)
+          "while the second frame's flip is queued in turn")
+      (let ((event (vt::vt-output-service-pending output)))
+        (ok (not (null event))
+            (format nil "the card's wakeup completes the second flip: ~S" event))
+        (ok (= 2 (drm:drm-scanout-frames scanout)))
+        (ok (not (drm:drm-scanout-pending-p scanout)))
+        (ok (= 2 (cf:compositor-presented-count compositor))
+            "and answers the second frame's callback")))))
+
+(deftest three-scanout-buffers-copy-the-debt-from-the-newest-buffer
+  ;; The buffer one frame old is not always the nearest one in the vector: with three
+  ;; buffers the source must be found by its recorded frame number.  Three full frames
+  ;; rotate 1 -> 2 -> 0; the third buffer's full debt is copied from frame 2's buffer,
+  ;; so the frame paints nothing and its pixels are identical.
+  (with-vt-frames (output compositor :width 200 :height 150 :buffer-count 3)
+    (let ((buffer-1 (next-buffer output)))
+      (cf:render-frame compositor)
+      (let ((buffer-2 (next-buffer output)))
+        (cf:render-frame compositor)
+        (let ((buffer-0 (next-buffer output)))
+          (ok (and (not (eq buffer-1 buffer-2))
+                   (not (eq buffer-1 buffer-0))
+                   (not (eq buffer-2 buffer-0)))
+              "the three frames went into three distinct scanout buffers")
+          (cf:render-frame compositor)      ; 3: buffer 0's first paint, copied from buffer 2
+          (ok (not (null (headless:compositor-frame-copy compositor)))
+              "the fresh third buffer's debt was copied from the newest buffer")
+          (ok (null (cf:output-damage-bounds compositor))
+              "so the frame painted nothing at all")
+          (ok (loop for y below 150
+                    always (loop for x below 200
+                                 always (= (drm:dumb-buffer-pixel buffer-2 x y)
+                                           (drm:dumb-buffer-pixel buffer-0 x y))))
+              "and every pixel matches the one-frame-old buffer"))))))
+
 (deftest a-frame-line-says-whether-a-plane-drew-the-pointer
   ;; A pointer on a cursor plane is not in the frame at all, so the two kinds of
   ;; session look different in exactly the fields a flicker is read with: pixels and
@@ -2153,6 +2300,29 @@ check that a frame drawn into one buffer was not flipped over another."
         (format nil "a frame the plane drew the pointer over: ~A" on-plane))
     (ok (search " cursor=frame" in-frame)
         (format nil "and one that painted it: ~A" in-frame))))
+
+(deftest disabling-a-triple-output-answers-its-deferred-callback
+  ;; A queued flip's completion may never arrive after a VT switch; the callbacks it
+  ;; was holding still have to fire, or a client waiting on its frame never draws again.
+  (with-vt-frames (output compositor :width 200 :height 150 :buffer-count 3)
+    (let* ((buffer (make-client-buffer 60 40 #xFF202020))
+           (session (vt:vt-output-session output)))
+      (client-surface compositor buffer :x 20 :y 20)
+      (cf:render-frame compositor)
+      (ok (= 0 (cf:compositor-presented-count compositor))
+          "the queued frame's callback is still waiting")
+      (setf (fake-pending session) '(:disable))
+      (session:dispatch-session session)
+      (ok (= 1 (cf:compositor-presented-count compositor))
+          "giving the screen back answers the deferred callback once"))))
+
+(deftest a-frame-line-says-when-a-flip-is-queued
+  (let ((line (vt:format-vt-frame-line
+               :frame 6 :sequence 6 :buffer 1 :front-before 0 :front-after 0
+               :damage :full :change :full :client :full :required :full
+               :flip :queued :draw-ms 2.0 :wait-ms 0.4 :gap-ms 16.6)))
+    (ok (search "flip=queued draw=2.0ms wait=0.4ms gap=16.6ms" line)
+        (format nil "a queued flip is named instead of pretending a completion: ~A" line))))
 
 (deftest a-frame-that-painted-nothing-says-so
   (let ((line (vt:format-vt-frame-line

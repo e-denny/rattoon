@@ -72,7 +72,7 @@ letting Rove find them from the system. Rove's lookup maps each fasl back to its
 only holds when the fasl is in ASDF's user cache; a build with a different output translation
 (a cold-cache check, a packager) would otherwise run zero suites and report success. The runner
 also fails when a named suite is missing or empty, so "green" always means the whole suite --
-1,615 tests at the time of writing -- ran.
+1,623 tests at the time of writing -- ran.
 
 `wayland.test.data-device` is the newest suite and the reason it exists is worth a sentence:
 GDK binds `wl_seat` only after it has seen `wl_compositor` **and** `wl_data_device_manager`
@@ -1079,6 +1079,14 @@ and the protocol errors for duplicate/unconfigured/used configurations, repeated
 properties, invalid enums and a mode belonging to another head.  `wayland.test.libinput`'s
 event-type table now includes touch 500–504.  No touch device or external output tool is
 exercised.
+
+The triple-buffering slice has no real-card walk either.  `wayland.test.drm-modeset`'s
+eight new tests pin the scanout's pending-flip state and foreign-CRTC event retention,
+the three-buffer presenter queueing and deferred frame callbacks, the newest-buffer copy
+repair across three buffers, `flip=queued` in the frame log, disable answering a
+deferred callback, the VT output's three-buffer default, and the shared descriptor
+source waking and unregistering its watchers; the older VT pixel tests
+still pass `:buffer-count 2` for the synchronous double-buffered path.
 
 ## 3. Wire codec
 

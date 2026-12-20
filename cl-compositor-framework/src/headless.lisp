@@ -185,6 +185,12 @@ with."))
    ;; runs: a presenter that has no retrace to pace does not need in-degree, and a
    ;; VT backend reads this to decide whether the flip may be asynchronous.
    (frame-tearing-p :initform nil :accessor output-frame-tearing-p)
+   ;; Surfaces whose RENDER-FRAME presentation callbacks wait for a flip this output
+   ;; queued but has not retired.  The backend calls COMPLETE-OUTPUT-PRESENTATION on
+   ;; the flip's completion; an asynchronous presenter is the only one that leaves this
+   ;; non-empty across a frame.
+   (pending-presentation-surfaces :initform nil
+                                  :accessor output-pending-presentation-surfaces)
    ;; Whether this output presents on a real vertical retrace.  Headless and nested
    ;; outputs have no retrace to report in presentation feedback; the VT backend
    ;; sets this when it installs its frame hooks.
@@ -266,6 +272,11 @@ one, and they are what OUTPUTS on the compositor holds."))
    ;; because a client whose callback is never sent stops drawing and holds its
    ;; buffer, which otherwise looks exactly like a client with nothing to draw.
    (presented-count :initform 0 :accessor compositor-presented-count)
+   ;; How many queued output flips a surface's presentation still waits for: a surface
+   ;; drawn on two asynchronous outputs waits for both, and is presented once, exactly
+   ;; as the synchronous path presents a shared surface once.
+   (pending-presentation-counts :initform (make-hash-table :test #'eq)
+                                :accessor compositor-pending-presentation-counts)
    (last-damage :initform :full :accessor compositor-last-damage)
    (background :initarg :background :initform #xFF000000 :reader compositor-background)
    ;; A backend supplies the frame's destination and its presentation.  NIL is the
@@ -3294,6 +3305,26 @@ the frame repaints."
                 (output-device-height output))
                damage)))))))))
 
+(defun complete-output-presentation (compositor output)
+  "Fire the presentation callbacks deferred for OUTPUT's queued frame; return OUTPUT.
+
+A presenter that queued a flip instead of waiting answers :DEFERRED, and RENDER-FRAME
+leaves the surfaces it drew here.  The backend calls this when that flip retires.
+A surface drawn on more than one asynchronous output is presented once, after every
+such output has completed."
+  (let ((surfaces (output-pending-presentation-surfaces output))
+        (counts (compositor-pending-presentation-counts compositor)))
+    (setf (output-pending-presentation-surfaces output) nil)
+    (dolist (surface surfaces)
+      (let ((remaining (1- (gethash surface counts 1))))
+        (if (plusp remaining)
+            (setf (gethash surface counts) remaining)
+            (progn
+              (remhash surface counts)
+              (srv:surface-presented surface)
+              (incf (compositor-presented-count compositor)))))))
+  output)
+
 (defun render-frame (compositor)
   "Draw the scene, present the frame, and fire the callbacks; returns the target.
 
@@ -3352,44 +3383,65 @@ both and gets one release and one frame callback, not two."
     (sync-subsurface-nodes compositor)
     ;; The tree is final now, so each output reads one list for both its damage and its
     ;; draw: they cannot disagree about what that output's frame contains.
-    (dolist (output (compositor-outputs compositor))
-      (multiple-value-bind (drawn frame-target)
-          (render-output-frame compositor output)
-        (when frame-target (push output painted))
-        (when (eq output (compositor-primary-output compositor))
-          (setf target frame-target))
-        (dolist (surface drawn)
-          (pushnew surface surfaces :test #'eq))))
-    ;; The clients' damage is consumed for the outputs that painted it, and only for
-    ;; those.  An output that could not draw -- a nested session whose parent has not
-    ;; released a buffer yet -- has painted nothing, so nothing has been paid: the
-    ;; surfaces still owe it, and clearing their damage here throws a client's repaint
-    ;; away with no frame left that knows about it.  A menu whose highlight moved
-    ;; during that window then keeps the old highlight for ever, which is a stale patch
-    ;; a full repaint does not have (D220).  The frame also stays due, so the callback
-    ;; that frees a buffer draws it instead of waiting for the client to change
-    ;; something else.
-    (if (null painted)
-        (setf (compositor-dirty-p compositor) t)
-        (progn
-          (dolist (output painted)
-            (scene:scene-consume-damage (output-last-items output)))
-          (setf (compositor-dirty-p compositor) nil)))
-    ;; The pixels are in the targets now, so the clients may have their buffers back --
-    ;; before the frame callbacks, so a client that redraws on the callback already
-    ;; knows which buffer is free.  A double-buffered client deadlocks without this.
-    ;; An explicit-sync release point is only truthful once the GPU has finished
-    ;; reading the client's buffer; when any drawn surface has one waiting, finish the
-    ;; target first, and pay that wait only on frames that actually use explicit sync.
-    (when (some #'srv:surface-sync-release-pending-p surfaces)
-      (dolist (output painted)
-        (let ((target (output-target output)))
-          (when target
-            (ignore-errors (render:flush-target target))))))
-    (dolist (surface surfaces)
-      (srv:release-surface-buffer surface)
-      (srv:surface-presented surface)
-      (incf (compositor-presented-count compositor)))
+    (let ((frame-info '()))
+      (dolist (output (compositor-outputs compositor))
+        (multiple-value-bind (drawn frame-target deferred)
+            (render-output-frame compositor output)
+          (when frame-target
+            (push output painted)
+            (push (list output drawn deferred) frame-info))
+          (when (eq output (compositor-primary-output compositor))
+            (setf target frame-target))
+          (dolist (surface drawn)
+            (pushnew surface surfaces :test #'eq))))
+      ;; The clients' damage is consumed for the outputs that painted it, and only for
+      ;; those.  An output that could not draw -- a nested session whose parent has not
+      ;; released a buffer yet -- has painted nothing, so nothing has been paid: the
+      ;; surfaces still owe it, and clearing their damage here throws a client's repaint
+      ;; away with no frame left that knows about it.  A menu whose highlight moved
+      ;; during that window then keeps the old highlight for ever, which is a stale patch
+      ;; a full repaint does not have (D220).  The frame also stays due, so the callback
+      ;; that frees a buffer draws it instead of waiting for the client to change
+      ;; something else.
+      (if (null painted)
+          (setf (compositor-dirty-p compositor) t)
+          (progn
+            (dolist (output painted)
+              (scene:scene-consume-damage (output-last-items output)))
+            (setf (compositor-dirty-p compositor) nil)))
+      ;; The pixels are in the targets now, so the clients may have their buffers back --
+      ;; before the frame callbacks, so a client that redraws on the callback already
+      ;; knows which buffer is free.  A double-buffered client deadlocks without this.
+      ;; An explicit-sync release point is only truthful once the GPU has finished
+      ;; reading the client's buffer; when any drawn surface has one waiting, finish the
+      ;; target first, and pay that wait only on frames that actually use explicit sync.
+      (when (some #'srv:surface-sync-release-pending-p surfaces)
+        (dolist (output painted)
+          (let ((target (output-target output)))
+            (when target
+              (ignore-errors (render:flush-target target))))))
+      (dolist (surface surfaces)
+        (srv:release-surface-buffer surface))
+      ;; Presentation callbacks are synchronous for a backend that presents in the
+      ;; presenter call.  A presenter that queued a flip answers :DEFERRED; the
+      ;; surfaces it drew wait for COMPLETE-OUTPUT-PRESENTATION when that flip retires.
+      ;; A surface drawn on two outputs waits for every deferred output, and is
+      ;; presented once.
+      (let ((counts (compositor-pending-presentation-counts compositor)))
+        (dolist (surface surfaces)
+          (let ((deferred-outputs
+                  (loop for (output drawn deferred) in frame-info
+                        when (and deferred (member surface drawn :test #'eq))
+                          collect output)))
+            (if (null deferred-outputs)
+                (progn
+                  (srv:surface-presented surface)
+                  (incf (compositor-presented-count compositor)))
+                (progn
+                  (setf (gethash surface counts) (length deferred-outputs))
+                  (dolist (output deferred-outputs)
+                    (pushnew surface (output-pending-presentation-surfaces output)
+                             :test #'eq))))))))
     ;; A window that moved between outputs this frame is announced as such once, after
     ;; the frame that moved it.
     (sync-surface-outputs compositor)
@@ -3426,7 +3478,8 @@ nothing, which is what the framework itself owns."
          (scene (compositor-scene compositor))
          (target nil)
          (required nil)
-         (copied nil))
+         (copied nil)
+         (deferred nil))
     (if preparer
         (multiple-value-setq (target required copied) (funcall preparer compositor))
         (setf target (output-target output)))
@@ -3527,7 +3580,9 @@ nothing, which is what the framework itself owns."
       (let ((presenter (or (output-frame-presenter output)
                            (and primary-p (compositor-frame-presenter compositor)))))
         (when presenter
-          (funcall presenter compositor target (if full :full damage))))
+          (setf deferred
+                (eq :deferred
+                    (funcall presenter compositor target (if full :full damage))))))
       ;; The damage has been paid; the next frame on this output starts from this list.
       (setf (output-frame-history-p output) t
             (output-last-items output) items)
@@ -3535,7 +3590,7 @@ nothing, which is what the framework itself owns."
         (incf (compositor-partial-frame-count compositor)))
       (setf (compositor-last-damage compositor)
             (if full :full (render:region-bounds damage)))
-      (values (nreverse drawn) target))))
+      (values (nreverse drawn) target deferred))))
 
 (defun reclamp-windows (compositor)
   "Keep every window inside its own output after the output changed size; returns how

@@ -1164,8 +1164,14 @@ card would have been given.")
    #:drm-scanout-buffer
    #:drm-scanout-buffer-count
    #:drm-scanout-next-buffer
+   #:drm-scanout-pending-p
+   #:drm-scanout-queue-flip
+   #:drm-scanout-await-flip
+   #:drm-scanout-poll-flip
    #:drm-scanout-present
    #:drm-scanout-present-next
+   #:drm-watch-device
+   #:drm-unwatch-device
    #:drm-scanout-adaptive-sync-p
    #:drm-scanout-adaptive-sync-note
    #:drm-scanout-set-adaptive-sync
@@ -1847,6 +1853,7 @@ the INJECT-* calls stand in for an input device.")
    #:output-for-new-window
    #:cf-output-state
    #:render-output-frame
+   #:complete-output-presentation
    #:compositor-surfaces
    #:compositor-shells
    #:compositor-seat
@@ -2043,11 +2050,12 @@ programmed, opens the descriptor through the session, takes the screen with
 DRM-OPEN-SCANOUT, and gives both back on a disable, so a compositor's whole VT story
 is registering this object.
 
-It does not own the reactor and does not draw: the frame loop and the renderer are the
+It does not own the frame loop and does not draw: the loop and the renderer are the
 compositor's, and DRM-SCANOUT-RENDER is what draws into the buffer.  It presents one
 frame at a time, remembers what each buffer may still be trusted to hold, answers a
 hotplug or a resume as a question a compositor asks, and can log a line per frame to
-the console.")
+the console.  With three scanout buffers it queues a composited flip and lets the card
+descriptor's reactor source wake the loop for its completion.")
   (:export
    #:vt-output-set-power
    #:*dpms-setter*
@@ -2351,6 +2359,7 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:output-for-new-window
                 #:cf-output-state
                 #:render-output-frame
+                #:complete-output-presentation
                 #:compositor-surfaces
                 #:compositor-shells
                 #:compositor-seat

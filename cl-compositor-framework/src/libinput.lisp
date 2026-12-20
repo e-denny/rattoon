@@ -603,7 +603,7 @@
   "libinput event type -> what this module does with it.
 
 Unlisted types are counted as ignored rather than reported as errors: a device may
-send touch, gesture or switch events that this module does not decode yet.")
+send switch events that this module does not decode yet.")
 
 (defun event-kind (type)
   "The keyword for a libinput event TYPE, or NIL when the type is not decoded."

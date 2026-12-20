@@ -19,8 +19,8 @@ decomposition is the part worth copying.
 | `cf.backend` | `wlr_backend` + autocreate | 2 | one interface over headless, nested, DRM; outputs and input device events |
 | `cf.backend.headless` | `wlr_backend_headless` | 2 | fake output(s), frame timer, deterministic pixels |
 | `cf.backend.nested` | `wlr_backend_wayland` | 3 | our compositor as a client of a parent compositor |
-| `cf.backend.drm` | `wlr_backend_drm` (dumb path) | 4 | the card, connectors, encoders, CRTCs, mode choice, dumb buffers (D54), and the screen: master, SETCRTC, page flips and restore (D55); the cursor is in the scanout (D58); adopting a descriptor somebody else opened is here too (D59) |
-| `cf.backend.vt` | `wlr_backend_session` + the DRM half of `BACKEND_DRM` | 4 | the card a seat hands out: a `vt-output` that enables itself from the seat's callbacks, programs the screen on every enable and gives it back on every disable, plus the two frame hooks a compositor renders through (D59); one card drives every connector, each screen with its own buffers, flip and signal switch (D192), and a session takes every card with a screen (D275) |
+| `cf.backend.drm` | `wlr_backend_drm` (dumb path) | 4 | the card, connectors, encoders, CRTCs, mode choice, dumb buffers (D54), and the screen: master, SETCRTC, queued and synchronous page flips, and restore (D55, D283); the cursor is in the scanout (D58); adopting a descriptor somebody else opened is here too (D59) |
+| `cf.backend.vt` | `wlr_backend_session` + the DRM half of `BACKEND_DRM` | 4 | the card a seat hands out: a `vt-output` that enables itself from the seat's callbacks, programs the screen on every enable and gives it back on every disable, plus the two frame hooks a compositor renders through (D59); one card drives every connector, each screen with its own buffers, flip and signal switch (D192), and a session takes every card with a screen (D275); three scanout buffers by default with queued flips and deferred callbacks (D283) |
 | `cf.backend.libinput` | `wlr_backend_libinput` | 4 | device enumeration and hotplug (udev), one flat event stream decoded into seat calls, pointer accumulation and clamping, key naming (D56) |
 | `cf.backend.multi` | `wlr_backend_multi` | 4 | several backends in one session (DRM + nested for debugging) |
 | `cf.backend.xcursor` | `wlr_util`'s xcursor reader | 2 | X cursor theme files read without a library: the little-endian container, premultiplied pixels, the picture nearest the size asked for, and the theme's directories (D197) |
@@ -43,7 +43,7 @@ decomposition is the part worth copying.
 | `cf.types.xdg-shell` | `wlr_xdg_shell` | 3 | policy over the v1 state machine in `cl-wayland-server`; popups and positioners in 3f (D44); the global is advertised at v2, whose only addition is the tiled state values xwayland-satellite requires (D262) |
 | `cf.types.subcompositor` | `wlr_subcompositor` | 3 | the state machine and commit rule are `cl-wayland-server/src/subcompositor.lisp` (D177); the scene gathers a surface's sub-surfaces around its node every frame, so a window's place stays the compositor's |
 | `cf.types.layer-shell` | `wlr_layer_shell_v1` | 6 | panels, notifications, exclusive zones; the state machine is `cl-wayland-server/src/layer-shell.lisp`, the placement policy `cf.backend.headless`'s `src/layer-shell.lisp`, with the two policy seams a compositor answers -- `effective-layer`, `effective-exclusive-zone` and `layer-surface-hidden-p` (D180, D189) |
-| `cf.types.data-device` | `wlr_data_device_manager` | 6 | the v3 protocol (selection + DnD) lives in `cl-wayland-server/src/data-device.lisp` and is published by the compositor (D64); primary selection and data-control are beside it in `primary-selection.lisp` and `data-control.lisp` (D165), sharing one source interface; a drawn drag icon is still phase 6 |
+| `cf.types.data-device` | `wlr_data_device_manager` | 6 | the v3 protocol (selection + DnD) lives in `cl-wayland-server/src/data-device.lisp` and is published by the compositor (D64); primary selection and data-control are beside it in `primary-selection.lisp` and `data-control.lisp` (D165), sharing one source interface; the drag icon surface is recorded and not drawn (D64) |
 | `cf.types.decoration` | `wlr_xdg_decoration` | 6 | server-side decoration negotiation |
 | `cf.types.screencopy` | `wlr_screencopy` | 6 | capture, portals |
 | `cf.types.session-lock` | `wlr_session_lock` | 6 | lock screens; the state machine is `cl-wayland-server/src/session-lock.lisp`, the policy `cf.backend.headless`'s `src/session-lock.lisp` (D173), and the flow -- idle clock, blank (and a VT screen's DPMS through the CRTC's ACTIVE property, D182/D185), lock request, child supervision, unlock restore -- is `src/idle.lisp` and rattoon's `src/lock.lisp` (D174); logind's sleep and session lock signals arrive through `src/dbus.lisp` and `src/logind.lisp` (D175) |
@@ -198,14 +198,15 @@ The screen half in three calls:
 (let* ((device (cf.backend.drm:open-drm-device "/dev/dri/card0"))
        (inventory (cf.backend.drm:drm-inventory device))
        (connector (first (cf.backend.drm:drm-inventory-connected-connectors inventory)))
-       ;; master, saved CRTC state, saved connectors, two buffers, SETCRTC
+       ;; master, saved CRTC state, saved connectors, buffers, SETCRTC
        (scanout (cf.backend.drm:drm-open-scanout device :connector connector)))
   (unwind-protect
        (dotimes (frame 300)
          (let ((buffer (cf.backend.drm:drm-scanout-next-buffer scanout)))
            ;; ... draw into the buffer's mapping through a pixman target ...
-           ;; flips and waits for the kernel's completion before returning
-           (cf.backend.drm:drm-scanout-present scanout buffer)))
+           ;; queues the flip; DRM-SCANOUT-AWAIT-FLIP waits for its completion
+           (cf.backend.drm:drm-scanout-queue-flip scanout buffer)
+           (cf.backend.drm:drm-scanout-await-flip scanout)))
     ;; restore the CRTC, destroy the buffers, drop master
     (cf.backend.drm:drm-close-scanout scanout)))
 ```
@@ -315,11 +316,15 @@ Four things are worth knowing about it.
   is whole, and so is one whose pixels are unknown because a wholesale change happened while it
   was not being drawn; otherwise it owes the union of the changes of every frame since its
   pixels were last brought up to date, accumulated frame by frame, so an empty frame adds
-  nothing and no debt goes stale for being old (D61, D133). The presenter flips and waits for
-  the kernel's completion, records the *compositor's* change for the other buffers (never the
-  merged region -- that would record a buffer's first paint as a screen-wide change and make
-  every following frame full, D61), and does not flip at all when nothing changed. Drawing and presenting stay separate, and
-  one frame is one vblank.
+  nothing and no debt goes stale for being old (D61, D133). Three buffers are the default: the
+  preparer picks one neither displayed nor queued, the presenter queues the flip and returns
+  `:deferred`, and a reactor source on the card descriptor retires it -- updating front and
+  firing the frame's deferred calls (D283). The presenter records the *compositor's* change for
+  the other buffers (never the merged region -- that would record a buffer's first paint as a
+  screen-wide change and make every following frame full, D61), and does not flip at all when
+  nothing changed. The repair copies from the buffer drawn one frame ago. Drawing and
+  presenting stay separate; with two buffers the presenter still waits synchronously, and one
+  frame is one vblank.
 * **A resume is a gap between two clocks.** Nothing here is told that the machine slept:
   `PrepareForSleep` is D-Bus and there is no D-Bus client (as there is no udev, D62), and
   libseat's listener carries enable and disable only. `CLOCK_BOOTTIME` counts through a suspend

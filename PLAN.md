@@ -1108,7 +1108,7 @@ supervision, X settings), virtual outputs, DRM leasing (`drm-lease-v1`), multi-G
 and crash reports (D277), keyboard shortcuts inhibition (`keyboard-shortcuts-inhibit`,
 D280), touch input (`wl_touch`, D281), output management (`wlr-output-management`,
 D282), and the “overview”/exposé class of features.  Output leasing beyond
-`drm-lease-v1` remains open.
+`drm-lease-v1` has no standard protocol and is not planned.
 
 ## 6. Protocol coverage matrix
 

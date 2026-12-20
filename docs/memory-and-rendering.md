@@ -552,8 +552,9 @@ No EGL. libdrm's helpers keep this small — the whole path is roughly these cal
 | wait | `read(drm_fd)` → `drm_event_vblank` | gives vblank timestamp for frame callbacks |
 | teardown | `drmModeRmFB`, `DESTROY_DUMB`, `munmap` | idempotent |
 
-Frame pacing: double or triple buffer, flip on the previous flip's completion, and send
-`wl_surface.frame` callbacks from the vblank timestamp — not when rendering finishes. This
+Frame pacing: three scanout buffers by default (D283), flip on the previous flip's
+completion, and send `wl_surface.frame` callbacks when the flip retires — not when rendering
+finishes. This
 single detail is the difference between smooth and stuttery output, and it is why page-flip
 completion is the output's clock rather than a timer.
 

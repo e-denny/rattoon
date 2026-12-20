@@ -906,6 +906,12 @@ sampled from, which on this stack is the render node Mesa renders on."
    (events :initform '() :accessor drm-device-events)
    (event-leftovers :initform nil :accessor drm-device-event-leftovers)
    (flips :initform 0 :accessor drm-device-flips)
+   ;; Flip completions read by the reactor instead of a blocking wait.  WATCHERS are
+   ;; called when the descriptor is readable; the first one registers the source and
+   ;; the last one removes it.  A card shared by several outputs has one source.
+   (watchers :initform '() :accessor drm-device-watchers)
+   (watch-reactor :initform nil :accessor drm-device-watch-reactor)
+   (watch-source :initform nil :accessor drm-device-watch-source)
    ;; Whether this descriptor's driver does atomic commits: :UNKNOWN until asked,
    ;; then the kernel's answer.
    (atomic-p :initform :unknown :accessor drm-device-atomic-p)
@@ -1854,25 +1860,91 @@ should be allowed to make that decision."
         (drm-destroy-blob device blob)))
     (values)))
 
+(defun drm-atomic-queue-page-flip (device &key crtc-id plane-id framebuffer-id
+                                           user-data async-p)
+  "Queue an atomic flip of the primary plane to FRAMEBUFFER-ID, without waiting.
+
+CRTC-ID is accepted to keep the queue and legacy signatures parallel; the atomic
+commit names the plane and its framebuffer, not the CRTC.  One property changes, which is what makes this a flip rather than a modeset: no
+ALLOW_MODESET, so a request the kernel would have to reprogram the timing for is
+refused instead of flashing the screen.  NONBLOCK because the caller decides when to
+wait, and the event is asked for with the same USER-DATA the legacy flip uses, so
+DRM-AWAIT-FLIP can tell this completion from an older one.  ASYNC-P adds the
+driver's asynchronous-flip flag, which retires the flip without waiting for vblank
+and is what tearing control asks for.  Returns USER-DATA."
+  (declare (ignore crtc-id))
+  (with-atomic-request (request device)
+    (atomic-set-plane device request plane-id "FB_ID" framebuffer-id)
+    (atomic-commit device request
+                   (+ +page-flip-event+ +atomic-nonblock+
+                      (if async-p +page-flip-async+ 0))
+                   :user-data user-data))
+  user-data)
+
 (defun drm-atomic-page-flip (device &key crtc-id plane-id framebuffer-id
                                     (timeout-ms 1000) async-p)
   "Flip the primary plane to FRAMEBUFFER-ID and wait for the display to retire it.
 
-One property changes, which is what makes this a flip rather than a modeset: no
-ALLOW_MODESET, so a request the kernel would have to reprogram the timing for is
-refused instead of flashing the screen.  NONBLOCK because the wait is the next
-line, and the event is asked for with the same counter the legacy flip uses, so
-DRM-AWAIT-FLIP can tell this completion from an older one.  ASYNC-P adds the
-driver's asynchronous-flip flag, which retires the flip without waiting for vblank
-and is what tearing control asks for."
+The queued half is DRM-ATOMIC-QUEUE-PAGE-FLIP, and waiting is DRM-AWAIT-FLIP: the
+synchronous path is those two in sequence."
   (let ((user-data (incf (drm-device-flips device))))
-    (with-atomic-request (request device)
-      (atomic-set-plane device request plane-id "FB_ID" framebuffer-id)
-      (atomic-commit device request
-                     (+ +page-flip-event+ +atomic-nonblock+
-                        (if async-p +page-flip-async+ 0))
-                     :user-data user-data))
+    (drm-atomic-queue-page-flip device
+                                :crtc-id crtc-id :plane-id plane-id
+                                :framebuffer-id framebuffer-id
+                                :user-data user-data :async-p async-p)
     (drm-await-flip device crtc-id :timeout-ms timeout-ms :user-data user-data)))
+
+(defun drm-watch-device (device reactor watcher)
+  "Call WATCHER when DEVICE's descriptor becomes readable; return WATCHER.
+
+The source is registered once per DEVICE and calls every watcher in turn, so several
+outputs on one card share one descriptor registration.  WATCHER is expected to read
+whatever completion belongs to it and leave the rest for the others; DRM-READ-EVENTS
+and DRM-NEXT-EVENT keep the unread events on the device."
+  (unless (member watcher (drm-device-watchers device) :test #'eq)
+    (setf (drm-device-watchers device)
+          (append (drm-device-watchers device) (list watcher))))
+  (when (and (null (drm-device-watch-source device))
+             (drm-device-open-p device))
+    (handler-case
+        (setf (drm-device-watch-reactor device) reactor
+              (drm-device-watch-source device)
+              (wayland.reactor:add-source
+               reactor (device-fd device)
+               :name "drm flips"
+               :on-readable
+               (lambda (source events)
+                 (declare (ignore source events))
+                 (dolist (each (copy-list (drm-device-watchers device)))
+                   (funcall each)))))
+      ;; A test fixture's fake descriptor can be a plain memfd, which epoll refuses
+      ;; with EPERM: a real card's descriptor is watchable, and a fixture that is not
+      ;; still retires flips synchronously or through VT-OUTPUT-SERVICE-PENDING.
+      (wayland.reactor:epoll-error ()
+        (setf (drm-device-watch-reactor device) nil
+              (drm-device-watch-source device) nil))))
+  watcher)
+
+(defun drm-unwatch-device (device watcher)
+  "Remove WATCHER from DEVICE; drop the source when it was the last one.
+
+Called during teardown, sometimes after the reactor has already been closed by the
+display that owned it, so removing a source from a closed reactor is not an error --
+there is nothing left to unregister."
+  (when watcher
+    (setf (drm-device-watchers device)
+          (remove watcher (drm-device-watchers device) :test #'eq))
+    (when (and (null (drm-device-watchers device))
+               (drm-device-watch-source device))
+      (let ((reactor (drm-device-watch-reactor device))
+            (source (drm-device-watch-source device)))
+        (setf (drm-device-watch-source device) nil
+              (drm-device-watch-reactor device) nil)
+        (handler-case (wayland.reactor:remove-source reactor source)
+          ;; A reactor already closed by the display that owned it answers EBADF here;
+          ;; there is no source left to take out of that epoll instance.
+          (wayland.reactor:epoll-error () nil)))))
+  (values))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Dumb buffers
@@ -2572,8 +2644,8 @@ away."
   "Wait for the completion of the flip queued for CRTC-ID.
 
 Signals DRM-ERROR (with no errno: nothing failed, time passed) after TIMEOUT-MS.
-Events for other CRTCs are skipped and stay on the device: they were never ours
-to consume.
+Events for other CRTCs are set aside and put back on the device when this wait ends,
+so another output on the same card still sees its own completion.
 
 When USER-DATA is given, a completion for this CRTC that does not carry it is an
 *older* flip's, and satisfying this wait with it would be answering
@@ -2581,25 +2653,30 @@ When USER-DATA is given, a completion for this CRTC that does not carry it is an
 gives it: the counter it stamps on each flip is the only thing that tells two
 completions for the same CRTC apart, and a caller that gets the wrong one flips
 the next frame into the buffer the display is still reading -- a tear."
-  (let ((deadline (and timeout-ms (+ (ffi:monotonic-seconds) (/ timeout-ms 1000)))))
-    (loop
-      (let ((remaining (if deadline
-                           (max 0 (round (* 1000 (- deadline (ffi:monotonic-seconds)))))
-                           -1)))
-        (let ((event (drm-next-event device :timeout-ms remaining)))
-          (cond ((null event)
-                 (when (or (null deadline) (<= deadline (ffi:monotonic-seconds)))
-                   (error 'drm-error :operation :await-flip :errno nil
-                                      :path (drm-device-path device))))
-                ((and (eq :flip-complete (getf event :type))
-                      (= crtc-id (getf event :crtc-id))
-                      (or (null user-data)
-                          (= user-data (getf event :user-data))))
-                 (return event))
-                ;; A completion for another CRTC, or for a flip this wait did not
-                ;; ask about: dropped, and the wait goes on.  Keeping it would only
-                ;; hand it to the next caller, which would be no less wrong.
-                (t nil)))))))
+  (let ((deadline (and timeout-ms (+ (ffi:monotonic-seconds) (/ timeout-ms 1000))))
+        (skipped '()))
+    (unwind-protect
+         (loop
+           (let ((remaining (if deadline
+                                (max 0 (round (* 1000 (- deadline (ffi:monotonic-seconds)))))
+                                -1)))
+             (let ((event (drm-next-event device :timeout-ms remaining)))
+               (cond
+                 ((null event)
+                  (when (or (null deadline) (<= deadline (ffi:monotonic-seconds)))
+                    (error 'drm-error :operation :await-flip :errno nil
+                                       :path (drm-device-path device))))
+                 ((and (eq :flip-complete (getf event :type))
+                       (= crtc-id (getf event :crtc-id))
+                       (or (null user-data)
+                           (= user-data (getf event :user-data))))
+                  (return event))
+                 ;; Another CRTC's completion, or a flip this wait did not ask
+                 ;; about: kept in order for whoever asks next.
+                 (t (push event skipped))))))
+      (when skipped
+        (setf (drm-device-events device)
+              (append (nreverse skipped) (drm-device-events device)))))))
 
 (defun drm-page-flip (device crtc-id framebuffer-id &key (timeout-ms 1000) async-p)
   "Queue a flip of CRTC-ID to FRAMEBUFFER-ID, wait for it to be retired, and return
@@ -2758,6 +2835,16 @@ planes simply contributes none rather than refusing the lease."
                                        :path (drm-device-path device)))
     t))
 
+(defstruct (drm-pending-flip (:constructor make-drm-pending-flip))
+  "A page flip queued on a scanout and not yet retired.
+
+INDEX is the scanout buffer's position in DRM-SCANOUT-BUFFERS (NIL when the front
+is not one of our buffers), USER-DATA is the stamp the completion carries back,
+and ASYNC-P records which flag the flip was queued with."
+  (index nil)
+  (user-data nil)
+  (async-p nil))
+
 (defclass drm-scanout ()
   ((device :initarg :device :reader drm-scanout-device)
    (crtc-id :initarg :crtc-id :reader drm-scanout-crtc-id)
@@ -2769,6 +2856,10 @@ planes simply contributes none rather than refusing the lease."
                      :reader drm-scanout-saved-connectors)
    (front :initform 0 :accessor drm-scanout-front)
    (frames :initform 0 :accessor drm-scanout-frames)
+   ;; The flip queued and not yet retired, or NIL.  FRONT stays the buffer the display
+   ;; is still reading until this completes, so neither buffer can be reused while the
+   ;; kernel may still read it.
+   (pending :initform nil :accessor drm-scanout-pending)
    ;; Which way the screen is programmed: atomic or the legacy SETCRTC and
    ;; PAGE_FLIP.  ATOMIC-P is the answer this scanout is using, and ATOMIC-NOTE says
    ;; why when it is NIL -- the driver's lack of the capability, or the condition a
@@ -2872,8 +2963,8 @@ planes simply contributes none rather than refusing the lease."
    "A CRTC taken for an output, the connector it drives, the mode it is programmed
 with, and the buffers flipped between.
 
-FRAMES counts completed flips, so it is the frame number the next buffer is chosen
-with.  SAVED-STATE is the CRTC as it was before this object existed -- the thing
+FRONT is the buffer the display last retired and PENDING is the flip queued and not
+yet retired; FRAMES counts completed flips.  SAVED-STATE is the CRTC as it was before this object existed -- the thing
 DRM-CLOSE-SCANOUT puts back.  OPEN-P is false once closing has begun, which makes
 closing idempotent and makes presenting a closed scanout an error rather than a
 flip into nowhere.
@@ -2897,8 +2988,12 @@ is not -- one flag, two implementations, and the output decides per frame."))
 (defun drm-scanout-buffer-count (scanout)
   (length (drm-scanout-buffers scanout)))
 
+(defun drm-scanout-pending-p (scanout)
+  "True while SCANOUT has a queued flip the display has not retired yet."
+  (not (null (drm-scanout-pending scanout))))
+
 (defun drm-scanout-next-buffer (scanout)
-  "The buffer the next frame should be drawn into: the one not being scanned out.
+  "The buffer the next frame should be drawn into: one neither scanned nor queued.
 
 Asked of FRONT, not of a frame counter.  OPEN-SCANOUT programs the CRTC with buffer
 0, so the display is reading buffer 0 before any frame is drawn, and the first frame
@@ -2907,14 +3002,37 @@ tear.  The rule is to ask the scanout where the picture is instead of counting
 presents, which holds after every enable: a VT switch back, a replug, a resume.
 See THE-FIRST-FRAME-AFTER-AN-ENABLE in tests/unit/drm-modeset.lisp.
 
+A queued flip is also still the kernel's: with three or more buffers the next frame
+takes the first buffer that is neither FRONT nor PENDING, which is how drawing the
+next frame overlaps the previous flip's wait.  With only two buffers there is no such
+buffer, so this waits for the queued flip before answering -- the double-buffered
+behaviour, not a tear.
+
 FRONT is NIL when the screen is showing memory that is not one of these buffers -- a
 direct-scanout frame, where the plane holds a client's dma-buf.  Then none of them is
-being read and any will do; buffer 0 is the one OPEN-SCANOUT left programmed, which
-is also the oldest thing in the set."
-  (if (null (drm-scanout-front scanout))
-      (drm-scanout-buffer scanout 0)
-      (drm-scanout-buffer scanout (mod (1+ (drm-scanout-front scanout))
-                                       (drm-scanout-buffer-count scanout)))))
+being read and buffer 0 is chosen unless it is the pending flip's target."
+  (let ((count (drm-scanout-buffer-count scanout)))
+    (loop
+      (let* ((front (drm-scanout-front scanout))
+             (pending (drm-scanout-pending scanout))
+             (pending-index (and pending (drm-pending-flip-index pending)))
+             (start (if front (mod (1+ front) count) 0))
+             (chosen (loop for offset below count
+                           for index = (mod (+ start offset) count)
+                           unless (or (and front (= index front))
+                                      (and pending-index (= index pending-index)))
+                             return index)))
+        (when chosen
+          (return (drm-scanout-buffer scanout chosen)))
+        (cond
+          ;; One buffer has no free alternative; the old answer was that same buffer.
+          ((<= count 1)
+           (return (drm-scanout-buffer scanout 0)))
+          ;; Two buffers with a flip in flight: wait for it to retire, then ask again.
+          (pending
+           (drm-scanout-await-flip scanout))
+          (t
+           (return (drm-scanout-buffer scanout 0))))))))
 
 (defun drm-vrr-property (device connector-id crtc-id)
   "Find the variable-refresh property on CONNECTOR-ID or CRTC-ID.
@@ -3106,6 +3224,85 @@ path, because driving it is the same shape of commit."
                    (drm-device-master-p device))
           (ignore-errors (drm-drop-master device)))))))
 
+(defun drm-scanout-complete-pending (scanout event)
+  "Make the pending flip current, record EVENT, and return EVENT."
+  (let ((pending (drm-scanout-pending scanout)))
+    (setf (drm-scanout-pending scanout) nil
+          (drm-scanout-front scanout)
+          (or (drm-pending-flip-index pending)
+              (drm-scanout-front scanout))
+          (drm-scanout-last-event scanout) event)
+    (incf (drm-scanout-frames scanout))
+    event))
+
+(defun drm-scanout-queue-flip (scanout buffer &key async-p)
+  "Queue a flip from SCANOUT to BUFFER without waiting; return its user-data.
+
+The caller must have retired any previous flip with DRM-SCANOUT-AWAIT-FLIP first:
+the kernel has one page flip in flight per CRTC, and keeping the queue explicit is
+what lets the triple-buffered frame path draw the next frame while this one waits.
+Signals an error when a flip is already pending, or when the card refuses the commit.
+The flip is not the front buffer until DRM-SCANOUT-AWAIT-FLIP returns."
+  (unless (drm-scanout-open-p scanout)
+    (error "this scanout is closed"))
+  (when (drm-scanout-pending scanout)
+    (error "this scanout already has a flip pending"))
+  (let* ((device (drm-scanout-device scanout))
+         (framebuffer (drm-add-framebuffer device buffer))
+         (user-data (incf (drm-device-flips device)))
+         (index (position buffer (drm-scanout-buffers scanout) :test #'eq)))
+    (if (drm-scanout-atomic-p scanout)
+        (drm-atomic-queue-page-flip device
+                                    :crtc-id (drm-scanout-crtc-id scanout)
+                                    :plane-id (drm-plane-id (drm-scanout-plane scanout))
+                                    :framebuffer-id framebuffer
+                                    :user-data user-data :async-p async-p)
+        (drm-queue-page-flip device (drm-scanout-crtc-id scanout)
+                             framebuffer user-data :async-p async-p))
+    (setf (drm-scanout-pending scanout)
+          (make-drm-pending-flip :index index :user-data user-data :async-p async-p))
+    user-data))
+
+(defun drm-scanout-await-flip (scanout &key (timeout-ms 1000))
+  "Wait for SCANOUT's pending flip, make it the front, and return its event.
+
+NIL when nothing is pending.  A flip whose completion times out or whose card stopped
+being ours is forgotten -- a stale pending flip would make every later frame wait for
+a completion a VT switch has already taken away -- and the DRM-ERROR is re-signalled."
+  (let ((pending (drm-scanout-pending scanout)))
+    (when pending
+      (handler-case
+          (drm-scanout-complete-pending
+           scanout
+           (drm-await-flip (drm-scanout-device scanout)
+                           (drm-scanout-crtc-id scanout)
+                           :timeout-ms timeout-ms
+                           :user-data (drm-pending-flip-user-data pending)))
+        (error (condition)
+          (setf (drm-scanout-pending scanout) nil)
+          (error condition))))))
+
+(defun drm-scanout-poll-flip (scanout)
+  "If SCANOUT's pending flip has retired, finish it and return the event; else NIL.
+
+Non-blocking: this is what a reactor readable callback calls when the card says a
+completion arrived, and a completion that has not arrived is answered with NIL and
+leaves the pending flip in place."
+  (let ((pending (drm-scanout-pending scanout)))
+    (when pending
+      (handler-case
+          (drm-scanout-complete-pending
+           scanout
+           (drm-await-flip (drm-scanout-device scanout)
+                           (drm-scanout-crtc-id scanout)
+                           :timeout-ms 0
+                           :user-data (drm-pending-flip-user-data pending)))
+        (drm-error (condition)
+          (if (eq :await-flip (drm-error-operation condition))
+              nil
+              (progn (setf (drm-scanout-pending scanout) nil)
+                     (error condition))))))))
+
 (defun drm-scanout-present (scanout buffer &key (timeout-ms 1000) async-p)
   "Flip SCANOUT to BUFFER and wait until the display has retired it.
 
@@ -3117,28 +3314,14 @@ The flip is one property of one plane on the atomic path -- the framebuffer chan
 and nothing else does -- and PAGE_FLIP on the legacy one.  Both ask for the same
 completion event, so what a caller waits on is the same event either way.  ASYNC-P
 asks for an asynchronous flip, which the caller chooses from a surface's tearing
-hint and a card that advertises the capability."
-  (unless (drm-scanout-open-p scanout)
-    (error "this scanout is closed"))
-  (let* ((device (drm-scanout-device scanout))
-         (framebuffer (drm-add-framebuffer device buffer))
-         (event (if (drm-scanout-atomic-p scanout)
-                    (drm-atomic-page-flip device
-                                          :crtc-id (drm-scanout-crtc-id scanout)
-                                          :plane-id (drm-plane-id (drm-scanout-plane scanout))
-                                          :framebuffer-id framebuffer
-                                          :timeout-ms timeout-ms
-                                          :async-p async-p)
-                    (drm-page-flip device (drm-scanout-crtc-id scanout)
-                                   framebuffer
-                                   :timeout-ms timeout-ms
-                                   :async-p async-p))))
-    (setf (drm-scanout-front scanout)
-          (or (position buffer (drm-scanout-buffers scanout) :test #'eq)
-              (drm-scanout-front scanout)))
-    (incf (drm-scanout-frames scanout))
-    (setf (drm-scanout-last-event scanout) event)
-    event))
+hint and a card that advertises the capability.
+
+This is the synchronous half of the scanout protocol; the triple-buffered frame path
+queues with DRM-SCANOUT-QUEUE-FLIP and retires on a later frame or a reactor wakeup."
+  (when (drm-scanout-pending scanout)
+    (drm-scanout-await-flip scanout :timeout-ms timeout-ms))
+  (drm-scanout-queue-flip scanout buffer :async-p async-p)
+  (drm-scanout-await-flip scanout :timeout-ms timeout-ms))
 
 (defun drm-scanout-present-next (scanout &key (timeout-ms 1000) async-p)
   "Draw into DRM-SCANOUT-NEXT-BUFFER, then present it."
@@ -3154,9 +3337,12 @@ this scanout's buffers and the front index cannot say which buffer is on screen 
 it is set to NIL, which is the honest answer (see DRM-SCANOUT-FRONT).  Nothing here
 allocates or imports: naming the client's memory to the CRTC is the caller's, because
 the import's lifetime is the client's buffer's, not one frame's.  ASYNC-P asks for a
-tearing flip of that memory."
+tearing flip of that memory.  Any pending composited flip is retired first: one page
+flip is in flight per CRTC."
   (unless (drm-scanout-open-p scanout)
     (error "this scanout is closed"))
+  (when (drm-scanout-pending scanout)
+    (drm-scanout-await-flip scanout :timeout-ms timeout-ms))
   (let* ((device (drm-scanout-device scanout))
          (event (if (drm-scanout-atomic-p scanout)
                     (drm-atomic-page-flip device
@@ -4074,7 +4260,11 @@ switch would be a session a person could not switch away from.
 
 Idempotent: a second call does nothing."
   (when (drm-scanout-open-p scanout)
-    (setf (drm-scanout-open-p scanout) nil)
+    (setf (drm-scanout-open-p scanout) nil
+          ;; A flip the kernel may still retire is not waited for here: restoring the
+          ;; CRTC takes the screen back, and the descriptor is going away.  Forget it
+          ;; so nothing later tries to await a completion this teardown abandoned.
+          (drm-scanout-pending scanout) nil)
     (let ((device (drm-scanout-device scanout))
           (failures '()))
       ;; The seat closes the devices it handed out before it runs this compositor's

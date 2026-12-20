@@ -70,7 +70,9 @@ across every output; and an overview over all of it (D142-D146) -- plus headless
 VT sessions with a state file that remembers each output's group, and a configuration file
 that is Lisp loaded into the image: each setter changes the running compositor, and
 definitions and hooks apply as they are evaluated.  `--check-config` evaluates the file
-against a throwaway session (D137-D141, D222).
+against a throwaway session (D137-D141, D222).  Triple-buffered presentation landed in D283:
+three scanout buffers by default, a queued composited flip drawn into the free buffer, and
+frame callbacks answered when the card reports the flip retired.
 
 Surplus-descriptor detection landed in D278 and shm pools are opportunistically sealed
 against shrinking in D279.  Touch input landed in D281 (per-point `wl_touch` seat state,
@@ -119,8 +121,8 @@ What exists:
   compositor as a client of another one: its frame goes into the parent's shm buffer, its input
   comes from the parent's seat), and `cf.backend.drm` (the card: connectors, encoders, CRTCs,
   mode choice and dumb buffers, everything KMS allows without owning the screen, plus a
-  `drm-scanout` that takes master, programs a CRTC, flips two buffers and restores what it
-  found -- D55), `cf.session` (libseat as an availability machine: enable/disable callbacks,
+  `drm-scanout` that takes master, programs a CRTC, flips three buffers by default and
+  restores what it found -- D55, D283), `cf.session` (libseat as an availability machine: enable/disable callbacks,
   device open and close, the disable acknowledged, a VT switch asked for -- D56) and
   `cf.backend.libinput` (udev or path contexts, one flat event stream decoded into the seat:
   evdev codes named through `cf.input`, pointer deltas accumulated and clamped into the

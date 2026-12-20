@@ -16,8 +16,10 @@
 ;;;; itself with the session and comes back from every switch without the compositor
 ;;;; touching it.  What was programmed -- connector, CRTC and mode -- is remembered
 ;;;; across a switch, so a re-enable puts back the same screen instead of whatever the
-;;;; card prefers now.  The module owns no reactor source and no frame loop: a
-;;;; compositor asks for a target, draws, and presents.
+;;;; card prefers now.  The module owns no frame loop: a compositor asks for a target,
+;;;; draws, and presents.  It registers one descriptor source lazily while a
+;;;; triple-buffered flip is in flight, so the completion wakes the loop and answers the
+;;;; frame's deferred callbacks without polling.
 
 (in-package #:cf.backend.vt)
 
@@ -46,11 +48,20 @@
    ;; second screen on the same card must use the first one's rather than open the card
    ;; again -- and it must not close what it did not open.
    (share-source :initarg :share :initform nil :accessor vt-output-share-source)
-   (buffer-count :initarg :buffer-count :initform 2 :reader vt-output-buffer-count)
+   (buffer-count :initarg :buffer-count :initform 3 :reader vt-output-buffer-count)
    ;; What is held while the seat is enabled.
    (device :initarg :device :initform nil :accessor vt-output-device)
    (device-id :initarg :device-id :initform nil :accessor vt-output-device-id)
    (scanout :initform nil :accessor vt-output-scanout)
+   ;; The compositor the frame hooks belong to, the framework output whose deferred
+   ;; presentation callbacks wait for this screen's flip, and the reactor that carries
+   ;; the card descriptor's completion wakeup.  Set by INSTALL-VT-FRAME-HOOKS; NIL in a
+   ;; fixture that only opens the output for teardown checks.
+   (frame-compositor :initform nil :accessor vt-output-frame-compositor)
+   (frame-output :initform nil :accessor vt-output-frame-output)
+   (reactor :initform nil :accessor vt-output-reactor)
+   (watched-device :initform nil :accessor vt-output-watched-device)
+   (device-watcher :initform nil :accessor vt-output-device-watcher)
    ;; Variable refresh rate requested for this screen, remembered across a VT
    ;; switch so a re-enable programs the connector the same way, and the last
    ;; refusal in words so a config reload does not repeat it every frame.
@@ -488,6 +499,50 @@ session's count of what it *prepared*, and a session that lost a frame did prepa
   (clrhash (vt-output-buffer-repaints output))
   (values))
 
+(defun vt-output-unwatch-flips (output)
+  "Remove OUTPUT's completion watcher from the card it was watching; return no values.
+
+Called before a scanout or descriptor goes away, and safe when nothing was watched.
+The watcher belongs to the DRM device rather than to the output because several
+outputs on one card share one descriptor source."
+  (let ((device (vt-output-watched-device output))
+        (watcher (vt-output-device-watcher output)))
+    (setf (vt-output-watched-device output) nil
+          (vt-output-device-watcher output) nil)
+    (when (and device watcher)
+      (drm:drm-unwatch-device device watcher)))
+  (values))
+
+(defun vt-output-watch-flips (output)
+  "Arrange for OUTPUT's reactor to wake when its card reports a flip completion.
+
+The source is registered lazily on the first queued flip and removed when the screen
+goes back; a double-buffered output that always waits synchronously never needs it."
+  (let ((scanout (vt-output-scanout output))
+        (reactor (vt-output-reactor output)))
+    (when (and scanout reactor)
+      (let ((device (drm:drm-scanout-device scanout)))
+        (unless (and (eq device (vt-output-watched-device output))
+                     (vt-output-device-watcher output))
+          (vt-output-unwatch-flips output)
+          (let ((watcher (lambda ()
+                           (vt-output-service-pending output))))
+            (setf (vt-output-watched-device output) device
+                  (vt-output-device-watcher output) watcher)
+            (drm:drm-watch-device device reactor watcher))))))
+  output)
+
+(defun vt-output-complete-presentation (output)
+  "Answer the presentation callbacks deferred for OUTPUT's queued frame; return no values.
+
+The framework owns the surface list and the once-per-surface accounting; this is
+the backend saying the flip it queued has retired."
+  (let ((compositor (vt-output-frame-compositor output))
+        (state (vt-output-frame-output output)))
+    (when (and compositor state)
+      (headless:complete-output-presentation compositor state)))
+  (values))
+
 (defun disable-vt-output (output)
   "Give OUTPUT's screen back to the card and its descriptor back to the seat.
 
@@ -498,6 +553,10 @@ why the device is closed even if the restore signalled."
   (let ((scanout (vt-output-scanout output)))
     (when (or scanout (vt-output-device output))
       (incf (vt-output-disable-count output))
+      (vt-output-unwatch-flips output)
+      ;; A flip queued before the switch will never be waited for: its callbacks fire
+      ;; now so a client waiting on the frame is not left holding its buffer for ever.
+      (vt-output-complete-presentation output)
       ;; Nothing will flip again, so there is nothing to wait for: the framebuffer that
       ;; named a client's buffer goes back now, and the one it replaced with it.
       (release-vt-direct-framebuffer output :defer nil)
@@ -535,6 +594,8 @@ and the descriptor stays.
 Returns no values."
   (let ((scanout (vt-output-scanout output)))
     (when scanout
+      (vt-output-unwatch-flips output)
+      (vt-output-complete-presentation output)
       (setf (vt-output-scanout output) nil)
       (discard-frame-targets output)
       (forget-vt-frame-history output)
@@ -873,7 +934,7 @@ card asks for.  DIRECTORY, SCREEN-P and VIRTUAL-P mean what they mean there."
 ;;; ---------------------------------------------------------------------------
 
 (defun open-vt-output (session &key (path "/dev/dri/card0") connector crtc-id mode
-                                      (buffer-count 2) device device-id share renderer)
+                                      (buffer-count 3) device device-id share renderer)
   "Make the card on PATH this compositor's screen, opened through SESSION.
 
 Returns the new VT-OUTPUT.  The output registers both session hooks itself and enables
@@ -885,9 +946,10 @@ its screen size.
 CONNECTOR is a connector name, or NIL for the first connected one; CRTC-ID chooses a
 CRTC and MODE defaults to the connector's preferred mode, which are the same choices
 DRM-OPEN-SCANOUT makes, passed through so a compositor can name a screen it wants.
-BUFFER-COUNT (default 2) is how many scanout buffers the screen gets.  After the first
-enable the connector, CRTC and mode are remembered, so a switch back reprograms the same
-screen.
+BUFFER-COUNT (default 3) is how many scanout buffers the screen gets: three lets the
+next frame be drawn while the previous flip is still in flight, with the damage debt and
+the completion wakeup making that safe.  After the first enable the connector, CRTC and
+mode are remembered, so a switch back reprograms the same screen.
 
 DEVICE and DEVICE-ID are a card the caller already opened through SESSION, and are
 used instead of opening one.  A seat grants DRM master to a single descriptor per VT
@@ -901,7 +963,7 @@ and let this function open the card.
 RENDERER is the renderer the frames are drawn with: NIL means the reference renderer,
 and a GPU renderer draws into the same scanout buffers imported as dma-buf.  PATH is the
 card; a caller that has not been told which one to take asks CHOOSE-CARD, which is the
-question "which of these has a screen on it" and not a number.  Signals an
+question \"which of these has a screen on it\" and not a number.  Signals an
 error, after removing the hooks it added, when that first enable fails."
   (let ((output (make-instance 'vt-output
                                :session session :path path
@@ -996,9 +1058,10 @@ and the descriptor are: DISABLE-VT-OUTPUT does that, in that order."
 ;;
 ;; A frame is drawn into a buffer the display is not reading, so what a buffer holds is
 ;; as old as the last frame drawn into it, and the frames in between are the ones it
-;; missed.  Two buffers alternate by construction (DRM-SCANOUT-NEXT-BUFFER is the buffer
-;; the display is not reading), so a buffer drawn at frame N is drawn again at N + 2,
-;; and a history of the last two changes would cover everything it missed.
+;; missed.  The buffers rotate by construction (DRM-SCANOUT-NEXT-BUFFER is the buffer
+;; neither displayed nor queued for a flip), so a buffer drawn at frame N is drawn again
+;; after the other buffers have had their frames, and a history of the last two changes
+;; would not cover what a third buffer missed.
 ;;
 ;; That assumption fails whenever a frame presents nothing.  A frame that paints nothing
 ;; does not flip, a flip is what moves the front buffer, so the *same* buffer is drawn
@@ -1019,7 +1082,7 @@ and the descriptor are: DISABLE-VT-OUTPUT does that, in that order."
 ;; to the frame before -- and never what a buffer had to repaint because it was whole.
 ;; Those look alike until a buffer's first paint: recording that frame as "everything
 ;; changed" makes every buffer that missed it whole, which makes the next frame's paint
-;; whole, which is recorded as "everything changed" again.  Two buffers alternate by
+;; whole, which is recorded as "everything changed" again.  Buffers rotate by
 ;; construction, so that loop would never end and the whole output would be repainted
 ;; every frame.
 
@@ -1078,7 +1141,7 @@ either merge it into its own region or draw before the next prepare."
 (defparameter +vt-repair-copy-ceiling+ (* 1024 1024)
   "Pixels above which a repair is *painted* instead of copied.
 
-A copy reads the other scanout buffer's mapping, and a dumb buffer's mapping is
+A copy reads the newest other scanout buffer's mapping, and a dumb buffer's mapping is
 write-combined: measured on card1, a full-screen repair (8.3M pixels, 33 MB) took ~300 ms
 of one cycle -- `dispmax=352.3ms` with `draw=0.0ms` and `cpy=8294400` in the frame log --
 where painting the same region from the scene costs ~16 ms.  Uncached reads are the
@@ -1120,32 +1183,35 @@ them."
         scratch))))
 
 (defun vt-output-copy-repair (output buffer target next-frame region)
-  "Copy REGION from the other scanout buffer into TARGET; REGION, or NIL if it did not.
+  "Copy REGION from the newest other scanout buffer into TARGET; REGION, or NIL.
 
-Two scanout buffers alternate, so the buffer the display is not reading holds exactly
-the frame this one missed -- frame NEXT-FRAME - 1 -- with pixels that were committed
-when they were painted.  Repairing the debt by copying that region costs one blit and
-reads no client at all.  Re-compositing the windows to rebuild the frame instead reads
-every client's buffer again, at a moment no client chose, and a client that paints in
-place (Emacs used one shm buffer for thousands of frames) can then be sampled
-mid-paint -- a one-refresh flash of that window.
+Whatever the buffer count, the buffer drawn in frame NEXT-FRAME - 1 holds the screen's
+newest pixels -- with pixels that were committed when they were painted.  Repairing the
+debt by copying that region costs one blit and reads no client at all.  Re-compositing
+the windows to rebuild the frame instead reads every client's buffer again, at a moment
+no client chose, and a client that paints in place (Emacs used one shm buffer for
+thousands of frames) can then be sampled mid-paint -- a one-refresh flash of that window.
 
-The copy is offered only when the other buffer is exactly one frame old and its target
-still exists.  Both are false on the first frame, after a disable, and whenever a frame
-was skipped; then the answer is NIL and the caller paints, which is merely slower and
-always correct.
-
+The copy is offered only when such a buffer exists, its recorded frame is exactly one
+frame old, and its target still exists.  All are false on the first frame, after a
+disable, and whenever a frame was skipped; then the answer is NIL and the caller paints,
+which is merely slower and always correct.  With three buffers the buffer one frame old
+need not be the one nearest in the vector, so the source is found by its frame number
+rather than by `not eq'.
 REGION is what the frame will not paint (VT-FRAME-REPAIR-REGION); a :full debt arrives
 as the whole target's rectangle, because copying the whole of a one-frame-old buffer is
 exactly the frame it holds."
   (let* ((scanout (vt-output-scanout output))
-         (other (and scanout
-                     (find-if (lambda (candidate) (not (eq candidate buffer)))
-                              (drm:drm-scanout-buffers scanout))))
-         (source (and other (gethash other (vt-output-targets output)))))
+         (source-buffer
+           (and scanout
+                (loop for candidate across (drm:drm-scanout-buffers scanout)
+                      when (and (not (eq candidate buffer))
+                                (eql (gethash candidate (vt-output-buffer-frames output))
+                                     (1- next-frame)))
+                        return candidate)))
+         (source (and source-buffer (gethash source-buffer (vt-output-targets output)))))
     (when (and source
-               (not (render:region-empty-p region))
-               (eql (gethash other (vt-output-buffer-frames output)) (1- next-frame)))
+               (not (render:region-empty-p region)))
       (when (render:copy-target-region source target region)
         region))))
 
@@ -1204,9 +1270,9 @@ history of MAKE-VT-FRAME-HOOKS uses those hooks and not this."
 
 TIMEOUT-MS (default 1000) bounds the wait, and the answer is the flip's event.
 ASYNC-P asks for an asynchronous flip, which a tearing-control surface allows.
-Waiting is the whole of this call: the next frame is drawn into the other buffer,
-which is why there are two, and a frame drawn into the buffer being scanned out
-would tear.
+Waiting is the whole of this call: the next frame is drawn into a free buffer (with
+three buffers the presenter can also queue a flip with DRM-SCANOUT-QUEUE-FLIP instead
+of waiting here), and a frame drawn into a buffer still scanned or queued would tear.
 
 This is the call for a caller that holds the screen; a frame that may be drawn while
 somebody else takes it wants VT-OUTPUT-PRESENT, which answers a lost frame instead of
@@ -1214,6 +1280,9 @@ signalling one."
   (let ((scanout (vt-output-scanout output)))
     (unless scanout
       (error "this output is disabled: there is nothing to present on"))
+    ;; A manual caller may present while a triple-buffered flip is still queued; retire
+    ;; it first so its deferred callbacks are not stranded.
+    (vt-output-settle-flip output :timeout-ms timeout-ms)
     (drm:drm-scanout-present-next scanout :timeout-ms timeout-ms :async-p async-p)))
 
 ;;; ---------------------------------------------------------------------------
@@ -1597,13 +1666,102 @@ answer -- repair or skip -- is said once, because a skipped repair is a decision
         :warn "vt: a flip was refused (~A); repairing the screen with a modeset" condition)
        (vt-attempt-screen-recovery output scanout condition)))))
 
-(defun vt-output-present-composited (output &key async-p)
+(defun vt-output-complete-service (output event)
+  "A flip for OUTPUT retired with EVENT: finish its presentation and return EVENT."
+  (vt-output-complete-presentation output)
+  event)
+
+(defun vt-output-service-pending (output)
+  "If OUTPUT's queued flip has retired, complete it and return its event; else NIL.
+
+This is the reactor watcher's entry point: non-blocking by construction, so a card
+that reports a completion for a client's direct flip or another output does not block
+the loop here.  The completion event is read from the card's descriptor by
+DRM-SCANOUT-POLL-FLIP, which completes the scanout's front and frame count before the
+framework's presentation callbacks fire."
+  (let ((scanout (vt-output-scanout output)))
+    (when (and scanout (drm:drm-scanout-pending-p scanout))
+      (handler-case
+          (let ((event (drm:drm-scanout-poll-flip scanout)))
+            (when event
+              (vt-output-complete-service output event)))
+        (drm:drm-error (condition)
+          (if (or (drm:drm-error-not-master-p condition)
+                  (eq :await-flip (drm:drm-error-operation condition)))
+              (progn
+                (forget-vt-screen-contents output)
+                (vt-note-screen-loss output condition)
+                (vt-output-complete-presentation output)
+                :lost)
+              (progn
+                (vt-output-complete-presentation output)
+                (error condition))))))))
+
+(defun vt-output-settle-flip (output &key (timeout-ms 1000))
+  "Retire OUTPUT's pending flip, if any, and complete its presentation.
+
+Returns the flip's completion event, :LOST when the card had stopped being ours, or
+NIL when there was nothing pending.  The frame that queued the flip is responsible for
+its callbacks; completing them here is what makes the next frame's presenter safe to
+queue another flip."
+  (let ((scanout (vt-output-scanout output)))
+    (when (and scanout (drm:drm-scanout-pending-p scanout))
+      (handler-case
+          (vt-output-complete-service
+           output
+           (drm:drm-scanout-await-flip scanout :timeout-ms timeout-ms))
+        (drm:drm-error (condition)
+          (if (or (drm:drm-error-not-master-p condition)
+                  (eq :await-flip (drm:drm-error-operation condition)))
+              (progn
+                (forget-vt-screen-contents output)
+                (vt-note-screen-loss output condition)
+                (vt-output-complete-presentation output)
+                :lost)
+              (progn
+                (vt-output-complete-presentation output)
+                (error condition))))))))
+
+(defun vt-output-queue-composited (output &key async-p)
+  "Queue OUTPUT's current composited buffer as a flip; return :QUEUED.
+
+The flip is not waited for here: the next frame may be drawn into a free buffer while
+this one is in flight.  A card that refuses the asynchronous flag is remembered and
+the same queue is attempted as an ordinary vsync flip, exactly as the synchronous
+path does.  Any other refusal is re-signalled for the caller's recovery path."
+  (let* ((scanout (vt-output-scanout output))
+         (buffer (or (vt-output-current-buffer output)
+                     (and scanout (drm:drm-scanout-next-buffer scanout)))))
+    (unless scanout
+      (error "this output is disabled: there is nothing to present on"))
+    (unless buffer
+      (error "no scanout buffer has been prepared for this output"))
+    (vt-output-watch-flips output)
+    (handler-case
+        (progn
+          (drm:drm-scanout-queue-flip scanout buffer :async-p async-p)
+          :queued)
+      (drm:drm-error (condition)
+        (if (and async-p
+                 (not (drm:drm-error-not-master-p condition))
+                 (not (eq :await-flip (drm:drm-error-operation condition))))
+            (progn
+              (setf (drm:drm-scanout-async-flip-available-p scanout) nil)
+              (srv:log-message
+               :warn
+               "vt: async flip was refused (~A); using vsync flips from now on"
+               condition)
+              (drm:drm-scanout-queue-flip scanout buffer :async-p nil)
+              :queued)
+            (error condition))))))
+
+(defun vt-output-present-composited (output &key async-p queue-p)
   "Present OUTPUT's own buffer, repairing the screen if a flip refuses it.
 
-Returns the flip's event, or :LOST.  A card that will not flip is a lost frame and, where a
-modeset can, a repaired screen; it is never the end of the session.  The frame is drawn and
-not shown, which is what the lost-frame counter records, and the card's own words are
-logged once.
+Returns the flip's event, :LOST, or :QUEUED when QUEUE-P queued it without waiting.  A
+card that will not flip is a lost frame and, where a modeset can, a repaired screen; it is
+never the end of the session.  The frame is drawn and not shown, which is what the
+lost-frame counter records, and the card's own words are logged once.
 
 ASYNC-P asks for an asynchronous flip.  A driver that advertises the capability but
 refuses the flag is remembered as not offering it, and the frame is retried as an
@@ -1612,10 +1770,12 @@ ordinary vsync flip before the modeset-repair path is considered.
 A frame that reaches the screen also releases the client framebuffer it replaced: that is
 the first moment at which the plane is not reading it."
   (flet ((present (async)
-           (let ((result (vt-output-present output :async-p async)))
-             (unless (eq result :lost)
-               (vt-release-retired-framebuffers output))
-             result)))
+           (if queue-p
+               (vt-output-queue-composited output :async-p async)
+               (let ((result (vt-output-present output :async-p async)))
+                 (unless (eq result :lost)
+                   (vt-release-retired-framebuffers output))
+                 result))))
     (handler-case
         (if async-p
             (handler-case (present t)
@@ -1645,18 +1805,24 @@ the first moment at which the plane is not reading it."
                 (vt-note-screen-loss output second-condition)))
             (vt-note-screen-loss output condition))))))
 
-(defun vt-output-present-frame (output compositor &key tearing-p)
+(defun vt-output-present-frame (output compositor &key tearing-p queue-p)
   "Present one frame of OUTPUT, a client's buffer straight to the plane when allowed.
 
 COMPOSITOR supplies the scene, and this is the presenter half of MAKE-VT-FRAME-HOOKS.
-Returns (values EVENT DIRECT-P): the flip's event or :LOST, and true when the frame was the
-client's buffer rather than the compositor's own.  TEARING-P says every surface in the
-frame asked for asynchronous presentation; the card's async-flip capability decides
-whether that turns into an asynchronous flip.
+Returns (values EVENT DIRECT-P): the flip's event, :LOST, or :QUEUED for a queued
+composited flip, and true when the frame was the client's buffer rather than the
+compositor's own.  TEARING-P says every surface in the frame asked for asynchronous
+presentation; the card's async-flip capability decides whether that turns into an
+asynchronous flip.
 
 Engaging and disengaging both forget what this output's own buffers hold: while the screen
 shows a client's memory, our buffers are not a description of it, and the first composited
 frame after the screen comes back must paint whole (the same rule a lost frame gets).
+
+QUEUE-P asks the composited path to queue its flip and return immediately instead of
+waiting for vblank -- the triple-buffered path, where the next frame is drawn while this
+one is in flight.  It returns :QUEUED for that case.  A direct frame still waits: it is
+not one of the scanout's own buffers and its flip is the whole screen changing hands.
 
 A direct frame is still a frame: the sequence advanced in the preparer and the flip is
 counted here, so sequence minus flips stays 0 across the transition and a stall cannot
@@ -1682,7 +1848,8 @@ hide in it."
                       (setf (vt-output-direct-p output) nil)
                       (release-vt-direct-framebuffer output)
                       (forget-vt-screen-contents output))
-                    (values (vt-output-present-composited output :async-p async-p) nil))
+                    (values (vt-output-present-composited output :async-p async-p
+                                                       :queue-p queue-p) nil))
              (progn
                (unless (vt-output-direct-p output)
                  (forget-vt-screen-contents output))
@@ -1755,7 +1922,8 @@ hide in it."
          (setf (vt-output-direct-p output) nil)
          (release-vt-direct-framebuffer output)
          (forget-vt-screen-contents output))
-       (values (vt-output-present-composited output :async-p async-p) nil))))))
+       (values (vt-output-present-composited output :async-p async-p
+                                               :queue-p queue-p) nil))))))
 
 (defun vt-note-screen-loss (output condition)
   "Say what OUTPUT's screen refused to take, once in a run; count the frame lost.
@@ -2148,10 +2316,11 @@ call would cons per motion (docs/memory-and-rendering.md §11)."
 ;;     it was not painted last frame.  A REQ that is :FULL on every frame is a
 ;;     backend painting the screen instead of a region; a REQ that is empty while
 ;;     CHG is not is a buffer being trusted with pixels it does not have.
-;;   * WAIT and GAP are milliseconds: how long the flip's completion took, and how
-;;     long since the previous one.  A WAIT near zero on a 60 Hz mode is the kernel
-;;     answering without a vblank -- no tear protection at all -- and a GAP far
-;;     above the mode's frame time is a frame the loop could not keep up with.
+;;   * WAIT and GAP are milliseconds: with two buffers, how long the flip's completion
+;;     took; with three, how long the presenter waited for the previous flip and queued
+;;     this one, and how long since the previous queue.  A queued flip is printed as
+;;     `flip=queued' rather than a completion, because its vblank is still ahead.  A GAP
+;;     far above the mode's frame time is a frame the loop could not keep up with.
 
 (defun format-vt-frame-box (box)
   "BOX as a line's field: EMPTY, FULL, or X,Y,W,H."
@@ -2176,12 +2345,12 @@ this buffer owed for the frames it missed.  DAMAGE-AREA, DAMAGE-RECTANGLES, CLIE
 and CLIENT-RECTANGLES replace the damage box with pixel counts, and ELAPSED is the
 frame's time in seconds.
 
-FLIP is false for a frame that painted nothing and was not presented, and :LOST for a
-frame that was drawn and never reached the screen because the card stopped being ours
-between the two.  Lost is not false: a frame with nothing to show is not presented, and a
-frame that was presented and then taken away was presented.  The distinction is the whole
-of what a lost frame costs, and `flip=lost' is what a screen that vanished mid-frame
-looks like in a log.
+FLIP is false for a frame that painted nothing and was not presented, :LOST for a frame
+that was drawn and never reached the screen because the card stopped being ours between
+the two, and :QUEUED for a triple-buffered frame whose flip is still in flight.  Lost is
+not false: a frame with nothing to show is not presented, and a frame that was presented
+and then taken away was presented.  The distinction is the whole of what a lost frame
+costs, and `flip=lost' is what a screen that vanished mid-frame looks like in a log.
 
 USER-DATA and EXPECTED-USER-DATA are the diagnostic pair: equal means the completion was
 this flip's, and a smaller USER-DATA means the wait was satisfied by a flip that came
@@ -2232,14 +2401,17 @@ two frames behind this line and absent when the driver has no timer query."
     (if copy
         (format nil " cpy=~D/~D" (or copy-area 0) (or copy-rectangles 0))
         " cpy=empty"))
-   (if (eq flip :lost)
-       " flip=lost"
-       (if (null flip)
-           " flip=none"
-           (format nil " flip=ud=~@[~D~]/~@[~D~] kseq=~@[~D~] draw=~,1Fms wait=~,1Fms ~
+   (cond
+     ((eq flip :lost) " flip=lost")
+     ((eq flip :queued)
+      (format nil " flip=queued draw=~,1Fms wait=~,1Fms gap=~,1Fms"
+              (or draw-ms 0.0) (or wait-ms 0.0) (or gap-ms -1.0)))
+     ((null flip) " flip=none")
+     (t
+      (format nil " flip=ud=~@[~D~]/~@[~D~] kseq=~@[~D~] draw=~,1Fms wait=~,1Fms ~
 gap=~,1Fms"
-                   user-data expected-user-data kernel-sequence
-                   (or draw-ms 0.0) (or wait-ms 0.0) (or gap-ms -1.0))))
+              user-data expected-user-data kernel-sequence
+              (or draw-ms 0.0) (or wait-ms 0.0) (or gap-ms -1.0))))
    ;; The card's own cost of the most recent *completed* measurement: one or two
    ;; frames behind this line, because a query waited for is a query that would change
    ;; what it measures.  Absent means no timer query on this driver, which is a
@@ -2322,7 +2494,8 @@ the answer is NIL and the debt is painted, which is slower and always correct."
           (lambda (compositor target damage)
             (when (vt-output-enabled-p output)
               (let ((frame (vt-output-current-frame output))
-                    (log (vt-output-frame-log output)))
+                    (log (vt-output-frame-log output))
+                    (result nil))
                 (when frame
                   (let* ((change (headless:compositor-frame-change compositor))
                          (change-box (if (eq change :full)
@@ -2340,35 +2513,50 @@ the answer is NIL and the debt is painted, which is slower and always correct."
                                         (let ((copied (vt-output-current-copied output)))
                                           (and copied
                                                (not (render:region-empty-p copied))))))
+                         (queue-p (>= (vt-output-buffer-count output) 3))
                          (front-before (drm:drm-scanout-front scanout))
                          (direct-frame nil)
                          (event nil)
                          (wait-ms nil)
-                         (gap-ms nil))
+                         (gap-ms nil)
+                         (deferred-p nil))
                     (record-vt-frame-damage
                      output frame
                      (if (eq change :full) nil change))
-                    (when present-p
-                      ;; A GPU frame is still in flight when the draw calls return;
-                      ;; the CRTC reads the buffer, not the renderer, so wait for
-                      ;; the memory before the flip.  A no-op for pixman.
-                      (render:flush-target target)
-                      (let ((started (ffi:monotonic-seconds)))
-                        (multiple-value-bind (presented direct-p)
-                            (vt-output-present-frame
-                             output compositor
-                             :tearing-p (and state
-                                             (headless:output-frame-tearing-p state)))
-                          (setf event presented
-                                direct-frame direct-p
-                                wait-ms (* 1000 (- (ffi:monotonic-seconds) started))))
-                        ;; The gap is measured from the previous flip's *queue*, so
-                        ;; it is the frame period and not the period plus a wait
-                        ;; that the last frame's own wait already accounted for.
-                        (when (vt-output-frame-log-last-flip output)
-                          (setf gap-ms (* 1000 (- started
-                                                  (vt-output-frame-log-last-flip output)))))
-                        (setf (vt-output-frame-log-last-flip output) started)))
+                    (if present-p
+                        (progn
+                          ;; A GPU frame is still in flight when the draw calls return;
+                          ;; the CRTC reads the buffer, not the renderer, so wait for
+                          ;; the memory before the flip.  A no-op for pixman.
+                          (render:flush-target target)
+                          (let ((started (ffi:monotonic-seconds)))
+                            ;; Retire the previous frame's queued flip before queueing
+                            ;; this one: the kernel has one flip in flight per CRTC, and
+                            ;; its presentation callbacks belong to that frame.  With
+                            ;; three buffers the drawing above already overlapped that
+                            ;; wait; with two the scanout held no pending flip.
+                            (vt-output-settle-flip output)
+                            (multiple-value-bind (presented direct-p)
+                                (vt-output-present-frame
+                                 output compositor
+                                 :tearing-p (and state
+                                                 (headless:output-frame-tearing-p state))
+                                 :queue-p queue-p)
+                              (setf event presented
+                                    direct-frame direct-p
+                                    deferred-p (eq presented :queued)
+                                    wait-ms (* 1000 (- (ffi:monotonic-seconds) started))))
+                            ;; The gap is measured from the previous flip's *queue*, so
+                            ;; it is the frame period and not the period plus a wait
+                            ;; that the last frame's own wait already accounted for.
+                            (when (vt-output-frame-log-last-flip output)
+                              (setf gap-ms (* 1000 (- started
+                                                      (vt-output-frame-log-last-flip output)))))
+                            (setf (vt-output-frame-log-last-flip output) started)))
+                        ;; A frame with nothing to present still retires a queued flip
+                        ;; from the frame before it, so its completion is not delayed
+                        ;; until something changes again.
+                        (vt-output-settle-flip output))
                     (when log
                       (let* ((start (or (vt-output-frame-log-start output)
                                         (setf (vt-output-frame-log-start output)
@@ -2386,49 +2574,56 @@ the answer is NIL and the debt is painted, which is slower and always correct."
                                 (if copied
                                     (render:region-area copied)
                                     (values nil nil))
-                            (write-vt-frame-line
-                             log
-                             (format-vt-frame-line
-                              :elapsed (- (ffi:monotonic-seconds) start)
-                              :damage-area damage-area
-                              :damage-rectangles damage-rectangles
-                              :client-area client-area
-                              :client-rectangles client-rectangles
-                              :copy (and copied (render:region-bounds copied))
-                              :copy-area copy-area
-                              :copy-rectangles copy-rectangles
-                        :frame frame
-                        :sequence (vt-output-frame-sequence output)
-                        :buffer (position (vt-output-current-buffer output)
-                                          (drm:drm-scanout-buffers scanout))
-                        :front-before front-before
-                        :front-after (drm:drm-scanout-front scanout)
-                        :damage (if (eq damage :full)
-                                    :full
-                                    (render:region-bounds damage))
-                        :change change-box
-                        :client (headless:compositor-client-damage compositor)
-                        :cursor (headless:compositor-cursor-plane-p compositor)
-                        :direct direct-frame
-                        :draw-ms (headless:compositor-draw-ms compositor)
-                        ;; Only a frame that drew something has a measurement to
-                        ;; report: a `px=empty' frame opens no query, and the number
-                        ;; still in hand belongs to a frame several lines back.  A
-                        ;; diagnostic that reads "the card took 0.1 ms to do nothing" is
-                        ;; worse than no field at all.
-                        :gpu-ms (and (or (eq damage :full)
-                                         (not (render:region-empty-p damage)))
-                                     (vt-output-gpu-ms output))
-                        :required (vt-output-current-required output)
-                        :flip (if (eq event :lost) :lost present-p)
-                        :kernel-sequence (and (consp event) (getf event :sequence))
-                        :user-data (and (consp event) (getf event :user-data))
-                        :expected-user-data
-                        (and (consp event)
-                             (drm:drm-device-flips
-                              (drm:drm-scanout-device scanout)))
-                        :wait-ms wait-ms
-                        :gap-ms gap-ms))))))))))))
+                              (write-vt-frame-line
+                               log
+                               (format-vt-frame-line
+                                :elapsed (- (ffi:monotonic-seconds) start)
+                                :damage-area damage-area
+                                :damage-rectangles damage-rectangles
+                                :client-area client-area
+                                :client-rectangles client-rectangles
+                                :copy (and copied (render:region-bounds copied))
+                                :copy-area copy-area
+                                :copy-rectangles copy-rectangles
+                                :frame frame
+                                :sequence (vt-output-frame-sequence output)
+                                :buffer (position (vt-output-current-buffer output)
+                                                  (drm:drm-scanout-buffers scanout))
+                                :front-before front-before
+                                :front-after (drm:drm-scanout-front scanout)
+                                :damage (if (eq damage :full)
+                                            :full
+                                            (render:region-bounds damage))
+                                :change change-box
+                                :client (headless:compositor-client-damage compositor)
+                                :cursor (headless:compositor-cursor-plane-p compositor)
+                                :direct direct-frame
+                                :draw-ms (headless:compositor-draw-ms compositor)
+                                ;; Only a frame that drew something has a measurement to
+                                ;; report: a `px=empty' frame opens no query, and the
+                                ;; number still in hand belongs to a frame several lines
+                                ;; back.  A diagnostic that reads "the card took 0.1 ms
+                                ;; to do nothing" is worse than no field at all.
+                                :gpu-ms (and (or (eq damage :full)
+                                                 (not (render:region-empty-p damage)))
+                                             (vt-output-gpu-ms output))
+                                :required (vt-output-current-required output)
+                                :flip (cond ((eq event :queued) :queued)
+                                            ((eq event :lost) :lost)
+                                            (present-p t)
+                                            (t nil))
+                                :kernel-sequence (and (consp event)
+                                                      (getf event :sequence))
+                                :user-data (and (consp event) (getf event :user-data))
+                                :expected-user-data
+                                (and (consp event)
+                                     (drm:drm-device-flips
+                                      (drm:drm-scanout-device scanout)))
+                                :wait-ms wait-ms
+                                :gap-ms gap-ms)))))))
+                    (when deferred-p
+                      (setf result :deferred))))
+                result)))
           ;; The third hook: what of the debt this frame is not going to paint is copied
           ;; from the other scanout buffer, minus what it will paint.
           (lambda (compositor target damage)
@@ -2503,6 +2698,12 @@ belongs to.  Returns COMPOSITOR."
          (state (or state (headless:compositor-primary-output compositor)))
          (adaptive-hook (lambda (enabled)
                           (set-vt-output-adaptive-sync output enabled))))
+    ;; Remember where the output's deferred presentation callbacks go and which
+    ;; reactor carries the card descriptor's flip completion wakeups.
+    (setf (vt-output-frame-compositor output) compositor
+          (vt-output-frame-output output) state
+          (vt-output-reactor output)
+          (srv:display-reactor (headless:compositor-display compositor)))
     (when state
       (setf (headless:output-vertical-retrace-p state) t
             (headless:output-adaptive-sync-hook state) adaptive-hook)

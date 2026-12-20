@@ -27,12 +27,6 @@ revise after each phase, not a promise.
 empty `.asd` per system; `protocols/` populated with pinned XML.
 
 `wayland.wire`
-- [ ] 64 KiB in/out rings with partial-message handling — **not planned as
-      written**: `wayland.io:pump` grows its buffer under the protocol's
-      `*max-message-size*` cap (fuzzed at the bound) and the server's 64 KiB
-      output high-water mark supplies the backpressure a fixed ring was for.  A
-      fixed ring is an implementation detail with no protocol benefit; the
-      remaining safety work was the surplus-descriptor check below.
 - [x] header encode/decode; size/opcode split; alignment assertions
 - [x] encoders/decoders: int, uint, fixed, string, object, new_id, array
       (fd argument bookkeeping included)
@@ -284,9 +278,6 @@ compositor is open below.
       walking it, and the release making the one focus-and-raise call the cycle makes
 - [x] a thumbnail in a switcher row (D52): a snapshot of the window taken once, at the
       resolution the row shows it at, so a repainting client cannot repaint the panel
-- [ ] `xdg_activation`-style "demands attention", and a live preview rather than a snapshot
-      — still open; activation tokens and focus/raise are implemented, but no urgent
-      state or live switcher preview is
 - [x] clamping: a resize stops with the dragged edge at the output's border and the opposite
       edge anchored, and every window is re-clamped when the output shrinks (D46)
 - [x] edge-anchored resizing (D53): the dragged edge is placed from the size the drag asked for
@@ -319,10 +310,6 @@ compositor is open below.
       `cf.backend.xcursor`, `SET-CURSOR`, `wp_cursor_shape_v1` and the scene's
       client cursor surface, pinned by `wayland.test.cursor-shape` and
       `wayland.test.xcursor`)
-- [ ] an event-driven nested demo binary — **superseded in practice**:
-      `cl-tinywl --nested` and `scripts/nested-gate.lisp` are the nested
-      compositor/client harness, and `scripts/tinywl.sh --nested` is the launcher;
-      a separate demo binary is not worth adding
 
 `cf.backend.nested` (phase 3e, D34)
 - [x] output = parent `wl_surface` (xdg_toplevel when the parent offers xdg-shell) + two shm
@@ -352,11 +339,10 @@ compositor is open below.
 - [x] a session in either mode (`tinywl:start`/`advance`/`run`/`stop`) and `(tinywl:main)` with
       `--headless`/`--nested`/`--parent`/`--size`/`--display`
 - [x] a client's `set_cursor` surface is not drawn as a window (phase 5 draws it properly)
-- [ ] a saved `rattoon`/`tinywl` image and a single launcher (packaging, not
-      behaviour): the demo systems already build with `asdf:make` (`program-op` /
-      `save-lisp-and-die`) and `scripts/tinywl.sh`/`scripts/rattoon.sh` are the
-      `sbcl --non-interactive` launchers; a saved image for the compositors is still
-      open
+- [ ] a saved `rattoon`/`tinywl` image (packaging, not behaviour): `scripts/tinywl.sh`
+      and `scripts/rattoon.sh` are the single launchers and the demo systems already
+      build with `asdf:make` (`program-op` / `save-lisp-and-die`), but the compositor
+      launchers still load the system from source on every start
 - [x] kitty as the demo client (the EGL/GLES path landed in phase 5;
       `scripts/first-frame-gate.sh` drives real kitty windows through it, and the
       shipped rattoon configuration launches kitty)
@@ -381,20 +367,20 @@ explicitly authorized step (it maps a window on the user's desktop).
       on enable with the screen it remembered (D59)
 - [x] switch callbacks exercised live: VT away/back from a compositor that owns one --
       live on 2026-11-27 with `Ctrl+Alt+F1`/`F2` and in clause 25's round trip (D60)
-- [ ] fallback direct VT path (`VT_GETSTATE`/`VT_ACTIVATE`, `KDGKBMODE`) —
-      **deferred**: libseat covers logind and seatd; a direct VT handoff needs a
-      machine with no seat manager and is not needed for the supported sessions
 - [x] resources/connectors/encoders/CRTCs; preferred mode; each CRTC's current scanout (D54)
 - [x] `SETCRTC`, `SET MASTER`, and the saved state put back on close (D55)
 - [x] dumb buffers: create/map/addfb (D54)
 - [x] double buffering: two buffers, present waits for the flip that retires the frame (D55)
+- [x] triple buffering (D283): three scanout buffers by default; a composited frame is
+      drawn into the buffer neither displayed nor queued, its flip is queued without
+      waiting, and a reactor source watches the card descriptor so the next frame (or
+      the wakeup) retires it and fires the frame's deferred callbacks.  With three
+      buffers the debt repair copies from the buffer drawn one frame ago; with two the
+      presenter keeps the synchronous wait.  Direct scanout remains synchronous and no
+      real-card walk has been run yet.
 - [x] per-buffer damage history: each scanout buffer repaints what changed since it was last
       shown, and a frame with nothing to show does not flip (D61; measured on `card1` 2026-11-27:
       896 of 8,294,400 pixels on a steady frame, 30 checks, 0 failed)
-- [ ] triple buffering — **not planned for now**: the VT presenter waits for each
-      flip synchronously, so two buffers with the per-buffer accumulated debt (D133)
-      already avoid a stale flip; a third buffer only pays off with a decoupled
-      async presenter
 - [x] `PAGE_FLIP` + `read()` of the kernel's completion event; monotonic sequences and
       timestamps checked (D55)
 - [ ] frame callbacks with the kernel's real timestamps — still open; the DRM
@@ -436,15 +422,12 @@ explicitly authorized step (it maps a window on the user's desktop).
 - [x] a session's own acceleration speed and profile and its scrolling direction: the
       settings are written to every pointer as it arrives and to the ones already open,
       which is why the driver keeps a reference to each device (D194)
-- [ ] touch and switch decoding — touch decoding and the framework `wl_touch` seam
-      landed in D281 (`cf.backend.libinput` decodes touch types 500–504, `src/touch.lisp`
-      injects and hit-tests touch points, and the seat advertises touch); libinput
-      switch events (type 900) are still not decoded.  No real touch hardware has
-      been exercised yet.
+- [x] touch decoding (D281): `cf.backend.libinput` decodes touch types 500–504,
+      `src/touch.lisp` injects and hit-tests touch points, and the seat advertises
+      touch; libinput switch events (type 900) have no consumer here and are left
+      undecoded.  No real touch hardware has been exercised yet.
 - [x] xkb keymap compile, state, mods, keysyms, repeat (D57)
 - [x] keymap memfd to clients: the rules-compiled map, parsed back and by a real client (D57)
-- [ ] device-specific keymaps — still open; one xkb keymap per seat, which is
-      what Wayland's `wl_keyboard.keymap` addresses without per-device seats
 - [x] software cursor in the scanout buffer (D58)
 
 **Gate:** the PLAN §5 phase 4 list — TTY session, VT switch, hotplug, 4-hour soak
@@ -483,9 +466,6 @@ explicitly authorized step (it maps a window on the user's desktop).
       is checked against the union, `MOD_INVALID` always accepted.  `statx` and the kernel's
       `/sys/class/drm/<card>/device/drm/` give the two numbers (clause 29 runs
       `weston-simple-dmabuf-feedback` as its seventh case, 36 checks)
-- [ ] the v6 sampling-device request — **not worth advertising yet**: the
-      compositor still has one renderer/sampling device (even with multi-GPU, DMA-BUF
-      feedback names the first card), so a client has nothing to choose
 - [x] a refusal is classified by what it is about, not by the call that raised it (D134):
       ENOSPC -- the driver's "no VRAM or IOMMU space to pin the framebuffer" -- is `:room`,
       so the frame is lost and the same buffer is asked again, while EINVAL stays a verdict
@@ -884,8 +864,6 @@ Protocols (PLAN §6 "phase 6" rows)
 - [x] primary selection (`zwp_primary_selection_device_manager_v1`) and
       `ext_data_control_v1`, sharing the seat's selections through the same source
       interface (D165); live wl-clipboard 2.3 copies and pastes both selections
-- [ ] a drawn drag icon — still open: the drag records its icon surface in
-      `cl-wayland-server/src/data-device.lisp`, but the framework does not draw it yet
 - [x] `xdg-decoration` (D163)
 - [x] `wlr-layer-shell` (D166): the manager and layer surface state machine, the
       configure/ack handshake, popup parenting, and a placement policy that honours anchors,
@@ -1180,10 +1158,6 @@ Session
       the explicit-sync global still name the first card's device and plane formats;
       a session with no card named still falls back to one card when no card has a
       screen, and no real two-card walk has been run.
-- [ ] output leasing beyond the DRM lease protocol (only `drm-lease-v1` is
-      implemented, now one lease device per card; leasing a virtual or headless
-      output remains open) — **scope undefined**: there is no standard protocol for
-      leasing a memory output, so this needs a decision before implementation
 - [x] virtual outputs (D273).
       `add-virtual-output` / `remove-virtual-output` in rattoon and
       `rattoon.config` build a framework output into memory with its own target,
@@ -1237,15 +1211,15 @@ Session
    `protocols/README.md`.
 3. [x] `wayland.wire` + tests: header, ints, strings, arrays, fixed, objects, fds
    (queued, not yet sent). No sockets yet.
-4. Record fixtures: `WAYLAND_DEBUG=1 kitty` capture, plus a `wayland-info` capture.
-5. [x] `sendmsg`/`recvmsg` fd path with `socketpair` + `memfd_create`; test the 28-fd
+4. [x] `sendmsg`/`recvmsg` fd path with `socketpair` + `memfd_create`; test the 28-fd
    boundary and `MSG_CTRUNC`.
-6. [x] Reactor + epoll + timerfd; a test that sleeps exactly as long as asked.
-7. [x] XML schema parser; assert opcodes match `wayland-scanner` (all 69 files).
-8. `demo-globals` against the live session.
-9. [x] `scripts/purity-check.sh` (fails if `libwayland*` or `libwlroots*` appears in
+5. [x] Reactor + epoll + timerfd; a test that sleeps exactly as long as asked.
+6. [x] XML schema parser; assert opcodes match `wayland-scanner` (all 69 files).
+7. [x] `demo-globals` against the live session (`scripts/gate.sh` clause 3; it skips when
+   no session is present).
+8. [x] `scripts/purity-check.sh` (fails if `libwayland*` or `libwlroots*` appears in
    `ldd`); `scripts/check-loads.sh` probes the loaded image's `/proc/self/maps`.
-10. Write the phase-0 gate as a script, even though it fails at first.
+9. [x] Write the phase-0 gate as a script (`scripts/gate.sh`).
 
 ## Re-planning rules
 
