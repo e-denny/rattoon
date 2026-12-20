@@ -148,8 +148,8 @@ Returns the number of descriptors closed, which is zero for :CLOSE-FDS NIL."
         (setf (input-buffer-octets input-buffer) new)))
     input-buffer))
 
-(defun pump (socket input-buffer handler &key (max-receives 16))
-  "Read what the socket has, then dispatch every complete message to HANDLER.
+(defun pump (socket input-buffer handler &key (max-receives 16) stop-p)
+  "Read what the socket has, and dispatch complete messages to HANDLER.
 
 HANDLER is called once per message with (OBJECT-ID OPCODE READER), where READER
 is a WAYLAND.WIRE:READER over the message body.  Descriptors are offered to the
@@ -160,57 +160,84 @@ not try to catch.
 
 At most MAX-RECEIVES receive calls (default 16) are made per call, so a socket
 that keeps producing data cannot hold the caller's loop for an unbounded time.
-Receiving also stops at EAGAIN and at end of stream.
+Receiving also stops at EAGAIN and at end of stream.  Messages already buffered
+from an earlier call are dispatched before more are read, and each receive is
+drained before the next, so a caller that stops early does not let the input
+buffer grow by reading ahead.
 
-Returns the number of messages dispatched.  Signals TRUNCATED-DESCRIPTORS, after
-closing the descriptors that did arrive, when the kernel had to drop some: an
-argument has been lost, so the connection cannot be trusted and the complete
-messages already buffered are not dispatched.  Signals SURPLUS-DESCRIPTORS,
-after closing every descriptor still queued, when complete messages have been
-dispatched and no partial message remains to own them: descriptors are attached
-to message arguments, and one the schema never names is a peer the server must
-not keep reading.  Signals WAYLAND.FFI:CONNECTION-CLOSED at end of stream,
-after dispatching what arrived."
-  (let ((eof nil))
-    (loop repeat max-receives
-      do (ensure-input-room input-buffer 1)
-      (multiple-value-bind (count fds truncated-p eof-p)
-          (wayland.ffi:receive-with-ancillary
-           socket
-           (input-buffer-octets input-buffer)
-           (input-buffer-size input-buffer)
-           (length (input-buffer-octets input-buffer))
-           :fds-max +max-fds-per-flush+)
-        (when truncated-p
-          ;; Descriptors are already lost; close the ones that did arrive so
-          ;; they do not join the leak, and let the connection die.
-          (dolist (fd fds)
-            (wayland.ffi:close-fd fd))
-          (error 'truncated-descriptors :count (length fds)))
-        (when fds
-          (setf (input-buffer-fds input-buffer)
-                (nconc (input-buffer-fds input-buffer) fds)))
-        (incf (input-buffer-size input-buffer) count)
-        (when eof-p
-          (setf eof t)
-          (return))
-        (when (zerop count)
-          (return))))                   ; EAGAIN: nothing more yet.
-    (let ((dispatched (drain-input input-buffer handler))
-          (leftover (input-buffer-pending-fds input-buffer)))
-      (when (and leftover (zerop (input-buffer-size input-buffer)))
-        ;; A descriptor rides with the octets of the message that declares it.
-        ;; Complete messages have consumed theirs and no partial message is
-        ;; waiting to claim the rest, so these belong to no argument at all.
-        ;; Close them rather than leak them, and refuse the connection because
-        ;; the sender and the schema disagree about what the stream contains.
-        (let ((count (reset-input-buffer input-buffer)))
-          (error 'surplus-descriptors :count count)))
-      (when eof
-        (error 'wayland.ffi:connection-closed
-               :operation 'pump
-               :errno wayland.ffi:+epipe+))
-      dispatched)))
+STOP-P, when given, is called before each complete message (and before each
+receive).  When it returns true, pumping stops without consuming that message:
+the octets and any descriptors stay in INPUT-BUFFER for the next call, and a
+caller can wake it again when its budget is fresh.  A partial message at the
+front is left as before; STOP-P is only asked when a whole message is waiting.
+
+Returns (values DISPATCHED STOPPED).  DISPATCHED is the number of messages
+handled; STOPPED is true when STOP-P stopped the pump with work left to do.
+Signals TRUNCATED-DESCRIPTORS, after closing the descriptors that did arrive,
+when the kernel had to drop some: an argument has been lost, so the connection
+cannot be trusted and the complete messages already buffered are not dispatched.
+Signals SURPLUS-DESCRIPTORS, after closing every descriptor still queued, when
+complete messages have been dispatched and no partial message remains to own
+them: descriptors are attached to message arguments, and one the schema never
+names is a peer the server must not keep reading.  Signals
+WAYLAND.FFI:CONNECTION-CLOSED at end of stream, after dispatching what arrived."
+  (let ((eof nil)
+        (stopped nil)
+        (dispatched 0))
+    ;; Work left buffered by an earlier stop is dispatched before reading more.
+    (multiple-value-bind (count stop)
+        (drain-input input-buffer handler :stop-p stop-p)
+      (incf dispatched count)
+      (setf stopped stop))
+    (unless stopped
+      (loop repeat max-receives
+        do (when (and stop-p (funcall stop-p))
+                 (setf stopped t)
+                 (return))
+           (ensure-input-room input-buffer 1)
+           (multiple-value-bind (count fds truncated-p eof-p)
+               (wayland.ffi:receive-with-ancillary
+                socket
+                (input-buffer-octets input-buffer)
+                (input-buffer-size input-buffer)
+                (length (input-buffer-octets input-buffer))
+                :fds-max +max-fds-per-flush+)
+             (when truncated-p
+               ;; Descriptors are already lost; close the ones that did arrive so
+               ;; they do not join the leak, and let the connection die.
+               (dolist (fd fds)
+                 (wayland.ffi:close-fd fd))
+               (error 'truncated-descriptors :count (length fds)))
+             (when fds
+               (setf (input-buffer-fds input-buffer)
+                     (nconc (input-buffer-fds input-buffer) fds)))
+             (incf (input-buffer-size input-buffer) count)
+             (multiple-value-bind (messages stop)
+                 (drain-input input-buffer handler :stop-p stop-p)
+               (incf dispatched messages)
+               (when stop
+                 (setf stopped t)
+                 (return)))
+             (when eof-p
+               (setf eof t)
+               (return))
+             (when (zerop count)
+               (return)))))              ; EAGAIN: nothing more yet.
+    (unless stopped
+      (let ((leftover (input-buffer-pending-fds input-buffer)))
+        (when (and leftover (zerop (input-buffer-size input-buffer)))
+          ;; A descriptor rides with the octets of the message that declares it.
+          ;; Complete messages have consumed theirs and no partial message is
+          ;; waiting to claim the rest, so these belong to no argument at all.
+          ;; Close them rather than leak them, and refuse the connection because
+          ;; the sender and the schema disagree about what the stream contains.
+          (let ((count (reset-input-buffer input-buffer)))
+            (error 'surplus-descriptors :count count)))
+        (when eof
+          (error 'wayland.ffi:connection-closed
+                 :operation 'pump
+                 :errno wayland.ffi:+epipe+))))
+    (values dispatched stopped)))
 
 (define-condition truncated-descriptors (error)
   ((count :initarg :count :reader truncated-descriptors-count))
@@ -226,7 +253,7 @@ after dispatching what arrived."
                      "received ~D descriptor~:P that no message claimed; the connection cannot be trusted"
                      (surplus-descriptors-count condition)))))
 
-(defun drain-input (input-buffer handler)
+(defun drain-input (input-buffer handler &key stop-p)
   "Dispatch every complete message in INPUT-BUFFER, keeping the partial tail.
 
 Messages are dispatched in stream order, and the descriptors each one claims are
@@ -234,11 +261,17 @@ removed from the queue before the next is decoded.  Octets that form no whole
 message are moved to the front of the vector, so the next read appends after
 them.
 
-Returns the number of messages dispatched."
+STOP-P, when given, is called once before each whole message.  When it returns
+true the drain stops before that message, leaving its octets and descriptors at
+the front of INPUT-BUFFER for the next call.
+
+Returns (values DISPATCHED STOPPED), where STOPPED is true when STOP-P stopped
+the drain with a message still waiting."
   (let* ((octets (input-buffer-octets input-buffer))
          (end (input-buffer-size input-buffer))
          (start 0)
-         (dispatched 0))
+         (dispatched 0)
+         (stopped nil))
     (loop
       (multiple-value-bind (object-id opcode size)
           (decode-header octets :start start :end end)
@@ -246,6 +279,9 @@ Returns the number of messages dispatched."
           (return))                     ; Not even a full header yet.
         (when (> (+ start size) end)
           (return))                     ; A header, but not the body yet.
+        (when (and stop-p (funcall stop-p))
+          (setf stopped t)
+          (return))
         (let ((reader (make-reader octets
                                    :start (+ start +header-size+)
                                    :end (+ start size)
@@ -261,4 +297,4 @@ Returns the number of messages dispatched."
     (when (plusp start)
       (replace octets octets :start1 0 :start2 start :end2 end)
       (setf (input-buffer-size input-buffer) (- end start)))
-    dispatched))
+    (values dispatched stopped)))

@@ -129,6 +129,11 @@ resources do not stop a committed listener."
    ;; object and still know its sandbox engine, app id and instance id.
    (security-context :initarg :security-context :initform nil
                      :reader client-security-context)
+   ;; True when a dispatch budget stopped this client's pump with complete
+   ;; messages left in CLIENT-INPUT.  A continuation is posted once the output
+   ;; has drained (and the client is therefore not congested), so the buffered
+   ;; messages are resumed without waiting for more socket readiness.
+   (dispatch-deferred-p :initform nil :accessor client-dispatch-deferred-p)
    (closed-p :initform nil :accessor client-closed-p))
   (:documentation
    "One connection: a socket, its peer's credentials, an object table and the
@@ -146,6 +151,20 @@ allowed to free per-client state (docs/architecture.md §7)."))
 ;;; ---------------------------------------------------------------------------
 ;;; The display
 ;;; ---------------------------------------------------------------------------
+
+(defparameter *dispatch-budget-seconds* 0.016
+  "Default per-cycle client-dispatch budget, in seconds.
+
+A cycle stops dispatching buffered client messages once this much work has been
+done (at least one message is always allowed), leaving the rest for the next
+cycle with a wakeup.  Sixteen milliseconds keeps timers, input and frame
+deadlines responsive while still batching ordinary bursts.  NIL disables the
+budget.")
+(defparameter *watchdog-seconds* 0.05
+  "Default watchdog threshold for one reactor cycle's non-waiting work, in seconds.
+
+A cycle whose busy time exceeds this logs the slowest client message and where
+it came from.  NIL disables the watchdog log.")
 
 (defclass display ()
   ((reactor :initarg :reactor :reader display-reactor)
@@ -169,6 +188,35 @@ allowed to free per-client state (docs/architecture.md §7)."))
    ;; polling reports the socket again next cycle, so stopping early loses
    ;; nothing, and a connect storm cannot starve the clients already connected.
    (accept-budget :initarg :accept-budget :initform 16 :reader display-accept-budget)
+   ;; The per-cycle client-dispatch budget and the cycle watchdog threshold.
+   ;; Both are configurable on MAKE-DISPLAY so a test or a strict embedding can
+   ;; tighten them without changing the compositor's defaults.
+   (dispatch-budget :initarg :dispatch-budget
+                    :initform *dispatch-budget-seconds*
+                    :accessor display-dispatch-budget)
+   (watchdog-seconds :initarg :watchdog-seconds
+                     :initform *watchdog-seconds*
+                     :accessor display-watchdog-seconds)
+   ;; Cycle timing state.  Reset at the start of every server RUN-ONCE, read by
+   ;; DISPATCH-MESSAGE while a cycle runs, and reported by the watchdog at its
+   ;; end.  The slowest-message snapshot is what lets the watchdog name both the
+   ;; client and the request without formatting strings per message.
+   (cycle-active-p :initform nil :accessor display-cycle-active-p)
+   (cycle-message-count :initform 0 :accessor display-cycle-message-count)
+   (cycle-slowest-seconds :initform 0d0 :accessor display-cycle-slowest-seconds)
+   (cycle-slowest-client :initform nil :accessor display-cycle-slowest-client)
+   (cycle-slowest-object-id :initform nil :accessor display-cycle-slowest-object-id)
+   (cycle-slowest-opcode :initform nil :accessor display-cycle-slowest-opcode)
+   (cycle-slowest-interface :initform nil :accessor display-cycle-slowest-interface)
+   (cycle-slowest-request :initform nil :accessor display-cycle-slowest-request)
+   (current-client :initform nil :accessor display-current-client)
+   (current-object-id :initform nil :accessor display-current-object-id)
+   (current-opcode :initform nil :accessor display-current-opcode)
+   (current-interface :initform nil :accessor display-current-interface)
+   (current-request :initform nil :accessor display-current-request)
+   ;; Completed-cycle evidence, readable by stats and tests.
+   (last-cycle-seconds :initform 0d0 :accessor display-last-cycle-seconds)
+   (slow-cycle-count :initform 0 :accessor display-slow-cycle-count)
    ;; Activation tokens this display issued and has not seen redeemed, as
    ;; (TOKEN-STRING . EXPIRY) pairs on the monotonic clock.  A token is a
    ;; one-shot capability: issuing it is the answer to a token commit, and

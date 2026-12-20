@@ -303,6 +303,82 @@ two checks."
                  "the rest arrive on later cycles; level-triggered epoll keeps them"))
         (dolist (fd fds) (ffi:close-fd fd))))))
 
+(deftest dispatch-budget-defers-messages-to-later-cycles
+  ;; A batch of messages on one socket must not hold the cycle past the budget.
+  ;; With a zero budget one message is allowed per cycle (so progress is always
+  ;; made), the rest stays in the client's input buffer, and the posted
+  ;; continuation drains it even though the socket is already empty.
+  (with-display (display :dispatch-budget 0.0)
+    (let ((fd (raw-connect display)))
+      (unwind-protect
+           (progn
+             (dotimes (i 5)
+               (send-message fd 1 0
+                             (lambda (buffer)
+                               (wire:put-new-id buffer (+ 50 i)))))
+             (srv:run-once display :timeout 0)
+             (let ((client (only-client display)))
+               (ok (plusp (io:input-buffer-pending-octets (srv:client-input client)))
+                   "the rest of the batch is left buffered, not dispatched"))
+             (dotimes (i 4)
+               (declare (ignore i))
+               (srv:run-once display :timeout 0))
+             (let ((client (only-client display)))
+               (ok (zerop (io:input-buffer-pending-octets (srv:client-input client)))
+                   "the continuation drained every deferred message"))
+             (let ((done '())
+                   (deadline (+ (reactor:monotonic-now) 0.5)))
+               (loop while (and (< (length done) 5)
+                                (< (reactor:monotonic-now) deadline))
+                     do (let ((events (read-events fd :timeout 0.05)))
+                          (when events
+                            (dolist (event events)
+                              (when (and (<= 50 (first event) 54)
+                                         (zerop (second event)))
+                                (push (first event) done))))))
+               (ok (= 5 (length done))
+                   (format nil "all five sync callbacks were answered: ~S"
+                           (sort done #'<)))))
+        (ffi:close-fd fd)))))
+
+(deftest cycle-watchdog-logs-the-slowest-client-and-message
+  ;; A cycle over the watchdog threshold names the client, the request and the
+  ;; object it was dispatched on, not merely that the loop took a long time.
+  (with-display (display)
+    (let ((fd (raw-connect display)))
+      (unwind-protect
+           (progn
+             (setf (srv::display-watchdog-seconds display) 0.0)
+             (send-message fd 1 0 (lambda (buffer) (wire:put-new-id buffer 50)))
+             (let ((log (make-string-output-stream)))
+               (let ((srv:*log-level* :warn)
+                     (srv:*log-stream* log))
+                 (srv:run-once display :timeout 0))
+               (let ((text (get-output-stream-string log)))
+                 (ok (search "reactor cycle" text)
+                     (format nil "a slow cycle is logged: ~S" text))
+                 (ok (search "watchdog" text) "the line names the watchdog")
+                 (ok (search "client 1" text) "with the offending client")
+                 (ok (search "wl_display.sync" text) "and the request")
+                 (ok (search "object 1" text) "on the object it arrived for")))
+             (setf (srv::display-watchdog-seconds display) 10.0)
+             (ok (>= (srv::display-slow-cycle-count display) 1)
+                 "the slow cycle is counted"))
+        (ffi:close-fd fd)))))
+
+(deftest server-run-returns-stopped-after-a-requested-stop
+  ;; SERVER:RUN drives SERVER:RUN-ONCE so the budget, watchdog and end-of-cycle
+  ;; flush apply to the standalone loop too; it clears an earlier stop on entry
+  ;; and returns :stopped after a callback asks for it.
+  (with-display (display)
+    (let ((reactor (srv:display-reactor display)))
+      (reactor:request-stop reactor)
+      (reactor:add-timer reactor 0.01
+                         (lambda (timer)
+                           (declare (ignore timer))
+                           (reactor:request-stop reactor)))
+      (ok (eq :stopped (srv:run display :timeout 1))))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Globals, bind, initial events
 ;;; ---------------------------------------------------------------------------

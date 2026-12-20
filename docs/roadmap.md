@@ -53,9 +53,17 @@ empty `.asd` per system; `protocols/` populated with pinned XML.
 - [x] idle callbacks; dispatch-order tests
 - [x] re-entrancy guard is tested (`reentering-the-loop-is-refused` in
       `wayland.test.reactor`)
-- [ ] 50 ms watchdog log and the per-cycle dispatch budget — still open; the
-      accept budget and per-client receive cap exist, but no reactor cycle timing
-      log or dispatch time budget does
+- [x] 50 ms watchdog log and the per-cycle dispatch budget (D285): the reactor now
+      measures each cycle's non-waiting work, and `wayland.server` stops client
+      message dispatch after the display's budget (default 16 ms; at least one
+      message per cycle), leaving the rest buffered and resuming it from a posted
+      continuation once output has drained.  A cycle over the watchdog threshold
+      (default 50 ms) logs the slowest client message with client id/pid,
+      interface.request, object id and duration; the busy time excludes epoll_wait
+      so a caller's timeout is not mistaken for work.  A single long handler or a
+      stop-the-world GC is still not preempted, and rattoon/tinywl do not expose
+      the two thresholds as configuration; the standalone D240 stall guard remains
+      the hard-hang path.
 
 `wayland.protocol`
 - [x] XML → CLOS schema (protocol, interface, request, event, arg, enum, entry)

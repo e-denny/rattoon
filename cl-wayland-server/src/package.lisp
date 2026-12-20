@@ -134,13 +134,17 @@ transitions and error replies the protocol requires.")
                 #:make-reactor
                 #:close-reactor
                 #:monotonic-now
+                #:cycle-seconds
                 #:add-source
                 #:remove-source
                 #:set-source-interest
                 #:add-idle
                 #:add-timer
                 #:cancel-timer
+                #:post
                 #:request-stop
+                #:clear-stop
+                #:stopped-p
                 #:source-fd
                 #:source-interest)
   ;; The generated generic functions this package implements the server side of

@@ -137,7 +137,8 @@ start the next phase to escape a gate.
   alignment; `SCM_RIGHTS` fd passing with `sendmsg`/`recvmsg`, the 28-fd flush ceiling, and
   `MSG_CTRUNC` handling; native-endianness assumption asserted, not assumed silently.
 - `wayland.reactor`: epoll wrapper, fd sources, timerfd timers, eventfd wakeups, signalfd,
-  idle callbacks, the dispatch order `read → dispatch → flush → idle → poll`.
+  idle callbacks, the dispatch order `read → dispatch → flush → idle → poll`, busy-cycle
+  timing, the per-cycle client-dispatch budget and the 50 ms watchdog log (D285).
 - `wayland.protocol`: XML → CLOS metadata (protocol, interface, request, event, arg, enum,
   entry); `define-interface`/`define-request`/`define-event`/`define-enum` compile that
   metadata into classes, opcode constants, signature tables, docs.

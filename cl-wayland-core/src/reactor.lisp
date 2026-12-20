@@ -79,6 +79,13 @@ event.")
   (command-lock nil)
   (dispatching-p nil)
   (stop-p nil)
+  ;; Busy-time accounting for the current/last cycle.  CYCLE-ELAPSED is work
+  ;; already accounted before the current segment, CYCLE-START the monotonic time
+  ;; the current segment began, or NIL while blocked in epoll_wait.  Wait time is
+  ;; deliberately excluded: a loop whose caller asked for a 50 ms timeout has not
+  ;; been slow just because it slept.
+  (cycle-start nil)
+  (cycle-elapsed 0d0)
   (armed-deadline nil)
   (closed-p nil))
 
@@ -295,6 +302,18 @@ The reactor measures every deadline and every timeout on this clock, so an NTP
 step or a manual clock change cannot make a timer fire early or late."
   (wayland.ffi:monotonic-seconds))
 
+(defun cycle-seconds (reactor)
+  "Seconds of work in REACTOR's current cycle, or its last completed cycle.
+
+The time blocked in epoll_wait is excluded: a main loop with a 50 ms timeout is
+not slow because it waited 50 ms for a client.  The figure covers commands,
+source callbacks, due timers and idles, and is what a watchdog or a per-cycle
+dispatch budget compares against.  Between cycles it reports the last cycle."
+  (let ((start (reactor-cycle-start reactor)))
+    (if start
+        (+ (reactor-cycle-elapsed reactor) (- (monotonic-now) start))
+        (reactor-cycle-elapsed reactor))))
+
 ;; MAKE-REACTOR allocates the batch buffer once, at the size of the largest wait
 ;; it will ask for, because EPOLL-WAIT fills that buffer in place: a cycle then
 ;; allocates nothing of its own.  MAX-EVENTS defaults to *MAX-EVENTS-PER-WAIT*.
@@ -369,6 +388,15 @@ again afterwards."
   (wayland.ffi:signal-event-fd (reactor-wake-fd reactor))
   reactor)
 
+(defun clear-stop (reactor)
+  "Clear a pending stop request and return REACTOR.
+
+RUN calls this when it starts, and a caller that drives RUN-ONCE itself uses it
+for the same reason: a stop request made before the loop began must not end the
+first cycle."
+  (setf (reactor-stop-p reactor) nil)
+  reactor)
+
 (defun timeout-milliseconds (reactor timeout)
   "The epoll timeout for this cycle, in milliseconds, rounded up to a whole one.
 
@@ -429,13 +457,21 @@ even when a callback signals, so a failed cycle leaves the reactor usable."
     (error 'reactor-reentry))
   (when (reactor-closed-p reactor)
     (error 'reactor-error :detail "reactor is closed"))
-  (setf (reactor-dispatching-p reactor) t)
+  (setf (reactor-dispatching-p reactor) t
+        (reactor-cycle-elapsed reactor) 0d0
+        (reactor-cycle-start reactor) (monotonic-now))
   (unwind-protect
        (let ((dispatched 0))
          ;; 1. Commands queued before the wait.  A command posted by a callback
          ;;    below runs next cycle, so this phase stays the first thing that
          ;;    happens after a wakeup.
          (incf dispatched (run-commands reactor))
+         ;; Account the busy time before the wait and pause the clock across it:
+         ;; a caller waiting for a timeout has not made the cycle slow.
+         (setf (reactor-cycle-elapsed reactor)
+               (+ (reactor-cycle-elapsed reactor)
+                  (- (monotonic-now) (reactor-cycle-start reactor)))
+               (reactor-cycle-start reactor) nil)
          ;; 2. Wait; the timerfd is armed for the nearest deadline first, so a
          ;;    timer due sooner than the caller's timeout ends the wait early.
          (arm-timer-fd reactor)
@@ -443,6 +479,7 @@ even when a callback signals, so a failed cycle leaves the reactor usable."
                                   (reactor-events reactor)
                                   (reactor-max-events reactor)
                                   (timeout-milliseconds reactor timeout))))
+           (setf (reactor-cycle-start reactor) (monotonic-now))
            (dotimes (index count)
              (incf dispatched (dispatch-event reactor index))))
          ;; 3. Timers due now.  The deadline comparison is the authority; the
@@ -452,6 +489,12 @@ even when a callback signals, so a failed cycle leaves the reactor usable."
          ;; 4. Idles, once each.  The list was filled by this cycle's callbacks.
          (incf dispatched (run-idles reactor))
          dispatched)
+    (let ((start (reactor-cycle-start reactor)))
+      (when start
+        (setf (reactor-cycle-elapsed reactor)
+              (+ (reactor-cycle-elapsed reactor)
+                 (- (monotonic-now) start))
+              (reactor-cycle-start reactor) nil)))
     (setf (reactor-dispatching-p reactor) nil)))
 
 (defun run (reactor &key timeout stop)
@@ -469,7 +512,7 @@ call does not end it.  Conditions signaled by commands, sources, timers or
 idles propagate to the caller, whose UNWIND-PROTECT is then responsible for
 closing the reactor."
   (let ((deadline (when timeout (+ (monotonic-now) timeout))))
-    (setf (reactor-stop-p reactor) nil)
+    (clear-stop reactor)
     (loop
       (when (reactor-stop-p reactor)
         (return :stopped))

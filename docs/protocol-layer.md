@@ -406,7 +406,7 @@ Cycle:
 2. dispatch already-buffered messages, oldest client first (fairness: round-robin)
 3. flush all clients (batched `writev`), then re-enable reads
 4. run idle callbacks
-5. compute timeout = nearest timer (frame pacing, animation, watchdog)
+5. compute timeout = nearest timer (frame pacing, animation)
 6. `epoll_wait`, handle events, goto 1
 
 Steps 2 and 3 become descriptors: the connection layer registers each client's
@@ -421,8 +421,11 @@ Details that are easy to get wrong and are therefore tested explicitly:
 - A message may arrive split across `recvmsg` calls; a message may contain several.
 - Dispatch must be re-entrant-safe: a handler may send events (append to out buffer) but may
   not call back into the reactor.
-- Timers never fire late because a client flooded us: the loop budget per cycle is bounded
-  (e.g. 16 ms of dispatch) and the remainder is deferred with a wakeup.
+- Timers never fire late because a client flooded us: client message dispatch is bounded
+  per cycle (default 16 ms; at least one message is always allowed) and the remainder stays
+  in the client's input buffer for a posted wakeup next cycle (D285).  The input buffer is
+  drained before more is read and after each receive, so a budget stop cannot let read-ahead
+  grow it, and a congested client's continuation waits for its output to drain.
 - Signals, with one measured amendment (D21): `signalfd` only sees a process-directed signal
   if every thread blocks it, and an implementation brings threads of its own — SBCL creates a
   finalizer thread, and a `SIGTERM` sent to the demo server landed there and never reached
@@ -433,7 +436,10 @@ Details that are easy to get wrong and are therefore tested explicitly:
   `SIGCHLD` for children in phase 6) and for implementations without extra threads.
   `SIGPIPE` is ignored and sends use `MSG_NOSIGNAL`; the per-client `SIGBUS` risk is discussed
   in `memory-and-rendering.md` §4.
-- A watchdog logs when a cycle exceeds 50 ms, with the offending client and message.
+- A watchdog logs when a cycle's non-waiting work exceeds 50 ms, naming the slowest client
+  message (client id/pid, interface.request, object id) and its duration; time blocked in
+  `epoll_wait` is excluded, so a caller's timeout is not logged as slow work (D285).  The
+  thresholds are `:dispatch-budget` and `:watchdog-seconds` on `make-display`.
 
 ## 8. Mimicking libwayland where the spec is silent
 

@@ -78,16 +78,27 @@ Returns the new CLIENT."
 ;;; ---------------------------------------------------------------------------
 
 (defun receive-messages (client)
-  "Read what CLIENT's socket holds and dispatch every complete message in it.
+  "Read what CLIENT's socket holds and dispatch buffered complete messages.
 
 A message that arrives only in part stays in the input buffer until the rest of
 it does; DISPATCH-MESSAGE handles one complete message with its object id,
 opcode and a reader over the body.  End of stream and truncated descriptor
-arrivals signal, for SERVICE-CLIENT to turn into an ending."
-  (pump (client-fd client)
-        (client-input client)
-        (lambda (object-id opcode reader)
-          (dispatch-message client object-id opcode reader))))
+arrivals signal, for SERVICE-CLIENT to turn into an ending.
+
+The display's per-cycle dispatch budget is passed to PUMP as its stop predicate:
+when the budget is spent the remaining whole messages stay in the input buffer
+and this returns stopped true, so SERVICE-CLIENT can schedule a continuation
+instead of letting one client hold the cycle.  Returns (values DISPATCHED
+STOPPED)."
+  (let ((display (client-display client)))
+    (multiple-value-bind (dispatched stopped)
+        (pump (client-fd client)
+              (client-input client)
+              (lambda (object-id opcode reader)
+                (dispatch-message client object-id opcode reader))
+              :stop-p (lambda () (display-cycle-over-budget-p display)))
+      (setf (client-dispatch-deferred-p client) stopped)
+      (values dispatched stopped))))
 
 (defun service-client (client)
   "One readable event on CLIENT: read and dispatch, fire callbacks, flush.
@@ -177,6 +188,22 @@ buffer drains without growing.  Anything in between asks for read and write."
                                  ((client-congested-p client) :write)
                                  (t :read-write))))))
 
+(defun schedule-client-resume (client)
+  "Wake the loop for CLIENT's buffered messages in the next cycle.
+
+Called after a dispatch-budget stop when CLIENT's output has drained: the
+remaining messages are already in the input buffer, so epoll may report nothing
+for the socket and only a posted command makes the next cycle drain them.  A
+congested client is left alone; its writable callback drains the output and
+calls this again.  Returns NIL."
+  (when (and (client-dispatch-deferred-p client)
+             (not (client-closed-p client))
+             (not (client-congested-p client)))
+    (setf (client-dispatch-deferred-p client) nil)
+    (post (display-reactor (client-display client))
+          (lambda () (service-client client))))
+  nil)
+
 (defun flush-client (client)
   "Write as much of CLIENT's out buffer as the socket accepts.
 
@@ -207,6 +234,7 @@ descriptor from leaking one per keyboard bind."
                  (update-client-interest client)
                  (return-from flush-client nil))))
     (update-client-interest client)
+    (schedule-client-resume client)
     t))
 
 (defun flush-all (display)

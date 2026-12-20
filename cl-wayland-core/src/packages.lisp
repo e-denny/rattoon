@@ -288,9 +288,11 @@ docs/protocol-layer.md §7.  Nothing here knows what a Wayland client is.")
    #:run-once
    #:run
    #:request-stop
+   #:clear-stop
    #:stopped-p
    #:dispatching-p
    #:monotonic-now
+   #:cycle-seconds
    ;; sources
    #:fd-source
    #:add-source

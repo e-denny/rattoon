@@ -72,7 +72,7 @@ letting Rove find them from the system. Rove's lookup maps each fasl back to its
 only holds when the fasl is in ASDF's user cache; a build with a different output translation
 (a cold-cache check, a packager) would otherwise run zero suites and report success. The runner
 also fails when a named suite is missing or empty, so "green" always means the whole suite --
-1,628 tests at the time of writing -- ran.
+1,634 tests at the time of writing -- ran.
 
 `wayland.test.data-device` is the newest suite and the reason it exists is worth a sentence:
 GDK binds `wl_seat` only after it has seen `wl_compositor` **and** `wl_data_device_manager`
@@ -1098,6 +1098,15 @@ time stamps both `wp_presentation_feedback.presented` (seconds and nanoseconds) 
 `wl_callback.done` (milliseconds) from one instant.  The fallback paths -- headless,
 nested, lost or disabled flips -- keep the compositor clock and are covered by the existing
 tests.
+
+The watchdog and dispatch-budget slice needs no hardware gate: it is the reactor and server
+loop itself.  `wayland.test.reactor` gains a test that cycle busy time counts callback work
+and excludes `epoll_wait` wait; `wayland.test.io` gains two tests for stopping between
+messages (leaving the rest buffered for the next call) and yielding before reading the
+socket; `wayland.test.server` gains three tests for the zero-budget case (one message per
+cycle, the continuation drains the rest and all sync callbacks arrive), the watchdog line
+naming client, request and object, and `SERVER:RUN` returning `:stopped` after a requested
+stop.
 
 ## 3. Wire codec
 

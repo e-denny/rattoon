@@ -326,8 +326,11 @@ boundary. `*debug-on-error*` defaults to `nil` in the dumped binary and `t` in t
 
 Interactivity is preserved differently: attaching a REPL does **not** interrupt the main
 thread. `(rattoon:defer (lambda () …))` enqueues work; `(rattoon:inspect-surface id)` reads a
-consistent snapshot. A watchdog timer logs when a dispatch takes longer than 50 ms, which
-is the diagnostic you actually want when a client "hangs".
+consistent snapshot. A cycle whose non-waiting work exceeds 50 ms logs the slowest client
+message with its client id/pid and interface.request on its object id, which is the
+diagnostic you actually want when a client "hangs" (D285).  Client message dispatch is also
+bounded per cycle by the display's dispatch budget, so a chatty client yields to timers,
+input and other clients instead of holding the loop.
 
 ## 7. Lifecycle and the GC
 

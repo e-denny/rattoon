@@ -182,6 +182,66 @@
       (ok (equal '((1 0 7)) seen))
       (ok (zerop (io:input-buffer-pending-octets input))))))
 
+(deftest pump-can-stop-between-messages-and-resume
+  ;; A dispatch budget stops the pump before the next whole message.  The message
+  ;; stays in the input buffer, its descriptors included, and the next call drains
+  ;; it without reading anything from the socket again.
+  (with-socket-pair (writer reader)
+    (let* ((buffer (wire:make-message-buffer))
+           (input (io:make-input-buffer :capacity 512))
+           (seen '())
+           (stop nil)
+           (handler (lambda (object-id opcode message)
+                      (declare (ignore object-id opcode))
+                      (push (wire:read-uint message) seen)
+                      (setf stop t))))
+      (let ((start (wire:begin-message buffer 1 0)))
+        (wire:put-uint buffer 10)
+        (wire:end-message buffer start))
+      (let ((start (wire:begin-message buffer 1 0)))
+        (wire:put-uint buffer 20)
+        (wire:end-message buffer start))
+      (io:flush-buffer writer buffer)
+      (multiple-value-bind (dispatched stopped)
+          (io:pump reader input handler
+                   :stop-p (lambda () stop))
+        (ok (= 1 dispatched) "only the first whole message is dispatched")
+        (ok stopped "the pump reports that it stopped with work left")
+        (ok (plusp (io:input-buffer-pending-octets input))
+            "the second message stays buffered"))
+      (multiple-value-bind (dispatched stopped)
+          (io:pump reader input handler)
+        (ok (= 1 dispatched) "the next call drains the buffered message")
+        (ok (not stopped))
+        (ok (equal '(10 20) (nreverse seen)))))))
+
+(deftest pump-can-yield-before-reading-the-socket
+  ;; The budget can already be spent by earlier sources in the cycle.  A pump
+  ;; asked to stop before reading must leave the bytes in the kernel, not consume
+  ;; them into a buffer it has no budget to dispatch.
+  (with-socket-pair (writer reader)
+    (let* ((buffer (wire:make-message-buffer))
+           (input (io:make-input-buffer :capacity 256))
+           (seen '())
+           (handler (lambda (object-id opcode message)
+                      (declare (ignore object-id opcode))
+                      (push (wire:read-uint message) seen))))
+      (let ((start (wire:begin-message buffer 1 0)))
+        (wire:put-uint buffer 7)
+        (wire:end-message buffer start))
+      (io:flush-buffer writer buffer)
+      (multiple-value-bind (dispatched stopped)
+          (io:pump reader input handler :stop-p (lambda () t))
+        (ok (zerop dispatched))
+        (ok stopped "the pump says it yielded")
+        (ok (zerop (io:input-buffer-pending-octets input))
+            "nothing was read out of the socket"))
+      (multiple-value-bind (dispatched stopped)
+          (io:pump reader input handler)
+        (ok (= 1 dispatched) "the next call reads and dispatches the message")
+        (ok (not stopped))
+        (ok (equal '(7) seen))))))
+
 (deftest pump-dispatches-several-messages-in-order
   (with-socket-pair (writer reader)
     (let ((buffer (wire:make-message-buffer))

@@ -31,35 +31,56 @@ arguments.  An unknown id, an opcode the interface does not declare, and a
 request newer than the resource's version are all rejected before a single
 argument is read.  Returns the value of the request method that handled the
 message.  A malformed message signals a WL-PROTOCOL-ERROR, which the connection
-layer turns into a wl_display.error, a flush and a disconnect."
-  (let ((resource (object-table-ref (client-objects client) object-id)))
-    (unless resource
-      (protocol-error client object-id +error-invalid-object+
-                      "no object with id ~D" object-id))
-    (let* ((interface (resource-interface resource))
-           (request (request-at-opcode interface opcode)))
-      (unless request
-        (protocol-error client object-id +error-invalid-method+
-                        "~A has no request with opcode ~D"
-                        (interface-name interface) opcode))
-      (when (> (message-since request) (resource-version resource))
-        (protocol-error client object-id +error-invalid-method+
-                        "~A.~A needs version ~D, but this object is version ~D"
-                        (interface-name interface)
-                        (message-name request)
-                        (message-since request)
-                        (resource-version resource)))
-      ;; A decode failure is the *request's* fault, so the error names the
-      ;; interface and the request; that is the difference between a usable trace
-      ;; and a puzzle.
-      (handler-case
-          (call-request client resource request reader)
-        (wayland.wire:wire-error (condition)
-          (protocol-error client (resource-id resource) +error-invalid-method+
-                          "malformed ~A.~A: ~A"
-                          (interface-name interface)
-                          (message-name request)
-                          condition))))))
+layer turns into a wl_display.error, a flush and a disconnect.
+
+While a server cycle is active the dispatch is timed and its client/request
+context is remembered, so the cycle watchdog can name the slowest message rather
+than merely saying the loop was slow.  Recording is two clock reads per message
+and no string formatting; the description is built only when the watchdog logs."
+  (let* ((display (client-display client))
+         (timed (display-cycle-active-p display))
+         (started (when timed (monotonic-now))))
+    (when timed
+      (setf (display-current-client display) client
+            (display-current-object-id display) object-id
+            (display-current-opcode display) opcode
+            (display-current-interface display) nil
+            (display-current-request display) nil))
+    (unwind-protect
+         (let ((resource (object-table-ref (client-objects client) object-id)))
+           (unless resource
+             (protocol-error client object-id +error-invalid-object+
+                             "no object with id ~D" object-id))
+           (let* ((interface (resource-interface resource))
+                  (request (request-at-opcode interface opcode)))
+             (unless request
+               (protocol-error client object-id +error-invalid-method+
+                               "~A has no request with opcode ~D"
+                               (interface-name interface) opcode))
+             (when timed
+               (setf (display-current-interface display) interface
+                     (display-current-request display) request))
+             (when (> (message-since request) (resource-version resource))
+               (protocol-error client object-id +error-invalid-method+
+                               "~A.~A needs version ~D, but this object is version ~D"
+                               (interface-name interface)
+                               (message-name request)
+                               (message-since request)
+                               (resource-version resource)))
+             ;; A decode failure is the *request's* fault, so the error names the
+             ;; interface and the request; that is the difference between a usable trace
+             ;; and a puzzle.
+             (handler-case
+                 (call-request client resource request reader)
+               (wayland.wire:wire-error (condition)
+                 (protocol-error client (resource-id resource)
+                                 +error-invalid-method+
+                                 "malformed ~A.~A: ~A"
+                                 (interface-name interface)
+                                 (message-name request)
+                                 condition)))))
+      (when timed
+        (record-dispatch-end display started)))))
 
 (defun call-request (client resource request reader)
   "Decode REQUEST's arguments from READER and call its method on RESOURCE.

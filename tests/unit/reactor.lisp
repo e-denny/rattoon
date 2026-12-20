@@ -76,6 +76,29 @@
 ;; lower one catches a timer that fires early, the upper one a wait that overruns,
 ;; and the upper bound is loose enough that a loaded machine still passes.
 
+(deftest cycle-seconds-counts-work-and-not-the-wait
+  ;; The watchdog and the per-cycle budget compare against work done, not time
+  ;; spent blocked in epoll_wait: a caller's 50 ms timeout is not a slow cycle.
+  (with-reactor (reactor)
+    (let ((started (rt:monotonic-now)))
+      (rt:run-once reactor :timeout 0.05)
+      (let ((waited (- (rt:monotonic-now) started)))
+        (ok (>= waited 0.045))
+        (ok (< (rt:cycle-seconds reactor) (/ waited 2))
+            (format nil "waiting is not work: ~,1Fs busy of ~,1Fs waited"
+                    (rt:cycle-seconds reactor) waited)))))
+  (with-reactor (reactor)
+    (let ((seen nil))
+      (rt:add-idle reactor
+                   (lambda ()
+                     (sleep 0.02)
+                     (setf seen (rt:cycle-seconds reactor))))
+      (rt:run-once reactor :timeout 0)
+      (ok (and seen (>= seen 0.015))
+          (format nil "callback work is counted while it runs: ~S" seen))
+      (ok (>= (rt:cycle-seconds reactor) 0.015)
+          "and the completed cycle keeps its busy time for the watchdog"))))
+
 (deftest timer-sleeps-about-as-long-as-asked
   (with-reactor (reactor)
     (let ((fired 0)
