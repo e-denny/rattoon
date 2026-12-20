@@ -1296,6 +1296,7 @@ card would have been given.")
    #:drm-release-dumb
    ;; Events and modes as the kernel spells them
    #:parse-drm-events
+   #:drm-event-presentation-time
    #:drm-event-type
    #:write-mode-info
    ;; The CFFI struct SETCRTC is given a mode in; callers allocate one of these

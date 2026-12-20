@@ -2097,11 +2097,27 @@ a test whose two buffers alias cannot tell a stale frame from a fresh one."
     (fill-client-buffer buffer colour 0 0 width height)
     buffer))
 
-(defun client-surface (compositor buffer &key (x 0) (y 0))
-  "Returns a mapped compositor surface whose current buffer is BUFFER, at (X, Y)."
+(defclass timestamp-surface (cf:cf-surface)
+  ((presented-times :initform '() :accessor surface-presented-times))
+  (:documentation
+   "A surface that records each presentation timestamp the frame path gives it.
+
+Used by the timestamp tests to see the instant SURFACE-PRESENTED was called with;
+the normal surface fires callbacks and presentation feedback but records nothing."))
+
+(defmethod srv:surface-presented ((surface timestamp-surface) &key time)
+  (push time (surface-presented-times surface))
+  (call-next-method))
+
+(defun client-surface (compositor buffer &key (x 0) (y 0)
+                                          (surface-class 'cf:cf-surface))
+  "Returns a mapped compositor surface whose current buffer is BUFFER, at (X, Y).
+
+SURFACE-CLASS is the class of the surface object, so a test can substitute one
+that records how presentation was answered."
   (let* ((display (headless:compositor-display compositor))
          (client (make-instance 'srv:client :id 77 :display display :fd -1))
-         (surface (make-instance 'cf:cf-surface
+         (surface (make-instance surface-class
                                  :client client :id 21 :interface nil :version 1)))
     ;; The buffer and the mapped flag first: a node made before them is a
     ;; zero-sized window (the order CL-TINYWL's fake-window uses).
@@ -2260,6 +2276,70 @@ check that a frame drawn into one buffer was not flipped over another."
         (ok (not (drm:drm-scanout-pending-p scanout)))
         (ok (= 2 (cf:compositor-presented-count compositor))
             "and answers the second frame's callback")))))
+
+(deftest a-drm-completion-event-carries-its-kernel-timestamp
+  ;; The kernel puts the vblank's tv_sec/tv_usec in the page-flip completion.  The
+  ;; helper turns it into the CLOCK_MONOTONIC seconds the server's presentation API
+  ;; takes, and refuses anything that is not a completion event (a lost flip has no
+  ;; kernel instant to report).
+  (let ((event (flip-event :sequence 7 :user-data 3)))
+    (ok (= 5.25d0 (drm:drm-event-presentation-time event))
+        "tv_sec 5 plus tv_usec 250000 is 5.25 seconds"))
+  (ok (null (drm:drm-event-presentation-time (vblank-event)))
+      "a vblank is not a flip completion")
+  (ok (null (drm:drm-event-presentation-time :lost))
+      "a lost flip has no kernel timestamp")
+  (ok (null (drm:drm-event-presentation-time nil))
+      "and neither does a missing event"))
+
+(deftest a-vt-frame-callback-reports-the-kernel-completion-time
+  ;; A two-buffer frame waits for its flip, so the completion event is in hand when
+  ;; SURFACE-PRESENTED runs.  The callback must carry that event's timestamp (5.25s
+  ;; from the recording card), not the compositor clock sampled afterwards.
+  (with-vt-frames (output compositor :width 200 :height 150)
+    (let* ((buffer (make-client-buffer 60 40 #xFF202020))
+           (surface (client-surface compositor buffer :x 20 :y 20
+                                    :surface-class 'timestamp-surface)))
+      (cf:render-frame compositor)
+      (ok (equal (list 5.25d0) (surface-presented-times surface))
+          (format nil "the completion event's time reached the callback: ~S"
+                  (surface-presented-times surface))))))
+
+(deftest a-queued-frame-callback-uses-the-completions-kernel-time
+  ;; With three buffers the callback waits for the flip to retire.  Both retirement
+  ;; paths -- the next frame's presenter settling it and the reactor watcher polling
+  ;; it -- pass the completion event's timestamp to the deferred callback.
+  (with-vt-frames (output compositor :width 200 :height 150 :buffer-count 3)
+    (let* ((buffer (make-client-buffer 60 40 #xFF202020))
+           (surface (client-surface compositor buffer :x 20 :y 20
+                                    :surface-class 'timestamp-surface)))
+      (cf:render-frame compositor)
+      (ok (null (surface-presented-times surface))
+          "the queued frame's callback has not fired yet")
+      (cf:render-frame compositor)
+      (ok (equal (list 5.25d0) (surface-presented-times surface))
+          "settling the first flip answers it with that completion's time")
+      (vt::vt-output-service-pending output)
+      (ok (equal (list 5.25d0 5.25d0) (surface-presented-times surface))
+          "and the watcher's retirement uses the second completion's time"))))
+
+(deftest a-direct-scanout-flip-carries-its-kernel-timestamp
+  ;; Direct scanout is synchronous and returns the same kind of completion event as a
+  ;; composited flip, so the presenter hands its kernel timestamp to the callback path
+  ;; too.  This test covers the direct half of VT-OUTPUT-PRESENT-FRAME: the framework's
+  ;; propagation of a synchronous presenter's timestamp is covered above with a
+  ;; composited surface, because the reference renderer cannot draw a dma-buf to reach
+  ;; CF:RENDER-FRAME through the direct path.
+  (with-vt-frames (output compositor :width 200 :height 150)
+    (let* ((scene (direct-scanout-scene output compositor))
+           (surface (dmabuf-client-surface compositor 200 150)))
+      (declare (ignore scene surface))
+      (multiple-value-bind (event direct-p)
+          (vt:vt-output-present-frame output compositor)
+        (ok direct-p "the client's buffer went straight to the plane")
+        (ok (= 5.25d0 (drm:drm-event-presentation-time event))
+            (format nil "the direct flip's completion carries the kernel time: ~S"
+                    event))))))
 
 (deftest three-scanout-buffers-copy-the-debt-from-the-newest-buffer
   ;; The buffer one frame old is not always the nearest one in the vector: with three
@@ -2857,7 +2937,8 @@ describe itself."
 
 (defun dmabuf-client-surface (compositor width height
                                      &key (fourcc #x34325258) (modifier 0)
-                                       (opaque-p t) (x 0) (y 0))
+                                       (opaque-p t) (x 0) (y 0)
+                                       (surface-class 'cf:cf-surface))
   "Returns a mapped client surface whose buffer is a dma-buf, the only kind that can
 be scanned directly.
 
@@ -2871,7 +2952,7 @@ the surface.  The import is a placeholder: nothing here draws it."
           ;; -1 is never opened: the recording device answers the import itself.
           (render:dmabuf-buffer-planes buffer)
           (list (render:make-dmabuf-plane -1 0 (* 4 width) modifier)))
-    (client-surface compositor buffer :x x :y y)))
+    (client-surface compositor buffer :x x :y y :surface-class surface-class)))
 
 (defun direct-scanout-scene (output compositor)
   "Returns OUTPUT set up so the only thing standing between a buffer and the plane is

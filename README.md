@@ -72,7 +72,8 @@ that is Lisp loaded into the image: each setter changes the running compositor, 
 definitions and hooks apply as they are evaluated.  `--check-config` evaluates the file
 against a throwaway session (D137-D141, D222).  Triple-buffered presentation landed in D283:
 three scanout buffers by default, a queued composited flip drawn into the free buffer, and
-frame callbacks answered when the card reports the flip retired.
+frame callbacks answered when the card reports the flip retired.  D284 gives those callbacks
+and presentation feedback the kernel completion event's vblank timestamp on real scanouts.
 
 Surplus-descriptor detection landed in D278 and shm pools are opportunistically sealed
 against shrinking in D279.  Touch input landed in D281 (per-point `wl_touch` seat state,

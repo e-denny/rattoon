@@ -156,29 +156,31 @@ than left for a frame that will never draw it."
           (discard-presentation-feedback feedback))))
   nil)
 
-(defmethod surface-presented-noted ((surface surface))
+(defmethod surface-presented-noted ((surface surface) &key time)
   "Answer SURFACE's submitted feedback now that its pixels are visible.
 
-The timestamp is sampled once for the whole set, because every feedback made for
-the same commit must deliver the same information.  The submitted set is detached
-before any event is queued, so a client that reacts by destroying another feedback
-cannot corrupt the walk."
+TIME is the presentation instant in CLOCK_MONOTONIC seconds, or NIL for the
+current time.  It is sampled once for the whole set, because every feedback made
+for the same commit must deliver the same information.  The submitted set is
+detached before any event is queued, so a client that reacts by destroying
+another feedback cannot corrupt the walk."
   (let ((feedbacks (surface-submitted-presentation-feedbacks surface)))
     (setf (surface-submitted-presentation-feedbacks surface) nil)
     (when feedbacks
-      (multiple-value-bind (seconds nanoseconds) (presentation-timestamp)
+      (multiple-value-bind (seconds nanoseconds) (presentation-timestamp time)
         (let ((refresh (presentation-refresh surface)))
           (dolist (feedback feedbacks)
             (deliver-presentation-feedback feedback seconds nanoseconds refresh)))))
   nil))
 
-(defun presentation-timestamp ()
-  "The presentation clock as two values: whole seconds and nanoseconds.
+(defun presentation-timestamp (&optional (time (monotonic-now)))
+  "TIME as the presentation clock's two values: whole seconds and nanoseconds.
 
-The clock is the one announced as CLOCK_MONOTONIC.  MONOTONIC-NOW is a double, so
-the fractional part is rounded to nanoseconds and a round that carries into the
-next second is folded back; tv_nsec must stay below one thousand million."
-  (let* ((now (monotonic-now))
+TIME defaults to the current monotonic time and is the CLOCK_MONOTONIC epoch the
+manager announces.  It is a double, so the fractional part is rounded to
+nanoseconds and a round that carries into the next second is folded back;
+tv_nsec must stay below one thousand million."
+  (let* ((now time)
          (seconds (floor now))
          (nanoseconds (round (* (- now seconds) 1000000000))))
     (when (>= nanoseconds 1000000000)

@@ -277,6 +277,12 @@ one, and they are what OUTPUTS on the compositor holds."))
    ;; as the synchronous path presents a shared surface once.
    (pending-presentation-counts :initform (make-hash-table :test #'eq)
                                 :accessor compositor-pending-presentation-counts)
+   ;; The latest kernel presentation time reported for each surface still waiting on
+   ;; a dequeued flip.  A surface drawn on two asynchronous outputs is presented once,
+   ;; after both retire, and the later of their timestamps is when it was visible on
+   ;; every output.  Removed when the surface is presented.
+   (pending-presentation-times :initform (make-hash-table :test #'eq)
+                               :accessor compositor-pending-presentation-times)
    (last-damage :initform :full :accessor compositor-last-damage)
    (background :initarg :background :initform #xFF000000 :reader compositor-background)
    ;; A backend supplies the frame's destination and its presentation.  NIL is the
@@ -3305,23 +3311,42 @@ the frame repaints."
                 (output-device-height output))
                damage)))))))))
 
-(defun complete-output-presentation (compositor output)
+(defun later-presentation-time (a b)
+  "The later of two CLOCK_MONOTONIC presentation times, ignoring NIL.
+
+Used when a surface spans outputs: the kernel timestamp of the last output to
+retire the frame is when the pixels were visible on every output.  A NIL time is
+an output with no kernel timestamp (a lost flip or a headless target), not an
+earlier moment."
+  (cond ((null a) b)
+        ((null b) a)
+        ((>= a b) a)
+        (t b)))
+
+(defun complete-output-presentation (compositor output &key time)
   "Fire the presentation callbacks deferred for OUTPUT's queued frame; return OUTPUT.
 
 A presenter that queued a flip instead of waiting answers :DEFERRED, and RENDER-FRAME
-leaves the surfaces it drew here.  The backend calls this when that flip retires.
-A surface drawn on more than one asynchronous output is presented once, after every
-such output has completed."
+leaves the surfaces it drew here.  The backend calls this when that flip retires,
+passing TIME -- the completion event's kernel presentation timestamp in
+CLOCK_MONOTONIC seconds, or NIL when no kernel timestamp exists and the server must
+sample the clock.  A surface drawn on more than one asynchronous output is presented
+once, after every such output has completed, with the latest timestamp reported."
   (let ((surfaces (output-pending-presentation-surfaces output))
-        (counts (compositor-pending-presentation-counts compositor)))
+        (counts (compositor-pending-presentation-counts compositor))
+        (times (compositor-pending-presentation-times compositor)))
     (setf (output-pending-presentation-surfaces output) nil)
     (dolist (surface surfaces)
-      (let ((remaining (1- (gethash surface counts 1))))
+      (let* ((remaining (1- (gethash surface counts 1)))
+             (latest (later-presentation-time (gethash surface times) time)))
         (if (plusp remaining)
-            (setf (gethash surface counts) remaining)
+            (progn
+              (setf (gethash surface counts) remaining
+                    (gethash surface times) latest))
             (progn
               (remhash surface counts)
-              (srv:surface-presented surface)
+              (remhash surface times)
+              (srv:surface-presented surface :time latest)
               (incf (compositor-presented-count compositor)))))))
   output)
 
@@ -3385,11 +3410,11 @@ both and gets one release and one frame callback, not two."
     ;; draw: they cannot disagree about what that output's frame contains.
     (let ((frame-info '()))
       (dolist (output (compositor-outputs compositor))
-        (multiple-value-bind (drawn frame-target deferred)
+        (multiple-value-bind (drawn frame-target deferred presentation-time)
             (render-output-frame compositor output)
           (when frame-target
             (push output painted)
-            (push (list output drawn deferred) frame-info))
+            (push (list output drawn deferred presentation-time) frame-info))
           (when (eq output (compositor-primary-output compositor))
             (setf target frame-target))
           (dolist (surface drawn)
@@ -3426,19 +3451,25 @@ both and gets one release and one frame callback, not two."
       ;; presenter call.  A presenter that queued a flip answers :DEFERRED; the
       ;; surfaces it drew wait for COMPLETE-OUTPUT-PRESENTATION when that flip retires.
       ;; A surface drawn on two outputs waits for every deferred output, and is
-      ;; presented once.
-      (let ((counts (compositor-pending-presentation-counts compositor)))
+      ;; presented once, with the latest kernel timestamp any of its outputs reported.
+      (let ((counts (compositor-pending-presentation-counts compositor))
+            (times (compositor-pending-presentation-times compositor)))
         (dolist (surface surfaces)
-          (let ((deferred-outputs
-                  (loop for (output drawn deferred) in frame-info
-                        when (and deferred (member surface drawn :test #'eq))
-                          collect output)))
+          (let ((deferred-outputs '())
+                (latest nil))
+            (dolist (entry frame-info)
+              (destructuring-bind (output drawn deferred time) entry
+                (when (member surface drawn :test #'eq)
+                  (setf latest (later-presentation-time latest time))
+                  (when deferred
+                    (push output deferred-outputs)))))
             (if (null deferred-outputs)
                 (progn
-                  (srv:surface-presented surface)
+                  (srv:surface-presented surface :time latest)
                   (incf (compositor-presented-count compositor)))
                 (progn
-                  (setf (gethash surface counts) (length deferred-outputs))
+                  (setf (gethash surface counts) (length deferred-outputs)
+                        (gethash surface times) latest)
                   (dolist (output deferred-outputs)
                     (pushnew surface (output-pending-presentation-surfaces output)
                              :test #'eq))))))))
@@ -3453,9 +3484,13 @@ both and gets one release and one frame callback, not two."
 (defun render-output-frame (compositor output)
   "Draw OUTPUT's part of the scene into its target; return the surfaces it drew.
 
-NIL when OUTPUT has nothing to draw into: a nested backend whose parent has not
-released a buffer yet, or an output a backend never gave a target.  The output stays
-dirty in that case, and the backend re-arms the frame when a buffer comes free.
+Returns (values DRAWN TARGET DEFERRED PRESENTATION-TIME): DRAWN is the surfaces drawn,
+TARGET the frame destination, DEFERRED true when the presenter queued the flip, and
+PRESENTATION-TIME the synchronous presenter's kernel timestamp in CLOCK_MONOTONIC
+seconds, or NIL when it has none (deferred, headless, nested, or lost).  NIL when
+OUTPUT has nothing to draw into: a nested backend whose parent has not released a
+buffer yet, or an output a backend never gave a target.  The output stays dirty in
+that case, and the backend re-arms the frame when a buffer comes free.
 
 The draw list is the shared scene translated into OUTPUT's own device space and
 clipped to it, at OUTPUT's scale, so a window on another output is not drawn at a
@@ -3479,7 +3514,8 @@ nothing, which is what the framework itself owns."
          (target nil)
          (required nil)
          (copied nil)
-         (deferred nil))
+         (deferred nil)
+         (presentation-time nil))
     (if preparer
         (multiple-value-setq (target required copied) (funcall preparer compositor))
         (setf target (output-target output)))
@@ -3580,9 +3616,10 @@ nothing, which is what the framework itself owns."
       (let ((presenter (or (output-frame-presenter output)
                            (and primary-p (compositor-frame-presenter compositor)))))
         (when presenter
-          (setf deferred
-                (eq :deferred
-                    (funcall presenter compositor target (if full :full damage))))))
+          (multiple-value-bind (result time)
+              (funcall presenter compositor target (if full :full damage))
+            (setf deferred (eq :deferred result)
+                  presentation-time (unless deferred time)))))
       ;; The damage has been paid; the next frame on this output starts from this list.
       (setf (output-frame-history-p output) t
             (output-last-items output) items)
@@ -3590,7 +3627,7 @@ nothing, which is what the framework itself owns."
         (incf (compositor-partial-frame-count compositor)))
       (setf (compositor-last-damage compositor)
             (if full :full (render:region-bounds damage)))
-      (values (nreverse drawn) target deferred))))
+      (values (nreverse drawn) target deferred presentation-time))))
 
 (defun reclamp-windows (compositor)
   "Keep every window inside its own output after the output changed size; returns how

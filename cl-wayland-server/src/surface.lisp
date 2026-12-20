@@ -172,33 +172,37 @@ SURFACE-DAMAGE-SINCE-FRAME can read it back.")
     (declare (ignore damage surface))
     nil))
 
-(defgeneric surface-presented-noted (surface)
+(defgeneric surface-presented-noted (surface &key time)
   (:documentation
    "SURFACE's current contents have just been presented: answer protocol feedback.
 
 This is the protocol half of presentation, called by SURFACE-PRESENTED after the
-frame callbacks fire.  A compositor that specialises SURFACE-PRESENTED must call
-this at its own presented moment, or a client asking for presentation feedback
-waits forever.  The default returns NIL.")
-  (:method (surface)
-    (declare (ignore surface))
+frame callbacks fire.  TIME is the presentation instant in CLOCK_MONOTONIC
+seconds, or NIL for the current time.  A compositor that specialises
+SURFACE-PRESENTED must call this at its own presented moment, or a client asking
+for presentation feedback waits forever.  The default returns NIL.")
+  (:method (surface &key time)
+    (declare (ignore surface time))
     nil))
 
-(defgeneric surface-presented (surface)
+(defgeneric surface-presented (surface &key time)
   (:documentation
    "Called when the frame containing SURFACE's current contents has been presented.
 
+TIME is the presentation instant in CLOCK_MONOTONIC seconds -- the kernel's
+completion timestamp when the backend has one -- or NIL for the current time.
 The surface's committed frame callbacks may fire from now on.  The default fires
-them immediately with the current time, which is right for a compositor that
-renders synchronously: the pixels the client waits for are already on screen.  It
-then calls SURFACE-PRESENTED-NOTED, which answers presentation feedback.  A
-compositor that renders asynchronously specialises this to fire them from its
-frame path, after the frame is actually presented; calling the next method there
-keeps both the callbacks and the feedback answer.  The default returns the number
-of callbacks that fired.")
-  (:method ((surface surface))
-    (prog1 (fire-frame-callbacks surface (frame-timestamp))
-      (surface-presented-noted surface))))
+them immediately with that time, which is right for a compositor that renders
+synchronously: the pixels the client waits for are already on screen.  It then
+calls SURFACE-PRESENTED-NOTED with the same time, which answers presentation
+feedback.  A compositor that renders asynchronously specialises this to fire them
+from its frame path, after the frame is actually presented; calling the next
+method there keeps both the callbacks and the feedback answer.  The default
+returns the number of callbacks that fired.")
+  (:method ((surface surface) &key time)
+    (let ((time (or time (monotonic-now))))
+      (prog1 (fire-frame-callbacks surface (frame-timestamp time))
+        (surface-presented-noted surface :time time)))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Shell role hooks
@@ -267,12 +271,13 @@ reach the destroyed resource.  The default returns NIL.")
     (declare (ignore surface))
     nil))
 
-(defun frame-timestamp ()
-  "The current time in milliseconds, wrapped to 32 bits.
+(defun frame-timestamp (&optional (time (monotonic-now)))
+  "TIME in seconds as milliseconds, wrapped to 32 bits.
 
 That is the unit and range wl_callback.done carries, so the value needs no
-conversion at the protocol boundary."
-  (logand (round (* 1000 (monotonic-now))) #xFFFFFFFF))
+conversion at the protocol boundary.  TIME defaults to the current monotonic
+time; a real scanout passes the kernel completion timestamp instead."
+  (logand (round (* 1000 time)) #xFFFFFFFF))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Frame callbacks

@@ -532,15 +532,18 @@ goes back; a double-buffered output that always waits synchronously never needs 
             (drm:drm-watch-device device reactor watcher))))))
   output)
 
-(defun vt-output-complete-presentation (output)
-  "Answer the presentation callbacks deferred for OUTPUT's queued frame; return no values.
+(defun vt-output-complete-presentation (output &key time)
+  "Answer the presentation callbacks deferred for OUTPUT's queued frame.
 
-The framework owns the surface list and the once-per-surface accounting; this is
-the backend saying the flip it queued has retired."
+TIME is the completed flip's kernel presentation timestamp in CLOCK_MONOTONIC
+seconds, or NIL when there was no completion event and the server's clock must
+stand in.  The framework owns the surface list and the once-per-surface
+accounting; this is the backend saying the flip it queued has retired.  Returns no
+values."
   (let ((compositor (vt-output-frame-compositor output))
         (state (vt-output-frame-output output)))
     (when (and compositor state)
-      (headless:complete-output-presentation compositor state)))
+      (headless:complete-output-presentation compositor state :time time)))
   (values))
 
 (defun disable-vt-output (output)
@@ -1667,8 +1670,12 @@ answer -- repair or skip -- is said once, because a skipped repair is a decision
        (vt-attempt-screen-recovery output scanout condition)))))
 
 (defun vt-output-complete-service (output event)
-  "A flip for OUTPUT retired with EVENT: finish its presentation and return EVENT."
-  (vt-output-complete-presentation output)
+  "A flip for OUTPUT retired with EVENT: finish its presentation and return EVENT.
+
+The event's vblank timestamp is handed to the deferred callbacks, so clients see
+when the display retired the frame rather than when this loop read the event."
+  (vt-output-complete-presentation
+   output :time (drm:drm-event-presentation-time event))
   event)
 
 (defun vt-output-service-pending (output)
@@ -2495,7 +2502,8 @@ the answer is NIL and the debt is painted, which is slower and always correct."
             (when (vt-output-enabled-p output)
               (let ((frame (vt-output-current-frame output))
                     (log (vt-output-frame-log output))
-                    (result nil))
+                    (result nil)
+                    (presentation-time nil))
                 (when frame
                   (let* ((change (headless:compositor-frame-change compositor))
                          (change-box (if (eq change :full)
@@ -2622,8 +2630,11 @@ the answer is NIL and the debt is painted, which is slower and always correct."
                                 :wait-ms wait-ms
                                 :gap-ms gap-ms)))))))
                     (when deferred-p
-                      (setf result :deferred))))
-                result)))
+                      (setf result :deferred))
+                    (unless deferred-p
+                      (setf presentation-time
+                            (drm:drm-event-presentation-time event)))))
+                (values result presentation-time))))
           ;; The third hook: what of the debt this frame is not going to paint is copied
           ;; from the other scanout buffer, minus what it will paint.
           (lambda (compositor target damage)

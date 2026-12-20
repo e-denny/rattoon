@@ -383,9 +383,15 @@ explicitly authorized step (it maps a window on the user's desktop).
       896 of 8,294,400 pixels on a steady frame, 30 checks, 0 failed)
 - [x] `PAGE_FLIP` + `read()` of the kernel's completion event; monotonic sequences and
       timestamps checked (D55)
-- [ ] frame callbacks with the kernel's real timestamps — still open; the DRM
-      completion event carries `tv_sec`/`tv_usec`, but `surface-presented` currently
-      stamps `wl_callback.done` and presentation feedback from `frame-timestamp`
+- [x] frame callbacks with the kernel's real timestamps (D284): the DRM completion
+      event's `tv_sec`/`tv_usec` is the presentation instant passed through
+      `surface-presented` to both `wl_callback.done` and presentation feedback.
+      Synchronous VT frames report it when the flip returns, queued triple-buffered
+      frames report it when the deferred callback fires at flip retirement, and a
+      surface spanning outputs uses the latest timestamp reported.  Headless, nested,
+      disabled and lost flips keep the compositor clock; `refresh`, the retrace
+      sequence and the hardware-timing flags remain zero.  No real-card walk has been
+      run yet.
 - [x] VT teardown and restore on every way out (`Alt+Esc`, SIGINT/SIGTERM/SIGHUP) (D59)
 - [x] VT switch away/back observed live: 19 checks with `CL_DRM_SWITCH_VT=1`, then by hand
       with the compositor's own keys (D60)

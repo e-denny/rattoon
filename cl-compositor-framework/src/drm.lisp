@@ -2085,6 +2085,20 @@ infinite loop."
   (cffi:with-pointer-to-vector-data (data octets)
     (parse-drm-events-from-pointer (cffi:inc-pointer data start) (- end start))))
 
+(defun drm-event-presentation-time (event)
+  "EVENT's kernel presentation time in CLOCK_MONOTONIC seconds, or NIL.
+
+A page-flip completion carries the vblank's tv_sec and tv_usec, which is when the
+display actually retired the frame -- not when this process read the event.  A
+keyword such as :LOST or a malformed event answers NIL, which the presenter treats
+as "no kernel timestamp" and lets the server's clock stand in."
+  (when (and (consp event)
+             (eq :flip-complete (getf event :type))
+             (integerp (getf event :tv-sec))
+             (integerp (getf event :tv-usec)))
+    (+ (getf event :tv-sec)
+       (/ (getf event :tv-usec) 1000000.0d0))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; The kernel calls, as a protocol of generic functions
 ;;; ---------------------------------------------------------------------------

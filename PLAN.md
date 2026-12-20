@@ -219,7 +219,8 @@ backpressure is enforced by a watermark instead.
   regions, buffer-age partial repaint.
 - `cf.scene` v0: a retained tree of `buffer` and `rect` nodes per output; attach surfaces.
 - `wl_output` v4 (geometry, mode, scale, name, description).
-- Frame callbacks: `wl_surface.frame` → `done` with the presentation timestamp.
+- Frame callbacks: `wl_surface.frame` → `done` with the presentation timestamp — the DRM
+  completion event's vblank time on a real scanout (D284), the compositor clock elsewhere.
 
 **Exit gate**
 

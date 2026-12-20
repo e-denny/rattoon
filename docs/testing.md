@@ -72,7 +72,7 @@ letting Rove find them from the system. Rove's lookup maps each fasl back to its
 only holds when the fasl is in ASDF's user cache; a build with a different output translation
 (a cold-cache check, a packager) would otherwise run zero suites and report success. The runner
 also fails when a named suite is missing or empty, so "green" always means the whole suite --
-1,623 tests at the time of writing -- ran.
+1,628 tests at the time of writing -- ran.
 
 `wayland.test.data-device` is the newest suite and the reason it exists is worth a sentence:
 GDK binds `wl_seat` only after it has seen `wl_compositor` **and** `wl_data_device_manager`
@@ -1087,6 +1087,17 @@ repair across three buffers, `flip=queued` in the frame log, disable answering a
 deferred callback, the VT output's three-buffer default, and the shared descriptor
 source waking and unregistering its watchers; the older VT pixel tests
 still pass `:buffer-count 2` for the synchronous double-buffered path.
+
+The kernel-timestamp slice has no real-card walk either.  `wayland.test.drm-modeset` grows
+by four tests to 182: `DRM-EVENT-PRESENTATION-TIME` converts a completion's
+`tv_sec`/`tv_usec` and rejects non-completions, a synchronous VT frame's callback sees the
+event's 5.25 s timestamp, a queued triple-buffered frame sees it on both the presenter
+settle and the reactor watcher retirement, and a direct scanout flip carries the same event
+time.  `wayland.test.presentation-time` grows by one test to 12: an explicit presentation
+time stamps both `wp_presentation_feedback.presented` (seconds and nanoseconds) and
+`wl_callback.done` (milliseconds) from one instant.  The fallback paths -- headless,
+nested, lost or disabled flips -- keep the compositor clock and are covered by the existing
+tests.
 
 ## 3. Wire codec
 

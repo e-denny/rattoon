@@ -203,12 +203,16 @@ is advanced past them."
   (let ((reader (third event)))
     (loop repeat 7 collect (wire:read-uint reader))))
 
-(defun present-surface (display)
+(defun present-surface (display &key time)
   "Tell the server that the frame holding surface 31 has been presented.
 
-This calls the server's own SURFACE-PRESENTED, the contract a compositor fulfils from
-its frame path, and runs the server so the presented event is queued.  Returns NIL."
-  (srv:surface-presented (server-object display 31))
+TIME, when given, is the presentation instant in CLOCK_MONOTONIC seconds that a
+real scanout takes from the kernel's completion event.  This calls the server's own
+SURFACE-PRESENTED, the contract a compositor fulfils from its frame path, and runs
+the server so the presented event is queued.  Returns NIL."
+  (if time
+      (srv:surface-presented (server-object display 31) :time time)
+      (srv:surface-presented (server-object display 31)))
   (run-server display))
 
 ;;; ---------------------------------------------------------------------------
@@ -302,6 +306,44 @@ its frame path, and runs the server so the presented event is queued.  Returns N
                  "presented is a destructor event")
              (let ((surface (server-object display 31)))
                (ok (null (srv:surface-submitted-presentation-feedbacks surface)))))
+        (ffi:close-fd socket)))))
+
+(deftest a-given-presentation-time-stamps-feedback-and-frame-callback-alike
+  ;; A VT frame passes the kernel's completion timestamp through SURFACE-PRESENTED.
+  ;; Both consumers -- wp_presentation_feedback.presented and wl_callback.done --
+  ;; must report that instant rather than the moment this process dispatched the
+  ;; event, so the client sees when the display retired the frame.
+  (with-presentation-display (display)
+    (let ((socket (raw-connect display)))
+      (unwind-protect
+           (progn
+             (bind-presentation display socket)
+             (request-feedback display socket)
+             ;; wl_surface.frame (opcode 3) before the commit that maps the surface, so
+             ;; the callback and the feedback time the same submission.
+             (send-message socket 31 3 (lambda (buffer) (wire:put-new-id buffer 50)))
+             (map-surface display socket)
+             (present-surface display :time 12.345678d0)
+             (let* ((events (read-events socket))
+                    (presented (first (messages-on events 40 1)))
+                    (done (first (messages-on events 50 0))))
+               (ok presented "the feedback was presented")
+               (when presented
+                 (destructuring-bind (seconds-high seconds-low nanoseconds
+                                      refresh sequence-high sequence-low flags)
+                     (presented-arguments presented)
+                   (ok (= 12 (+ (ash seconds-high 32) seconds-low))
+                       "presented.tv_sec is the kernel second")
+                   (ok (= 345678000 nanoseconds)
+                       "presented.tv_nsec is the kernel microsecond scaled to ns")
+                   (ok (= 0 refresh) "refresh stays unknown")
+                   (ok (= 0 sequence-high) "seq_hi stays zero")
+                   (ok (= 0 sequence-low) "seq_lo stays zero")
+                   (ok (= 0 flags) "no hardware flag is claimed without a retrace")))
+               (ok done "the frame callback fired from the same presentation")
+               (when done
+                 (ok (= 12346 (wire:read-uint (third done)))
+                     "wl_callback.done carries the same instant in milliseconds"))))
         (ffi:close-fd socket)))))
 
 (deftest two-feedbacks-for-one-commit-receive-the-same-information

@@ -319,7 +319,8 @@ Four things are worth knowing about it.
   nothing and no debt goes stale for being old (D61, D133). Three buffers are the default: the
   preparer picks one neither displayed nor queued, the presenter queues the flip and returns
   `:deferred`, and a reactor source on the card descriptor retires it -- updating front and
-  firing the frame's deferred calls (D283). The presenter records the *compositor's* change for
+  firing the frame's deferred calls with the completion event's kernel timestamp (D283, D284).
+  The presenter records the *compositor's* change for
   the other buffers (never the merged region -- that would record a buffer's first paint as a
   screen-wide change and make every following frame full, D61), and does not flip at all when
   nothing changed. The repair copies from the buffer drawn one frame ago. Drawing and
@@ -483,8 +484,10 @@ better than magic, so the default is a flag, and autocreate is a convenience wra
   surface committed, which is the zero-latency degenerate case of the same rule. A compositor must not
   render "as fast as possible": the output's clock is the only producer of frames.
 - **Frame callbacks** for a surface are sent after the frame containing it is presented, with
-  the presentation timestamp. Never at commit time, never for surfaces that were not
-  rendered.
+  the presentation timestamp. On a real scanout the instant is the DRM completion event's
+  vblank `tv_sec`/`tv_usec` (D284); a headless, nested or lost flip samples the
+  compositor's CLOCK_MONOTONIC clock instead. Never at commit time, never for surfaces that
+  were not rendered.
 - **Damage** is accumulated per output, scanned out once, then cleared. Buffer age is tracked
   per swapchain slot.
 - **Scheduling policy** in the framework: if nothing is damaged and no client requested a
@@ -1121,13 +1124,17 @@ a CLOCK_MONOTONIC timestamp shared by every feedback made for the submission -- 
 `discarded` when a newer commit, an unmapping commit or a destroyed surface means the
 pixels will never be seen.  The state machine is `cl-wayland-server/src/presentation-time.lisp`;
 the object has no destroy request, and `presented`/`discarded` are its destructor events.
-The server samples the timestamp and leaves the output question to the compositor through
-`presentation-sync-outputs`; the framework answers with the `wl_output` resource the client
-bound.  The `vsync` flag comes from `presentation-vsync-p`: a VT output with a real retrace
-claims it for a synchronous flip and not for a tearing flip; a headless or nested output
-still sends flags 0.  `refresh`, the retrace sequence and the hardware-timing flags remain
-zero.  Occlusion is not modelled, so a mapped surface that is drawn is answered even if
-another window covers it.
+The instant comes from the frame path rather than a fresh sample: a VT frame passes the DRM
+completion event's vblank `tv_sec`/`tv_usec`, including a queued flip's retirement, and a
+surface spanning several outputs uses the latest reported timestamp; a headless, nested,
+disabled or lost flip falls back to the server's CLOCK_MONOTONIC sample (D284).
+`wl_callback.done` reports that same instant in milliseconds.  The output question is left
+to the compositor through `presentation-sync-outputs`; the framework answers with the
+`wl_output` resource the client bound.  The `vsync` flag comes from `presentation-vsync-p`:
+a VT output with a real retrace claims it for a synchronous flip and not for a tearing
+flip; a headless or nested output still sends flags 0.  `refresh`, the retrace sequence and
+the hardware-timing flags remain zero.  Occlusion is not modelled, so a mapped surface that
+is drawn is answered even if another window covers it.
 
 **tearing-control-v1** (D260): a client asks for a `wp_tearing_control_v1` per surface and
 sets a `presentation_hint` of `vsync` (0) or `async` (1).  The state machine is
