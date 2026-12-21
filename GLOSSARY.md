@@ -1,0 +1,497 @@
+# Rattoon Wayland stack
+
+A Wayland implementation in Common Lisp, from the socket up: the protocol core,
+client, server, compositor framework, tinywl parity compositor and rattoon. This
+glossary names the concepts shared across those systems; it is domain language,
+not a specification and not a map of implementation.
+
+## Language
+
+### Protocol and wire
+
+**Wire**:
+The byte-level message format shared by both ends of a Wayland connection: a framed sequence of **Message**s carrying arguments and, where needed, file descriptors.
+_Avoid_: wire protocol, transport (for the format itself)
+
+**Message**:
+One framed unit on the **Wire**, naming an **Object ID**, an **Opcode**, a size and the arguments of a **Request** or **Event**.
+_Avoid_: packet
+
+**Interface**:
+A named Wayland protocol type, such as `wl_surface`, that declares a version, its **Request**s, its **Event**s and its enums.
+_Avoid_: class, protocol object
+
+**Request**:
+A **Message** a **Client** sends to a server on a **Protocol object**, asking the server to act on its **Resource**.
+_Avoid_: command, call
+
+**Event**:
+A **Message** a server sends to a **Client**, usually in reply to a **Request** or because compositor state changed.
+_Avoid_: notification
+
+**Opcode**:
+The index of a **Request** or **Event** within its **Interface**; it selects the operation for an **Object ID**.
+_Avoid_: method number
+
+**Object ID**:
+The 32-bit identifier a connection uses to name a **Protocol object**. Ids are per connection, with 1 reserved for `wl_display` and the two ranges allocated by client and server respectively.
+_Avoid_: handle, global id
+
+**Protocol object**:
+An instance of an **Interface** known to both ends of a connection by an **Object ID**.
+_Avoid_: object (unqualified), wire object
+
+**Resource**:
+The server's **Protocol object**: a client-owned instance of an **Interface** at a negotiated version, identified by its **Client** and **Object ID**.
+_Avoid_: object, server object
+
+**Proxy**:
+The client's handle for a **Protocol object** on the server, identified by its **Object ID**.
+_Avoid_: handle, client object
+
+**Display**:
+The root **Protocol object** of a connection (`wl_display`) and, in the server library, the owner of the listening socket, **Client**s, **Global**s and event loop.
+_Avoid_: compositor, server
+
+**Client**:
+One connection to a **Display**: a peer process with its own **Object ID** namespace, message buffers and **Resource**s. A **Client** is not a **Window**; one client may own several.
+_Avoid_: app (when the connection matters), window
+
+**Global**:
+A server capability advertised in the **Registry**, named by **Interface** and maximum version, which a **Client** may **Bind**.
+_Avoid_: service, extension (for the advertised thing itself)
+
+**Registry**:
+The per-**Client** object that lists the **Display**'s **Global**s and notifies when they appear or disappear.
+_Avoid_: global list
+
+**Bind**:
+The request that turns a **Global** into a per-client **Protocol object** at a chosen version, creating the **Resource** and its **Proxy** behind one **Object ID**.
+
+**Serial**:
+A per-**Display** monotonic number attached to a user-visible action, such as a configure, focus change or pointer press, and echoed back by a **Client** to prove the action is current.
+_Avoid_: token, id
+
+### Surfaces, buffers and shell roles
+
+**Surface**:
+A client-owned **Protocol object** (`wl_surface`) holding double-buffered drawing state, to which a **Buffer** can be attached; the compositor decides where and whether it is shown.
+_Avoid_: window (before it has a role)
+
+**Role**:
+The shell interface that gives a **Surface** its meaning — **Toplevel**, **Popup**, **Layer surface** or cursor image — with at most one role per surface at a time.
+_Avoid_: type, kind
+
+**Toplevel**:
+The xdg-shell role of an ordinary application window: it carries title, app id and states, and participates in the **Configure handshake**.
+_Avoid_: window (for the protocol object)
+
+**Popup**:
+The xdg-shell role of a transient surface, such as a menu, tooltip or drop-down, placed relative to a parent surface and dismissed with its grab.
+_Avoid_: window
+
+**Layer surface**:
+The layer-shell role of a panel, wallpaper or notification, stacked in a named **Layer** with anchors and an **Exclusive zone**.
+_Avoid_: panel (for the protocol object)
+
+**Commit**:
+The atomic request that makes a **Surface**'s pending state current, including its attached **Buffer**, **Damage** and **Frame callback**s.
+_Avoid_: flush, apply
+
+**Configure handshake**:
+The exchange in which the compositor sends a **Toplevel** or **Popup** a configure with size and state array, and the client acknowledges that **Serial** with `ack_configure`.
+_Avoid_: resize, sync
+
+**Buffer**:
+The pixels a **Client** offers to a **Surface**, either a **Shm buffer** or a **Dma-buf buffer**.
+_Avoid_: image, texture
+
+**Shm pool**:
+A shared-memory region a **Client** creates through `wl_shm`, from which one or more **Shm buffer**s are carved.
+_Avoid_: framebuffer, mapping
+
+**Shm buffer**:
+A **Buffer** whose pixels lie in a **Shm pool**; the mandatory client buffer path.
+_Avoid_: memory buffer
+
+**Dma-buf buffer**:
+A **Buffer** whose pixels are described by DRM planes and a modifier and imported by the **GLES2 renderer** or sent to a display plane for **Scanout**.
+_Avoid_: GPU buffer
+
+**Release**:
+The event telling a **Client** the compositor has finished with a **Buffer** for a **Presented frame**, after which the client may reuse its memory.
+_Avoid_: free, recycle
+
+**Damage**:
+The set of pixels that changed in a **Surface** **Commit** or must be repainted on an **Output** for the next **Presented frame**.
+_Avoid_: dirty region, invalidation
+
+**Rectangle set**:
+A geometry object representing unions, intersections and differences of rectangles, used for **Damage**, **Input region**, **Opaque region** and clipping.
+_Avoid_: region (reserve that for rattoon's screen subdivision)
+
+**Input region**:
+The part of a **Surface** that receives pointer input; a point outside it passes through to whatever is beneath.
+_Avoid_: hit area
+
+**Opaque region**:
+The part of a **Surface** whose pixels the compositor may treat as fully opaque when culling what lies beneath.
+_Avoid_: alpha region
+
+**Frame callback**:
+The one-shot `wl_callback` a **Client** arms on a **Surface** to be told after the **Presented frame** containing that surface has been shown.
+_Avoid_: vblank callback, repaint tick
+
+**Presentation feedback**:
+The optional protocol object reporting when a **Surface**'s frame was actually presented, with timestamps and flags.
+_Avoid_: frame timing
+
+### Framework and hardware
+
+**Framework**:
+`cl-compositor-framework`, the mechanism layer that owns protocol state machines, **Backend**s, **Renderer**s, the **Scene**, **Seat** and shell state machines, leaving placement and focus policy to a **Compositor**.
+_Avoid_: toolkit, engine
+
+**Compositor**:
+A program built on the **Framework** that owns a **Display** and decides placement, focus, decoration and keybindings; rattoon and cl-tinywl are compositors.
+_Avoid_: window manager, WM, server, display server
+
+**Backend**:
+A source and sink of a compositor's **Output**s and input events.
+_Avoid_: driver, platform layer
+
+**Headless backend**:
+A **Backend** that renders into memory and receives injected input; it needs no hardware and gives deterministic frames for tests and configuration checks.
+_Avoid_: dummy backend
+
+**Nested backend**:
+A **Backend** that runs our compositor as a **Client** of a parent compositor, drawing into the parent's **Shm buffer** and taking the parent's input events.
+_Avoid_: windowed backend, embedded backend
+
+**DRM backend**:
+The **Backend** that talks to a **Card** through KMS: enumerating **Connector**s, **CRTC**s and **Mode**s, allocating **Dumb buffer**s and programming **Scanout** and **Page flip**s.
+_Avoid_: KMS backend, GPU backend
+
+**VT backend**:
+The **Backend** that joins a **Seat session** to a DRM screen on a virtual terminal, taking the card when the VT is active and giving it back when it leaves.
+_Avoid_: console backend
+
+**Seat session**:
+The **Framework**'s handle for the local seat's availability through libseat: opening and closing devices, acknowledging VT switches and reporting enable/disable.
+_Avoid_: session (unqualified; reserve that for a running **Session**)
+
+**Seat**:
+The protocol object representing a group of input devices and the focus state for them: capabilities, keymap, **Pointer focus**, **Keyboard focus** and device-specific objects.
+_Avoid_: input manager
+
+**Output**:
+A screen the compositor presents to: one mode, **Scale** and transform, a **Render target**, its own **Damage** history and **Frame clock**, advertised to clients as `wl_output`.
+_Avoid_: monitor, display, screen (when the object is meant)
+
+**Card**:
+A DRM device node representing one GPU and its display pipeline.
+_Avoid_: device (unqualified)
+
+**Connector**:
+A physical or virtual output port on a **Card**, such as `HDMI-A-1`, which a **CRTC** drives with a **Mode**.
+_Avoid_: port, monitor
+
+**CRTC**:
+A display controller on a **Card** that scans a framebuffer out to one or more **Connector**s at a **Mode**.
+_Avoid_: pipe, head
+
+**Mode**:
+A resolution and refresh rate that a **Connector** and **CRTC** can display; the output's device size before **Scale**.
+_Avoid_: resolution (when refresh or timing matters)
+
+**DRM master**:
+The privilege to program a **Card**'s mode and scanout; only one client or compositor holds it at a time.
+_Avoid_: root, owner
+
+**Scanout**:
+The framebuffer a **CRTC** is currently scanning out to a display, and the act of displaying it.
+_Avoid_: front buffer, primary (unless the plane)
+
+**Page flip**:
+A queued change of **Scanout** buffer that the **CRTC** applies at the next vertical blank and retires with a completion event; it is the real **Output**'s **Frame clock**.
+_Avoid_: swap
+
+**Dumb buffer**:
+A CPU-mappable, driver-allocated **Scanout** buffer used when no GPU import is needed.
+_Avoid_: shm buffer
+
+**Direct scanout**:
+Presenting one opaque fullscreen **Dma-buf buffer** straight to the primary plane, without the **Scene** compositing it.
+_Avoid_: zero-copy bypass
+
+**Swapchain**:
+The small set of scanout buffers an **Output** cycles through, three by default, so one can be drawn while another is displayed and a third is queued.
+_Avoid_: triple buffer (as the name of the set)
+
+**Cursor plane**:
+A DRM plane that displays the pointer's image independently of the primary **Scanout**.
+_Avoid_: hardware cursor
+
+**Renderer**:
+A drawing implementation behind the **Framework**'s render interface: it makes **Render target**s and composites buffers, rectangles, bitmaps and effects into them.
+_Avoid_: backend, engine
+
+**Render target**:
+A drawable pixel surface owned by a **Renderer**, into which a frame is painted.
+_Avoid_: framebuffer, surface
+
+**Pixman renderer**:
+The CPU **Renderer** over foreign memory; it is the reference implementation whose pixels define correct output.
+_Avoid_: software fallback
+
+**GLES2 renderer**:
+The GPU **Renderer** using an EGL/GLES2 context; it imports **Dma-buf buffer**s and **Shm buffer**s as textures and renders to FBO or scanout targets.
+_Avoid_: GPU path, hardware renderer
+
+**Scene**:
+The retained tree of **Scene node**s that a **Compositor** composes each frame; it is separate from the protocol surfaces that feed it.
+_Avoid_: display list
+
+**Scene node**:
+One retained element of the **Scene** — a tree, buffer, rectangle, shadow, bitmap, image, snapshot or text — with position, visibility, opacity, scale, clip and **Effect**.
+_Avoid_: widget, item
+
+**Draw list**:
+The ordered list of draw items produced for one **Output** from the **Scene** in device pixels, back to front, with the **Cursor** last.
+_Avoid_: render list, display list
+
+**Snapshot**:
+A picture of a **Window** or **Frame** taken once at the resolution it will be shown, for the **Overview**, switcher or an **Animation**.
+_Avoid_: thumbnail, texture
+
+**Overlay**:
+A second root of the **Scene** drawn above normal nodes and below the **Cursor**, never hit-tested, for compositor UI such as the switcher and **Overview**.
+_Avoid_: popup, layer
+
+**Stacking order**:
+The front-to-back order of nodes or windows in the **Scene**, set by placement and raising, not by **Commit** order.
+_Avoid_: z-order
+
+**Presented frame**:
+One draw and presentation cycle of an **Output**, bounded by its **Frame clock** and carrying the **Damage**, **Frame callback**s and **Presentation feedback** for that cycle.
+_Avoid_: frame (outside rattoon), render tick
+
+**Frame clock**:
+The **Output**'s source of frame timing: the display's vertical blank on real hardware, the parent's frame callbacks when nested, or a timer or idle when headless.
+_Avoid_: timer, refresh loop
+
+**Layout space**:
+The coordinate space shared by all **Output**s in their arrangement, the union of their logical rectangles.
+_Avoid_: global space, world space
+
+**Layout coordinates**:
+The logical units a compositor and its clients use for window positions and sizes; one layout unit becomes **Scale** device pixels.
+_Avoid_: logical pixels, points, DIPs
+
+**Device pixels**:
+The physical pixels of a **Render target** or **Scanout**; **Layout coordinates** multiplied by **Scale**.
+_Avoid_: physical pixels
+
+**Scale**:
+The ratio of device pixels to **Layout coordinates** for an **Output**, whole or fractional.
+_Avoid_: DPI, zoom
+
+**Usable area**:
+The rectangle of an **Output** left after **Exclusive zone**s are reserved; layouts and fullscreen windows fill it.
+_Avoid_: work area
+
+**Exclusive zone**:
+The edge strip a **Layer surface** reserves so other content does not overlap it.
+_Avoid_: strut, margin
+
+**Layer**:
+One of layer-shell's four stacking bands — background, bottom, top or overlay — that places a **Layer surface** relative to normal windows.
+_Avoid_: z-index
+
+**Grab**:
+An interaction object that takes pointer and keyboard events until it ends — moving, resizing or dismissing a **Popup** — and ends exactly once.
+_Avoid_: modal flag, mode
+
+**Keyboard focus**:
+The **Surface** that receives key events. It moves on a pointer press and policy actions, and focus-follows-mouse can move it after a hover delay.
+_Avoid_: active window (for the focus state)
+
+**Pointer focus**:
+The **Surface** under the pointer that receives motion, button and axis events.
+_Avoid_: hover target
+
+**Focus stack**:
+Windows in most-recently-focused order, separate from **Stacking order**; when the focused window goes, the keys return to the next one in this list.
+_Avoid_: tab order, history
+
+**Keybinding**:
+A key and modifier combination, matched exactly, that runs a **Command** before the focused client sees the press; a consumed press also swallows its release.
+_Avoid_: shortcut, hotkey
+
+**Reserved binding**:
+A **Keybinding** that still runs while the focused client holds a keyboard-shortcuts inhibitor, such as the VT console chord.
+_Avoid_: global shortcut
+
+**Keymap**:
+The XKB keymap compiled per **Seat** for the session's layout and rules and sent to clients; it answers key names, codes and modifiers.
+_Avoid_: keyboard layout (when the compiled map is meant)
+
+**Injection**:
+The **Framework** seam that feeds synthetic pointer, keyboard, touch or tablet events into a **Seat** as if from a **Backend**; tests and the **Nested backend** use it.
+_Avoid_: simulation, mock input
+
+**Cursor**:
+The pointer's image, supplied by the session's theme or a compositor gesture, or by a client through `wl_pointer.set_cursor`; it is drawn last or on the **Cursor plane**.
+_Avoid_: mouse pointer, arrow
+
+### Rattoon window model
+
+**Focus change**:
+A transition that makes a **Window**'s **Group** focus, the focused **Output**, **Keyboard focus**, **Layout** and **Decoration** agree. A requested Focus change names a **Group** and an optional **Window**; a reconciled one follows the **Seat**'s **Keyboard focus**.
+_Avoid_: focus sync, focus refresh
+
+**Session**:
+One running rattoon instance: its **Output**s, **Region**s, **Group**s, windows, configuration, clients and **State file**.
+_Avoid_: compositor (the object), server; use **Seat session** for libseat's handle
+
+**Window**:
+A mapped **Toplevel** that rattoon arranges, decorates and focuses. Rattoon code often calls a window a client, but a **Client** is the connection.
+_Avoid_: client, app
+
+**Region**:
+A rectangle of an **Output** with its own grouping model, ordered set of **Group**s, selected group and **Layout**; a leaf of the output's region tree.
+_Avoid_: workspace, area, pane
+
+**Region split**:
+A division of an **Output**'s area into two **Region**s or nested splits by direction and ratio; an output's regions form a binary tree of these.
+_Avoid_: boundary (for the tree node)
+
+**Group**:
+A named set of **Window**s arranged together in one **Region**, with its own frame tree and focus memory; a region shows one group at a time.
+_Avoid_: workspace, desktop, tag
+
+**Grouping model**:
+A **Region**'s rule for **Group** membership: desktop grouping puts each **Window** in one group, while tag grouping lets it belong to several and be arranged in each.
+_Avoid_: workspace mode
+
+**Group lifecycle**:
+Whether a **Region**'s **Group** set is fixed, pre-defined and kept even when empty, or dynamic, created on demand and pruned to a minimum.
+_Avoid_: workspace policy
+
+**Frame**:
+The unit a **Group** arranges: a stack of zero or more **Window**s with one shown, either a leaf of the frame tree or a **Floating frame** outside it. One window is an ordinary window, several are a **Tab group**, zero is an **Empty slot**.
+_Avoid_: pane, tile
+
+**Frame tree**:
+The binary tree of **Frame**s and **Frame split**s that a **Group** arranges; a **Layout** computes one rectangle per frame leaf.
+_Avoid_: tiling tree
+
+**Frame split**:
+A node dividing space in a **Frame tree** between two children by direction and ratio; layouts that follow the tree, such as dwindle, read it.
+_Avoid_: divider (the node; a **Layout boundary** is a draggable line)
+
+**Tab group**:
+A **Frame** holding two or more **Window**s with one shown; the shown window is the selected tab and the bar shows one tab per window.
+_Avoid_: tab stack
+
+**Empty slot**:
+A **Frame** with no **Window** that still occupies layout space, can be focused or split, and receives the next window launched into it.
+_Avoid_: empty workspace
+
+**Floating frame**:
+A **Frame** that keeps its own rectangle outside the tiled frame tree or under a floating **Layout**; the **Window** shown in it is a floating window.
+_Avoid_: floating window (for the frame)
+
+**Single-display rule**:
+The invariant that a **Window** has memberships in **Group**s of exactly one **Region**, and a region shows one group, so no window is displayed on two outputs at once.
+_Avoid_: single-window rule
+
+**Layout**:
+A policy object that answers where a **Group**'s **Frame**s go, where new frames are inserted, which windows are shown and which **Layout boundary** lines can be dragged.
+_Avoid_: tiler, tiling manager, window manager
+
+**Layout boundary**:
+A line inside a **Group**'s arrangement that a pointer drag can move to change a frame's share; a **Layout** reports only the lines it will honour.
+_Avoid_: divider (when the draggable line is meant)
+
+**Window rule**:
+A first-match rule, matched on app id or title, that assigns a new **Window** to a **Region**, **Group**, **Layout**, **Floating frame** or size on an **Output**; an optional reapply applies it to existing windows.
+_Avoid_: placement rule, rule (unqualified)
+
+**Layer rule**:
+A first-match rule keyed by a **Layer surface**'s namespace that overrides its **Layer**, whether its **Exclusive zone** counts, or whether it hides for fullscreen on a named **Output**.
+_Avoid_: rule (unqualified)
+
+**Decoration**:
+The chrome rattoon draws for a **Frame** — border, background, bar or tab strip, shadow and blur — configured per session and overridable by a **Window rule**.
+_Avoid_: chrome, frame (for the drawn border)
+
+**Overview**:
+The modal view that tiles every **Group** of every **Region**, draws each arrangement scaled with **Snapshot**s, and lets a user select, drag or close windows; while up it owns keyboard and pointer except for configured bindings.
+_Avoid_: expose, activities
+
+**Scratchpad**:
+A **Window** kept off the arrangement on a compositor list and toggled over the selected **Group** as a **Floating frame** by a **Command**.
+_Avoid_: hidden window, special window
+
+**Animation**:
+A time-based change of a visual property for a named event, configured in an **Event table** and driven by a **Curve**; zero duration makes it instant.
+_Avoid_: tween, transition (for the configured mechanism)
+
+**Event table**:
+The per-event block of animation settings — for example `:windows-in`, `:workspaces` or `:overview` — holding enabled, duration, curve and the event's own extras.
+_Avoid_: animation config
+
+**Curve**:
+A function from progress 0..1 to eased progress 0..1, named, cubic-Bézier, spring or user-defined, chosen per **Event table**.
+_Avoid_: easing (as a separate concept)
+
+**Effect**:
+A named shader and CPU picture transform, such as `:pixelate`, `:wave`, `:ripple` or `:swirl`, applied to picture leaves during an **Animation**; both renderers implement the same preset.
+_Avoid_: shader (for the registered preset)
+
+**Drag physics**:
+The elastic-sheet model that deforms a floating window's content and frame while it is dragged, with stiffness, damping, coupling and settle parameters.
+_Avoid_: spring (for drag deformation)
+
+### Configuration and control
+
+**Configuration file**:
+The Lisp file (`init.lisp`) a rattoon **Session** evaluates on load and reload; each form runs against the running image, so **Setter**s take effect immediately.
+_Avoid_: config data, settings file
+
+**Setter**:
+A function that changes a part of the running **Session** as it runs, with no separate configuration object or apply step.
+_Avoid_: option, config key
+
+**Reload**:
+The reset-and-evaluate cycle that removes what the previous **Configuration file** installed, evaluates the file again, and keeps earlier changes if a form signals; definitions are not rolled back.
+_Avoid_: restart, rollback
+
+**Hook**:
+A named list of functions run at a defined compositor event — startup, config reload, window mapped or closed, group switched, focus changed — managed by `add-hook` and `remove-hook`.
+_Avoid_: callback, event listener
+
+**Advice**:
+A before, after or around wrapper added to an existing named function without changing its definition or dispatching methods.
+_Avoid_: hook, override
+
+**Plugin**:
+A Lisp file loaded from the plugin directory into its own package, using the same configuration surface and removable at runtime.
+_Avoid_: extension package
+
+**Command**:
+An ordinary Lisp function that a **Keybinding**, a **Hook**, a REPL or the **Eval channel** can call; there is no command registry.
+_Avoid_: action, operation
+
+**Control surface**:
+The exported **Setter**s, queries and **Command**s through which a configuration, a REPL or a script drives a running **Session**; the **Eval channel** is its socket entry point.
+_Avoid_: API, IPC layer
+
+**Eval channel**:
+An opt-in authenticated local socket that evaluates Lisp forms in the running image for tools and scripts.
+_Avoid_: control socket
+
+**State file**:
+The per-user file recording each **Output**'s current **Group** so a new **Session** can restore where the user was.
+_Avoid_: saved layout
