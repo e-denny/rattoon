@@ -361,6 +361,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:workspaces
    #:workspace-named
    #:current-workspace
+   #:focus-change
+   #:reconcile-focus
    #:focus-window
    #:focus-next-window
    #:focus-previous-window

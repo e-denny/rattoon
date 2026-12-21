@@ -29,6 +29,8 @@ and a control surface that is just the running Lisp image."
                              (:file "stacking")))
                (:file "src/state")
                (:file "src/compositor")
+               ;; Focus changes: the ordering of Keyboard focus, Layout and Decoration.
+               (:file "src/focus")
                ;; Motion: easing, the animation clock and workspace transitions.
                (:file "src/animation")
                ;; Window, focus, scratchpad, dialog and drag-physics motion built on it.

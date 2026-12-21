@@ -449,6 +449,7 @@ its setters and the layout protocol.  A plugin's package uses `CL`, `RATTOON.CON
 | build geometry for a layout | `inset-rect`, `split-rects`, `tile-sizes`, `cascade-rect`, `centred-window-rect`, `clamp-frame-rect`, `pair-frames-with-rects` | `rattoon` |
 | read the model | `workspaces`, `workspace-name`, `workspace-windows`, `workspace-frames`, `workspace-shown-windows`, `workspace-layout-setting`, `workspace-focused`, `focused-window`, `window-context`, `compositor-config-file` | `rattoon` |
 | drive the session | `focus-window`, `move-window`, `switch-workspace`, `move-window-to-workspace`, `set-layout`, `cycle-layout`, `adjust-master-ratio`, `cycle-extent`, `maximize-window`, `minimize-window`, `close-window`, `overview-toggle` | `rattoon` |
+| change focus | `focus-change`, `reconcile-focus` | `rattoon` |
 | start a program | `spawn`, `spawn-command`, `program-found-p` | `rattoon.init` |
 
 **When it runs.**  Command-line flags choose what must exist before anything else -- the

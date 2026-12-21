@@ -55,13 +55,10 @@ the keys until the drop."
                    (not (eq surface (srv:seat-keyboard-focus seat)))
                    (cf:shell-takes-keyboard-focus
                     compositor (srv:surface-shell-surface surface)))
-          ;; The same rule as a click: the chrome is the focus's, and this path reaches
-          ;; focus without a command.  Nothing else redraws the frame until the pointer
-          ;; settles somewhere that needs a layout.  The model follows too, or the keys a
-          ;; person presses next would act on the window the pointer left.
+          ;; The same rule as a click: this path reaches focus without a command, so the
+          ;; model and the screen follow the seat here.
           (cf:focus-surface compositor surface)
-          (sync-focused-window compositor)
-          (sync-decorations compositor))))))
+          (reconcile-focus compositor))))))
 
 (defun cancel-focus-follow-timer (compositor)
   "Forget COMPOSITOR's pending follow-the-mouse step, and return COMPOSITOR.

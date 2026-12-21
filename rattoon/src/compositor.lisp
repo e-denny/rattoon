@@ -452,10 +452,7 @@ activated, and the screen is laid out again so the bar's colours follow.  Return
 when CLIENT is not one of FRAME's tabs."
   (let ((group (frame-workspace frame compositor)))
     (when (and group client (member client (frame-stack frame) :test #'eq))
-      (frame-show-client frame client)
-      (workspace-note-focus group client)
-      (cf:focus-surface compositor (and (live-window-p client) client))
-      (apply-layout compositor)
+      (focus-change group client compositor)
       client)))
 
 (defun window-frame (window &optional (compositor *compositor*))
@@ -1084,11 +1081,6 @@ the keyboard.  Returns CLIENT."
       (when landed
         (setf (frame-decoration landed)
               (decoration-for-window client compositor))))
-    (when focus
-      (workspace-focus-window group client)
-      (cf:focus-surface compositor (and (live-window-p client) client)))
-    (setf (focused-output compositor)
-          (or (region-output region) (focused-output compositor)))
     ;; A move empties the group it left as surely as a close does, so a dynamic region
     ;; prunes first and only then keeps an empty group ahead -- the other order would
     ;; prune away the group that was just created for the next launch.
@@ -1096,7 +1088,12 @@ the keyboard.  Returns CLIENT."
       (dolist (leaf (region-leaves (first (output-regions output))))
         (region-prune-groups leaf)))
     (region-ensure-empty-ahead region)
-    (apply-layout compositor)
+    (if focus
+        (focus-change group client compositor)
+        (progn
+          (setf (focused-output compositor)
+                (or (region-output region) (focused-output compositor)))
+          (apply-layout compositor)))
     client))
 
 (defun move-client (client region group &key frame (compositor *compositor*))
@@ -1207,14 +1204,7 @@ An entry whose client has gone is a no-op answered with NIL."
             (when old (show-workspace old nil))
             (region-select region group)
             (show-workspace group t)))
-        (workspace-focus-window group client)
-        (setf (focused-output compositor)
-              (or (region-output region) (focused-output compositor)))
-        (apply-layout compositor)
-        (cf:focus-surface compositor client)
-        ;; The layout resolved the chrome against the focus stack as it was before the
-        ;; keyboard moved, so the frame this click chose would be drawn inactive (D226).
-        (sync-decorations compositor)
+        (focus-change group client compositor)
         client))))
 
 (defun overview-move (entry region &key group frame (compositor *compositor*))
@@ -1711,14 +1701,9 @@ already shown does nothing and is not an error.  Returns GROUP."
                 (adjoin old (compositor-transition-groups compositor) :test #'eq)))
         (region-select region group)
         (show-workspace group t)
-        (apply-layout compositor)
         (let ((focus (or (workspace-focused group)
                          (first (remove nil (workspace-shown-windows group))))))
-          (cf:focus-surface compositor (and (live-window-p focus) focus))
-          ;; The chrome is resolved from the focus stack, and the layout above ran before
-          ;; the keyboard moved: without this the group coming back is drawn entirely
-          ;; inactive while its remembered window really has the keys (D226).
-          (sync-decorations compositor))
+          (focus-change group (and (live-window-p focus) focus) compositor))
         (when animate-p
           (animate-workspace-transition compositor region old group))
         (when (compositor-state-file compositor)
@@ -1811,60 +1796,6 @@ frame, or NIL."
                         best-across across))))))
         best))))
 
-(defun focus-client (group client compositor)
-  "Make CLIENT GROUP's shown tab and the keyboard's owner, and return it.
-
-Raises the client with its popups and lays the screen out again, because the focus is
-geometry to more than the chrome: the active frame's colours follow the keyboard, and a
-layout whose columns are shifted so the focused one starts at the edge -- the scrolling
-strip -- moves every window when the focus moves to another column (D247).  The layout
-pass ends in SYNC-DECORATIONS, so the chrome follows the same focus the windows did."
-  (workspace-focus-window group client)
-  (let ((node (scene-node client)))
-    (when node (cf:raise-window-with-popups compositor node)))
-  (cf:focus-surface compositor client)
-  (apply-layout compositor)
-  client)
-
-(defun sync-focused-window (&optional (compositor *compositor*))
-  "Make the group of the client with the keyboard agree that it is focused; return it.
-
-The model's focused client and the seat's keyboard focus are one fact seen from two
-sides.  Every command path keeps them together -- FOCUS-WINDOW and the rest end in
-WORKSPACE-NOTE-FOCUS -- but the keyboard also moves where no command runs: the
-framework's click-to-focus, follow-the-mouse, and a taskbar's activation all reach
-CF:FOCUS-SURFACE directly.  Those three callers call this afterwards, so a key that asks
-for \"the focused window\" cannot act on the window that had the keyboard before -- which
-is what a maximize did when the window was chosen by a click.
-
-A surface that is not a client of a frame -- a bar, a menu, a lock screen, or a window
-that has just mapped -- leaves the model alone, as does a compositor whose seat has no
-keyboard focus: a session losing the keys is not a window taking them.  The screen the
-client is on becomes the focused output, as it does when a window maps or an overview
-tile is chosen, so a key means the screen the person is working on.  Returns the client
-now focused, or NIL.
-
-Laying the group out is part of this, because the focus is geometry to a scrolling
-strip: its columns are shifted by the focused column's overflow, and the chrome is drawn
-from the rectangles that computation gives.  Without the layout the focus change moved a
-frame's border and bar to the new offset and left its window at the old one, so a click
-between two terminals showed the unfocused terminal inside the focused frame and an empty
-frame beside it (D247).  Every other layout is laid out to the rectangles it already had,
-which configures no client and moves no window."
-  (let* ((seat (and compositor (cf:compositor-seat compositor)))
-         (surface (and seat (srv:seat-keyboard-focus seat)))
-         (frame (and surface (window-frame surface compositor))))
-    (when frame
-      (let ((group (frame-workspace frame compositor)))
-        (when group
-          (workspace-focus-window group surface)
-          (let ((region (workspace-region group)))
-            (when region
-              (setf (focused-output compositor)
-                    (or (region-output region) (focused-output compositor)))))
-          (apply-layout compositor)
-          surface)))))
-
 (defun focus-window (&key (direction :next) (compositor *compositor*))
   "Focus a neighbouring client of the current group and return it.
 
@@ -1885,14 +1816,19 @@ NIL when the group has none."
                  (other (and frame (frame-in-direction workspace frame direction)))
                  (target (and other (or (frame-shown-client other)
                                         (first (frame-stack other))))))
-            (and target (focus-client workspace target compositor)))
+            (and target
+                 (let ((node (scene-node target)))
+                   (when node (cf:raise-window-with-popups compositor node)))
+                 (focus-change workspace target compositor)))
           (let ((windows (region-window-list region)))
             (when windows
               (let* ((current (workspace-focused workspace))
                      (index (or (position current windows :test #'eq) 0))
                      (step (ecase direction (:next 1) (:previous -1)))
                      (target (nth (mod (+ index step) (length windows)) windows)))
-                (focus-client workspace target compositor))))))))
+                (let ((node (scene-node target)))
+                  (when node (cf:raise-window-with-popups compositor node)))
+                (focus-change workspace target compositor))))))))
 
 (defun focus-next-window (&optional (compositor *compositor*))
   "Focus the next window of the current group and return it.
@@ -2003,8 +1939,7 @@ has no focused client."
     (when (and client workspace)
       (let ((shown (workspace-rotate-frame workspace :direction direction)))
         (when shown
-          (cf:focus-surface compositor (and (live-window-p shown) shown))
-          (apply-layout compositor)
+          (focus-change workspace (and (live-window-p shown) shown) compositor)
           shown)))))
 
 (defun quit (&optional (compositor *compositor*))
@@ -2282,8 +2217,7 @@ wears the active colours and, in a scrolling strip, the columns are laid out aro
     (when (and frame (eq keyboard surface)
                (or (not (and group (eq (workspace-focused group) surface)))
                    (not (eq (eq surface front) (and drawn-active t)))))
-      (sync-focused-window compositor)
-      (apply-layout compositor))
+      (reconcile-focus compositor))
     result))
 
 ;;; ---------------------------------------------------------------------------

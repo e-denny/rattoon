@@ -100,9 +100,15 @@ window that is in no frame, which is a client that has just mapped or one that i
 minimized."
   (multiple-value-bind (group region frame) (window-context window compositor)
     (when (and group region frame)
-      (let ((client (frame-shown-client frame)))
-        (when client (cf:focus-surface compositor client)))
-      (set-frame-maximized frame t compositor))))
+      (unless (eq (frame-maximized-p frame) t)
+        (setf (frame-maximized-p frame) t)
+        (let ((client (frame-shown-client frame)))
+          (if client
+              (focus-change group client compositor)
+              (apply-layout compositor)))
+        (notify-frame-state frame)
+        (cf:request-frame compositor))
+      frame)))
 
 (defun unmaximize-window (window &optional (compositor *compositor*))
   "Restore WINDOW's frame to the layout's arrangement and return the frame or NIL."
@@ -151,9 +157,7 @@ frame -- one already minimized, or one that has just mapped -- is refused with N
         (push window (workspace-minimized group))
         (when toplevel (srv:set-toplevel-minimized toplevel))
         (let ((next (workspace-focused group)))
-          (cf:focus-surface compositor (and (live-window-p next) next)))
-        (apply-layout compositor)
-        (sync-decorations compositor)
+          (focus-change group (and (live-window-p next) next) compositor))
         (cf:request-frame compositor))
       window)))
 
@@ -195,9 +199,7 @@ the screen.  Returns WINDOW, or NIL when it was not in GROUP's minimized list."
       (when node (setf (scene:node-visible-p node) t))
       (workspace-add-window group window :focus t)
       (when toplevel (srv:clear-toplevel-minimized toplevel)))
-    (cf:focus-surface compositor (and (live-window-p window) window))
-    (apply-layout compositor)
-    (sync-decorations compositor)
+    (focus-change group window compositor)
     (let ((rect (frame-visual-rect (workspace-frame-of group window) compositor)))
       (when rect
         (animate-window-minimize compositor window (workspace-frame-of group window)
@@ -309,7 +311,6 @@ shown with its group rather than painted over the group that was on screen."
   (let ((group (workspace-holding surface compositor)))
     (if (and group (member surface (workspace-minimized group) :test #'eq))
         (let ((restored (restore-minimized-window group surface compositor)))
-          (when restored (sync-focused-window compositor))
           (and restored t))
         (progn
           ;; Before the raise, not after: selecting a group lays it out and gives its
@@ -320,6 +321,5 @@ shown with its group rather than painted over the group that was on screen."
             (ensure-group-shown group compositor))
           (let ((shown (call-next-method)))
             (when shown
-              (sync-focused-window compositor)
-              (sync-decorations compositor))
+              (reconcile-focus compositor))
             shown)))))

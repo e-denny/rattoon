@@ -5697,6 +5697,135 @@ would have committed."
               "which is that window's frame"))))))
 
 ;;; ---------------------------------------------------------------------------
+;;; Focus changes
+;;;
+;;; A Focus change brings the Group's focused Window, the focused Output, the seat's
+;;; Keyboard focus, the Layout and the Decoration into agreement (D226, D247).
+
+(deftest a-requested-focus-change-moves-the-model-seat-and-screen
+  (with-rattoon (compositor :width 900 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 4 :bar :never
+  :border-active \"#ff0000\" :border-inactive \"#0000ff\")")
+    (multiple-value-bind (group first-frame second-frame)
+        (two-scrolling-columns compositor :default-extent 2/3)
+      (let ((first (rattoon:frame-shown-client first-frame))
+            (second (rattoon:frame-shown-client second-frame))
+            (seat (cf:compositor-seat compositor)))
+        (ok (eq first (rattoon:focus-change group first compositor))
+            "requested focus returns the focused Window")
+        (ok (eq first (rattoon:workspace-focused group))
+            "the Group's focused Window follows")
+        (ok (eq first (srv:seat-keyboard-focus seat))
+            "the seat's Keyboard focus follows")
+        (ok (eq (rattoon:region-output (rattoon:current-region compositor))
+                (rattoon:focused-output compositor))
+            "and its Output becomes the focused Output")
+        (multiple-value-bind (first-x)
+            (rattoon:frame-content-rect
+             (rattoon:frame-decoration first-frame) 0 0 600 600)
+          (multiple-value-bind (second-x)
+              (rattoon:frame-content-rect
+               (rattoon:frame-decoration second-frame) 600 0 300 600)
+            (ok (and (= first-x (first (node-position first)))
+                     (= second-x (first (node-position second))))
+                "the Layout runs after the focus moves")))
+        (cf:inject-pointer-motion compositor 899 599)
+        (cf:render-frame compositor)
+        (ok (= #xFFFF0000 (cf:frame-pixel compositor 0 0))
+            "the focused Frame wears the active Decoration")
+        (ok (= #xFF0000FF (cf:frame-pixel compositor 600 0))
+            "and the Frame it left wears the inactive one")))))
+
+(deftest a-requested-focus-change-with-nil-clears-an-empty-group
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 4 :bar :never
+  :border-active \"#ff0000\" :border-inactive \"#0000ff\")")
+    (multiple-value-bind (window) (fake-window compositor)
+      (let* ((region (rattoon:current-region compositor))
+             (two (rattoon:region-group region "2"))
+             (seat (cf:compositor-seat compositor)))
+        (rattoon:switch-workspace "2" :compositor compositor)
+        (cf:focus-surface compositor window)
+        (let* ((frame (first (rattoon:container-frames
+                              (rattoon:workspace-frames two)))))
+          (setf (rattoon:frame-decoration-nodes frame) nil)
+          (ok (null (rattoon:focus-change two nil compositor))
+              "requested focus with NIL returns NIL")
+          (ok (null (srv:seat-keyboard-focus seat))
+              "the Keyboard focus is cleared")
+          (ok (eq (rattoon:region-output region)
+                  (rattoon:focused-output compositor))
+              "the Group's Output stays the focused Output")
+          (ok (null (rattoon:workspace-focused two))
+              "and an empty Group has no focused Window")
+          (ok (not (null (rattoon:frame-decoration-nodes frame)))
+              "its empty Frame's Decoration is resolved")
+          (cf:inject-pointer-motion compositor 799 599)
+          (cf:render-frame compositor)
+          (ok (= #xFF0000FF (cf:frame-pixel compositor 0 0))
+              "and drawn inactive"))))))
+
+(deftest a-reconciled-focus-follows-the-seat-s-window
+  (with-rattoon (compositor :width 1000 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 4 :bar :never
+  :border-active \"#ff0000\" :border-inactive \"#0000ff\")")
+    (multiple-value-bind (first) (fake-window compositor)
+      (multiple-value-bind (second) (fake-window compositor)
+        (let ((workspace (rattoon:current-workspace compositor))
+              (seat (cf:compositor-seat compositor)))
+          (rattoon:apply-layout compositor)
+          (ok (eq second (rattoon:workspace-focused workspace))
+              "the last-mapped Window starts focused")
+          (cf:focus-surface compositor first)
+          (ok (eq first (rattoon:reconcile-focus compositor))
+              "reconcile returns the Window the seat holds")
+          (ok (eq first (rattoon:workspace-focused workspace))
+              "the Group's focused Window follows the seat")
+          (ok (eq first (srv:seat-keyboard-focus seat))
+              "the seat keeps its Keyboard focus")
+          (ok (eq (rattoon:region-output (rattoon:current-region compositor))
+                  (rattoon:focused-output compositor))
+              "and its Output becomes the focused Output")
+          (cf:inject-pointer-motion compositor 950 550)
+          (cf:render-frame compositor)
+          (ok (= #xFFFF0000 (cf:frame-pixel compositor 0 0))
+              "the reconciled Frame wears the active Decoration")
+          (ok (= #xFF0000FF (cf:frame-pixel compositor 550 0))
+              "and the Frame it left wears the inactive one"))))))
+
+(deftest a-reconciled-focus-leaves-the-model-alone-for-a-non-window
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (multiple-value-bind (window) (fake-window compositor)
+      (let* ((workspace (rattoon:current-workspace compositor))
+             (seat (cf:compositor-seat compositor))
+             (output (rattoon:focused-output compositor))
+             (focus-stack (cf:compositor-focus-stack compositor))
+             (frame (rattoon:workspace-frame-of workspace window))
+             (bare (make-instance 'cf:cf-surface :client nil :id 31
+                                                   :interface nil :version 1)))
+        (setf (srv:surface-current-buffer bare)
+              (make-instance 'srv:shm-buffer :pool nil :offset 0 :width 8 :height 8
+                                             :stride 32 :format 0)
+              (srv:surface-mapped-p bare) t)
+        (cf:focus-surface compositor bare)
+        (setf (rattoon:frame-decoration-nodes frame) nil)
+        (ok (null (rattoon:reconcile-focus compositor))
+            "reconcile returns NIL for a non-Window Surface")
+        (ok (eq window (rattoon:workspace-focused workspace))
+            "the Group keeps its focused Window")
+        (ok (eq output (rattoon:focused-output compositor))
+            "and the focused Output is unchanged")
+        (ok (eq bare (srv:seat-keyboard-focus seat))
+            "while the seat still holds the non-Window Keyboard focus")
+        (ok (equal focus-stack (cf:compositor-focus-stack compositor))
+            "the focus stack is unchanged")
+        (ok (not (null (rattoon:frame-decoration-nodes frame)))
+            "and the Decoration is resolved")))))
+
+;;; ---------------------------------------------------------------------------
 ;;; Closing, killing and the scratchpad
 ;;;
 ;;; A close is a request a client may refuse, so the test checks the request; a kill
