@@ -1,0 +1,1988 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wayland.wire — the Wayland wire format codec</title>
+<style>
+:root {
+  --bg: #f4f5f3;
+  --panel: #ffffff;
+  --panel-2: #eef2f5;
+  --ink: #1a222c;
+  --muted: #5b6775;
+  --line: #c9d2dc;
+  --accent: #1d5fbf;
+  --accent-soft: #e8f0fb;
+  --green: #0c7354;
+  --green-soft: #e6f4ed;
+  --amber: #9a5805;
+  --amber-soft: #fbf0df;
+  --code-bg: #edf1f5;
+  --shadow: 0 1px 2px rgba(20,30,45,.06), 0 8px 24px rgba(20,30,45,.05);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f141a;
+    --panel: #161d25;
+    --panel-2: #1b242e;
+    --ink: #e5edf5;
+    --muted: #9aa8b6;
+    --line: #334150;
+    --accent: #72aaff;
+    --accent-soft: #192b41;
+    --green: #61d6ad;
+    --green-soft: #143127;
+    --amber: #eeb35e;
+    --amber-soft: #362815;
+    --code-bg: #0d141b;
+    --shadow: 0 1px 2px rgba(0,0,0,.35), 0 10px 28px rgba(0,0,0,.25);
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 15.5px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.hero {
+  padding: 56px 28px 40px;
+  background:
+    radial-gradient(900px 340px at 15% -10%, var(--accent-soft), transparent 70%),
+    radial-gradient(700px 300px at 95% 0%, var(--green-soft), transparent 70%),
+    var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.hero-inner { max-width: 1180px; margin: 0 auto; }
+.eyebrow {
+  text-transform: uppercase; letter-spacing: .14em; font-size: 11.5px; font-weight: 700;
+  color: var(--accent); margin-bottom: 10px;
+}
+.hero h1 { margin: 0 0 12px; font-size: clamp(30px, 4.4vw, 46px); line-height: 1.12; letter-spacing: -.02em; }
+.hero p.lede { margin: 0 0 20px; max-width: 860px; color: var(--muted); font-size: 18px; }
+.pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.pill {
+  border: 1px solid var(--line); background: var(--bg); color: var(--muted);
+  border-radius: 999px; padding: 4px 11px; font-size: 12px; font-weight: 600;
+}
+.pill strong { color: var(--ink); font-weight: 650; }
+.layout { max-width: 1240px; margin: 0 auto; padding: 0 24px; display: grid; grid-template-columns: 230px minmax(0,1fr); gap: 34px; }
+nav.toc { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow-y: auto; padding: 26px 0 30px; font-size: 13px; }
+nav.toc h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin: 0 0 8px; }
+nav.toc ol { list-style: none; margin: 0; padding: 0; counter-reset: toc; }
+nav.toc li { margin: 0; }
+nav.toc a { display: block; padding: 4px 8px; border-left: 2px solid transparent; color: var(--muted); border-radius: 0 6px 6px 0; }
+nav.toc a:hover { color: var(--ink); background: var(--panel); text-decoration: none; }
+nav.toc .sub a { padding-left: 20px; font-size: 12px; }
+main { padding: 26px 0 80px; min-width: 0; }
+section { padding: 26px 0 12px; border-top: 1px solid var(--line); }
+section:first-child { border-top: none; padding-top: 10px; }
+h2.sec { display: flex; align-items: baseline; gap: 12px; font-size: clamp(22px, 2.5vw, 28px); letter-spacing: -.015em; margin: 0 0 12px; }
+h2.sec .num { font-size: 13px; color: var(--accent); font-weight: 750; letter-spacing: .06em; }
+h3 { font-size: 18px; margin: 28px 0 8px; letter-spacing: -.01em; }
+h4 { font-size: 15px; margin: 20px 0 6px; }
+p { margin: 10px 0; }
+ul, ol { padding-left: 22px; margin: 10px 0; }
+li { margin: 4px 0; }
+strong { font-weight: 650; }
+code { background: var(--code-bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-size: .88em; }
+pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.55; }
+pre code { background: none; border: none; padding: 0; font-size: inherit; }
+.callout {
+  border-left: 3px solid var(--accent); background: var(--panel); border-radius: 0 10px 10px 0;
+  padding: 12px 16px; margin: 16px 0; box-shadow: var(--shadow);
+}
+.callout.green { border-left-color: var(--green); }
+.callout.amber { border-left-color: var(--amber); }
+.callout p:first-child { margin-top: 0; }
+.callout p:last-child { margin-bottom: 0; }
+.callout .title { font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); display: block; margin-bottom: 4px; }
+.figure { margin: 20px 0 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px 14px 8px; box-shadow: var(--shadow); overflow-x: auto; }
+.figure svg { width: 100%; height: auto; display: block; min-width: 760px; }
+.figcap { color: var(--muted); font-size: 12.5px; padding: 8px 6px 6px; border-top: 1px solid var(--line); margin-top: 8px; }
+.figcap strong { color: var(--ink); }
+table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 13.5px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+th, td { text-align: left; vertical-align: top; padding: 8px 11px; border-bottom: 1px solid var(--line); }
+th { background: var(--panel-2); font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+tr:last-child td { border-bottom: none; }
+.grid2 { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; margin: 14px 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+.card h4 { margin: 0 0 6px; }
+.card p, .card ul { margin: 4px 0; font-size: 14px; color: var(--muted); }
+.card ul { padding-left: 18px; }
+/* SVG styles */
+svg text { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.dbox { fill: var(--panel); stroke: var(--line); stroke-width: 1.4; }
+.dbox.acc { fill: var(--accent-soft); stroke: var(--accent); }
+.dbox.grn { fill: var(--green-soft); stroke: var(--green); }
+.dbox.amb { fill: var(--amber-soft); stroke: var(--amber); }
+.dbox.dnote, .dnote { fill: var(--amber-soft); stroke: var(--amber); stroke-width: 1.2; }
+.dhead { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.4; }
+.dname { font-size: 13px; font-weight: 650; fill: var(--ink); }
+.dsub { font-size: 11px; font-weight: 400; fill: var(--muted); }
+.dlbl { font-size: 11.5px; font-weight: 500; fill: var(--ink); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
+.dsmall { font-size: 10.5px; font-weight: 400; fill: var(--muted); }
+.darrow { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+.darrow.acc { stroke: var(--accent); }
+.darrow.dash { stroke-dasharray: 5 4; }
+.dlife { stroke: var(--line); stroke-width: 1.2; stroke-dasharray: 4 5; }
+footer { max-width: 1240px; margin: 0 auto; padding: 26px 24px 50px; color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--line); }
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; gap: 0; }
+  nav.toc { position: static; max-height: none; padding: 18px 0 6px; border-bottom: 1px solid var(--line); }
+  nav.toc ol { columns: 2; column-gap: 16px; }
+  nav.toc .sub { display: none; }
+  main { padding-top: 10px; }
+  .grid2 { grid-template-columns: 1fr; }
+  .figure { padding: 8px 8px 4px; }
+  .figure svg { min-width: 720px; }
+}
+@media print {
+  nav.toc { display: none; }
+  .layout { display: block; max-width: none; }
+  body { font-size: 11pt; background: #fff; }
+  .figure { break-inside: avoid; box-shadow: none; }
+  section { break-inside: avoid-page; }
+}
+
+/* ---- exhaustive reference additions ---- */
+.ref-intro { color: var(--muted); font-size: 14.5px; margin: 6px 0 16px; }
+.stats-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; margin: 16px 0 22px; }
+.stat-card { background: var(--panel); border: 1px solid var(--line); border-radius: 11px; padding: 12px 14px; box-shadow: var(--shadow); }
+.stat-card .n { font-size: 24px; font-weight: 750; letter-spacing: -.02em; color: var(--ink); line-height: 1.1; }
+.stat-card .l { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
+.filter-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 10px 0; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+.filter-bar input, .filter-bar select { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); padding: 7px 10px; font: inherit; font-size: 13px; }
+.filter-bar input { min-width: 260px; flex: 1; }
+.filter-bar .count { color: var(--muted); font-size: 12.5px; }
+.pkg-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 13px 16px; margin: 12px 0; box-shadow: var(--shadow); }
+.pkg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pkg-head h3 { margin: 0; font-size: 16px; }
+.badge { font-size: 11px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+.count { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 6px; }
+.pkg-meta { font-size: 12px; color: var(--muted); margin-top: 5px; line-height: 1.5; }
+.pkg-meta .k { text-transform: uppercase; letter-spacing: .06em; font-size: 10.5px; margin-right: 4px; color: var(--muted); }
+.pkg-doc { font-size: 14px; margin: 8px 0 4px; }
+.defined { font-size: 12px; color: var(--muted); margin-top: 5px; line-height: 1.8; }
+.defined code { font-size: 11.5px; }
+details.exports { margin-top: 8px; font-size: 12.5px; }
+details.exports summary { cursor: pointer; color: var(--accent); }
+.export-list { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 4px; max-height: 300px; overflow-y: auto; padding: 8px; background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px; }
+.export-list code { font-size: 11px; padding: 1px 4px; }
+.ref-table { width: 100%; border-collapse: collapse; margin: 10px 0 16px; font-size: 12px; table-layout: auto; }
+.ref-table th, .ref-table td { border-bottom: 1px solid var(--line); padding: 6px 8px; vertical-align: top; text-align: left; }
+.ref-table th { background: var(--panel-2); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin: 8px 0 18px; }
+.table-wrap .ref-table { margin: 0; }
+.class-table td.c-name { width: 14%; white-space: nowrap; }
+.class-table td.c-super { width: 11%; }
+.class-table td.c-slots { width: 29%; }
+.class-table td.c-kids { width: 12%; }
+.class-table td.c-doc { width: 34%; }
+.c-pkg { font-size: 10.5px; color: var(--muted); margin-top: 2px; white-space: normal; }
+.slots { font-size: 11.5px; line-height: 1.55; word-break: break-word; }
+.c-doc { font-size: 12px; line-height: 1.5; }
+.c-src { font-size: 10.5px; color: var(--muted); margin-top: 4px; }
+.cls-pkg-head { font-size: 14px; margin: 20px 0 4px; }
+.cls-row[hidden] { display: none; }
+.hier-tree, .hier-tree ul { list-style: none; margin: 4px 0; padding-left: 18px; border-left: 1px dotted var(--line); }
+.hier-tree { border-left: none; padding-left: 0; font-size: 12.5px; line-height: 1.75; }
+.hier-tree li { margin: 2px 0; }
+.hi-pkg { color: var(--muted); font-size: 10.5px; }
+.hi-doc { color: var(--muted); font-size: 11.5px; }
+.idx-row { display: flex; gap: 12px; border-bottom: 1px solid var(--line); padding: 8px 0; font-size: 12.5px; line-height: 1.8; }
+.idx-letter { font-weight: 750; color: var(--accent); font-size: 14px; width: 22px; flex: none; }
+.idx-row a { margin-right: 3px; }
+.muted { color: var(--muted); }
+:target { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.ref-note { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; font-size: 13px; color: var(--muted); margin: 10px 0 16px; }
+@media (max-width: 900px) {
+  .stats-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .filter-bar { position: static; }
+  .ref-table th { position: static; }
+}
+details.slot-more summary { cursor: pointer; color: var(--accent); font-size: 11.5px; }
+details.slot-more[open] summary { margin-bottom: 4px; }
+
+.cls-system-block[hidden] { display: none; }
+
+.hero h1 code { background: none; border: none; padding: 0; font-size: .88em; }
+
+pre { margin: 12px 0; }
+.hero code { font-size: .92em; }
+section h3 code, section h2 code { font-size: .92em; }
+.ref-table { font-size: 12.5px; }
+.ref-table th { position: static; }
+.worked { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 16px 0; box-shadow: var(--shadow); }
+.worked h4 { margin: 0 0 8px; font-size: 15px; }
+.worked pre { margin: 10px 0; }
+.byte-rows { overflow-x: auto; margin: 10px 0 8px; padding-bottom: 2px; }
+.byte-row { display: grid; grid-template-columns: repeat(16, minmax(34px, 1fr)); gap: 5px; margin: 5px 0; min-width: 640px; }
+.byte-cell { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 2px 4px; text-align: center; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.15; color: var(--ink); }
+.byte-cell .off { display: block; font-size: 9px; color: var(--muted); margin-bottom: 1px; }
+.byte-cell.id { background: var(--accent-soft); border-color: var(--accent); }
+.byte-cell.word { background: var(--green-soft); border-color: var(--green); }
+.byte-cell.a { background: var(--amber-soft); border-color: var(--amber); }
+.byte-cell.b { background: var(--panel-2); border-color: var(--muted); }
+.byte-cell.str { background: var(--amber-soft); border-color: var(--amber); }
+.byte-cell.c { background: var(--accent-soft); border-color: var(--accent); }
+.byte-cell.pad { background: var(--code-bg); color: var(--muted); border-style: dashed; }
+.byte-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 8px; font-size: 11.5px; color: var(--muted); }
+.byte-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); flex: none; }
+.swatch.id { background: var(--accent-soft); border-color: var(--accent); }
+.swatch.word { background: var(--green-soft); border-color: var(--green); }
+.swatch.a, .swatch.str { background: var(--amber-soft); border-color: var(--amber); }
+.swatch.b { background: var(--panel-2); border-color: var(--muted); }
+.swatch.c { background: var(--accent-soft); border-color: var(--accent); }
+.swatch.pad { background: var(--code-bg); border-style: dashed; }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="hero-inner">
+    <div class="eyebrow">cl-wayland-core &middot; package deep dive</div>
+    <h1><code>wayland.wire</code>: the codec every Wayland connection sits on</h1>
+    <p class="lede">
+      What <code>wayland.wire</code> does, exactly which packages and modules it uses, which
+      modules and processes use it and why, and how a Lisp value turns into octets (or an
+      attacker's bytes turn into a typed protocol error) on the way through
+      <code>wayland.io</code>, <code>wayland.server</code> and <code>wayland.client</code>.
+    </p>
+    <div class="pills">
+      <span class="pill"><strong>748</strong> lines · one file</span>
+      <span class="pill"><strong>55</strong> exports</span>
+      <span class="pill"><strong>2</strong> structs · <strong>0</strong> CLOS classes</span>
+      <span class="pill"><strong>11</strong> condition types</span>
+      <span class="pill">no sockets · no syscalls · no object tables</span>
+    </div>
+  </div>
+</header>
+
+<div class="layout">
+<nav class="toc" aria-label="Contents">
+  <h2>Contents</h2>
+  <ol>
+    <li><a href="#what">1. What wayland.wire is — and is not</a></li>
+    <li><a href="#format">2. The wire format it implements</a></li>
+    <li class="sub"><a href="#examples">2.1 Two worked messages</a></li>
+    <li><a href="#structures">3. Data structures and state</a></li>
+    <li><a href="#encode">4. Encoding, step by step</a></li>
+    <li><a href="#decode">5. Decoding, step by step</a></li>
+    <li><a href="#conditions">6. Conditions and error policy</a></li>
+    <li><a href="#uses">7. What wayland.wire uses</a></li>
+    <li><a href="#users">8. Who uses wayland.wire, and why</a></li>
+    <li class="sub"><a href="#users-io">8.1 wayland.io</a></li>
+    <li class="sub"><a href="#users-server">8.2 wayland.server</a></li>
+    <li class="sub"><a href="#users-client">8.3 wayland.client</a></li>
+    <li class="sub"><a href="#users-framework">8.4 cl-compositor-framework</a></li>
+    <li class="sub"><a href="#users-apps">8.5 tinywl, rattoon and external peers</a></li>
+    <li class="sub"><a href="#users-tests">8.6 tests, fuzzers, scripts</a></li>
+    <li><a href="#sequences">9. Three sequence walks</a></li>
+    <li><a href="#api">10. API reference (all 55 exports)</a></li>
+    <li><a href="#tests">11. Tests, invariants and extending</a></li>
+    <li><a href="#reading">12. Reading the code</a></li>
+  </ol>
+</nav>
+
+<main>
+
+<section id="what">
+  <h2 class="sec"><span class="num">01</span> What <code>wayland.wire</code> is — and is not</h2>
+  <p>
+    <code>wayland.wire</code> is a package, not a class: it defines
+    <strong>free functions</strong> and <strong>two <code>defstruct</code> types</strong>, with
+    no CLOS classes and no global runtime state. It lives in
+    <code>cl-wayland-core/src/wire.lisp</code> (748 lines), is defined in
+    <code>cl-wayland-core/src/packages.lisp:19</code> with <code>(:use #:cl)</code>, and
+    exports 55 symbols. Its package docstring is exact about its scope: <em>“No socket, object
+    table or interface code lives here; the package turns Lisp values into octets and back.”</em>
+  </p>
+  <p>
+    It is the implementation of the Wayland wire grammar:
+  </p>
+  <ul>
+    <li>a message is an 8-octet header (object id, then <code>(size &lt;&lt; 16) | opcode</code>)
+      followed by arguments in interface-declaration order, little-endian, padded to a
+      multiple of 4;</li>
+    <li>arguments are typed by the schema (<code>:int</code>, <code>:uint</code>,
+      <code>:fixed</code>, <code>:string</code>, <code>:object</code>, <code>:new-id</code>,
+      <code>:array</code>, <code>:fd</code>), and the codec supplies one writer and one reader
+      per type;</li>
+    <li>file descriptors occupy zero octets of the body and travel beside the message in
+      <code>SCM_RIGHTS</code> ancillary data, assigned to <code>fd</code> arguments in argument
+      order;</li>
+    <li>the encoder builds messages into a <code>message-buffer</code>; the decoder reads one
+      message body through a <code>reader</code>.</li>
+  </ul>
+  <div class="grid2">
+    <div class="card">
+      <h4>It owns</h4>
+      <ul>
+        <li>octet-level framing: header encode/decode, message size/opcode word, padding;</li>
+        <li>typed argument encoding and decoding, including range checks and bounds checks;</li>
+        <li>the <code>message-buffer</code> (outbound octets + descriptor queue) and
+          <code>reader</code> (inbound message body + descriptor cursor);</li>
+        <li>fixed-point 24.8 conversions, UTF-8 encode/decode, little-endian u32/u64 helpers;</li>
+        <li>the condition hierarchy: <code>wire-error</code> and its ten subtypes.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>It deliberately does <em>not</em> own</h4>
+      <ul>
+        <li><strong>No I/O:</strong> it never opens, reads, writes or polls a socket; no syscalls,
+          no <code>sendmsg</code>/<code>recvmsg</code>, no CFFI. <code>wayland.io</code> and
+          <code>wayland.ffi</code> do that.</li>
+        <li><strong>No protocol knowledge:</strong> no interface names, versions, opcodes,
+          signatures, serials or schema. <code>wayland.protocol</code> and the generated
+          protocol packages supply those.</li>
+        <li><strong>No objects or ids:</strong> no object tables, no id allocation or recycling;
+          an object id is just a non-zero u32 to the codec. <code>wayland.object</code> owns
+          tables and id namespaces.</li>
+        <li><strong>No descriptor ownership:</strong> <code>put-fd</code> queues a fixnum and
+          <code>read-fd</code> returns one. It never <code>dup</code>s, maps or closes a
+          descriptor; the caller or transport does.</li>
+        <li><strong>No connection state:</strong> no clients, displays, resources, buffers being
+          retained, or event loop. All of that is outside.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="callout">
+    <span class="title">Why this separation exists</span>
+    <p>
+      The wire codec is the one part of the stack that can be exercised with nothing but
+      octet vectors: no socket, no peer, no compositor, no libwayland. That is why
+      <code>tests/unit/wire.lisp</code> can assert hand-written byte vectors
+      (<code>#(1 0 0 0 1 0 12 0 2 0 0 0)</code>) directly, and why the fuzzer can pour a
+      million random headers and bodies into it. Everything above it — <code>wayland.io</code>,
+      the server, the client — is then free to own policy: sockets, epoll, object tables,
+      schema dispatch, connection lifetimes.
+    </p>
+  </div>
+</section>
+
+<section id="format">
+  <h2 class="sec"><span class="num">02</span> The wire format it implements</h2>
+  <div class="figure">
+    <svg viewBox="0 0 1100 700" role="img" aria-label="Wayland wire message layout">
+<defs><marker id="ar2" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="var(--muted)"/></marker></defs>
+<text x="40" y="28" class="dtext dname" text-anchor="start" >one message — 8-octet header, then arguments in interface order, total size a multiple of 4</text>
+<rect x="40" y="52" width="1020" height="104" rx="10" class="dbox"/>
+<rect x="58" y="66" width="410" height="76" rx="9" class="dbox acc"/>
+<text x="263.0" y="95.5" class="dtext dname" text-anchor="middle" >word 0 · object id</text>
+<text x="263.0" y="109.5" class="dtext dsub" text-anchor="middle" >u32 little-endian</text>
+<text x="263.0" y="122.5" class="dtext dsub" text-anchor="middle" >never 0 (id 1 is wl_display)</text>
+<rect x="490" y="66" width="560" height="76" rx="8" class="dbox grn"/>
+<text x="770" y="84" class="dtext dname" text-anchor="middle" >word 1 · (size &lt;&lt; 16) | opcode   — u32 little-endian</text>
+<text x="770" y="101" class="dtext dsmall" text-anchor="middle" >size = total message octets, header included (16 bits; multiple of 4; 8..65532)</text>
+<text x="770" y="118" class="dtext dsmall" text-anchor="middle" >opcode = request/event index in the interface&#x27;s declaration order (16 bits)</text>
+<text x="770" y="135" class="dtext dsmall" text-anchor="middle" >header is patched by end-message; begin-message writes provisional size 8</text>
+<text x="70" y="176" class="dtext dsmall" text-anchor="start" >offset 0: object id</text>
+<text x="500" y="176" class="dtext dsmall" text-anchor="start" >offset 4: size | opcode</text>
+<text x="820" y="176" class="dtext dsmall" text-anchor="start" >offset 8+: arguments</text>
+<rect x="30" y="208" width="245" height="168" rx="9" class="dbox"/>
+<text x="152.5" y="270.5" class="dtext dname" text-anchor="middle" >int · uint · fixed · object · new-id</text>
+<text x="152.5" y="284.5" class="dtext dsub" text-anchor="middle" >4 octets each (u32/i32)</text>
+<text x="152.5" y="297.5" class="dtext dsub" text-anchor="middle" >fixed: signed 24.8, exact rational</text>
+<text x="152.5" y="310.5" class="dtext dsub" text-anchor="middle" >object: NIL → 0, else non-zero id</text>
+<text x="152.5" y="323.5" class="dtext dsub" text-anchor="middle" >new-id: non-zero id</text>
+<rect x="290" y="208" width="245" height="168" rx="9" class="dbox amb"/>
+<text x="412.5" y="270.5" class="dtext dname" text-anchor="middle" >string</text>
+<text x="412.5" y="284.5" class="dtext dsub" text-anchor="middle" >u32 length (includes NUL)</text>
+<text x="412.5" y="297.5" class="dtext dsub" text-anchor="middle" >UTF-8 bytes + NUL + pad4</text>
+<text x="412.5" y="310.5" class="dtext dsub" text-anchor="middle" >NIL length 0; &quot;&quot; length 1</text>
+<text x="412.5" y="323.5" class="dtext dsub" text-anchor="middle" >embedded NUL kept; length rules</text>
+<rect x="550" y="208" width="245" height="168" rx="9" class="dbox amb"/>
+<text x="672.5" y="270.5" class="dtext dname" text-anchor="middle" >array</text>
+<text x="672.5" y="284.5" class="dtext dsub" text-anchor="middle" >u32 length + octets + pad4</text>
+<text x="672.5" y="297.5" class="dtext dsub" text-anchor="middle" >NIL and empty both length 0</text>
+<text x="672.5" y="310.5" class="dtext dsub" text-anchor="middle" >fresh octet vector / NIL</text>
+<text x="672.5" y="323.5" class="dtext dsub" text-anchor="middle" >bounds checked to message end</text>
+<rect x="810" y="208" width="245" height="168" rx="9" class="dbox grn"/>
+<text x="932.5" y="264.0" class="dtext dname" text-anchor="middle" >file descriptor</text>
+<text x="932.5" y="278.0" class="dtext dsub" text-anchor="middle" >0 octets in the message body</text>
+<text x="932.5" y="291.0" class="dtext dsub" text-anchor="middle" >travels in SCM_RIGHTS data</text>
+<text x="932.5" y="304.0" class="dtext dsub" text-anchor="middle" >receiver queues arrival order</text>
+<text x="932.5" y="317.0" class="dtext dsub" text-anchor="middle" >read-fd consumes arg order</text>
+<text x="932.5" y="330.0" class="dtext dsub" text-anchor="middle" >max 28 queued per flush</text>
+<rect x="30" y="404" width="510" height="118" rx="9" class="dbox"/>
+<text x="285.0" y="435.0" class="dtext dname" text-anchor="middle" >decode-header validation (before any reader)</text>
+<text x="285.0" y="449.0" class="dtext dsub" text-anchor="middle" >&lt; 8 octets available → returns NIL (partial, not an error)</text>
+<text x="285.0" y="462.0" class="dtext dsub" text-anchor="middle" >object id 0 → invalid-message-header</text>
+<text x="285.0" y="475.0" class="dtext dsub" text-anchor="middle" >size &lt; 8 → invalid-message-header</text>
+<text x="285.0" y="488.0" class="dtext dsub" text-anchor="middle" >size not a multiple of 4 → invalid-message-header</text>
+<text x="285.0" y="501.0" class="dtext dsub" text-anchor="middle" >size &gt; *max-message-size* (65532) → message-too-large</text>
+<rect x="560" y="404" width="510" height="118" rx="9" class="dbox"/>
+<text x="815.0" y="435.0" class="dtext dname" text-anchor="middle" >encode-side validation</text>
+<text x="815.0" y="449.0" class="dtext dsub" text-anchor="middle" >begin-message: id non-zero u32; opcode 16-bit unsigned</text>
+<text x="815.0" y="462.0" class="dtext dsub" text-anchor="middle" >put-int/uint/fixed: 32-bit range → value-out-of-range</text>
+<text x="815.0" y="475.0" class="dtext dsub" text-anchor="middle" >put-string: UTF-8 strict; character &gt; U+10FFFF → encode-error</text>
+<text x="815.0" y="488.0" class="dtext dsub" text-anchor="middle" >put-fd: 28 already queued → encode-error; fd &gt;= 0 fixnum</text>
+<text x="815.0" y="501.0" class="dtext dsub" text-anchor="middle" >end-message: size &gt;= 8, multiple of 4, &lt;= max; then patches word</text>
+<rect x="30" y="544" width="1040" height="70" rx="9" class="dnote"/>
+<text x="550.0" y="570.5" class="dtext dname" text-anchor="middle" >what the format does not carry</text>
+<text x="550.0" y="584.5" class="dtext dsub" text-anchor="middle" >no interface names, signatures, versions, serials or object-table meaning: the schema and dispatch layer supply those</text>
+<text x="550.0" y="597.5" class="dtext dsub" text-anchor="middle" >no byte-order negotiation: both ends are on one machine, and load-time check rejects a big-endian host; no fds inside the body</text>
+</svg>
+    <div class="figcap"><strong>Figure 2 &middot; Message layout.</strong>
+      Header fields, the eight argument encodings and the limits the codec enforces. The
+      codec does not know which interface or opcode means what; it only knows the byte
+      grammar and the schema's declared type for each argument.</div>
+  </div>
+  <p>
+    A Wayland connection is local (both ends on one machine), so no byte-order negotiation
+    exists: the codec writes little-endian numbers and checks the host at load time
+    (<code>host-little-endian-p</code> under <code>#+sbcl</code>, signalling
+    <code>unsupported-host-endianness</code> if the check fails). The header is two u32s:
+  </p>
+  <table class="ref-table">
+    <thead><tr><th>Field</th><th>Octets</th><th>Encoding</th><th>Rules enforced by wayland.wire</th></tr></thead>
+    <tbody>
+      <tr><td>object id</td><td>4</td><td>u32 LE</td><td>non-zero on encode (<code>check-object-id</code>) and decode (<code>decode-header</code>); 0 is <code>invalid-message-header</code></td></tr>
+      <tr><td>size</td><td>high 16 bits of word 1</td><td>unsigned 16-bit count of all octets, header included</td><td>≥ 8, multiple of 4, ≤ <code>*max-message-size*</code> (65532). <code>end-message</code> checks on encode; <code>decode-header</code> checks on decode. Provisional value written by <code>begin-message</code> is 8; patched by <code>end-message</code>.</td></tr>
+      <tr><td>opcode</td><td>low 16 bits of word 1</td><td>unsigned 16-bit integer</td><td><code>begin-message</code> checks it fits 16 bits; the codec does not interpret it</td></tr>
+    </tbody>
+  </table>
+  <h3>Argument encodings</h3>
+  <table class="ref-table">
+    <thead><tr><th>Schema type</th><th>Wire body</th><th>Lisp value at the API</th><th>Checks / notes</th></tr></thead>
+    <tbody>
+      <tr><td><code>:int</code></td><td>4 octets, two's-complement i32 LE</td><td><code>(signed-byte 32)</code></td><td><code>put-int</code> → <code>value-out-of-range</code>; <code>read-int</code> sign-extends bit 31</td></tr>
+      <tr><td><code>:uint</code></td><td>4 octets, u32 LE</td><td><code>(unsigned-byte 32)</code></td><td><code>put-uint</code> range check; <code>read-uint</code> bounds check via <code>need</code></td></tr>
+      <tr><td><code>:fixed</code></td><td>4 octets, signed 24.8</td><td>exact rational (e.g. <code>1/2</code>); float accepted on encode</td><td><code>fixed-to-rational</code> divides by 256; <code>rational-to-fixed</code> scales by 256, rounds half away from zero (like <code>wl_fixed_from_double</code>), range checked by <code>put-fixed</code></td></tr>
+      <tr><td><code>:string</code></td><td>u32 length (counts terminating NUL), UTF-8 octets, NUL, zero padding to multiple of 4</td><td>Lisp string or <code>NIL</code> (null string)</td><td><code>NIL</code> encodes length 0; <code>""</code> encodes length 1 (a lone NUL) — they are distinct. Decode checks length/padding fit and NUL at the declared last octet (<code>invalid-string</code> otherwise). Embedded NULs kept because length is authoritative. Encode strict UTF-8; decode lenient (malformed → U+FFFD; overlong forms decoded).</td></tr>
+      <tr><td><code>:object</code></td><td>4 octets u32</td><td>non-zero id or <code>NIL</code></td><td><code>put-object</code> writes 0 for <code>NIL</code>; <code>read-object</code> returns <code>NIL</code> for 0. Negative/overflow ids rejected on encode.</td></tr>
+      <tr><td><code>:new-id</code></td><td>4 octets u32</td><td>non-zero id</td><td><code>put-new-id</code> rejects <code>NIL</code>/0; the codec does not allocate the id or look it up. Server dispatch reads it with <code>read-uint</code> and tracks it separately (<code>client-pending-new-ids</code>).</td></tr>
+      <tr><td><code>:array</code></td><td>u32 byte length, octets, zero padding to multiple of 4</td><td>octet vector or <code>NIL</code></td><td><code>put-array</code> accepts <code>NIL</code>/octet vector; <code>NIL</code> and empty array both decode as length 0 → <code>NIL</code>. Length/padding bounds → <code>truncated-message</code>.</td></tr>
+      <tr><td><code>:fd</code></td><td><strong>0 body octets</strong>; descriptor in <code>SCM_RIGHTS</code> ancillary data</td><td>open non-negative fixnum</td><td><code>put-fd</code> validates fixnum, queues it, refuses more than 28 without flushing (<code>+max-fds-per-flush+</code>). <code>read-fd</code> consumes the next arrived descriptor; none left → <code>missing-fd</code>.</td></tr>
+    </tbody>
+  </table>
+  <p>
+    A concrete 12-octet example: <code>wl_display.get_registry(new_id 2)</code>. Object id 1,
+    opcode 1, one <code>new-id</code> argument 2:
+  </p>
+  <pre><code>offset:  0  1  2  3   4  5  6  7   8  9 10 11
+bytes:   1  0  0  0   1  0 12  0   2  0  0  0
+         \_object id_/ \_size 12, opcode 1_/ \_new_id 2__/</code></pre>
+  <p>
+    The same file also exports little-endian <code>load-u32</code>/<code>load-u64</code> and
+    <code>store-u32-at</code>/<code>store-u64-at</code> helpers. Wayland's core argument types
+    have no u64, but two other binary formats in the tree reuse these helpers:
+    linux-dmabuf's feedback format table (u32 fourcc + padding + u64 modifier) and its
+    <code>dev_t</code> arrays (8 octets), and the matching client-side reader. See
+    <a href="#users-framework">§8.4</a>.
+  </p>
+  <h3 id="examples">2.1 Two concrete messages, byte by byte</h3>
+  <p>
+    Both directions use the same codec and the same 8-octet header. What makes a
+    message a <em>request</em> or an <em>event</em> is only which side sends it and
+    which interface message list the opcode indexes: the client sends the request at
+    that opcode, the server sends the event at that opcode. The byte layout below is
+    what <code>wayland.wire</code> actually produces and consumes; the Lisp calls are
+    the real API used by <code>wayland.client</code> and <code>wayland.server</code>.
+  </p>
+
+  <div class="worked">
+    <h4>Client &rarr; server: <code>wl_shm.create_pool(new_id=4, fd=7, size=4096)</code></h4>
+    <p>
+      Assume the client bound <code>wl_shm</code> as object id <strong>3</strong>;
+      <code>create_pool</code> is request opcode <strong>0</strong> of
+      <code>wl_shm</code> with arguments <code>(new_id id, fd fd, int size)</code>.
+      In this tree the generated client method in <code>wayland.client/shm.lisp</code>
+      allocates the new <code>wl_shm_pool</code> proxy (id 4) and calls
+      <code>send-request</code>; <code>proxy.lisp</code> runs the same
+      <code>begin-message</code>/<code>put-*</code>/<code>end-message</code> sequence:
+    </p>
+    <pre><code>;; wayland.client: send-request → encode-argument (schema order: :new-id, :fd, :int)
+(let ((buffer (wayland.wire:make-message-buffer)))
+  (let ((start (wayland.wire:begin-message buffer 3 0)))
+    (wayland.wire:put-new-id buffer 4)
+    (wayland.wire:put-fd buffer 7)          ; zero body octets: queued for SCM_RIGHTS
+    (wayland.wire:put-int buffer 4096)
+    (wayland.wire:end-message buffer start))
+  (list (wayland.wire:buffer-contents buffer)
+        (wayland.wire:buffer-fds buffer)))
+;; => (#(3 0 0 0 0 0 16 0 4 0 0 0 0 16 0 0) (7))</code></pre>
+    <div class="byte-rows">
+<div class="byte-row">
+<span class="byte-cell id"><span class="off">0</span>03</span>
+<span class="byte-cell id"><span class="off">1</span>00</span>
+<span class="byte-cell id"><span class="off">2</span>00</span>
+<span class="byte-cell id"><span class="off">3</span>00</span>
+<span class="byte-cell word"><span class="off">4</span>00</span>
+<span class="byte-cell word"><span class="off">5</span>00</span>
+<span class="byte-cell word"><span class="off">6</span>10</span>
+<span class="byte-cell word"><span class="off">7</span>00</span>
+<span class="byte-cell a"><span class="off">8</span>04</span>
+<span class="byte-cell a"><span class="off">9</span>00</span>
+<span class="byte-cell a"><span class="off">10</span>00</span>
+<span class="byte-cell a"><span class="off">11</span>00</span>
+<span class="byte-cell b"><span class="off">12</span>00</span>
+<span class="byte-cell b"><span class="off">13</span>10</span>
+<span class="byte-cell b"><span class="off">14</span>00</span>
+<span class="byte-cell b"><span class="off">15</span>00</span>
+</div>
+</div>
+    <div class="byte-legend">
+      <span><i class="swatch id"></i>object id = 3</span>
+      <span><i class="swatch word"></i>size 16 &lt;&lt; 16 | opcode 0</span>
+      <span><i class="swatch a"></i>new_id = 4</span>
+      <span><i class="swatch b"></i>int size = 4096 = 0x00001000</span>
+      <span><i class="swatch pad"></i>fd 7 travels in SCM_RIGHTS, not in these 16 octets</span>
+    </div>
+    <p>
+      The server decodes exactly the inverse: <code>decode-header</code> returns
+      <code>(values 3 0 16)</code>, <code>call-request</code> reads the
+      <code>new_id</code> with <code>read-uint</code>/<code>read-new-id</code>,
+      <code>fd</code> with <code>read-fd</code> from the arrival queue
+      <code>#(7)</code>, and <code>size</code> with <code>read-int</code>:
+    </p>
+    <pre><code>(multiple-value-bind (object-id opcode size)
+    (wayland.wire:decode-header octets)         ; => 3, 0, 16
+  (let ((reader (wayland.wire:make-reader octets
+                                           :start 8 :end size
+                                           :fds #(7))))
+    (list (wayland.wire:read-uint reader)        ; new_id → 4
+          (wayland.wire:read-fd reader)          ; fd → 7
+          (wayland.wire:read-int reader)         ; size → 4096
+          (wayland.wire:reader-done-p reader)    ; → T
+          (wayland.wire:reader-fds-consumed reader)))) ; → 1</code></pre>
+    <p>
+      The transport then removes one descriptor from the front of the input queue
+      (<code>wayland.io:drain-input</code> uses <code>reader-fds-consumed</code>), and
+      the server's <code>wl_shm.create_pool</code> handler takes ownership of fd 7
+      (it <code>dup</code>s/maps the memfd and keeps the pool).
+    </p>
+  </div>
+
+  <div class="worked">
+    <h4>Server &rarr; client: <code>wl_registry.global(name=1, interface="wl_compositor", version=4)</code></h4>
+    <p>
+      Assume the client's <code>wl_registry</code> proxy is object id <strong>2</strong>;
+      <code>global</code> is event opcode <strong>0</strong> of <code>wl_registry</code>
+      with arguments <code>(uint name, string interface, uint version)</code>. The
+      server's generated event method in <code>wayland.server/events.lisp</code> sends it
+      through the single <code>send-event</code> path:
+    </p>
+    <pre><code>;; wayland.server: generated event method → send-event(resource, +wl-registry-global+, 1, "wl_compositor", 4)
+(send-event registry +wl-registry-global+ 1 "wl_compositor" 4)
+;; which expands to:
+;;   begin-message(client-output, (resource-id registry), 0)  ; object 2
+;;   put-uint 1 · put-string "wl_compositor" · put-uint 4
+;;   end-message(buffer, start)
+;; => #(2 0 0 0 0 0 36 0 1 0 0 0 14 0 0 0 119 108 95 99 111 109 112 111 115
+;;     105 116 111 114 0 0 0 4 0 0 0)   ; 36 octets, no descriptors</code></pre>
+    <div class="byte-rows">
+<div class="byte-row">
+<span class="byte-cell id"><span class="off">0</span>02</span>
+<span class="byte-cell id"><span class="off">1</span>00</span>
+<span class="byte-cell id"><span class="off">2</span>00</span>
+<span class="byte-cell id"><span class="off">3</span>00</span>
+<span class="byte-cell word"><span class="off">4</span>00</span>
+<span class="byte-cell word"><span class="off">5</span>00</span>
+<span class="byte-cell word"><span class="off">6</span>24</span>
+<span class="byte-cell word"><span class="off">7</span>00</span>
+<span class="byte-cell a"><span class="off">8</span>01</span>
+<span class="byte-cell a"><span class="off">9</span>00</span>
+<span class="byte-cell a"><span class="off">10</span>00</span>
+<span class="byte-cell a"><span class="off">11</span>00</span>
+<span class="byte-cell b"><span class="off">12</span>0e</span>
+<span class="byte-cell b"><span class="off">13</span>00</span>
+<span class="byte-cell b"><span class="off">14</span>00</span>
+<span class="byte-cell b"><span class="off">15</span>00</span>
+</div>
+<div class="byte-row">
+<span class="byte-cell str"><span class="off">16</span>77</span>
+<span class="byte-cell str"><span class="off">17</span>6c</span>
+<span class="byte-cell str"><span class="off">18</span>5f</span>
+<span class="byte-cell str"><span class="off">19</span>63</span>
+<span class="byte-cell str"><span class="off">20</span>6f</span>
+<span class="byte-cell str"><span class="off">21</span>6d</span>
+<span class="byte-cell str"><span class="off">22</span>70</span>
+<span class="byte-cell str"><span class="off">23</span>6f</span>
+<span class="byte-cell str"><span class="off">24</span>73</span>
+<span class="byte-cell str"><span class="off">25</span>69</span>
+<span class="byte-cell str"><span class="off">26</span>74</span>
+<span class="byte-cell str"><span class="off">27</span>6f</span>
+<span class="byte-cell str"><span class="off">28</span>72</span>
+<span class="byte-cell pad"><span class="off">29</span>00</span>
+<span class="byte-cell pad"><span class="off">30</span>00</span>
+<span class="byte-cell pad"><span class="off">31</span>00</span>
+</div>
+<div class="byte-row">
+<span class="byte-cell c"><span class="off">32</span>04</span>
+<span class="byte-cell c"><span class="off">33</span>00</span>
+<span class="byte-cell c"><span class="off">34</span>00</span>
+<span class="byte-cell c"><span class="off">35</span>00</span>
+</div>
+</div>
+    <div class="byte-legend">
+      <span><i class="swatch id"></i>object id = 2</span>
+      <span><i class="swatch word"></i>size 36 &lt;&lt; 16 | opcode 0</span>
+      <span><i class="swatch a"></i>uint name = 1</span>
+      <span><i class="swatch b"></i>string length = 14 (13 chars + NUL)</span>
+      <span><i class="swatch str"></i>UTF-8 &ldquo;wl_compositor&rdquo;</span>
+      <span><i class="swatch pad"></i>NUL + 2 octets padding to 4</span>
+      <span><i class="swatch c"></i>uint version = 4</span>
+    </div>
+    <p>
+      The size word is 36 decimal = <code>#x24</code>; because the header word is
+      <code>(size &lt;&lt; 16) | opcode</code> stored little-endian, it appears as
+      <code>00 00 24 00</code>. The string is length 14 (13 characters plus the NUL),
+      then 13 UTF-8 octets, the NUL, and two zero padding octets to reach a multiple of
+      4. The client's <code>dispatch-message</code> resolves object 2 to the registry
+      proxy and opcode 0 to <code>wl_registry.global</code>, then <code>decode-argument</code>
+      reads the three arguments:
+    </p>
+    <pre><code>(multiple-value-bind (object-id opcode size)
+    (wayland.wire:decode-header octets)         ; => 2, 0, 36
+  (let ((reader (wayland.wire:make-reader octets :start 8 :end size)))
+    (list (wayland.wire:read-uint reader)        ; name → 1
+          (wayland.wire:read-string reader)      ; interface → "wl_compositor"
+          (wayland.wire:read-uint reader)        ; version → 4
+          (wayland.wire:reader-done-p reader)))) ; → T</code></pre>
+    <p>
+      The client's hooks and generated event method then receive
+      <code>(1 "wl_compositor" 4)</code>; a later <code>wl_callback.done</code> after
+      the client's <code>sync</code> proves the batch was processed.
+    </p>
+  </div>
+
+  <div class="callout">
+    <span class="title">Two minimal messages for reference</span>
+    <p>
+      A request with no arguments is just the 8-octet header:
+      <code>wl_surface.commit</code> on object 5 opcode 6 is
+      <code>#(5 0 0 0 6 0 8 0)</code> — object id 5, word <code>(8 &lt;&lt; 16) | 6</code>,
+      size 8, no body, no padding. A minimal server event with one <code>uint</code> is
+      <code>wl_callback.done(1)</code> on object 4 opcode 0:
+      <code>#(4 0 0 0 0 0 12 0 1 0 0 0)</code> — 12 octets, size 12.
+    </p>
+  </div>
+
+</section>
+
+<section id="structures">
+  <h2 class="sec"><span class="num">03</span> Data structures and state</h2>
+  <p>
+    <code>wayland.wire</code> has exactly two <code>defstruct</code> types — one for each
+    direction — plus a set of stateless helpers and conditions. There is no third buffer
+    type in this package: the receive-side accumulation buffer is
+    <code>wayland.io:input-buffer</code>, deliberately owned by the transport package.
+  </p>
+  <div class="figure">
+    <svg viewBox="0 0 1100 680" role="img" aria-label="message-buffer, input-buffer and reader">
+<defs><marker id="ar3" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="var(--muted)"/></marker></defs>
+<rect x="30" y="24" width="510" height="230" rx="9" class="dbox acc"/>
+<text x="285.0" y="143.0" class="dtext dname" text-anchor="middle" >message-buffer  (outbound, owned by the caller)</text>
+<text x="48" y="60" class="dtext dname" text-anchor="start" >octets</text>
+<text x="48" y="76" class="dtext dsmall" text-anchor="start" >simple-array (unsigned-byte 8) (*), grown by ensure-capacity</text>
+<text x="48" y="100" class="dtext dname" text-anchor="start" >size</text>
+<text x="48" y="116" class="dtext dsmall" text-anchor="start" >fixnum — octets written; provisional headers included</text>
+<text x="48" y="140" class="dtext dname" text-anchor="start" >fds</text>
+<text x="48" y="156" class="dtext dsmall" text-anchor="start" >list, most recent first; buffer-fds returns argument order</text>
+<rect x="48" y="178" width="474" height="42" rx="8" class="dbox"/>
+<text x="60" y="196" class="dtext dsmall" text-anchor="start" >used [ 0 .. size )</text>
+<text x="300" y="196" class="dtext dsmall" text-anchor="start" >spare capacity (doubles on growth)</text>
+<text x="285" y="244" class="dtext dsmall" text-anchor="middle" >begin writes 8 octets · put-* append · end patches size · trim drops prefix</text>
+<rect x="560" y="24" width="510" height="230" rx="9" class="dbox grn"/>
+<text x="815.0" y="143.0" class="dtext dname" text-anchor="middle" >reader  (decode side, per message body)</text>
+<text x="578" y="60" class="dtext dname" text-anchor="start" >octets · position · end</text>
+<text x="578" y="76" class="dtext dsmall" text-anchor="start" >bounds of one message body (header excluded); never copied</text>
+<text x="578" y="100" class="dtext dname" text-anchor="start" >fds · fd-index</text>
+<text x="578" y="116" class="dtext dsmall" text-anchor="start" >simple-vector of received descriptors + next unclaimed index</text>
+<rect x="578" y="148" width="470" height="44" rx="8" class="dbox"/>
+<text x="600" y="174" class="dtext dsmall" text-anchor="start" >octets [ header | argument 1 | argument 2 | … ]   position →</text>
+<text x="815" y="220" class="dtext dsmall" text-anchor="middle" >need(n) checks end; read-* advances position; read-fd consumes next fd</text>
+<rect x="30" y="300" width="390" height="160" rx="9" class="dbox"/>
+<text x="225.0" y="345.5" class="dtext dname" text-anchor="middle" >wayland.io:input-buffer  (transport-owned)</text>
+<text x="225.0" y="359.5" class="dtext dsub" text-anchor="middle" >octets / size / fds (arrival order)</text>
+<text x="225.0" y="372.5" class="dtext dsub" text-anchor="middle" >recvmsg appends octets and fds</text>
+<text x="225.0" y="385.5" class="dtext dsub" text-anchor="middle" >pump/drain-input: decode-header scans,</text>
+<text x="225.0" y="398.5" class="dtext dsub" text-anchor="middle" >  make-reader per whole message,</text>
+<text x="225.0" y="411.5" class="dtext dsub" text-anchor="middle" >  nthcdr(claimed) drops claimed fds,</text>
+<text x="225.0" y="424.5" class="dtext dsub" text-anchor="middle" >  unused tail moves to front of octets</text>
+<rect x="470" y="300" width="290" height="160" rx="9" class="dbox"/>
+<text x="615.0" y="345.5" class="dtext dname" text-anchor="middle" >connection output slots</text>
+<text x="615.0" y="359.5" class="dtext dsub" text-anchor="middle" >server: client-output (objects.lisp)</text>
+<text x="615.0" y="372.5" class="dtext dsub" text-anchor="middle" >client: display-output (display.lisp)</text>
+<text x="615.0" y="385.5" class="dtext dsub" text-anchor="middle" >both initialized with</text>
+<text x="615.0" y="398.5" class="dtext dsub" text-anchor="middle" >make-message-buffer :capacity 4096</text>
+<text x="615.0" y="411.5" class="dtext dsub" text-anchor="middle" >filled by send-event / send-request</text>
+<text x="615.0" y="424.5" class="dtext dsub" text-anchor="middle" >flushed by wayland.io:flush-buffer</text>
+<rect x="810" y="300" width="260" height="160" rx="9" class="dbox"/>
+<text x="940.0" y="345.5" class="dtext dname" text-anchor="middle" >handler (dispatch-message)</text>
+<text x="940.0" y="359.5" class="dtext dsub" text-anchor="middle" >server: call-request</text>
+<text x="940.0" y="372.5" class="dtext dsub" text-anchor="middle" >client: decode-argument</text>
+<text x="940.0" y="385.5" class="dtext dsub" text-anchor="middle" >must leave reader-done-p true</text>
+<text x="940.0" y="398.5" class="dtext dsub" text-anchor="middle" >after return, reader-fds-consumed</text>
+<text x="940.0" y="411.5" class="dtext dsub" text-anchor="middle" >  tells io how many fds were claimed</text>
+<text x="940.0" y="424.5" class="dtext dsub" text-anchor="middle" >leftover octets → protocol-error</text>
+<path d="M 420 380 L 464 380" class="darrow" marker-end="url(#ar3)"/>
+<path d="M 760 380 L 804 380" class="darrow" marker-end="url(#ar3)"/>
+<path d="M 225 284 L 225 300" class="darrow" marker-end="url(#ar3)"/>
+<path d="M 690 284 L 690 300" class="darrow" marker-end="url(#ar3)"/>
+<rect x="30" y="500" width="1040" height="128" rx="9" class="dnote"/>
+<text x="550.0" y="529.5" class="dtext dname" text-anchor="middle" >descriptor ownership across the boundary</text>
+<text x="550.0" y="543.5" class="dtext dsub" text-anchor="middle" >wayland.wire never opens, duplicates, maps or closes a descriptor. put-fd only validates and queues a fixnum.</text>
+<text x="550.0" y="556.5" class="dtext dsub" text-anchor="middle" >trim-buffer with :drop-fds t forgets the queue after a successful (or partial) write; it does not close anything.</text>
+<text x="550.0" y="569.5" class="dtext dsub" text-anchor="middle" >wayland.io:flush-buffer passes buffer-fds to sendmsg/SCM_RIGHTS; the write succeeds or fails as a whole for the cmsg.</text>
+<text x="550.0" y="582.5" class="dtext dsub" text-anchor="middle" >server flush-client closes its copies once the write succeeded; client code keeps its own pool/dmabuf fd (it owns it).</text>
+<text x="550.0" y="595.5" class="dtext dsub" text-anchor="middle" >on receive, wayland.io queues arrived fds; drain-input passes them to make-reader; read-fd returns them; io removes claimed ones.</text>
+<text x="550.0" y="608.5" class="dtext dsub" text-anchor="middle" >server teardown-client resets input-buffer (close-fds t) and closes any queued output fds; tests/fuzzers check descriptor counts.</text>
+</svg>
+    <div class="figcap"><strong>Figure 3 &middot; <code>message-buffer</code>, <code>reader</code>
+      and the transport's <code>input-buffer</code>.</strong>
+      The codec's two structs are per-direction cursors; <code>wayland.io</code> owns the socket,
+      the arrival queue and the partial-message tail. Descriptor ownership stays with the caller.</div>
+  </div>
+  <h3><code>message-buffer</code> (encode side)</h3>
+  <pre><code>(defstruct (message-buffer (:constructor %make-message-buffer (octets size fds)))
+  (octets #() :type (simple-array (unsigned-byte 8) (*)))
+  (size 0 :type fixnum)
+  (fds '() :type list))</code></pre>
+  <ul>
+    <li><strong><code>octets</code></strong> is a <em>simple</em> array, not an adjustable vector
+      with a fill pointer: <code>wayland.io</code> pins it and hands the kernel a raw pointer
+      through CFFI, which requires an unboxed simple array. <code>size</code> is the explicit
+      write cursor. <code>ensure-capacity</code> allocates a new array (at least twice the
+      old length) and copies the used prefix.</li>
+    <li><strong><code>size</code></strong> counts all written octets, including provisional
+      headers for messages opened by <code>begin-message</code> and not yet closed by
+      <code>end-message</code>. <code>buffer-contents</code> returns a fresh simple vector
+      copy of <code>0..size</code> for tests/traces; <code>buffer-octets</code> returns the
+      whole allocation for the transport to pin.</li>
+    <li><strong><code>fds</code></strong> is stored most-recent-first (a push list);
+      <code>buffer-fds</code> reverses it to arrival/argument order. <code>buffer-fd-count</code>
+      returns the queue length. <code>put-fd</code> refuses the 29th unflushed descriptor
+      (<code>+max-fds-per-flush+</code> = 28, matching libwayland's 128-octet ancillary
+      buffer).</li>
+    <li><strong><code>trim-buffer(buffer, count, :drop-fds t)</code></strong> left-shifts the
+      unconsumed tail over the written prefix, reduces <code>size</code>, and with
+      <code>:drop-fds t</code> clears the descriptor queue. Descriptors ride with the first
+      octets of a write, so after even a partial write the queue is spent;
+      <code>drop-fds</code> says so. It never closes anything.</li>
+    <li><strong><code>clear-message-buffer</code></strong> resets octets and fds; again the
+      caller owns the descriptors. <code>teardown-client</code> closes queued fds before
+      clearing.</li>
+  </ul>
+  <h3><code>reader</code> (decode side)</h3>
+  <pre><code>(defstruct (reader (:constructor %make-reader (octets position end fds)))
+  (octets #() :type (array (unsigned-byte 8) (*)))
+  (position 0 :type fixnum)
+  (end 0 :type fixnum)
+  (fds #() :type simple-vector)
+  (fd-index 0 :type fixnum))</code></pre>
+  <ul>
+    <li>A reader is created for <strong>one message body</strong>: <code>wayland.io:drain-input</code>
+      calls <code>make-reader</code> with <code>:start (+ start +header-size+)</code>,
+      <code>:end (+ start size)</code> and <code>:fds</code> a vector snapshot of the
+      input buffer's unclaimed descriptors. It never copies the body octets.</li>
+    <li><code>position</code> advances as arguments are read; <code>end</code> is the body
+      end. <code>need(reader, n)</code> signals <code>truncated-message</code> if
+      <code>position + n &gt; end</code>. The reader's <code>octets</code> may be the whole
+      input-buffer array — <code>start/end</code> bound the message.</li>
+    <li><code>reader-remaining</code> and <code>reader-done-p</code> let the dispatch layer
+      enforce that a message body contains exactly its schema's arguments; leftover octets
+      are a protocol error in both server and client.</li>
+    <li><code>read-fd</code> touches no octets: it takes <code>(aref fds fd-index)</code>,
+      increments <code>fd-index</code>, or signals <code>missing-fd</code> if the queue is
+      empty. After the handler returns, <code>reader-fds-consumed</code> tells the transport
+      how many descriptors to remove from the front of the input queue.</li>
+    <li><code>make-reader</code> checks <code>0 ≤ start ≤ end ≤ length(octets)</code> and
+      signals <code>encode-error</code> if violated — that is a caller bug, not a malformed
+      peer message.</li>
+  </ul>
+  <h3>The transport's <code>input-buffer</code> is not a wire struct</h3>
+  <p>
+    <code>wayland.io:input-buffer</code> has its own <code>octets</code>,
+    <code>size</code> and <code>fds</code> (arrival order). <code>pump</code> appends what
+    <code>recvmsg</code> returned; <code>drain-input</code> repeatedly calls
+    <code>decode-header</code>, waits when only a partial header or partial body is present,
+    builds one reader per complete message, calls the handler, removes claimed descriptors via
+    <code>nthcdr</code>, advances <code>start</code> by <code>size</code>, and finally moves
+    the unread tail to the front of the vector. This split keeps <code>wayland.wire</code>
+    free of the loop, the socket and the partial-buffer policy.
+  </p>
+</section>
+
+<section id="encode">
+  <h2 class="sec"><span class="num">04</span> Encoding, step by step</h2>
+  <div class="figure">
+    <svg viewBox="0 0 1100 730" role="img" aria-label="Encode path: from Lisp values to sendmsg">
+<defs><marker id="ar4" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="var(--muted)"/></marker></defs>
+<rect x="30" y="20" width="510" height="78" rx="9" class="dbox acc"/>
+<text x="285.0" y="50.5" class="dtext dname" text-anchor="middle" >client: wayland.client:send-request</text>
+<text x="285.0" y="64.5" class="dtext dsub" text-anchor="middle" >called by every generated request method</text>
+<text x="285.0" y="77.5" class="dtext dsub" text-anchor="middle" >encode-argument(buffer, arg-spec, value) per schema</text>
+<rect x="560" y="20" width="510" height="78" rx="9" class="dbox acc"/>
+<text x="815.0" y="50.5" class="dtext dname" text-anchor="middle" >server: wayland.server:send-event</text>
+<text x="815.0" y="64.5" class="dtext dsub" text-anchor="middle" >called by every generated event method</text>
+<text x="815.0" y="77.5" class="dtext dsub" text-anchor="middle" >version/alive check; encode-event-argument per schema</text>
+<rect x="30" y="132" width="1040" height="148" rx="9" class="dbox grn"/>
+<text x="550.0" y="184.5" class="dtext dname" text-anchor="middle" >encode argument by schema :arg-type</text>
+<text x="550.0" y="198.5" class="dtext dsub" text-anchor="middle" >:int → put-int (i32)  ·  :uint → put-uint (u32)</text>
+<text x="550.0" y="211.5" class="dtext dsub" text-anchor="middle" >:fixed → put-fixed (24.8 exact)  ·  :string → put-string (u32 len + UTF-8 + NUL + pad4)</text>
+<text x="550.0" y="224.5" class="dtext dsub" text-anchor="middle" >:object → put-object (id or NIL→0)  ·  :new-id → put-new-id (non-zero id)</text>
+<text x="550.0" y="237.5" class="dtext dsub" text-anchor="middle" >:array → put-array (u32 len + octets + pad4)  ·  :fd → put-fd (0 body octets; max 28)</text>
+<path d="M 285 98 L 285 126" class="darrow" marker-end="url(#ar4)"/>
+<path d="M 815 98 L 815 126" class="darrow" marker-end="url(#ar4)"/>
+<path d="M 550 280 L 550 308" class="darrow" marker-end="url(#ar4)"/>
+<rect x="260" y="314" width="580" height="128" rx="9" class="dbox acc"/>
+<text x="550.0" y="350.0" class="dtext dname" text-anchor="middle" >wayland.wire: message-buffer</text>
+<text x="550.0" y="364.0" class="dtext dsub" text-anchor="middle" >begin-message(buffer, object-id, opcode) → start offset</text>
+<text x="550.0" y="377.0" class="dtext dsub" text-anchor="middle" >  writes object-id and provisional (8 &lt;&lt; 16) | opcode</text>
+<text x="550.0" y="390.0" class="dtext dsub" text-anchor="middle" >put-*: validate value, ensure-capacity, append octets; put-fd pushes fd</text>
+<text x="550.0" y="403.0" class="dtext dsub" text-anchor="middle" >end-message(buffer, start): checks &gt;= 8 / multiple of 4 / &lt;= max;</text>
+<text x="550.0" y="416.0" class="dtext dsub" text-anchor="middle" >  patches word at start+4 to (size &lt;&lt; 16) | opcode; returns size</text>
+<path d="M 550 442 L 550 470" class="darrow" marker-end="url(#ar4)"/>
+<rect x="180" y="476" width="740" height="72" rx="9" class="dbox"/>
+<text x="550.0" y="503.5" class="dtext dname" text-anchor="middle" >outbound queue on the connection</text>
+<text x="550.0" y="517.5" class="dtext dsub" text-anchor="middle" >server: (client-output client) — one message-buffer per client</text>
+<text x="550.0" y="530.5" class="dtext dsub" text-anchor="middle" >client: (display-output display) — one message-buffer per display connection</text>
+<path d="M 550 548 L 550 574" class="darrow" marker-end="url(#ar4)"/>
+<rect x="100" y="580" width="900" height="128" rx="9" class="dbox"/>
+<text x="550.0" y="616.0" class="dtext dname" text-anchor="middle" >flush → socket → kernel</text>
+<text x="550.0" y="630.0" class="dtext dsub" text-anchor="middle" >flush-client (server) / flush (client) calls wayland.io:flush-buffer(socket, buffer)</text>
+<text x="550.0" y="643.0" class="dtext dsub" text-anchor="middle" >wayland.io:flush-buffer → wayland.ffi:send-with-ancillary(socket, buffer-octets, 0, buffer-size, buffer-fds)</text>
+<text x="550.0" y="656.0" class="dtext dsub" text-anchor="middle" >sendmsg with SCM_RIGHTS ancillary data; descriptors ride with the first accepted octets</text>
+<text x="550.0" y="669.0" class="dtext dsub" text-anchor="middle" >if written &gt; 0: trim-buffer(buffer, written, :drop-fds t) drops consumed octets and clears the fd queue</text>
+<text x="550.0" y="682.0" class="dtext dsub" text-anchor="middle" >server flush-client then closes its own copies of sent fds; client keeps its fds (e.g. memfd owned by pool)</text>
+</svg>
+    <div class="figcap"><strong>Figure 4 &middot; Encode path.</strong>
+      Both <code>wayland.client:send-request</code> and <code>wayland.server:send-event</code>
+      encode through the same <code>begin-message</code> → <code>put-*</code> →
+      <code>end-message</code> pipeline into a per-connection <code>message-buffer</code>;
+      <code>wayland.io:flush-buffer</code> then writes it and its descriptors.</div>
+  </div>
+  <ol>
+    <li><strong>Pick the message.</strong> On the client, a generated request method (for
+      example <code>wl-shm.create-pool</code> in <code>cl-wayland-client/src/shm.lisp</code>)
+      resolves the schema request and calls <code>send-request(object, request, args…)</code>
+      in <code>cl-wayland-client/src/proxy.lisp</code>. On the server, a generated event method
+      (for example <code>wl-output.mode</code> in <code>cl-wayland-server/src/events.lisp</code>)
+      calls <code>send-event(resource, opcode, args…)</code>; that function first skips
+      destroyed resources and events newer than the resource's bound version.</li>
+    <li><strong>Open the message.</strong> <code>begin-message(buffer, object-id, opcode)</code>
+      validates the id (non-zero u32) and opcode (16-bit unsigned), then writes the object id
+      and the provisional word <code>(8 &lt;&lt; 16) | opcode</code>. It returns
+      <code>start</code>, the offset of the header, so several messages can live in one buffer
+      and be flushed together.</li>
+    <li><strong>Write each argument.</strong> The schema's <code>message-args</code> list and
+      each argument's <code>arg-type</code> drive a small <code>ecase</code> in
+      <code>encode-argument</code> (client) / <code>encode-event-argument</code> (server):
+      <code>:int</code> → <code>put-int</code>, <code>:uint</code> → <code>put-uint</code>,
+      <code>:fixed</code> → <code>put-fixed</code>, <code>:string</code> →
+      <code>put-string</code>, <code>:object</code> → <code>put-object</code>,
+      <code>:new-id</code> → <code>put-new-id</code>, <code>:array</code> →
+      <code>put-array</code>, <code>:fd</code> → <code>put-fd</code>. Object ids are resolved by
+      the caller (<code>object-id-of</code> / <code>resource-id-of</code>) before the writer
+      sees them; <code>put-fd</code> only queues the descriptor and adds zero octets.</li>
+    <li><strong>Close the message.</strong> <code>end-message(buffer, start)</code> computes
+      <code>size = buffer-size - start</code>, enforces <code>size ≥ 8</code>,
+      <code>size mod 4 = 0</code> and <code>size ≤ *max-message-size*</code> (each violation
+      is <code>encode-error</code> or <code>message-too-large</code>), then patches the size
+      field in place while preserving the low 16 bits (opcode). It returns the final size.</li>
+    <li><strong>Queue it.</strong> The message sits in the connection's output buffer —
+      <code>(client-output client)</code> on the server (a <code>message-buffer</code> slot
+      created in <code>objects.lisp</code>) or <code>(display-output display)</code> on the
+      client (created in <code>client/src/display.lisp</code>) — until the transport flushes
+      it. A batch of requests from one client costs one flush, not one write per message.</li>
+    <li><strong>Flush and trim.</strong> <code>wayland.io:flush-buffer(socket, buffer)</code>
+      reads <code>buffer-size</code>, pins <code>buffer-octets</code> and passes
+      <code>buffer-fds</code> to <code>wayland.ffi:send-with-ancillary</code>. If
+      <code>written &gt; 0</code> it calls <code>trim-buffer(buffer, written, :drop-fds t)</code>.
+      On the server <code>flush-client</code> then closes the server's own copies of the
+      descriptors it just sent; a client does not close its descriptors (its pool or dma-buf
+      owns them). On EAGAIN the buffer keeps the rest, and the reactor interest changes to
+      writable. Server backpressure uses <code>buffer-size</code> directly in
+      <code>client-congested-p</code> (64 KiB high-water mark); the client's
+      <code>pending-output-p</code> is <code>(plusp (buffer-size (display-output display)))</code>.</li>
+  </ol>
+  <div class="callout amber">
+    <span class="title">Which errors mean what on encode</span>
+    <p>
+      <code>check-signed-32</code>/<code>check-unsigned-32</code>/<code>check-object-id</code>
+      and the string/fd writers signal <code>value-out-of-range</code> or
+      <code>encode-error</code> (<code>wire-error</code> subtypes) when the caller passes a Lisp
+      value the wire cannot represent. Those are bugs in our own code, not peer errors, and
+      must not be reported to the peer as a protocol error.
+      <code>message-too-large</code> is a format constraint; <code>end-message</code>
+      also asserts padding because a missed pad would otherwise produce a message the peer
+      rejects.
+    </p>
+  </div>
+</section>
+
+<section id="decode">
+  <h2 class="sec"><span class="num">05</span> Decoding, step by step</h2>
+  <div class="figure">
+    <svg viewBox="0 0 1100 760" role="img" aria-label="Decode path: from recvmsg to typed arguments">
+<defs><marker id="ar5" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="var(--muted)"/></marker></defs>
+<rect x="30" y="20" width="500" height="76" rx="9" class="dbox acc"/>
+<text x="280.0" y="49.5" class="dtext dname" text-anchor="middle" >wayland.io:pump / drain-input</text>
+<text x="280.0" y="63.5" class="dtext dsub" text-anchor="middle" >recvmsg with SCM_RIGHTS → input-buffer</text>
+<text x="280.0" y="76.5" class="dtext dsub" text-anchor="middle" >octets appended; fds queued in arrival order</text>
+<rect x="560" y="20" width="510" height="76" rx="9" class="dbox"/>
+<text x="815.0" y="49.5" class="dtext dname" text-anchor="middle" >wayland.io:input-buffer</text>
+<text x="815.0" y="63.5" class="dtext dsub" text-anchor="middle" >octets · size · fds (arrival order)</text>
+<text x="815.0" y="76.5" class="dtext dsub" text-anchor="middle" >keeps partial tail across cycles</text>
+<path d="M 530 58 L 554 58" class="darrow" marker-end="url(#ar5)"/>
+<path d="M 550 98 L 550 128" class="darrow" marker-end="url(#ar5)"/>
+<rect x="180" y="134" width="740" height="98" rx="9" class="dbox grn"/>
+<text x="550.0" y="168.0" class="dtext dname" text-anchor="middle" >drain-input loop over complete messages</text>
+<text x="550.0" y="182.0" class="dtext dsub" text-anchor="middle" >decode-header(octets, :start start, :end end) → (values object-id opcode size) or NIL</text>
+<text x="550.0" y="195.0" class="dtext dsub" text-anchor="middle" >&lt; 8 available → NIL, stop; header but fewer than size octets buffered → stop and keep tail</text>
+<text x="550.0" y="208.0" class="dtext dsub" text-anchor="middle" >stop-p (server dispatch budget) checked before consuming the next whole message</text>
+<path d="M 550 232 L 550 260" class="darrow" marker-end="url(#ar5)"/>
+<rect x="180" y="266" width="740" height="88" rx="9" class="dbox acc"/>
+<text x="550.0" y="295.0" class="dtext dname" text-anchor="middle" >wayland.wire:make-reader</text>
+<text x="550.0" y="309.0" class="dtext dsub" text-anchor="middle" >make-reader(octets, :start (+ start +header-size+), :end (+ start size),</text>
+<text x="550.0" y="322.0" class="dtext dsub" text-anchor="middle" >             :fds (coerce (input-buffer-fds) &#x27;vector))</text>
+<text x="550.0" y="335.0" class="dtext dsub" text-anchor="middle" >reader has position/end into the message body and fd-index into the arrival queue</text>
+<path d="M 550 354 L 550 382" class="darrow" marker-end="url(#ar5)"/>
+<rect x="30" y="388" width="1040" height="118" rx="9" class="dbox"/>
+<text x="550.0" y="419.0" class="dtext dname" text-anchor="middle" >handler(object-id, opcode, reader)</text>
+<text x="550.0" y="433.0" class="dtext dsub" text-anchor="middle" >server: dispatch-message → object-table ref, opcode/version check → call-request → decode-request-argument per schema</text>
+<text x="550.0" y="446.0" class="dtext dsub" text-anchor="middle" >client: dispatch-message → proxy lookup, event lookup → decode-argument per schema</text>
+<text x="550.0" y="459.0" class="dtext dsub" text-anchor="middle" >read-uint/int/fixed/string/object/array/fd each call need(n); bounds → truncated-message; bad string → invalid-string;</text>
+<text x="550.0" y="472.0" class="dtext dsub" text-anchor="middle" >  read-fd takes next unclaimed descriptor → missing-fd when queue exhausted; no octets consumed for an fd</text>
+<text x="550.0" y="485.0" class="dtext dsub" text-anchor="middle" >handler checks reader-done-p; leftover octets → protocol-error (reader-remaining reports count)</text>
+<path d="M 550 506 L 550 534" class="darrow" marker-end="url(#ar5)"/>
+<rect x="180" y="540" width="740" height="92" rx="9" class="dbox"/>
+<text x="550.0" y="571.0" class="dtext dname" text-anchor="middle" >after the handler returns</text>
+<text x="550.0" y="585.0" class="dtext dsub" text-anchor="middle" >drain-input asks wire:reader-fds-consumed → removes that many fds from input-buffer front</text>
+<text x="550.0" y="598.0" class="dtext dsub" text-anchor="middle" >advances start by size; after the loop moves unread octets to the front of input-buffer</text>
+<text x="550.0" y="611.0" class="dtext dsub" text-anchor="middle" >any descriptor no message claims is handled by io: surplus-descriptors when no partial message remains</text>
+<rect x="30" y="652" width="1040" height="86" rx="9" class="dnote"/>
+<text x="550.0" y="673.5" class="dtext dname" text-anchor="middle" >error boundaries</text>
+<text x="550.0" y="687.5" class="dtext dsub" text-anchor="middle" >server: dispatch-message wraps call-request in handler-case wayland.wire:wire-error → protocol-error invalid_method</text>
+<text x="550.0" y="700.5" class="dtext dsub" text-anchor="middle" >server: service-client catches wire-error → as-protocol-error → fail-client sends wl_display.error (encoded by wire) and disconnects</text>
+<text x="550.0" y="713.5" class="dtext dsub" text-anchor="middle" >client: receive-messages catches surplus-descriptors; a wire-error from a malformed server event reaches the caller of dispatch/roundtrip</text>
+<text x="550.0" y="726.5" class="dtext dsub" text-anchor="middle" >decoder fuzzer accepts any wire-error as a rejection, but flags any other condition, hang or leaked descriptor</text>
+</svg>
+    <div class="figcap"><strong>Figure 5 &middot; Decode path.</strong>
+      <code>wayland.io:pump</code> owns the socket read and the partial-message tail;
+      <code>wayland.wire</code> owns header validation, the reader and each typed argument;
+      <code>wayland.server</code>/<code>wayland.client</code> own object lookup, schema
+      dispatch and the leftover-octet check.</div>
+  </div>
+  <ol>
+    <li><strong>Read and buffer.</strong> The reactor wakes <code>service-client</code> (server)
+    or <code>wayland.client:dispatch</code>; <code>wayland.io:pump</code> calls
+    <code>wayland.ffi:receive-with-ancillary</code>, appends octets to
+    <code>input-buffer</code> and descriptors to its <code>fds</code> list. It makes at most
+    <code>max-receives</code> (default 16) receive calls per pump so a noisy socket cannot
+    hold the loop; a partial message stays buffered.</li>
+    <li><strong>Scan the stream.</strong> <code>wayland.io:drain-input</code> calls
+    <code>wayland.wire:decode-header(octets, :start start, :end end)</code>. Fewer than 8
+    available octets returns <code>NIL</code>; the same happens when the header is complete
+    but fewer than <code>size</code> octets have arrived. Validation failures signal
+    <code>invalid-message-header</code> or <code>message-too-large</code>. <code>decode-header</code>
+    returns <code>(values object-id opcode size)</code> once the header is legal.</li>
+    <li><strong>Make a reader.</strong> For a complete message, <code>drain-input</code> calls
+    <code>make-reader(octets, :start (+ start +header-size+), :end (+ start size), :fds
+    (coerce (input-buffer-fds input-buffer) 'vector))</code> and invokes the handler with
+    <code>(object-id opcode reader)</code>.</li>
+    <li><strong>Dispatch and decode.</strong> The server handler is
+    <code>wayland.server:dispatch-message</code>: it looks up the resource in the client's
+    object table by <code>object-id</code>, checks opcode and <code>:since</code> version,
+    then <code>call-request</code> walks <code>message-args</code>; <code>:new-id</code>
+    arguments are collected separately via <code>read-uint</code>/<code>read-new-id</code> and
+    published for the method to claim; every other argument goes through
+    <code>decode-request-argument</code> → <code>read-int</code>, <code>read-uint</code>,
+    <code>read-fixed</code>, <code>read-string</code>, <code>read-object</code>,
+    <code>read-array</code>, <code>read-fd</code>. The client handler is
+    <code>wayland.client:dispatch-message</code>: it looks up the proxy and event schema and
+    decodes arguments with <code>decode-argument</code>.</li>
+    <li><strong>Check exact consumption.</strong> Both sides call <code>reader-done-p</code>
+    after decoding and report <code>protocol-error</code> (with
+    <code>reader-remaining</code>) if octets remain. A schema mismatch is therefore caught at
+    the boundary rather than silently ignored. Extra <code>fd</code> arguments are not
+    visible this way; the transport's <code>reader-fds-consumed</code> removal and its
+    <code>surplus-descriptors</code> check handle them.</li>
+    <li><strong>Reclaim descriptors and compact.</strong> After the handler returns,
+    <code>drain-input</code> removes <code>(reader-fds-consumed reader)</code> descriptors
+    from the front of <code>input-buffer-fds</code>. It advances <code>start</code> by
+    <code>size</code>; after the loop it moves unread octets to the front of the vector and
+    updates <code>size</code>. When no partial message remains, any descriptors still queued
+    are an error (<code>surplus-descriptors</code>) and are closed by
+    <code>wayland.io</code>.</li>
+  </ol>
+  <div class="figure">
+    <svg viewBox="0 0 1100 680" role="img" aria-label="decode-header decision flow and encode mirror">
+<defs><marker id="ar7" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="var(--muted)"/></marker></defs>
+<rect x="30" y="20" width="500" height="60" rx="9" class="dbox acc"/>
+<text x="280.0" y="41.5" class="dtext dname" text-anchor="middle" >decode-header(octets, :start start, :end end)</text>
+<text x="280.0" y="55.5" class="dtext dsub" text-anchor="middle" >pure header validation; consumes no state</text>
+<text x="280.0" y="68.5" class="dtext dsub" text-anchor="middle" >the caller decides whether the body arrived</text>
+<path d="M 280 80 L 280 106" class="darrow" marker-end="url(#ar7)"/>
+<rect x="60" y="112" width="440" height="58" rx="9" class="dbox amb"/>
+<text x="280.0" y="132.5" class="dtext dname" text-anchor="middle" >available = end - start &lt; 8 ?</text>
+<text x="280.0" y="146.5" class="dtext dsub" text-anchor="middle" >YES → return NIL (partial header, not an error)</text>
+<text x="280.0" y="159.5" class="dtext dsub" text-anchor="middle" >NO → read object-id (u32 @ start), word (u32 @ start+4)</text>
+<path d="M 280 170 L 280 196" class="darrow" marker-end="url(#ar7)"/>
+<rect x="60" y="202" width="440" height="64" rx="9" class="dbox amb"/>
+<text x="280.0" y="225.5" class="dtext dname" text-anchor="middle" >object-id = 0 ?</text>
+<text x="280.0" y="239.5" class="dtext dsub" text-anchor="middle" >YES → invalid-message-header</text>
+<text x="280.0" y="252.5" class="dtext dsub" text-anchor="middle" >NO → size = word &gt;&gt; 16; opcode = word &amp; #xFFFF</text>
+<path d="M 280 266 L 280 292" class="darrow" marker-end="url(#ar7)"/>
+<rect x="60" y="298" width="440" height="58" rx="9" class="dbox amb"/>
+<text x="280.0" y="318.5" class="dtext dname" text-anchor="middle" >size &lt; 8 ?</text>
+<text x="280.0" y="332.5" class="dtext dsub" text-anchor="middle" >YES → invalid-message-header</text>
+<text x="280.0" y="345.5" class="dtext dsub" text-anchor="middle" >NO → continue</text>
+<path d="M 280 356 L 280 382" class="darrow" marker-end="url(#ar7)"/>
+<rect x="60" y="388" width="440" height="58" rx="9" class="dbox amb"/>
+<text x="280.0" y="408.5" class="dtext dname" text-anchor="middle" >size &amp; 3 ≠ 0 ?</text>
+<text x="280.0" y="422.5" class="dtext dsub" text-anchor="middle" >YES → invalid-message-header</text>
+<text x="280.0" y="435.5" class="dtext dsub" text-anchor="middle" >NO → continue</text>
+<path d="M 280 446 L 280 472" class="darrow" marker-end="url(#ar7)"/>
+<rect x="60" y="478" width="440" height="58" rx="9" class="dbox amb"/>
+<text x="280.0" y="498.5" class="dtext dname" text-anchor="middle" >size &gt; *max-message-size* ?</text>
+<text x="280.0" y="512.5" class="dtext dsub" text-anchor="middle" >YES → message-too-large</text>
+<text x="280.0" y="525.5" class="dtext dsub" text-anchor="middle" >NO → return (values object-id opcode size)</text>
+<path d="M 280 536 L 280 548" class="darrow" marker-end="url(#ar7)"/>
+<rect x="60" y="554" width="440" height="58" rx="9" class="dbox grn"/>
+<text x="280.0" y="574.5" class="dtext dname" text-anchor="middle" >caller: start + size &lt;= end ?</text>
+<text x="280.0" y="588.5" class="dtext dsub" text-anchor="middle" >YES → make-reader over body; NO → keep bytes, wait for more</text>
+<text x="280.0" y="601.5" class="dtext dsub" text-anchor="middle" >a header alone never means a message exists</text>
+<rect x="590" y="20" width="480" height="60" rx="9" class="dbox acc"/>
+<text x="830.0" y="41.5" class="dtext dname" text-anchor="middle" >encode mirror: begin-message / end-message</text>
+<text x="830.0" y="55.5" class="dtext dsub" text-anchor="middle" >writes and patches the same header</text>
+<text x="830.0" y="68.5" class="dtext dsub" text-anchor="middle" >checks the same limits before bytes go out</text>
+<rect x="590" y="112" width="480" height="100" rx="9" class="dbox"/>
+<text x="830.0" y="140.5" class="dtext dname" text-anchor="middle" >begin-message(buffer, object-id, opcode)</text>
+<text x="830.0" y="154.5" class="dtext dsub" text-anchor="middle" >check-object-id: 1..2^32-1 → else value-out-of-range</text>
+<text x="830.0" y="167.5" class="dtext dsub" text-anchor="middle" >opcode: 0..65535 → else value-out-of-range</text>
+<text x="830.0" y="180.5" class="dtext dsub" text-anchor="middle" >writes object-id then provisional (8 &lt;&lt; 16) | opcode</text>
+<text x="830.0" y="193.5" class="dtext dsub" text-anchor="middle" >returns start offset (the header is patched later)</text>
+<path d="M 830 212 L 830 238" class="darrow" marker-end="url(#ar7)"/>
+<rect x="590" y="244" width="480" height="118" rx="9" class="dbox"/>
+<text x="830.0" y="275.0" class="dtext dname" text-anchor="middle" >put-* argument writers</text>
+<text x="830.0" y="289.0" class="dtext dsub" text-anchor="middle" >range checks on int/uint/fixed/object/new-id/fd</text>
+<text x="830.0" y="302.0" class="dtext dsub" text-anchor="middle" >string: UTF-8 encode strict; length includes NUL; pad4</text>
+<text x="830.0" y="315.0" class="dtext dsub" text-anchor="middle" >array: length + octets; pad4</text>
+<text x="830.0" y="328.0" class="dtext dsub" text-anchor="middle" >fd: queue only, zero octets, max 28 unflushed</text>
+<text x="830.0" y="341.0" class="dtext dsub" text-anchor="middle" >every writer grows the buffer through ensure-capacity</text>
+<path d="M 830 362 L 830 388" class="darrow" marker-end="url(#ar7)"/>
+<rect x="590" y="394" width="480" height="110" rx="9" class="dbox amb"/>
+<text x="830.0" y="421.0" class="dtext dname" text-anchor="middle" >end-message(buffer, start)</text>
+<text x="830.0" y="435.0" class="dtext dsub" text-anchor="middle" >size = buffer-size - start</text>
+<text x="830.0" y="448.0" class="dtext dsub" text-anchor="middle" >checks size &gt;= 8 and (logand size 3) = 0</text>
+<text x="830.0" y="461.0" class="dtext dsub" text-anchor="middle" >checks size &lt;= *max-message-size*</text>
+<text x="830.0" y="474.0" class="dtext dsub" text-anchor="middle" >patches word at start+4 to (size &lt;&lt; 16) | opcode</text>
+<text x="830.0" y="487.0" class="dtext dsub" text-anchor="middle" >returns final size; a missed pad fails loudly here</text>
+<rect x="590" y="528" width="480" height="84" rx="9" class="dnote"/>
+<text x="830.0" y="561.5" class="dtext dname" text-anchor="middle" >constant boundary</text>
+<text x="830.0" y="575.5" class="dtext dsub" text-anchor="middle" >*max-message-size* = 65532 (largest 16-bit multiple-of-4 size)</text>
+<text x="830.0" y="588.5" class="dtext dsub" text-anchor="middle" >+header-size+ = 8 · +max-fds-per-flush+ = 28 (libwayland cmsg window)</text>
+</svg>
+    <div class="figcap"><strong>Figure 10 &middot; <code>decode-header</code> decisions and the
+      encode-side mirror.</strong> The same limits are enforced when writing: <code>begin-message</code>
+      checks id/opcode, writers check values, <code>end-message</code> checks size and padding
+      and patches the header word.</div>
+  </div>
+  <h3>Two sides, two failure policies</h3>
+  <ul>
+    <li><strong>Server:</strong> <code>dispatch-message</code> wraps <code>call-request</code>
+      in <code>(handler-case … (wayland.wire:wire-error (condition) (protocol-error …)))</code>.
+      The <code>protocol-error</code> (<code>wl-protocol-error</code>, code
+      <code>invalid_method</code>) names the interface/request in its message.
+      <code>service-client</code> then catches <code>wl-protocol-error</code> and
+      <code>wire-error</code> (including errors from <code>pump</code> before dispatch) and
+      calls <code>fail-client</code>: send <code>wl_display.error</code> (itself encoded
+      through <code>wayland.wire</code>), flush, then <code>teardown-client</code>. Nothing
+      escapes into the reactor.</li>
+    <li><strong>Client:</strong> <code>wayland.client:receive-messages</code> turns
+      <code>surplus-descriptors</code> into a <code>protocol-error</code>; a
+      <code>wire-error</code> from a malformed server event is allowed to propagate to the
+      caller of <code>dispatch</code>/<code>roundtrip</code> (the client side has no
+      <code>wl_display.error</code> to send). Malformed input is never silently accepted.</li>
+  </ul>
+</section>
+
+<section id="conditions">
+  <h2 class="sec"><span class="num">06</span> Conditions and error policy</h2>
+  <div class="figure">
+    <svg viewBox="0 0 1100 560" role="img" aria-label="wire-error condition hierarchy">
+<defs><marker id="ar6" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="var(--muted)"/></marker></defs>
+<rect x="390" y="20" width="320" height="68" rx="9" class="dbox acc"/>
+<text x="550.0" y="45.5" class="dtext dname" text-anchor="middle" >wire-error</text>
+<text x="550.0" y="59.5" class="dtext dsub" text-anchor="middle" >slots: format-control, format-arguments</text>
+<text x="550.0" y="72.5" class="dtext dsub" text-anchor="middle" >report: format the control string</text>
+<rect x="30" y="140" width="220" height="70" rx="9" class="dbox amb"/>
+<text x="140.0" y="166.5" class="dtext dname" text-anchor="middle" >encode-error</text>
+<text x="140.0" y="180.5" class="dtext dsub" text-anchor="middle" >caller handed a value</text>
+<text x="140.0" y="193.5" class="dtext dsub" text-anchor="middle" >the format cannot express</text>
+<rect x="270" y="140" width="220" height="70" rx="9" class="dbox amb"/>
+<text x="380.0" y="166.5" class="dtext dname" text-anchor="middle" >message-too-large</text>
+<text x="380.0" y="180.5" class="dtext dsub" text-anchor="middle" >encode and decode:</text>
+<text x="380.0" y="193.5" class="dtext dsub" text-anchor="middle" >size above *max-message-size*</text>
+<rect x="510" y="140" width="250" height="70" rx="9" class="dbox amb"/>
+<text x="635.0" y="166.5" class="dtext dname" text-anchor="middle" >unsupported-host-endianness</text>
+<text x="635.0" y="180.5" class="dtext dsub" text-anchor="middle" >load-time probe in host-</text>
+<text x="635.0" y="193.5" class="dtext dsub" text-anchor="middle" >little-endian-p (SBCL)</text>
+<rect x="790" y="140" width="270" height="70" rx="9" class="dbox grn"/>
+<text x="925.0" y="166.5" class="dtext dname" text-anchor="middle" >decode-error</text>
+<text x="925.0" y="180.5" class="dtext dsub" text-anchor="middle" >malformed peer input</text>
+<text x="925.0" y="193.5" class="dtext dsub" text-anchor="middle" >never a debugger</text>
+<path d="M 550 88 L 550 112" class="darrow"/>
+<path d="M 140 112 L 925 112" class="darrow"/>
+<path d="M 140 112 L 140 136" class="darrow" marker-end="url(#ar6)"/>
+<path d="M 380 112 L 380 136" class="darrow" marker-end="url(#ar6)"/>
+<path d="M 635 112 L 635 136" class="darrow" marker-end="url(#ar6)"/>
+<path d="M 925 112 L 925 136" class="darrow" marker-end="url(#ar6)"/>
+<rect x="30" y="248" width="220" height="62" rx="9" class="dbox"/>
+<text x="140.0" y="270.5" class="dtext dname" text-anchor="middle" >value-out-of-range</text>
+<text x="140.0" y="284.5" class="dtext dsub" text-anchor="middle" >check-signed-32 · check-unsigned-32</text>
+<text x="140.0" y="297.5" class="dtext dsub" text-anchor="middle" >check-object-id · put-fixed · put-fd</text>
+<path d="M 140 210 L 140 244" class="darrow" marker-end="url(#ar6)"/>
+<rect x="270" y="248" width="158" height="68" rx="9" class="dbox"/>
+<text x="349.0" y="280.0" class="dtext dname" text-anchor="middle" >truncated-message</text>
+<text x="349.0" y="294.0" class="dtext dsub" text-anchor="middle" >need(n) past end in read-*</text>
+<rect x="432" y="248" width="158" height="68" rx="9" class="dbox"/>
+<text x="511.0" y="280.0" class="dtext dname" text-anchor="middle" >invalid-message-header</text>
+<text x="511.0" y="294.0" class="dtext dsub" text-anchor="middle" >id 0 / size &lt;8 / %4 / too large</text>
+<rect x="594" y="248" width="158" height="68" rx="9" class="dbox"/>
+<text x="673.0" y="280.0" class="dtext dname" text-anchor="middle" >invalid-string</text>
+<text x="673.0" y="294.0" class="dtext dsub" text-anchor="middle" >declared length has no NUL</text>
+<rect x="756" y="248" width="158" height="68" rx="9" class="dbox"/>
+<text x="835.0" y="280.0" class="dtext dname" text-anchor="middle" >invalid-array</text>
+<text x="835.0" y="294.0" class="dtext dsub" text-anchor="middle" >length/padding past message</text>
+<rect x="918" y="248" width="158" height="68" rx="9" class="dbox"/>
+<text x="997.0" y="280.0" class="dtext dname" text-anchor="middle" >missing-fd</text>
+<text x="997.0" y="294.0" class="dtext dsub" text-anchor="middle" >fd argument, empty queue</text>
+<path d="M 925 210 L 925 228" class="darrow"/>
+<path d="M 333 228 L 997 228" class="darrow"/>
+<path d="M 349 228 L 349 244" class="darrow" marker-end="url(#ar6)"/>
+<path d="M 511 228 L 511 244" class="darrow" marker-end="url(#ar6)"/>
+<path d="M 673 228 L 673 244" class="darrow" marker-end="url(#ar6)"/>
+<path d="M 835 228 L 835 244" class="darrow" marker-end="url(#ar6)"/>
+<path d="M 997 228 L 997 244" class="darrow" marker-end="url(#ar6)"/>
+<rect x="30" y="360" width="530" height="150" rx="9" class="dbox grn"/>
+<text x="295.0" y="400.5" class="dtext dname" text-anchor="middle" >where they are caught</text>
+<text x="295.0" y="414.5" class="dtext dsub" text-anchor="middle" >server dispatch-message: handler-case wayland.wire:wire-error around</text>
+<text x="295.0" y="427.5" class="dtext dsub" text-anchor="middle" >  call-request → protocol-error invalid_method (interface.request named)</text>
+<text x="295.0" y="440.5" class="dtext dsub" text-anchor="middle" >server service-client: wl-protocol-error / wire-error → as-protocol-error</text>
+<text x="295.0" y="453.5" class="dtext dsub" text-anchor="middle" >  → fail-client: wl_display.error + flush + teardown-client (single path)</text>
+<text x="295.0" y="466.5" class="dtext dsub" text-anchor="middle" >client display: wire-error reaches the caller of dispatch/roundtrip;</text>
+<text x="295.0" y="479.5" class="dtext dsub" text-anchor="middle" >  surplus-descriptors is re-signalled as protocol-error</text>
+<rect x="590" y="360" width="480" height="150" rx="9" class="dbox"/>
+<text x="830.0" y="394.0" class="dtext dname" text-anchor="middle" >what each side means</text>
+<text x="830.0" y="408.0" class="dtext dsub" text-anchor="middle" >encode-error / value-out-of-range: a bug on our side</text>
+<text x="830.0" y="421.0" class="dtext dsub" text-anchor="middle" >message-too-large: format constraint on either side</text>
+<text x="830.0" y="434.0" class="dtext dsub" text-anchor="middle" >unsupported-host-endianness: environment; caught at load time</text>
+<text x="830.0" y="447.0" class="dtext dsub" text-anchor="middle" >decode-error subtypes: peer&#x27;s fault — must become protocol error</text>
+<text x="830.0" y="460.0" class="dtext dsub" text-anchor="middle" >  or connection drop, never a Lisp debugger</text>
+<text x="830.0" y="473.0" class="dtext dsub" text-anchor="middle" >fuzzer: any wire-error is a valid rejection; any other</text>
+<text x="830.0" y="486.0" class="dtext dsub" text-anchor="middle" >  condition, hang or leaked descriptor is a finding</text>
+</svg>
+    <div class="figcap"><strong>Figure 9 &middot; <code>wire-error</code> hierarchy.</strong>
+      The root carries <code>format-control</code> and <code>format-arguments</code>;
+      <code>define-wire-error</code> defines each subtype with a default control string.
+      Ten subtypes cover our bugs, host constraints and peer malformation.</div>
+  </div>
+  <table class="ref-table">
+    <thead><tr><th>Condition</th><th>Parent</th><th>Signalled by</th><th>Meaning / who handles it</th></tr></thead>
+    <tbody>
+      <tr><td><code>wire-error</code></td><td>error</td><td>base class (not directly)</td><td>Root of codec failures; server treats it as client-caused or internal depending on subtype; client lets it reach the caller.</td></tr>
+      <tr><td><code>encode-error</code></td><td>wire-error</td><td><code>trim-buffer</code> bad count; <code>end-message</code> size &lt; 8 or unaligned; <code>put-string</code> char &gt; U+10FFFF; <code>put-fd</code> queue full (&gt; 28); <code>make-reader</code> bad bounds</td><td>Caller bug / limit; never a peer's fault.</td></tr>
+      <tr><td><code>value-out-of-range</code></td><td>encode-error</td><td><code>check-signed-32</code> (put-int), <code>check-unsigned-32</code> (put-uint), <code>check-object-id</code> (put-object/put-new-id/begin-message), <code>put-fixed</code>, <code>put-fd</code></td><td>Lisp value cannot be represented on the wire.</td></tr>
+      <tr><td><code>message-too-large</code></td><td>wire-error</td><td><code>end-message</code> (encode), <code>decode-header</code> (decode)</td><td>Size above <code>*max-message-size*</code> (default 65532; a dynamic parameter for tightening per connection).</td></tr>
+      <tr><td><code>unsupported-host-endianness</code></td><td>wire-error</td><td>load-time <code>host-little-endian-p</code></td><td>Big-endian host; the codec assumes little-endian like libwayland. Raised at load, not per message.</td></tr>
+      <tr><td><code>decode-error</code></td><td>wire-error</td><td>base class for peer-malformed input</td><td>Peer's fault; server turns it into <code>wl_display.error</code> / disconnect.</td></tr>
+      <tr><td><code>truncated-message</code></td><td>decode-error</td><td><code>need</code> in every <code>read-*</code>, string/array padding checks</td><td>Argument needs more octets than remain in the message body.</td></tr>
+      <tr><td><code>invalid-message-header</code></td><td>decode-error</td><td><code>decode-header</code></td><td>Object id 0, size &lt; 8, or size not a multiple of 4.</td></tr>
+      <tr><td><code>invalid-string</code></td><td>decode-error</td><td><code>read-string</code></td><td>Declared length does not end in NUL (or NUL outside body).</td></tr>
+      <tr><td><code>invalid-array</code></td><td>decode-error</td><td>defined; currently array bounds use <code>truncated-message</code> via <code>need</code></td><td>Reserved for malformed arrays; kept in the exported condition surface.</td></tr>
+      <tr><td><code>missing-fd</code></td><td>decode-error</td><td><code>read-fd</code></td><td>An <code>:fd</code> argument was declared but the arrival queue is empty.</td></tr>
+    </tbody>
+  </table>
+  <p>
+    <code>wayland.io</code> adds its own two descriptor conditions outside this hierarchy:
+    <code>truncated-descriptors</code> (kernel dropped descriptors during receive) and
+    <code>surplus-descriptors</code> (descriptors arrived that no message claimed). They
+    close the loop with <code>missing-fd</code> so descriptor accounting is exact in both
+    directions.
+  </p>
+</section>
+
+<section id="uses">
+  <h2 class="sec"><span class="num">07</span> What <code>wayland.wire</code> uses</h2>
+  <p>
+    This is the shortest section in the document because the answer is deliberately tiny.
+    <code>wayland.wire</code> is a <strong>leaf package</strong>:
+  </p>
+  <pre><code>(uiop:define-package #:wayland.wire
+  (:use #:cl)
+  (:documentation "Wayland wire format: message framing, argument encoding and decoding,
+and file-descriptor bookkeeping. No socket, object table or interface code lives here; the
+package turns Lisp values into octets and back."))</code></pre>
+  <table class="ref-table">
+    <thead><tr><th>Dependency</th><th>How it is used</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>ANSI CL (<code>:use #:cl</code>)</td><td><code>make-array</code>, <code>subseq</code>, <code>replace</code>, <code>loop</code>, <code>typep</code>, <code>ldb</code>, <code>ash</code>, <code>logand</code>/<code>logior</code>/<code>lognot</code>, <code>truncate</code>, <code>char-code</code>/<code>code-char</code>, <code>define-condition</code>, <code>format</code></td><td>All octet, string and condition mechanics are plain CL; no implementation-specific memory access in the codec itself.</td></tr>
+      <tr><td><code>sb-sys</code> (SBCL, only under <code>#+sbcl</code>)</td><td><code>with-pinned-objects</code>, <code>vector-sap</code>, <code>sap-ref-32</code> inside <code>host-little-endian-p</code> at line 104</td><td>One load-time byte-order probe: store 1 in byte 0 of a 4-octet vector and read it back as a u32. Other implementations return <code>t</code> and assume little-endian. Failure signals <code>unsupported-host-endianness</code> via <code>eval-when (:load-toplevel :execute)</code>.</td></tr>
+      <tr><td>Its own helpers</td><td><code>load-u32</code>, <code>store-u32-at</code>, <code>pad4</code>, <code>string-to-utf8</code>, <code>utf8-to-string</code>, <code>fixed-to-rational</code>, <code>rational-to-fixed</code>, <code>need</code></td><td>Everything else is in the same file; no cross-package calls.</td></tr>
+    </tbody>
+  </table>
+  <div class="callout green">
+    <span class="title">What is intentionally absent</span>
+    <p>
+      <code>wayland.wire</code> does not use <code>wayland.ffi</code> (no syscalls),
+      <code>wayland.io</code> (the layer above it), <code>wayland.object</code> (no object
+      tables or id allocation), <code>wayland.protocol</code> (no schema or interface names),
+      <code>wayland.reactor</code> (no event loop), <code>wayland.codegen</code>,
+      <code>cffi</code>, <code>uiop</code>, or any native library. In the ASDF file
+      <code>cl-wayland-core.asd</code>, <code>wire.lisp</code> loads before every other core
+      file except package definitions. Its only load-time conditional is the SBCL endian probe.
+    </p>
+  </div>
+</section>
+
+<section id="users">
+  <h2 class="sec"><span class="num">08</span> Who uses <code>wayland.wire</code>, and why</h2>
+  <p>
+    The package is imported by only three hand-written packages directly —
+    <code>wayland.io</code> (whole package via <code>:use</code>), <code>wayland.server</code>
+    (selected symbols via <code>:import-from</code>), and <code>wayland.client</code>
+    (selected symbols via <code>:import-from</code>) — plus two framework modules that take
+    local nicknames for helper reuse (<code>cf.dmabuf</code>, <code>cf.dbus</code>). The
+    rest of the tree reaches it transitively through transport/server/client, or through
+    generated protocol code and the external Wayland peers on the other end of the socket.
+  </p>
+  <div class="figure">
+    <svg viewBox="0 0 1100 780" role="img" aria-label="wayland.wire in the dependency graph">
+<defs><marker id="ar1" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="var(--muted)"/></marker></defs>
+<rect x="360" y="300" width="380" height="170" rx="9" class="dbox acc"/>
+<text x="550.0" y="357.0" class="dtext dname" text-anchor="middle" >wayland.wire</text>
+<text x="550.0" y="371.0" class="dtext dsub" text-anchor="middle" >message-buffer (encode) · reader (decode)</text>
+<text x="550.0" y="384.0" class="dtext dsub" text-anchor="middle" >typed put-* / read-* argument codecs</text>
+<text x="550.0" y="397.0" class="dtext dsub" text-anchor="middle" >fd queue bookkeeping · pad4 · lenient UTF-8</text>
+<text x="550.0" y="410.0" class="dtext dsub" text-anchor="middle" >fixed 24.8 ↔ exact rationals · u32/u64 helpers</text>
+<text x="550.0" y="423.0" class="dtext dsub" text-anchor="middle" >wire-error hierarchy · load-time endian check</text>
+<rect x="40" y="30" width="310" height="90" rx="9" class="dbox grn"/>
+<text x="195.0" y="60.0" class="dtext dname" text-anchor="middle" >wayland.io</text>
+<text x="195.0" y="74.0" class="dtext dsub" text-anchor="middle" >transport: flush-buffer / pump</text>
+<text x="195.0" y="87.0" class="dtext dsub" text-anchor="middle" >owns socket + input-buffer</text>
+<text x="195.0" y="100.0" class="dtext dsub" text-anchor="middle" >only package that :uses wayland.wire</text>
+<rect x="395" y="30" width="310" height="90" rx="9" class="dbox grn"/>
+<text x="550.0" y="60.0" class="dtext dname" text-anchor="middle" >wayland.server</text>
+<text x="550.0" y="74.0" class="dtext dsub" text-anchor="middle" >client.lisp · objects.lisp</text>
+<text x="550.0" y="87.0" class="dtext dsub" text-anchor="middle" >dispatch.lisp · events.lisp</text>
+<text x="550.0" y="100.0" class="dtext dsub" text-anchor="middle" >request decode / event encode</text>
+<rect x="750" y="30" width="310" height="90" rx="9" class="dbox grn"/>
+<text x="905.0" y="60.0" class="dtext dname" text-anchor="middle" >wayland.client</text>
+<text x="905.0" y="74.0" class="dtext dsub" text-anchor="middle" >display.lisp · proxy.lisp</text>
+<text x="905.0" y="87.0" class="dtext dsub" text-anchor="middle" >dmabuf.lisp (load-u32/u64)</text>
+<text x="905.0" y="100.0" class="dtext dsub" text-anchor="middle" >request encode / event decode</text>
+<path d="M 195 120 L 195 200 L 430 200 L 430 294" class="darrow" marker-end="url(#ar1)"/>
+<path d="M 550 120 L 550 294" class="darrow" marker-end="url(#ar1)"/>
+<path d="M 905 120 L 905 200 L 670 200 L 670 294" class="darrow" marker-end="url(#ar1)"/>
+<text x="195" y="142" class="dtext dsmall" text-anchor="start" >full codec + framing</text>
+<text x="550" y="142" class="dtext dsmall" text-anchor="middle" >typed decode / encode</text>
+<text x="905" y="142" class="dtext dsmall" text-anchor="end" >typed encode / decode</text>
+<rect x="30" y="270" width="260" height="92" rx="9" class="dbox amb"/>
+<text x="160.0" y="301.0" class="dtext dname" text-anchor="middle" >cf.dmabuf</text>
+<text x="160.0" y="315.0" class="dtext dsub" text-anchor="middle" >linux-dmabuf feedback table + dev_t</text>
+<text x="160.0" y="328.0" class="dtext dsub" text-anchor="middle" >store-u32-at / store-u64-at only</text>
+<text x="160.0" y="341.0" class="dtext dsub" text-anchor="middle" >not Wayland message framing</text>
+<rect x="810" y="270" width="260" height="92" rx="9" class="dbox amb"/>
+<text x="940.0" y="301.0" class="dtext dname" text-anchor="middle" >cf.dbus</text>
+<text x="940.0" y="315.0" class="dtext dsub" text-anchor="middle" >D-Bus strings, signatures, auth lines</text>
+<text x="940.0" y="328.0" class="dtext dsub" text-anchor="middle" >string-to-utf8 / utf8-to-string only</text>
+<text x="940.0" y="341.0" class="dtext dsub" text-anchor="middle" >D-Bus has its own framing</text>
+<path d="M 290 316 L 354 316" class="darrow" marker-end="url(#ar1)"/>
+<path d="M 810 316 L 746 316" class="darrow" marker-end="url(#ar1)"/>
+<rect x="30" y="405" width="260" height="100" rx="9" class="dbox"/>
+<text x="160.0" y="440.0" class="dtext dname" text-anchor="middle" >generated protocol packages</text>
+<text x="160.0" y="454.0" class="dtext dsub" text-anchor="middle" >WAYLAND · XDG-SHELL · LINUX-DMABUF-V1 …</text>
+<text x="160.0" y="467.0" class="dtext dsub" text-anchor="middle" >schema metadata + request/event generics</text>
+<text x="160.0" y="480.0" class="dtext dsub" text-anchor="middle" >no direct wire calls: proxy/dispatch do it</text>
+<path d="M 160 405 L 160 380 L 354 380" class="darrow" marker-end="url(#ar1)"/>
+<text x="178" y="390" class="dtext dsmall" text-anchor="start" >schema drives dispatch type case</text>
+<rect x="370" y="560" width="350" height="100" rx="9" class="dbox"/>
+<text x="545.0" y="595.0" class="dtext dname" text-anchor="middle" >tests / fuzzers / scripts</text>
+<text x="545.0" y="609.0" class="dtext dsub" text-anchor="middle" >unit/wire · unit/io · client/server suites</text>
+<text x="545.0" y="622.0" class="dtext dsub" text-anchor="middle" >fuzz.lisp · client-fuzz.lisp · soak.lisp</text>
+<text x="545.0" y="635.0" class="dtext dsub" text-anchor="middle" >byte-exact expectations &amp; raw peers</text>
+<rect x="750" y="560" width="320" height="100" rx="9" class="dbox"/>
+<text x="910.0" y="595.0" class="dtext dname" text-anchor="middle" >external Wayland peers</text>
+<text x="910.0" y="609.0" class="dtext dsub" text-anchor="middle" >C libwayland clients, GL/Vulkan WSI,</text>
+<text x="910.0" y="622.0" class="dtext dsub" text-anchor="middle" >toolkits, bars, nested parent compositor</text>
+<text x="910.0" y="635.0" class="dtext dsub" text-anchor="middle" >same bytes on the socket; no shared code</text>
+<path d="M 545 560 L 545 474" class="darrow" marker-end="url(#ar1)"/>
+<rect x="330" y="690" width="440" height="66" rx="9" class="dbox grn"/>
+<text x="550.0" y="708.0" class="dtext dname" text-anchor="middle" >what wayland.wire uses</text>
+<text x="550.0" y="722.0" class="dtext dsub" text-anchor="middle" >ANSI CL only (:use #:cl + CL arrays/strings/conditions)</text>
+<text x="550.0" y="735.0" class="dtext dsub" text-anchor="middle" >#+sbcl sb-sys pinned-vector probe at load time</text>
+<text x="550.0" y="748.0" class="dtext dsub" text-anchor="middle" >nothing else in the repository; no CFFI, no sockets</text>
+<path d="M 360 430 L 310 430 L 310 723 L 324 723" class="darrow" marker-end="url(#ar1)"/>
+<text x="316" y="598" class="dtext dsmall" text-anchor="end" >uses</text>
+</svg>
+    <div class="figcap"><strong>Figure 1 &middot; <code>wayland.wire</code> and its neighbours.</strong>
+      Direct consumers and exactly what each uses; what the codec itself uses is the small
+      box at the bottom. Generated protocol packages and external Wayland peers do not call
+      the codec directly, but dictate the bytes through schemas and the socket.</div>
+  </div>
+  <table class="ref-table">
+    <thead><tr><th>Module / file</th><th>Uses from <code>wayland.wire</code></th><th>What the module does</th><th>Why it needs the codec</th></tr></thead>
+    <tbody>
+      <tr><td><code>wayland.io</code><br><code>cl-wayland-core/src/io.lisp</code></td><td><code>message-buffer</code>, <code>buffer-size</code>, <code>buffer-octets</code>, <code>buffer-fds</code>, <code>trim-buffer</code>, <code>decode-header</code>, <code>make-reader</code>, <code>reader-fds-consumed</code>, <code>+header-size+</code>, <code>+max-fds-per-flush+</code>; type <code>reader</code></td><td>Socket transport: <code>flush-buffer</code> writes a wire buffer + descriptors; <code>pump</code>/<code>drain-input</code> reads octets, buffers partial messages, builds one reader per message, manages the arrival fd queue.</td><td>The only package that bridges <code>wayland.wire</code> and <code>wayland.ffi</code>. It needs the codec's header framing, bounds-checked reader constructor, fd-claim count and buffer trimming so it owns sockets without knowing any argument layout.</td></tr>
+      <tr><td><code>wayland.server</code><br><code>objects.lisp</code>, <code>client.lisp</code>, <code>dispatch.lisp</code>, <code>events.lisp</code></td><td>Buffer creation/trimming: <code>make-message-buffer</code>, <code>buffer-size</code>, <code>buffer-fds</code>, <code>buffer-fd-count</code>, <code>clear-message-buffer</code>. Readers: <code>reader</code>, <code>read-int/uint/fixed/string/object/array/fd</code>, <code>reader-done-p</code>, <code>reader-remaining</code>. Writers: <code>begin-message</code>, <code>end-message</code>, <code>put-int/uint/fixed/string/object/new-id/array/fd</code>. Condition: <code>wire-error</code>.</td><td>One <code>message-buffer</code> per client output; decodes each client request body per schema into Lisp arguments; encodes every server event per schema; flushes queued events and tracks congestion; maps codec failures into <code>wl_display.error</code> and teardown.</td><td>The server owns protocol semantics and per-client state, while the codec owns byte layout, u32/fixed/UTF-8 conversion, padding and bounds. Schema-driven dispatch chooses <em>which</em> reader/writer to call; the codec makes the call safe.</td></tr>
+      <tr><td><code>wayland.client</code><br><code>display.lisp</code>, <code>proxy.lisp</code></td><td>Output/input slots: <code>make-message-buffer</code>, <code>buffer-size</code>; request encoding: <code>begin-message</code>, <code>end-message</code>, <code>put-*</code>; event decode: <code>reader</code>, <code>read-*</code>, <code>reader-done-p</code>, <code>reader-remaining</code>.</td><td>Client side display, proxies and schema-driven request/event marshalling; generated request methods call <code>send-request</code>; generated events are decoded by <code>decode-argument</code> and dispatched to hooks/CLOS methods.</td><td>Mirror of the server side: a Lisp client (tests, <code>demo-globals</code>, the nested backend) must emit the same bytes a libwayland client would and parse the compositor's replies with the same strictness.</td></tr>
+      <tr><td><code>wayland.client</code><br><code>dmabuf.lisp</code></td><td><code>load-u32</code>, <code>load-u64</code> only</td><td>Client half of <code>zwp_linux_dmabuf_feedback_v1</code>: parses the compositor's <code>format_table</code> memfd (16-octet records) and <code>dev_t</code> arrays.</td><td>Reuses the little-endian integer helpers for a binary table whose records are 16 octets: u32 fourcc, four pad octets, u64 modifier. Not a Wayland message itself.</td></tr>
+      <tr><td><code>cf.dmabuf</code><br><code>cl-compositor-framework/src/dmabuf.lisp</code></td><td><code>store-u32-at</code>, <code>store-u64-at</code> only</td><td>Server half of <code>zwp_linux_dmabuf_v1</code>: builds the format-table memfd and <code>dev_t</code> arrays sent to clients (<code>format-table-octets</code>, <code>dev-t-octets</code>).</td><td>Same record format from the writing side; the helpers guarantee the client's <code>load-u32</code>/<code>load-u64</code> in <code>wayland.client.dmabuf</code> reads what the compositor wrote. Not message framing or schema dispatch.</td></tr>
+      <tr><td><code>cf.dbus</code><br><code>cl-compositor-framework/src/dbus.lisp</code></td><td><code>string-to-utf8</code>, <code>utf8-to-string</code> only</td><td>Minimal D-Bus client for logind: D-Bus marshalling of strings, signatures, auth lines and object paths.</td><td>Reuses the strict encode/lenient decode UTF-8 helpers for another wire format; D-Bus has its own writer/reader, padding and fd index scheme (it only shares UTF-8 text conversion, not framing or fd queues).</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="users-io">8.1 <code>wayland.io</code> — the transport that owns the socket</h3>
+  <p>
+    <code>wayland.io</code> is defined with <code>(:use #:cl #:wayland.wire)</code>, so every
+    exported wire symbol is in scope. It is the layer that makes the codec usable on a real
+    connection:
+  </p>
+  <ul>
+    <li><code>flush-buffer(socket, buffer)</code> takes a <code>wayland.wire:message-buffer</code>.
+      It reads <code>buffer-size</code>, passes <code>buffer-octets</code> and
+      <code>buffer-fds</code> to <code>wayland.ffi:send-with-ancillary</code>, and on a positive
+      write calls <code>trim-buffer(buffer, written, :drop-fds t)</code>. If the buffer is empty
+      it returns 0 without touching the socket.</li>
+    <li><code>pump(socket, input-buffer, handler &amp;key max-receives stop-p)</code> receives
+      raw octets and fds into its own <code>input-buffer</code>; <code>drain-input</code> calls
+      <code>decode-header</code> to split complete frames, <code>make-reader</code> for each
+      body with the current fd vector, invokes the handler, then removes
+      <code>reader-fds-consumed</code> fds and compacts the partial tail. It caps receives per
+      call and respects a <code>stop-p</code> predicate (server dispatch budget) without
+      consuming the pending message.</li>
+    <li>It owns the two transport-level descriptor conditions:
+      <code>truncated-descriptors</code> and <code>surplus-descriptors</code>. Both are
+      <code>wayland.io</code> conditions, not <code>wayland.wire</code> conditions, because
+      they concern kernel ancillary data rather than message bytes.</li>
+  </ul>
+  <p>
+    Why <code>wayland.io</code> needs <code>wayland.wire</code>: the socket is a byte stream,
+    not a message stream. Only the codec knows the 8-octet header layout, the padding rules
+    and the reader's bounds checks; without it the transport would duplicate the entire
+    framing/argument grammar. Conversely, <code>wayland.wire</code> never needs
+    <code>wayland.io</code>; the dependency runs one way, and tests can drive the codec with
+    in-memory vectors.
+  </p>
+
+  <h3 id="users-server">8.2 <code>wayland.server</code> — protocol semantics over the codec</h3>
+  <p>
+    The server package imports selected wire symbols (not <code>:use</code>) so its own
+    names stay explicit; it uses them in four files:
+  </p>
+  <table class="ref-table">
+    <thead><tr><th>Server file</th><th>Exactly what it calls</th><th>Role</th></tr></thead>
+    <tbody>
+      <tr><td><code>objects.lisp</code></td><td><code>make-message-buffer</code> in the <code>client</code> class slot <code>output</code>: <code>(output :initform (make-message-buffer :capacity 4096) :reader client-output)</code></td><td>Every accepted client gets one outbound message buffer; its <code>input</code> slot is <code>wayland.io:make-input-buffer</code>.</td></tr>
+      <tr><td><code>events.lisp</code></td><td><code>begin-message</code>, <code>end-message</code>, <code>put-int</code>, <code>put-uint</code>, <code>put-fixed</code>, <code>put-string</code>, <code>put-object</code>, <code>put-new-id</code>, <code>put-array</code>, <code>put-fd</code></td><td><code>send-event</code> is the single outbound path. It checks destroyed resources and per-event <code>:since</code> against <code>resource-version</code>, then encodes arguments from the schema's <code>message-args</code> through <code>encode-event-argument</code>. All generated event methods (<code>wl-output.mode</code>, <code>xdg-toplevel.configure</code>, <code>zwp-linux-buffer-params-v1.created</code>, …) forward here.</td></tr>
+      <tr><td><code>dispatch.lisp</code></td><td><code>read-uint</code> (new ids), <code>read-int</code>, <code>read-uint</code>, <code>read-fixed</code>, <code>read-string</code>, <code>read-object</code>, <code>read-array</code>, <code>read-fd</code>, <code>reader-done-p</code>, <code>reader-remaining</code>, <code>reader</code> type, and <code>(wayland.wire:wire-error …)</code> handler</td><td><code>dispatch-message</code> resolves the resource and request, then <code>call-request</code> decodes arguments in schema order with <code>decode-request-argument</code>, collects <code>new_id</code>s separately, rejects leftovers, and turns any <code>wire-error</code> into a <code>wl-protocol-error</code> with the interface/request named.</td></tr>
+      <tr><td><code>client.lisp</code></td><td><code>buffer-size</code>, <code>buffer-fds</code>, <code>buffer-fd-count</code>, <code>clear-message-buffer</code>, <code>wire-error</code></td><td><code>flush-client</code> loops on <code>buffer-size</code>, passes the buffer to <code>wayland.io:flush-buffer</code>, closes server copies of sent fds, and updates epoll interest using <code>client-congested-p</code> (64 KiB high-water mark on <code>buffer-size</code>). <code>teardown-client</code> closes lingering output fds then <code>clear-message-buffer</code>. <code>service-client</code> maps <code>wire-error</code> to <code>fail-client</code>; <code>unexpected-error-p</code> treats it as an expected client-caused condition.</td></tr>
+    </tbody>
+  </table>
+  <p>
+    Why the server needs the codec: it faces untrusted bytes from every client on a public
+    socket, and it must produce byte streams every libwayland client accepts. The codec's
+    bounds checks are the first line of defence (<code>decode-header</code> rejects illegal
+    sizes before allocation; every reader uses <code>need</code>; UTF-8 decode never throws;
+    malformed messages become conditions the connection handler can classify). The server's
+    schema-driven dispatch layer supplies the meaning — which reader/writer to call for
+    <code>:int</code> vs <code>:object</code>, how <code>new_id</code>s get claimed, which
+    resource owns the message — while the codec guarantees the byte grammar.
+  </p>
+
+  <h3 id="users-client">8.3 <code>wayland.client</code> — the mirror image</h3>
+  <ul>
+    <li><strong>Display slots</strong> (<code>display.lisp</code>): <code>input</code> is a
+      <code>wayland.io:input-buffer</code>; <code>output</code> is a
+      <code>wayland.wire:message-buffer</code> (<code>:capacity 4096</code>).
+      <code>pending-output-p</code> is <code>(plusp (buffer-size (display-output display)))</code>.
+      <code>flush</code> calls <code>wayland.io:flush-buffer</code>;
+      <code>receive-messages</code> calls <code>wayland.io:pump</code> and catches
+      <code>surplus-descriptors</code> as a <code>protocol-error</code>;
+      <code>dispatch-message</code> checks <code>reader-done-p</code> and reports
+      <code>reader-remaining</code> if an event leaves octets undecoded.</li>
+    <li><strong>Proxies</strong> (<code>proxy.lisp</code>): <code>send-request(object, request,
+      &amp;rest arguments)</code> checks argument count, calls <code>begin-message</code> on
+      the display output with <code>(proxy-id object)</code> and <code>message-opcode</code>,
+      loops over <code>message-args</code> calling <code>encode-argument</code> (the same
+      <code>ecase</code> over eight types: <code>put-int</code>, <code>put-uint</code>,
+      <code>put-fixed</code>, <code>put-string</code>, <code>put-object</code>, <code>put-new-id</code>,
+      <code>put-array</code>, <code>put-fd</code>), then <code>end-message</code>.
+      <code>decode-argument</code> is the inverse for incoming events: <code>read-int</code>,
+      <code>read-uint</code>, <code>read-fixed</code>, <code>read-string</code>,
+      <code>read-object</code> (resolves id to a proxy or passes integer through),
+      <code>read-uint</code> for server-chosen new ids (registering a proxy),
+      <code>read-array</code>, <code>read-fd</code>.</li>
+    <li><strong>Generated protocol packages</strong> (WAYLAND, XDG-SHELL, …): a generated
+      request method in a client module is a hand-written specialization that calls
+      <code>send-request</code> (or <code>allocate-child</code> + <code>send-request</code>);
+      generated event generic functions are called by <code>run-event-handlers</code> after
+      <code>decode-argument</code>. The generated metadata package itself imports only
+      <code>wayland.protocol</code> macros; it never calls <code>wayland.wire</code>. That is
+      why a protocol XML change updates schema metadata and the dispatch <code>ecase</code>
+      without touching the codec — unless a genuinely new wire type is added.</li>
+    <li><strong>dmabuf feedback reader</strong> (<code>dmabuf.lisp</code>): after
+      <code>format-table</code> maps the fd into memory, <code>table-pairs</code> loops over
+      16-octet records calling <code>load-u32</code> at offset 0 and <code>load-u64</code> at
+      offset 8; <code>main-device</code> and <code>tranche-target-device</code> call
+      <code>load-u64</code> on the 8-octet <code>dev_t</code> array. It does not use
+      <code>message-buffer</code> or <code>reader</code>; it only shares the little-endian
+      helpers with <code>cf.dmabuf</code>.</li>
+  </ul>
+  <p>
+    Why the client needs the codec: it is the same protocol in the opposite direction.
+    <code>wayland.client</code> is used directly by <code>cl-wayland-client</code> tests,
+    <code>demo-globals</code>, and critically by
+    <code>cl-compositor-framework/src/nested.lisp</code>: a nested rattoon or tinywl session is
+    a client of its parent compositor, so its parent connection runs through
+    <code>wayland.client</code> → <code>proxy.lisp</code>/<code>display.lisp</code> →
+    <code>wayland.io</code> → <code>wayland.wire</code>. Inside one image, a nested session
+    therefore has two live codec paths at once: its own server side serving inner clients
+    and its client side talking to the parent.
+  </p>
+
+  <h3 id="users-framework">8.4 <code>cl-compositor-framework</code> — helper reuse, not message framing</h3>
+  <table class="ref-table">
+    <thead><tr><th>Module</th><th>Use of wayland.wire</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>cf.dmabuf</code><br><code>cl-compositor-framework/src/dmabuf.lisp</code></td><td>Local nickname <code>wire</code> (SBCL package-local alias) for <code>store-u32-at</code> and <code>store-u64-at</code> in <code>format-table-octets</code> and <code>dev-t-octets</code>.</td><td>linux-dmabuf v4/v5 feedback sends a <code>format_table</code> as a memfd whose records are exactly 16 octets: u32 fourcc, four padding octets, u64 modifier, in little-endian native order; <code>main_device</code> and tranche target devices are 8-octet <code>dev_t</code> values. The helpers guarantee matching byte order with <code>wayland.client.dmabuf</code>'s <code>load-u32</code>/<code>load-u64</code>. <code>cf.dmabuf</code> does not use wire framing, readers or fd queues; its Wayland protocol requests/events go through <code>wayland.server</code>.</td></tr>
+      <tr><td><code>cf.dbus</code><br><code>cl-compositor-framework/src/dbus.lisp</code></td><td>Local nickname <code>wire</code> for <code>string-to-utf8</code> and <code>utf8-to-string</code> in <code>writer-string</code>, <code>writer-signature</code>, <code>reader-string</code>, <code>reader-signature</code>, the auth handshake and line reading.</td><td>D-Bus is another wire protocol with its own framing, padding, endianness handling and fd-index scheme (implemented locally in <code>dbus.lisp</code>, including its own <code>set-uint32</code>/<code>get-uint32</code>). It shares only UTF-8 text conversion: strict encode on output, lenient decode on input.</td></tr>
+      <tr><td><code>cf.backend.nested</code></td><td>No direct import; calls <code>wayland.client</code> through its local <code>wc:</code> nickname.</td><td>A nested compositor is a Wayland client of its parent; every parent request/event passes through <code>wayland.client</code>'s proxies and display, hence through <code>wayland.wire</code>. Likewise <code>rattoon</code> and <code>cl-tinywl</code> reach the codec only through the framework/server/client layers; their own packages do not import <code>wayland.wire</code>.</td></tr>
+    </tbody>
+  </table>
+  <p>
+    The rest of the framework — renderers, scene, DRM/VT, libinput, XKB, dmabuf's
+    <code>params</code> resource, session lock, layer shell, etc. — never imports
+    <code>wayland.wire</code> directly. Their Wayland message traffic goes through
+    <code>wayland.server</code>'s dispatch and events functions, which do. This is the
+    practical meaning of the dependency diagram: the codec sits under the transport and the
+    two protocol dispatch layers, not under the compositor policy directly.
+  </p>
+
+  <h3 id="users-apps">8.5 <code>cl-tinywl</code>, <code>rattoon</code> and external processes</h3>
+  <ul>
+    <li><strong><code>cl-tinywl</code> and <code>rattoon</code>:</strong> neither package
+      imports <code>wayland.wire</code>. They call framework/server functions and hold
+      protocol resources; every request from a client and every event to a client is encoded
+      or decoded by <code>wayland.server</code> using <code>wayland.wire</code>. A nested
+      session of either also runs the client side through <code>wayland.client</code>, so the
+      same process uses <code>wayland.wire</code> twice (server codec for inner clients,
+      client codec for the parent connection).</li>
+    <li><strong>External Wayland clients</strong> — C programs linked to libwayland, GL/EGL
+      clients, Vulkan WSI clients, toolkits, terminals, bars, lockers, <code>wayland-info</code>,
+      <code>weston-simple-shm</code>, <code>swaylock</code>, <code>xwayland-satellite</code> —
+      do not share our code, but they speak exactly this wire format over
+      <code>AF_UNIX</code>. Our server's <code>wayland.wire</code> is the receiving/sending
+      side of that conversation; the 8-octet header, padding, UTF-8 string and ancillary fd
+      conventions are libwayland-compatible (including the 28-descriptor cmsg window and the
+      <code>NIL</code> vs <code>""</code> null-string distinction).</li>
+    <li><strong>Nested parent compositor (another process):</strong> our <code>wayland.client</code>
+      encodes requests to the parent and decodes its events using <code>wayland.wire</code>;
+      the parent may be any Wayland compositor. The nested session's own clients connect to
+      its server side, which also runs <code>wayland.wire</code>.</li>
+    <li><strong>Non-Wayland subsystems:</strong> libinput devices, DRM/atomic KMS, EGL/GLES2,
+      libseat, libxkbcommon and the logind D-Bus socket do not touch <code>wayland.wire</code>.
+      The one adjacent use is <code>cf.dbus</code>'s UTF-8 helper reuse; D-Bus messages and
+      descriptors use their own framing and <code>wayland.ffi</code>'s ancillary send/receive
+      primitives. The Wayland wire format exists only on the Wayland socket boundary.</li>
+  </ul>
+
+  <h3 id="users-tests">8.6 Tests, fuzzers and scripts — peers built from the codec</h3>
+  <table class="ref-table">
+    <thead><tr><th>File</th><th>How it uses <code>wayland.wire</code></th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><code>tests/unit/wire.lisp</code></td><td>Byte-exact and roundtrip tests: hand-written expected octet vectors compared with <code>buffer-contents</code>; <code>begin-message</code>/<code>end-message</code>/<code>put-*</code>, header decoding, reader bounds, <code>:fd</code> queue limits, UTF-8, fixed conversions, error conditions.</td><td>The codec contract is byte-level; expected bytes are written by hand rather than recomputed with the same helpers, so the tests prove the format independently.</td></tr>
+      <tr><td><code>tests/unit/io.lisp</code></td><td>Builds messages with <code>make-message-buffer</code>/<code>begin-message</code>/<code>put-*</code>/<code>end-message</code> and reads with <code>make-reader</code>/<code>read-*</code> across a real <code>socketpair</code> and memfd descriptors; exercises 28-descriptor window, <code>trim-buffer</code>, partial reads, surplus/truncated fds.</td><td>Transport behavior can only be proven with real sockets/descriptors; the codec supplies exact messages without a client library.</td></tr>
+      <tr><td><code>tests/unit/client.lisp</code>, <code>server.lisp</code>, and protocol suites</td><td>Encode raw requests with <code>put-*</code> into a buffer and decode server events with <code>read-*</code>; alternatively drive <code>wayland.client</code> against a display.</td><td>Protocol state machines are tested without depending on an external client: the test is an independent peer built from the same codec.</td></tr>
+      <tr><td><code>tests/fuzz/fuzz.lisp</code></td><td>Feeds random octets to <code>decode-header</code> and random bodies through real request/event schemas using <code>make-reader</code>/<code>read-*</code>; encodes random values via <code>put-*</code>. Any <code>wire-error</code> is an acceptable rejection; any other condition, hang or leaked fd is a finding.</td><td>The decoder fuzzer proves malformed input stays inside the condition hierarchy and never crashes the image.</td></tr>
+      <tr><td><code>tests/fuzz/client-fuzz.lisp</code></td><td>Builds every adversarial message with the real encoder, then edits framing or values where intended; sends over a real connection and validates the server's reply framing with <code>decode-header</code>.</td><td>Peer fuzzing attacks the full server path; using the real encoder means any illegality is intentional, and framing validation catches malformed replies.</td></tr>
+      <tr><td><code>scripts/soak.lisp</code></td><td>Raw <code>make-message-buffer</code> + <code>begin-message</code>/<code>put-new-id</code>/<code>end-message</code> to send <code>wl_display.get_registry</code> + <code>wl_display.sync</code> for 10k connect/disconnect cycles, then <code>wayland.io:flush-buffer</code> + close.</td><td>Tests the server's partial/unread request handling and descriptor accounting without the client library.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="sequences">
+  <h2 class="sec"><span class="num">09</span> Three sequence walks</h2>
+  <h3>Server sends an event to a client</h3>
+  <p>
+    Every server event — from an output mode announcement to an xdg configure to a
+    <code>wl_buffer.release</code> — takes this path. The compositor calls a generated event
+    function; <code>events.lisp</code> checks alive/version and appends to the client's
+    <code>message-buffer</code>; the transport flushes at the end of the reactor cycle (or after
+    the render idle), and descriptors queued by the event travel in the same
+    <code>sendmsg</code>.
+  </p>
+  <div class="figure">
+    <svg viewBox="0 0 1100 830" role="img" aria-label="sequence diagram">
+<defs><marker id="arw1" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="var(--muted)"/></marker></defs>
+<rect x="7.0" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="86.0" y="37" class="dtext dname" text-anchor="middle" >Compositor code</text>
+<text x="86.0" y="53" class="dtext dsmall" text-anchor="middle" >e.g. CF display / protocol</text>
+<line x1="86.0" y1="66" x2="86.0" y2="814" class="dlife"/>
+<rect x="192.6" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="271.6" y="37" class="dtext dname" text-anchor="middle" >wayland.server events</text>
+<text x="271.6" y="53" class="dtext dsmall" text-anchor="middle" >send-event / encode-event-argument</text>
+<line x1="271.6" y1="66" x2="271.6" y2="814" class="dlife"/>
+<rect x="378.2" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="457.2" y="37" class="dtext dname" text-anchor="middle" >wayland.wire</text>
+<text x="457.2" y="53" class="dtext dsmall" text-anchor="middle" >message-buffer</text>
+<line x1="457.2" y1="66" x2="457.2" y2="814" class="dlife"/>
+<rect x="563.8" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="642.8" y="37" class="dtext dname" text-anchor="middle" >client-output</text>
+<text x="642.8" y="53" class="dtext dsmall" text-anchor="middle" >queued per client</text>
+<line x1="642.8" y1="66" x2="642.8" y2="814" class="dlife"/>
+<rect x="749.4" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="828.4" y="37" class="dtext dname" text-anchor="middle" >wayland.io + ffi</text>
+<text x="828.4" y="53" class="dtext dsmall" text-anchor="middle" >flush-buffer → sendmsg</text>
+<line x1="828.4" y1="66" x2="828.4" y2="814" class="dlife"/>
+<rect x="935.0" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="1014.0" y="37" class="dtext dname" text-anchor="middle" >peer</text>
+<text x="1014.0" y="53" class="dtext dsmall" text-anchor="middle" >Wayland client process</text>
+<line x1="1014.0" y1="66" x2="1014.0" y2="814" class="dlife"/>
+<path d="M 92.0 154 L 263.6 154" class="darrow" marker-end="url(#arw1)"/>
+<text x="178.8" y="110" class="dtext dlbl" text-anchor="middle" >generated event method, e.g.</text>
+<text x="178.8" y="122" class="dtext dlbl" text-anchor="middle" >(wl-output.mode output …)</text>
+<text x="178.8" y="134" class="dtext dlbl" text-anchor="middle" >→ send-event(resource,</text>
+<text x="178.8" y="146" class="dtext dlbl" text-anchor="middle" >opcode, arguments)</text>
+<path d="M 265.6 240 L 279.6 240" class="darrow" marker-end="url(#arw1)"/>
+<text x="271.6" y="184" class="dtext dlbl" text-anchor="middle" >check resource destroyed-p</text>
+<text x="271.6" y="196" class="dtext dlbl" text-anchor="middle" >/ event :since vs</text>
+<text x="271.6" y="208" class="dtext dlbl" text-anchor="middle" >resource-version</text>
+<text x="271.6" y="220" class="dtext dlbl" text-anchor="middle" >(no bytes for a destroyed</text>
+<text x="271.6" y="232" class="dtext dlbl" text-anchor="middle" >or too-old resource)</text>
+<path d="M 277.6 314 L 449.2 314" class="darrow" marker-end="url(#arw1)"/>
+<text x="364.4" y="270" class="dtext dlbl" text-anchor="middle" >begin-message(client-output,</text>
+<text x="364.4" y="282" class="dtext dlbl" text-anchor="middle" >resource-id, opcode)</text>
+<text x="364.4" y="294" class="dtext dlbl" text-anchor="middle" >→ start offset; provisional</text>
+<text x="364.4" y="306" class="dtext dlbl" text-anchor="middle" >size 8</text>
+<path d="M 277.6 400 L 449.2 400" class="darrow" marker-end="url(#arw1)"/>
+<text x="364.4" y="344" class="dtext dlbl" text-anchor="middle" >encode-event-argument per</text>
+<text x="364.4" y="356" class="dtext dlbl" text-anchor="middle" >schema → put-int/uint/fixed/</text>
+<text x="364.4" y="368" class="dtext dlbl" text-anchor="middle" >string/object/new-</text>
+<text x="364.4" y="380" class="dtext dlbl" text-anchor="middle" >id/array/fd into the same</text>
+<text x="364.4" y="392" class="dtext dlbl" text-anchor="middle" >buffer</text>
+<path d="M 277.6 462 L 449.2 462" class="darrow" marker-end="url(#arw1)"/>
+<text x="364.4" y="430" class="dtext dlbl" text-anchor="middle" >end-message(buffer, start)</text>
+<text x="364.4" y="442" class="dtext dlbl" text-anchor="middle" >patch (size &lt;&lt; 16) | opcode;</text>
+<text x="364.4" y="454" class="dtext dlbl" text-anchor="middle" >check size limits</text>
+<path d="M 277.6 512 L 634.8 512" class="darrow" marker-end="url(#arw1)"/>
+<text x="457.2" y="492" class="dtext dlbl" text-anchor="middle" >event sits in client-output until flush</text>
+<text x="457.2" y="504" class="dtext dlbl" text-anchor="middle" >(epoll interest :read-write once buffer non-empty)</text>
+<path d="M 648.8 586 L 820.4 586" class="darrow" marker-end="url(#arw1)"/>
+<text x="735.5999999999999" y="542" class="dtext dlbl" text-anchor="middle" >srv:run-once end → flush-all</text>
+<text x="735.5999999999999" y="554" class="dtext dlbl" text-anchor="middle" >→ flush-client</text>
+<text x="735.5999999999999" y="566" class="dtext dlbl" text-anchor="middle" >→ wayland.io:flush-</text>
+<text x="735.5999999999999" y="578" class="dtext dlbl" text-anchor="middle" >buffer(socket, buffer)</text>
+<path d="M 834.4 672 L 1006.0 672" class="darrow" marker-end="url(#arw1)"/>
+<text x="921.2" y="616" class="dtext dlbl" text-anchor="middle" >ffi:send-with-</text>
+<text x="921.2" y="628" class="dtext dlbl" text-anchor="middle" >ancillary(socket, buffer-</text>
+<text x="921.2" y="640" class="dtext dlbl" text-anchor="middle" >octets, 0, size, buffer-fds)</text>
+<text x="921.2" y="652" class="dtext dlbl" text-anchor="middle" >sendmsg with SCM_RIGHTS for</text>
+<text x="921.2" y="664" class="dtext dlbl" text-anchor="middle" >queued fds</text>
+<path d="M 822.4 722 L 465.2 722" class="darrow dash" marker-end="url(#arw1)"/>
+<text x="642.8" y="702" class="dtext dlbl" text-anchor="middle" >on written &gt; 0: trim-buffer(buffer, written, :drop-fds t)</text>
+<text x="642.8" y="714" class="dtext dlbl" text-anchor="middle" >server flush-client then closes its copies of the sent fds</text>
+<path d="M 1014.0 740 h -36 v 56 h 30" class="darrow" marker-end="url(#arw1)"/>
+<text x="968.0" y="756" class="dtext dlbl" text-anchor="end" >peer reads octets + ancillary fds;</text>
+<text x="968.0" y="768" class="dtext dlbl" text-anchor="end" >its own codec</text>
+<text x="968.0" y="780" class="dtext dlbl" text-anchor="end" >decodes the same header and</text>
+<text x="968.0" y="792" class="dtext dlbl" text-anchor="end" >arguments</text>
+</svg>
+    <div class="figcap"><strong>Figure 6 &middot; Sequence: a server event from the compositor to a peer.</strong>
+      The peer may be a C libwayland client, a GL/Vulkan WSI client, or our own
+      <code>wayland.client</code>; on the other side of the socket it decodes the identical
+      header and arguments.</div>
+  </div>
+  <h3>Client sends a request carrying a file descriptor</h3>
+  <p>
+    <code>wl_shm.create_pool(new_id, fd, size)</code> and
+    <code>zwp_linux_buffer_params_v1.add(params, fd, plane_idx, …)</code> are the canonical
+    fd messages. The descriptor is a zero-octet argument in the body; <code>put-fd</code>
+    queues it; <code>wayland.ffi:send-with-ancillary</code> attaches it as SCM_RIGHTS; the
+    server's <code>input-buffer</code> queues it; <code>make-reader</code> hands it over to be
+    claimed by <code>read-fd</code>; and <code>reader-fds-consumed</code> removes exactly the
+    claimed descriptors from the front of the queue.
+  </p>
+  <div class="figure">
+    <svg viewBox="0 0 1100 733" role="img" aria-label="sequence diagram">
+<defs><marker id="arw2" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="var(--muted)"/></marker></defs>
+<rect x="7.0" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="86.0" y="37" class="dtext dname" text-anchor="middle" >Client app</text>
+<text x="86.0" y="53" class="dtext dsmall" text-anchor="middle" >GL/Vulkan toolkit or our client</text>
+<line x1="86.0" y1="66" x2="86.0" y2="717" class="dlife"/>
+<rect x="239.0" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="318.0" y="37" class="dtext dname" text-anchor="middle" >wayland.client proxy</text>
+<text x="318.0" y="53" class="dtext dsmall" text-anchor="middle" >send-request / encode</text>
+<line x1="318.0" y1="66" x2="318.0" y2="717" class="dlife"/>
+<rect x="471.0" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="550.0" y="37" class="dtext dname" text-anchor="middle" >wayland.wire</text>
+<text x="550.0" y="53" class="dtext dsmall" text-anchor="middle" >message-buffer</text>
+<line x1="550.0" y1="66" x2="550.0" y2="717" class="dlife"/>
+<rect x="703.0" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="782.0" y="37" class="dtext dname" text-anchor="middle" >wayland.io + ffi</text>
+<text x="782.0" y="53" class="dtext dsmall" text-anchor="middle" >flush-buffer / pump + input-buffer</text>
+<line x1="782.0" y1="66" x2="782.0" y2="717" class="dlife"/>
+<rect x="935.0" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="1014.0" y="37" class="dtext dname" text-anchor="middle" >wayland.server dispatch</text>
+<text x="1014.0" y="53" class="dtext dsmall" text-anchor="middle" >decode-header → reader → resource</text>
+<line x1="1014.0" y1="66" x2="1014.0" y2="717" class="dlife"/>
+<path d="M 92.0 166 L 310.0 166" class="darrow" marker-end="url(#arw2)"/>
+<text x="202.0" y="110" class="dtext dlbl" text-anchor="middle" >client method, e.g.</text>
+<text x="202.0" y="122" class="dtext dlbl" text-anchor="middle" >wl_shm.create_pool(shm, fd, size)</text>
+<text x="202.0" y="134" class="dtext dlbl" text-anchor="middle" >allocates proxy id, calls send-</text>
+<text x="202.0" y="146" class="dtext dlbl" text-anchor="middle" >request(object, request, id, fd,</text>
+<text x="202.0" y="158" class="dtext dlbl" text-anchor="middle" >size)</text>
+<path d="M 324.0 240 L 542.0 240" class="darrow" marker-end="url(#arw2)"/>
+<text x="434.0" y="196" class="dtext dlbl" text-anchor="middle" >begin-message(display-output,</text>
+<text x="434.0" y="208" class="dtext dlbl" text-anchor="middle" >proxy-id, opcode)</text>
+<text x="434.0" y="220" class="dtext dlbl" text-anchor="middle" >put-new-id, put-fd(fd), put-</text>
+<text x="434.0" y="232" class="dtext dlbl" text-anchor="middle" >int(size), end-message</text>
+<path d="M 550.0 258 h 36 v 56 h -30" class="darrow" marker-end="url(#arw2)"/>
+<text x="596.0" y="274" class="dtext dlbl" text-anchor="start" >put-fd validates fd fixnum, queues</text>
+<text x="596.0" y="286" class="dtext dlbl" text-anchor="start" >it, writes 0 octets</text>
+<text x="596.0" y="298" class="dtext dlbl" text-anchor="start" >message body is 16 octets (header</text>
+<text x="596.0" y="310" class="dtext dlbl" text-anchor="start" >8 + two u32)</text>
+<path d="M 324.0 368 L 774.0 368" class="darrow" marker-end="url(#arw2)"/>
+<text x="550.0" y="348" class="dtext dlbl" text-anchor="middle" >flush(display) → wayland.io:flush-buffer(socket, display-output)</text>
+<text x="550.0" y="360" class="dtext dlbl" text-anchor="middle" >→ sendmsg + SCM_RIGHTS; trim-buffer drops queue</text>
+<path d="M 782.0 386 h 36 v 56 h -30" class="darrow" marker-end="url(#arw2)"/>
+<text x="828.0" y="402" class="dtext dlbl" text-anchor="start" >server epoll readable → service-</text>
+<text x="828.0" y="414" class="dtext dlbl" text-anchor="start" >client → pump</text>
+<text x="828.0" y="426" class="dtext dlbl" text-anchor="start" >recvmsg appends octets +</text>
+<text x="828.0" y="438" class="dtext dlbl" text-anchor="start" >descriptor to input-buffer</text>
+<path d="M 788.0 508 L 1006.0 508" class="darrow" marker-end="url(#arw2)"/>
+<text x="898.0" y="476" class="dtext dlbl" text-anchor="middle" >drain-input: decode-header → make-</text>
+<text x="898.0" y="488" class="dtext dlbl" text-anchor="middle" >reader(fds = queued)</text>
+<text x="898.0" y="500" class="dtext dlbl" text-anchor="middle" >→ dispatch-message → call-request</text>
+<path d="M 1014.0 526 h -36 v 56 h 30" class="darrow" marker-end="url(#arw2)"/>
+<text x="968.0" y="542" class="dtext dlbl" text-anchor="end" >read-new-id, read-fd (consumes</text>
+<text x="968.0" y="554" class="dtext dlbl" text-anchor="end" >next fd), read-uint</text>
+<text x="968.0" y="566" class="dtext dlbl" text-anchor="end" >handler duplicates or maps the fd</text>
+<text x="968.0" y="578" class="dtext dlbl" text-anchor="end" >as needed (wl_shm pool)</text>
+<path d="M 1008.0 660 L 790.0 660" class="darrow dash" marker-end="url(#arw2)"/>
+<text x="898.0" y="616" class="dtext dlbl" text-anchor="middle" >after handler: reader-fds-consumed</text>
+<text x="898.0" y="628" class="dtext dlbl" text-anchor="middle" >= 1</text>
+<text x="898.0" y="640" class="dtext dlbl" text-anchor="middle" >drain-input removes that fd from</text>
+<text x="898.0" y="652" class="dtext dlbl" text-anchor="middle" >input-buffer</text>
+<rect x="86" y="670.0" width="928" height="29" rx="7" class="dnote"/>
+<text x="550.0" y="686" class="dtext dsmall" text-anchor="middle" >fewer fds than declared → missing-fd; no message claims a received fd → surplus-descriptors in io; extra body octets → protocol-error invalid_method</text>
+</svg>
+    <div class="figcap"><strong>Figure 7 &middot; Sequence: request + descriptor, both directions of the codec.</strong>
+      Our <code>wayland.client</code> path is shown; a C libwayland client performs the same
+      wire actions on its side of the socket. The server's <code>wl_shm.create_pool</code>
+      receives the fd and takes ownership of it after <code>read-fd</code>.</div>
+  </div>
+  <h3>Malformed input becomes a protocol error</h3>
+  <p>
+    A bad header is caught by <code>decode-header</code> inside the transport; a short body or
+    bad string/array is caught by a <code>read-*</code> inside dispatch. Both are
+    <code>wire-error</code> subtypes. The server's dispatch wraps request decoding and
+    re-signals a <code>wl-protocol-error</code>, and <code>service-client</code> turns that
+    into <code>wl_display.error</code> + flush + <code>teardown-client</code> — with the error
+    event itself encoded through <code>wayland.wire</code>.
+  </p>
+  <div class="figure">
+    <svg viewBox="0 0 1100 732" role="img" aria-label="sequence diagram">
+<defs><marker id="arw3" viewBox="0 0 10 8" refX="9" refY="4" markerWidth="8" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,4 L0,8 z" fill="var(--muted)"/></marker></defs>
+<rect x="7.0" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="86.0" y="37" class="dtext dname" text-anchor="middle" >Peer</text>
+<text x="86.0" y="53" class="dtext dsmall" text-anchor="middle" >malformed bytes</text>
+<line x1="86.0" y1="66" x2="86.0" y2="716" class="dlife"/>
+<rect x="192.6" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="271.6" y="37" class="dtext dname" text-anchor="middle" >wayland.wire</text>
+<text x="271.6" y="53" class="dtext dsmall" text-anchor="middle" >decode-header / reader</text>
+<line x1="271.6" y1="66" x2="271.6" y2="716" class="dlife"/>
+<rect x="378.2" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="457.2" y="37" class="dtext dname" text-anchor="middle" >server dispatch</text>
+<text x="457.2" y="53" class="dtext dsmall" text-anchor="middle" >dispatch-message</text>
+<line x1="457.2" y1="66" x2="457.2" y2="716" class="dlife"/>
+<rect x="563.8" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="642.8" y="37" class="dtext dname" text-anchor="middle" >service-client</text>
+<text x="642.8" y="53" class="dtext dsmall" text-anchor="middle" >handler-case ladder</text>
+<line x1="642.8" y1="66" x2="642.8" y2="716" class="dlife"/>
+<rect x="749.4" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="828.4" y="37" class="dtext dname" text-anchor="middle" >fail-client</text>
+<text x="828.4" y="53" class="dtext dsmall" text-anchor="middle" >report + wire encode</text>
+<line x1="828.4" y1="66" x2="828.4" y2="716" class="dlife"/>
+<rect x="935.0" y="18" width="158" height="48" rx="9" class="dhead"/>
+<text x="1014.0" y="37" class="dtext dname" text-anchor="middle" >teardown-client</text>
+<text x="1014.0" y="53" class="dtext dsmall" text-anchor="middle" >one cleanup path</text>
+<line x1="1014.0" y1="66" x2="1014.0" y2="716" class="dlife"/>
+<path d="M 92.0 154 L 263.6 154" class="darrow" marker-end="url(#arw3)"/>
+<text x="178.8" y="110" class="dtext dlbl" text-anchor="middle" >peer sends octets (malformed</text>
+<text x="178.8" y="122" class="dtext dlbl" text-anchor="middle" >header, truncated body,</text>
+<text x="178.8" y="134" class="dtext dlbl" text-anchor="middle" >bad string, missing</text>
+<text x="178.8" y="146" class="dtext dlbl" text-anchor="middle" >descriptor, etc.)</text>
+<path d="M 271.6 172 h 36 v 80 h -30" class="darrow" marker-end="url(#arw3)"/>
+<text x="317.6" y="188" class="dtext dlbl" text-anchor="start" >decode-header / need / read-*</text>
+<text x="317.6" y="200" class="dtext dlbl" text-anchor="start" >detects the violation</text>
+<text x="317.6" y="212" class="dtext dlbl" text-anchor="start" >→ wire-error subtype (truncated-</text>
+<text x="317.6" y="224" class="dtext dlbl" text-anchor="start" >message, invalid-message-header,</text>
+<text x="317.6" y="236" class="dtext dlbl" text-anchor="start" >invalid-string, missing-fd,</text>
+<text x="317.6" y="248" class="dtext dlbl" text-anchor="start" >message-too-large, …)</text>
+<path d="M 277.6 378 L 449.2 378" class="darrow" marker-end="url(#arw3)"/>
+<text x="364.4" y="286" class="dtext dlbl" text-anchor="middle" >dispatch-message handler-</text>
+<text x="364.4" y="298" class="dtext dlbl" text-anchor="middle" >case around call-request:</text>
+<text x="364.4" y="310" class="dtext dlbl" text-anchor="middle" >wayland.wire:wire-error →</text>
+<text x="364.4" y="322" class="dtext dlbl" text-anchor="middle" >protocol-error</text>
+<text x="364.4" y="334" class="dtext dlbl" text-anchor="middle" >invalid_method</text>
+<text x="364.4" y="346" class="dtext dlbl" text-anchor="middle" >(resource id +</text>
+<text x="364.4" y="358" class="dtext dlbl" text-anchor="middle" >interface.request in message</text>
+<text x="364.4" y="370" class="dtext dlbl" text-anchor="middle" >text)</text>
+<path d="M 463.2 452 L 634.8 452" class="darrow" marker-end="url(#arw3)"/>
+<text x="550.0" y="408" class="dtext dlbl" text-anchor="middle" >service-client handler-case</text>
+<text x="550.0" y="420" class="dtext dlbl" text-anchor="middle" >catches wl-protocol-error</text>
+<text x="550.0" y="432" class="dtext dlbl" text-anchor="middle" >(or wire-error from pump</text>
+<text x="550.0" y="444" class="dtext dlbl" text-anchor="middle" >itself) → fail-client</text>
+<path d="M 648.8 538 L 820.4 538" class="darrow" marker-end="url(#arw3)"/>
+<text x="735.5999999999999" y="482" class="dtext dlbl" text-anchor="middle" >send-client-error → wl-</text>
+<text x="735.5999999999999" y="494" class="dtext dlbl" text-anchor="middle" >display.error event</text>
+<text x="735.5999999999999" y="506" class="dtext dlbl" text-anchor="middle" >(encoded through</text>
+<text x="735.5999999999999" y="518" class="dtext dlbl" text-anchor="middle" >wayland.server events +</text>
+<text x="735.5999999999999" y="530" class="dtext dlbl" text-anchor="middle" >wayland.wire)</text>
+<path d="M 822.4 584 L 650.8 584" class="darrow dash" marker-end="url(#arw3)"/>
+<text x="735.5999999999999" y="576" class="dtext dlbl" text-anchor="middle" >flush-client</text>
+<path d="M 648.8 646 L 1006.0 646" class="darrow" marker-end="url(#arw3)"/>
+<text x="828.4" y="614" class="dtext dlbl" text-anchor="middle" >teardown-client: destroy resources ·</text>
+<text x="828.4" y="626" class="dtext dlbl" text-anchor="middle" >reset-input-buffer (close fds) · close queued output fds ·</text>
+<text x="828.4" y="638" class="dtext dlbl" text-anchor="middle" >clear-message-buffer · close socket</text>
+<rect x="86" y="656.0" width="928" height="42" rx="7" class="dnote"/>
+<text x="550.0" y="672" class="dtext dsmall" text-anchor="middle" >Client-side counterpart: a wire-error in a malformed server event propagates out of display dispatch to the caller; surplus-descriptors is re-</text>
+<text x="550.0" y="685" class="dtext dsmall" text-anchor="middle" >signalled as protocol-error.</text>
+</svg>
+    <div class="figcap"><strong>Figure 8 &middot; Sequence: malformed peer input on the server.</strong>
+      The condition hierarchy, dispatch handler, connection handler and teardown path meet at
+      <code>service-client</code>. A client receiving malformed event bytes has the analogous
+      failure but no <code>wl_display.error</code> to send; the condition reaches its caller.</div>
+  </div>
+</section>
+
+<section id="api">
+  <h2 class="sec"><span class="num">10</span> API reference (all 55 exports)</h2>
+  <p>
+    All symbols are exported from <code>wayland.wire</code>; line numbers refer to
+    <code>cl-wayland-core/src/wire.lisp</code>. Internal helpers (<code>ensure-capacity</code>,
+    <code>store-u8</code>, <code>store-u32</code>, <code>need</code>,
+    <code>check-signed-32</code>, <code>check-unsigned-32</code>, <code>check-object-id</code>,
+    <code>rational-to-fixed</code>, <code>continuation-octet-p</code>) are not exported.
+  </p>
+  <h3>Constants</h3>
+  <table class="ref-table">
+    <thead><tr><th>Symbol</th><th>Line</th><th>Value / meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>+header-size+</code></td><td>28</td><td>8 octets — object id + size/opcode word.</td></tr>
+      <tr><td><code>*max-message-size*</code></td><td>32</td><td>65532 (parameter; largest 16-bit size multiple of 4; server may tighten per connection).</td></tr>
+      <tr><td><code>+max-fds-per-flush+</code></td><td>40</td><td>28 descriptors (libwayland's 128-octet ancillary window).</td></tr>
+    </tbody>
+  </table>
+  <h3>Message buffer (outbound)</h3>
+  <table class="ref-table">
+    <thead><tr><th>Symbol</th><th>Line</th><th>Behavior</th></tr></thead>
+    <tbody>
+      <tr><td><code>message-buffer</code></td><td>207</td><td>Struct: <code>octets</code> (simple octet array), <code>size</code> (fixnum), <code>fds</code> (list, newest first). Constructor <code>make-message-buffer</code>.</td></tr>
+      <tr><td><code>make-message-buffer</code></td><td>216</td><td><code>(&amp;key (capacity 256))</code>; fresh buffer, growth is unbounded via <code>ensure-capacity</code>.</td></tr>
+      <tr><td><code>buffer-octets</code></td><td>226</td><td>Whole allocation (for pinning in the transport).</td></tr>
+      <tr><td><code>buffer-size</code></td><td>234</td><td>Octets written so far, including open provisional headers.</td></tr>
+      <tr><td><code>buffer-contents</code></td><td>240</td><td>Fresh simple vector copy of the written prefix.</td></tr>
+      <tr><td><code>buffer-fds</code></td><td>247</td><td>Queued fds in argument order (reversed from internal storage).</td></tr>
+      <tr><td><code>buffer-fd-count</code></td><td>253</td><td>Number of queued fds.</td></tr>
+      <tr><td><code>clear-message-buffer</code></td><td>256</td><td>Reset size and fd list; does not close fds.</td></tr>
+      <tr><td><code>trim-buffer</code></td><td>265</td><td><code>(buffer count &amp;key drop-fds)</code>; discard consumed prefix; clears fd queue when <code>:drop-fds t</code>; bad count → <code>encode-error</code>.</td></tr>
+      <tr><td><code>begin-message</code></td><td>312</td><td><code>(buffer object-id opcode)</code> → start offset; writes provisional header; range checks.</td></tr>
+      <tr><td><code>end-message</code></td><td>330</td><td><code>(buffer start)</code>; validates size/padding/limit, patches header; returns size.</td></tr>
+    </tbody>
+  </table>
+  <h3>Argument writers</h3>
+  <table class="ref-table">
+    <thead><tr><th>Symbol</th><th>Line</th><th>Wire type</th><th>Behavior / conditions</th></tr></thead>
+    <tbody>
+      <tr><td><code>put-int</code></td><td>362</td><td><code>:int</code></td><td>Signed 32-bit; <code>value-out-of-range</code>.</td></tr>
+      <tr><td><code>put-uint</code></td><td>369</td><td><code>:uint</code></td><td>Unsigned 32-bit; <code>value-out-of-range</code>.</td></tr>
+      <tr><td><code>put-fixed</code></td><td>394</td><td><code>:fixed</code></td><td>Converts rational/float to 24.8 via <code>rational-to-fixed</code>; range check.</td></tr>
+      <tr><td><code>put-string</code></td><td>403</td><td><code>:string</code></td><td><code>NIL</code> → length 0; string → length+NUL UTF-8 + pad4; >U+10FFFF → <code>encode-error</code>.</td></tr>
+      <tr><td><code>put-object</code></td><td>422</td><td><code>:object</code></td><td><code>NIL</code> → 0; else non-zero u32.</td></tr>
+      <tr><td><code>put-new-id</code></td><td>430</td><td><code>:new-id</code></td><td>Non-zero u32; no allocation or table lookup.</td></tr>
+      <tr><td><code>put-array</code></td><td>438</td><td><code>:array</code></td><td><code>NIL</code>/octet vector; length + bytes + pad4.</td></tr>
+      <tr><td><code>put-fd</code></td><td>453</td><td><code>:fd</code></td><td>0 body octets; validates non-negative fixnum; queue limit 28 → <code>encode-error</code>.</td></tr>
+    </tbody>
+  </table>
+  <h3>Reader and argument readers</h3>
+  <table class="ref-table">
+    <thead><tr><th>Symbol</th><th>Line</th><th>Behavior / conditions</th></tr></thead>
+    <tbody>
+      <tr><td><code>reader</code></td><td>624</td><td>Struct: <code>octets</code>, <code>position</code>, <code>end</code>, <code>fds</code>, <code>fd-index</code>; constructor <code>make-reader</code>.</td></tr>
+      <tr><td><code>make-reader</code></td><td>632</td><td><code>(octets &amp;key start end (fds #()))</code>; bounds check (<code>encode-error</code>); stores fd vector.</td></tr>
+      <tr><td><code>reader-position</code></td><td>624 slot accessor</td><td>Current offset into the body octets.</td></tr>
+      <tr><td><code>reader-remaining</code></td><td>645</td><td><code>(- end position)</code>; used in leftover protocol errors.</td></tr>
+      <tr><td><code>reader-done-p</code></td><td>648</td><td>True when <code>position ≥ end</code>.</td></tr>
+      <tr><td><code>reader-fds-consumed</code></td><td>651</td><td>Number of descriptors claimed so far (io removes them).</td></tr>
+      <tr><td><code>decode-header</code></td><td>584</td><td><code>(octets &amp;key start end)</code> → <code>(values object-id opcode size)</code> or <code>NIL</code> when &lt;8 octets; errors <code>invalid-message-header</code>/<code>message-too-large</code>.</td></tr>
+      <tr><td><code>read-uint</code></td><td>666</td><td>u32; <code>truncated-message</code> via <code>need</code>.</td></tr>
+      <tr><td><code>read-int</code></td><td>674</td><td>i32 sign-extended.</td></tr>
+      <tr><td><code>read-fixed</code></td><td>681</td><td>Fixed 24.8 → exact rational.</td></tr>
+      <tr><td><code>read-string</code></td><td>687</td><td>Length 0 → <code>NIL</code>; validates NUL and padding; UTF-8 lenient; embedded NUL kept.</td></tr>
+      <tr><td><code>read-object</code></td><td>710</td><td>u32 → id or <code>NIL</code> for 0.</td></tr>
+      <tr><td><code>read-array</code></td><td>716</td><td>Length 0 → <code>NIL</code>; fresh octet vector copy; bounds checked.</td></tr>
+      <tr><td><code>read-fd</code></td><td>730</td><td>Next descriptor from <code>fds</code>; <code>missing-fd</code> if exhausted; no octets consumed.</td></tr>
+    </tbody>
+  </table>
+  <h3>Helpers</h3>
+  <table class="ref-table">
+    <thead><tr><th>Symbol</th><th>Line</th><th>Behavior</th></tr></thead>
+    <tbody>
+      <tr><td><code>pad4</code></td><td>173</td><td>Round up to the next multiple of 4.</td></tr>
+      <tr><td><code>fixed-to-rational</code></td><td>376</td><td>Signed 24.8 integer → exact rational (<code>/ 256</code>).</td></tr>
+      <tr><td><code>load-u32</code></td><td>131</td><td>Little-endian u32 from octets at offset (unchecked).</td></tr>
+      <tr><td><code>load-u64</code></td><td>142</td><td>Little-endian u64 from two u32s.</td></tr>
+      <tr><td><code>store-u32-at</code></td><td>151</td><td>Write little-endian u32 at offset (unchecked).</td></tr>
+      <tr><td><code>store-u64-at</code></td><td>163</td><td>Write little-endian u64 at offset (two u32 stores).</td></tr>
+      <tr><td><code>string-to-utf8</code></td><td>484</td><td>Strict UTF-8 encoder → adjustable octet vector with fill pointer; &gt;U+10FFFF → <code>encode-error</code>.</td></tr>
+      <tr><td><code>utf8-to-string</code></td><td>521</td><td>Lenient UTF-8 decoder over <code>octets[start:end]</code>; malformed sequences → U+FFFD; overlong forms decoded numerically.</td></tr>
+    </tbody>
+  </table>
+  <h3>Conditions</h3>
+  <table class="ref-table">
+    <thead><tr><th>Condition</th><th>Line</th><th>Parent</th><th>Default control</th></tr></thead>
+    <tbody>
+      <tr><td><code>wire-error</code></td><td>49</td><td>error</td><td>“wire format error” / slots format-control, format-arguments</td></tr>
+      <tr><td><code>encode-error</code></td><td>74</td><td>wire-error</td><td>“cannot encode value”</td></tr>
+      <tr><td><code>value-out-of-range</code></td><td>76</td><td>encode-error</td><td>“value out of range for its wire type”</td></tr>
+      <tr><td><code>message-too-large</code></td><td>80</td><td>wire-error</td><td>“message exceeds the accepted maximum size”</td></tr>
+      <tr><td><code>unsupported-host-endianness</code></td><td>82</td><td>wire-error</td><td>“this host is not little-endian; the wire codec assumes little-endian”</td></tr>
+      <tr><td><code>decode-error</code></td><td>87</td><td>wire-error</td><td>“malformed message from peer”</td></tr>
+      <tr><td><code>truncated-message</code></td><td>89</td><td>decode-error</td><td>“message is shorter than its arguments require”</td></tr>
+      <tr><td><code>invalid-message-header</code></td><td>91</td><td>decode-error</td><td>“invalid message header”</td></tr>
+      <tr><td><code>invalid-string</code></td><td>93</td><td>decode-error</td><td>“invalid string argument”</td></tr>
+      <tr><td><code>invalid-array</code></td><td>95</td><td>decode-error</td><td>“invalid array argument”</td></tr>
+      <tr><td><code>missing-fd</code></td><td>97</td><td>decode-error</td><td>“message declares a file descriptor that did not arrive”</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="tests">
+  <h2 class="sec"><span class="num">11</span> Tests, invariants and extending</h2>
+  <h3>What the tests pin down</h3>
+  <ul>
+    <li><code>tests/unit/wire.lisp</code> checks byte-exact framing and each argument type
+      against hand-written octet vectors: header layout, size/opcode packing, range errors,
+      string NUL/padding/null vs empty, UTF-8, fixed rounding and exact rationals, arrays,
+      fd queue limit, <code>trim-buffer</code>, reader bounds and every condition subtype.</li>
+    <li><code>tests/unit/io.lisp</code> drives the codec through a real socket pair and real
+      descriptors: partial reads, one read carrying many messages, one message split across
+      reads, 28-descriptor ceiling and 29th refusal, truncated and surplus descriptors, EAGAIN
+      and flushing.</li>
+    <li><code>tests/fuzz/fuzz.lisp</code> feeds random octets to <code>decode-header</code> and
+      random bodies through real schemas; only <code>wire-error</code> is an acceptable
+      rejection, any other condition or leak fails the run. <code>tests/fuzz/client-fuzz.lisp</code>
+      puts adversarial messages on real connections and validates server replies with
+      <code>decode-header</code>.</li>
+    <li><code>tests/unit/client.lisp</code> / <code>server.lisp</code> and the protocol suites
+      use the codec as an independent peer to inject requests and inspect events without a C
+      client; <code>scripts/soak.lisp</code> builds raw <code>get_registry</code> + <code>sync</code>
+      messages for 10k connect/disconnect cycles.</li>
+  </ul>
+  <h3>Invariants worth stating twice</h3>
+  <ul>
+    <li>Every message has an 8-octet header; <code>size</code> includes the header, is a
+      multiple of 4 and is at most <code>*max-message-size*</code>; object id and
+      <code>new_id</code> are never 0.</li>
+    <li>The codec never does I/O, never touches the object table, never allocates ids and
+      never owns descriptors. <code>put-fd</code> queues; <code>read-fd</code> returns; the
+      caller/transport closes.</li>
+    <li>File descriptors occupy zero body octets, are consumed in argument order across the
+      whole batch, and are capped at 28 per flush because that is what fits libwayland's
+      <code>SCM_RIGHTS</code> ancillary buffer.</li>
+    <li>Encoding is strict (range checks, UTF-8 range, padding enforced at
+      <code>end-message</code>); decoding rejects bad framing, lengths and padding but is
+      lenient only about UTF-8 byte sequences, emitting U+FFFD instead of throwing.</li>
+    <li>All codec failures are subtypes of <code>wire-error</code>; the server converts
+      peer-caused ones into <code>wl_display.error</code> and teardown, never a debugger.</li>
+  </ul>
+  <h3>Changing the codec</h3>
+  <ol>
+    <li><strong>New argument type:</strong> add <code>put-X</code>/<code>read-X</code> in
+      <code>wire.lisp</code> (with <code>need</code>-based bounds checks, validation and
+      conditions), export them from <code>wayland.wire</code>, then add the matching
+      <code>:type</code> case to all four schema-driven dispatch sites:
+      <code>wayland.client:encode-argument</code> and <code>decode-argument</code>
+      (<code>proxy.lisp</code>), <code>wayland.server:encode-event-argument</code>
+      (<code>events.lisp</code>) and <code>decode-request-argument</code> /
+      <code>read-new-id</code> (<code>dispatch.lisp</code>). Add a test vector to
+      <code>tests/unit/wire.lisp</code>, a client/server roundtrip, and a fuzz case.</li>
+    <li><strong>Change a limit or rule:</strong> change the constant/check in
+      <code>wire.lisp</code>, mirror any docs in <code>docs/protocol-layer.md</code> and the
+      plan, and update <code>tests/unit/wire.lisp</code> and
+      <code>tests/unit/io.lisp</code> (the 28-fd window and max-size tests are explicit).
+      Do not loosen an encode/decode asymmetry (e.g. padding) without a test on both
+      sides.</li>
+    <li><strong>Reuse little-endian/UTF-8 helpers for another binary format:</strong> follow
+      <code>cf.dmabuf</code> / <code>cf.dbus</code> — import or take a package-local nickname
+      for <code>load-u32</code>/<code>load-u64</code>/<code>store-u32-at</code>/<code>store-u64-at</code>
+      or <code>string-to-utf8</code>/<code>utf8-to-string</code> only, keep that format's own
+      framing/descriptors local, and test the writer and reader together.</li>
+  </ol>
+</section>
+
+<section id="reading">
+  <h2 class="sec"><span class="num">12</span> Reading the code</h2>
+  <table class="ref-table">
+    <thead><tr><th>Order</th><th>File</th><th>What to look at</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><code>cl-wayland-core/src/packages.lisp:19–? (wayland.wire)</code></td><td>The complete public API and package docstring (55 exports).</td></tr>
+      <tr><td>2</td><td><code>cl-wayland-core/src/wire.lisp:1–180</code></td><td>Format constants, conditions, endian probe, octet helpers and range checks.</td></tr>
+      <tr><td>3</td><td><code>wire.lisp:207–480</code></td><td><code>message-buffer</code>, framing (<code>begin-message</code>/<code>end-message</code>), all <code>put-*</code> writers and the fixed-point conversion — the encode side.</td></tr>
+      <tr><td>4</td><td><code>wire.lisp:484–748</code></td><td>UTF-8 encode/decode, <code>decode-header</code>, <code>reader</code> struct and every <code>read-*</code> — the decode side.</td></tr>
+      <tr><td>5</td><td><code>cl-wayland-core/src/io.lisp</code></td><td><code>input-buffer</code>, <code>flush-buffer</code>, <code>pump</code>, <code>drain-input</code>: where wire meets the socket and descriptors.</td></tr>
+      <tr><td>6</td><td><code>cl-wayland-server/src/events.lisp</code>, <code>dispatch.lisp</code>, <code>client.lisp</code>, <code>objects.lisp</code></td><td>Server event encode, request decode, connection error mapping and buffer lifecycle.</td></tr>
+      <tr><td>7</td><td><code>cl-wayland-client/src/display.lisp</code>, <code>proxy.lisp</code>, <code>dmabuf.lisp</code></td><td>Client display/proxy mirror and the dmabuf table helper reuse.</td></tr>
+      <tr><td>8</td><td><code>cl-compositor-framework/src/dmabuf.lisp</code>, <code>dbus.lisp</code></td><td>The two partial-helper consumers (<code>store-u32/u64</code>; UTF-8), and why they are not using Wayland framing.</td></tr>
+      <tr><td>9</td><td><code>tests/unit/wire.lisp</code>, <code>tests/unit/io.lisp</code>, <code>tests/fuzz/fuzz.lisp</code>, <code>tests/fuzz/client-fuzz.lisp</code></td><td>The contract as executable assertions: byte vectors, descriptor windows, malformed input policy.</td></tr>
+    </tbody>
+  </table>
+  <div class="callout green">
+    <span class="title">One-paragraph answer</span>
+    <p>
+      <code>wayland.wire</code> is the pure Wayland message codec: <code>message-buffer</code>
+      and <code>begin-message</code>/<code>put-*</code>/<code>end-message</code> turn Lisp
+      values into the little-endian, padded octet grammar (with file descriptors queued
+      separately); <code>decode-header</code> plus <code>make-reader</code>/<code>read-*</code>
+      turn bytes back into typed values with strict bounds checks and a
+      <code>wire-error</code> hierarchy. It uses only ANSI CL (plus a load-time SBCL byte-order
+      probe). Its transport consumer is <code>wayland.io</code>; its protocol consumers are
+      <code>wayland.server</code> (decode requests in <code>dispatch.lisp</code>, encode events
+      in <code>events.lisp</code>, buffer/flush accounting in <code>client.lisp</code> and
+      <code>objects.lisp</code>) and <code>wayland.client</code> (encode requests in
+      <code>proxy.lisp</code>, decode events in <code>display.lisp</code>/<code>proxy.lisp</code>,
+      plus dmabuf table helpers in <code>dmabuf.lisp</code>); <code>cf.dmabuf</code> and
+      <code>cf.dbus</code> reuse only its little-endian and UTF-8 helpers. Tests, fuzzers and
+      soak scripts build raw peers directly from it, and every external Wayland process —
+      libwayland clients, GL/Vulkan WSI, nested parents — meets it on the other side of the
+      socket by speaking the same byte format.
+    </p>
+  </div>
+</section>
+
+</main>
+</div>
+
+<footer>
+  A package-focused deep dive for <code>cl-wayland-core/src/wire.lisp</code> and its callers.
+  Companion to <code>docs/rattoon-architecture.html</code>, <code>docs/protocol-layer.md</code>,
+  <code>docs/core-object-model.md</code> and <code>docs/architecture.md</code>. All diagrams are
+  inline SVG; self-contained and offline.
+</footer>
+</body>
+</html>
