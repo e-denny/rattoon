@@ -12,11 +12,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.idle-inhibit
+(uiop:define-package #:wayland.test.idle-inhibit
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:wire #:wayland.wire)
-                    (#:ffi #:wayland.ffi))
   (:import-from #:wayland.test.server
                 #:with-display
                 #:run-server
@@ -34,6 +31,12 @@
   (:documentation
    "Tests for idle-inhibit: the manager, inhibitor lifetime, surface loss and the
 compositor's query."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.idle-inhibit)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.idle-inhibit)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.idle-inhibit)
+)
 
 (in-package #:wayland.test.idle-inhibit)
 

@@ -17,14 +17,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.session-lock
+(uiop:define-package #:wayland.test.session-lock
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:wc #:wayland.client)
-                    (#:scene #:cf.scene)
-                    (#:wire #:wayland.wire)
-                    (#:ffi #:wayland.ffi))
   (:import-from #:wayland.test.server
                 #:with-display
                 #:run-server
@@ -41,6 +35,15 @@
                 #:server-object)
   (:documentation
    "Tests for ext-session-lock: the state machine, its refusals and its policy."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.session-lock)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.session-lock)
+  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :wayland.test.session-lock)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.session-lock)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.session-lock)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.session-lock)
+)
 
 (in-package #:wayland.test.session-lock)
 

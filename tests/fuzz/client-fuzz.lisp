@@ -22,13 +22,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.fuzz.client
+(uiop:define-package #:wayland.fuzz.client
   (:use #:cl)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:wire #:wayland.wire)
-                    (#:io #:wayland.io)
-                    (#:ffi #:wayland.ffi)
-                    (#:wp #:wayland.protocol))
   (:import-from #:wayland.fuzz.rng
                 #:make-seeded-rng
                 #:rng-next
@@ -41,6 +36,14 @@
 (docs/testing.md §4).  One connection per case; the server must survive all of
 them and keep serving well-behaved clients.")
   (:export #:run #:main #:+default-iterations+))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.fuzz.client)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.fuzz.client)
+  #+sbcl (sb-ext:add-package-local-nickname :io :wayland.io :wayland.fuzz.client)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.fuzz.client)
+  #+sbcl (sb-ext:add-package-local-nickname :wp :wayland.protocol :wayland.fuzz.client)
+)
 
 (in-package #:wayland.fuzz.client)
 

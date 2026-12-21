@@ -12,14 +12,17 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.multi-output
+(uiop:define-package #:wayland.test.multi-output
   (:use #:cl #:rove)
   (:import-from #:wayland.protocol #:resolve-interface)
-  (:local-nicknames (#:scene #:cf.scene)
-                    (#:render #:cf.render)
-                    (#:srv #:wayland.server))
   (:documentation
    "Tests for several outputs sharing one scene: draw lists, damage, zones, placement."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.multi-output)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :wayland.test.multi-output)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.multi-output)
+)
 
 (in-package #:wayland.test.multi-output)
 

@@ -12,14 +12,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.color-management
+(uiop:define-package #:wayland.test.color-management
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:render #:cf.render)
-                    (#:scene #:cf.scene)
-                    (#:wire #:wayland.wire)
-                    (#:ffi #:wayland.ffi))
   (:import-from #:color-management-v1
                 #:+wp-color-manager-v1-feature-parametric+
                 #:+wp-color-manager-v1-feature-set-primaries+
@@ -41,6 +35,15 @@
                 #:server-object)
   (:documentation
    "Tests for wp_color_manager_v1, output metadata and HDR tone mapping."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.color-management)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.color-management)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :wayland.test.color-management)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.color-management)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.color-management)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.color-management)
+)
 
 (in-package #:wayland.test.color-management)
 

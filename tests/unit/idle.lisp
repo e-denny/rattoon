@@ -15,13 +15,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.idle
+(uiop:define-package #:wayland.test.idle
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:scene #:cf.scene)
-                    (#:wire #:wayland.wire)
-                    (#:ffi #:wayland.ffi))
   (:import-from #:wayland.test.server
                 #:with-display
                 #:run-server
@@ -36,6 +31,14 @@
                 #:attach-buffer)
   (:documentation
    "Tests for the idle clock: the timeouts, the blank, the inhibitor and the request."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.idle)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.idle)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.idle)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.idle)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.idle)
+)
 
 (in-package #:wayland.test.idle)
 

@@ -21,11 +21,14 @@
 
 (asdf:load-system "cl-wayland-client")
 
-(defpackage #:rattoon-toplevels
+(uiop:define-package #:rattoon-toplevels
   (:use #:cl)
-  (:local-nicknames (#:wc #:wayland.client))
   (:export #:main
            #:list-toplevels))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :rattoon-toplevels)
+)
 
 (in-package #:rattoon-toplevels)
 

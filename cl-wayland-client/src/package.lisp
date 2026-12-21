@@ -15,7 +15,7 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.client
+(uiop:define-package #:wayland.client
   (:use #:cl)
   (:nicknames #:wl.client)
   (:documentation

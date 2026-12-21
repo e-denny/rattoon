@@ -33,9 +33,12 @@
 (load (merge-pathnames "dmabuf-client.lisp" (make-pathname :name nil :type nil
                                                            :defaults *load-truename*)))
 
-(defpackage #:dmabuf-gate
-  (:use #:cl)
-  (:local-nicknames (#:wc #:wayland.client)))
+(uiop:define-package #:dmabuf-gate
+  (:use #:cl))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :dmabuf-gate)
+)
 
 (in-package #:dmabuf-gate)
 

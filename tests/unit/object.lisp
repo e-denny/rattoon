@@ -9,11 +9,14 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.object
+(uiop:define-package #:wayland.test.object
   (:use #:cl #:rove)
-  (:local-nicknames (#:obj #:wayland.object))
   (:documentation "Tests for wayland.object: the two id namespaces, allocation and
 reuse of client and server ids, and object tables."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :obj :wayland.object :wayland.test.object)
+)
 
 (in-package #:wayland.test.object)
 

@@ -195,7 +195,7 @@ PROTOCOL is a WL-PROTOCOL.  For every interface the list holds the interface
 symbol, its version constant, one constant per enum entry, and for every
 request and event the message symbol with its opcode constant, in the order the
 generated file defines them.  Constant names come back lowercase, the way
-EMIT-PACKAGE writes them in the DEFPACKAGE :export clause."
+EMIT-PACKAGE writes them in the UIOP:DEFINE-PACKAGE :export clause."
   (let ((names '()))
     (dolist (interface (protocol-interfaces protocol))
       (push (interface-lisp-name interface) names)
@@ -227,7 +227,7 @@ EMIT-PACKAGE writes them in the DEFPACKAGE :export clause."
           (length (protocol-interfaces protocol))))
 
 (defun emit-package (protocol package export stream)
-  (format stream "(defpackage #:")
+  (format stream "(uiop:define-package #:")
   (write-symbol-name package stream)
   (format stream "~%  (:use #:cl)~%")
   (format stream "  (:import-from #:wayland.protocol~%")
@@ -247,7 +247,7 @@ EMIT-PACKAGE writes them in the DEFPACKAGE :export clause."
 (defun generate-protocol-text (protocol &key (export t) (package nil))
   "Return the Lisp source text for PROTOCOL as a string.
 
-The text is a complete file: a header comment, a DEFPACKAGE form, then the
+The text is a complete file: a header comment, a UIOP:DEFINE-PACKAGE form, then the
 DEFINE-* forms for every interface, enum, request and event of PROTOCOL, in
 schema order.  PROTOCOL is a WL-PROTOCOL.  When EXPORT is true the package form
 carries an :export clause listing every name the file defines.  PACKAGE names

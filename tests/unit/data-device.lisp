@@ -18,12 +18,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.data-device
+(uiop:define-package #:wayland.test.data-device
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:wire #:wayland.wire)
-                    (#:io #:wayland.io)
-                    (#:ffi #:wayland.ffi))
   (:import-from #:wayland.test.server
                 #:with-display
                 #:with-seat-display
@@ -41,6 +37,13 @@
    "Tests for the data device: wl_data_device_manager, sources, offers, the
 selection and drags, with the primary selection and data-control protocols beside
 them."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.data-device)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.data-device)
+  #+sbcl (sb-ext:add-package-local-nickname :io :wayland.io :wayland.test.data-device)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.data-device)
+)
 
 (in-package #:wayland.test.data-device)
 

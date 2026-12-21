@@ -12,18 +12,21 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.server
+(uiop:define-package #:wayland.test.server
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:wc #:wayland.client)
-                    (#:ffi #:wayland.ffi)
-                    (#:io #:wayland.io)
-                    (#:wire #:wayland.wire)
-                    (#:reactor #:wayland.reactor)
-                    (#:wp #:wayland.protocol))
   (:documentation
    "Tests for wayland.server: the socket, accepting clients, object ids, dispatch
 and teardown."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.server)
+  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :wayland.test.server)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.server)
+  #+sbcl (sb-ext:add-package-local-nickname :io :wayland.io :wayland.test.server)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.server)
+  #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :wayland.test.server)
+  #+sbcl (sb-ext:add-package-local-nickname :wp :wayland.protocol :wayland.test.server)
+)
 
 (in-package #:wayland.test.server)
 

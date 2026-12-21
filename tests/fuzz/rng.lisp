@@ -9,7 +9,7 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.fuzz.rng
+(uiop:define-package #:wayland.fuzz.rng
   (:use #:cl)
   (:documentation "A seeded, reproducible random source for the fuzz harnesses.")
   (:export #:make-seeded-rng

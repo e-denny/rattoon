@@ -23,12 +23,15 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.drm
+(uiop:define-package #:wayland.test.drm
   (:use #:cl #:rove)
-  (:local-nicknames (#:drm #:cf.backend.drm)
-                    (#:ffi #:wayland.ffi))
   (:documentation "Tests for cf.backend.drm: arithmetic, mode choice, the
 kernel-call contract, a seat's descriptor, sysfs and the atomic path's numbers."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :wayland.test.drm)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.drm)
+)
 
 (in-package #:wayland.test.drm)
 

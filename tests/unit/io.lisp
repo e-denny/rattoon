@@ -7,12 +7,15 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.io
+(uiop:define-package #:wayland.test.io
   (:use #:cl #:rove)
-  (:local-nicknames (#:ffi #:wayland.ffi)
-                    (#:io #:wayland.io)
-                    (#:wire #:wayland.wire))
   (:documentation "Integration tests for wayland.io over real sockets and descriptors."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.io)
+  #+sbcl (sb-ext:add-package-local-nickname :io :wayland.io :wayland.test.io)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.io)
+)
 
 (in-package #:wayland.test.io)
 

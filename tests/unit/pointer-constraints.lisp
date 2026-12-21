@@ -14,12 +14,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.pointer-constraints
+(uiop:define-package #:wayland.test.pointer-constraints
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:wire #:wayland.wire)
-                    (#:ffi #:wayland.ffi))
   (:import-from #:wayland.test.server
                 #:run-server
                 #:raw-connect
@@ -35,6 +31,13 @@
                 #:server-object)
   (:documentation
    "Tests for zwp_pointer_constraints_v1 and zwp_relative_pointer_manager_v1."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.pointer-constraints)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.pointer-constraints)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.pointer-constraints)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.pointer-constraints)
+)
 
 (in-package #:wayland.test.pointer-constraints)
 

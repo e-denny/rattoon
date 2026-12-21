@@ -3,7 +3,7 @@
 
 (in-package #:cl-user)
 
-(defpackage #:rattoon.config
+(uiop:define-package #:rattoon.config
   (:use #:cl)
   (:documentation
    "The setters a configuration file calls.
@@ -15,23 +15,8 @@ namespace."))
 
 (in-package #:cl-user)
 
-(defpackage #:rattoon
+(uiop:define-package #:rattoon
   (:use #:cl)
-  (:local-nicknames (#:scene #:cf.scene)
-                    (#:srv #:wayland.server)
-                    (#:reactor #:wayland.reactor)
-                    (#:input #:cf.input)
-                    (#:font #:cf.font)
-                    (#:text #:cf.text)
-                    (#:nested #:cf.backend.nested)
-                    (#:vt #:cf.backend.vt)
-                    (#:drm-lease #:cf.drm-lease)
-                    (#:seat #:cf.session)
-                    (#:drm #:cf.backend.drm)
-                    (#:gles2 #:cf.render.gles2)
-                    (#:config #:rattoon.config)
-                    (#:render #:cf.render)
-                    (#:ffi #:wayland.ffi))
   (:documentation
    "The compositor: outputs, workspaces, layouts and the commands that change them.
 
@@ -569,13 +554,31 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:make-stacking-layout
    #:stacking-step))
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :font :cf.font :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :text :cf.text :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :nested :cf.backend.nested :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :vt :cf.backend.vt :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :drm-lease :cf.drm-lease :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :seat :cf.session :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :gles2 :cf.render.gles2 :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :config :rattoon.config :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :rattoon)
+)
+
 ;;;; The configuration setters, re-exported for a configuration file.
 ;;;;
 ;;;; They are defined in the files they configure -- SET-DEFAULT-LAYOUT in layout.lisp,
 ;;;; SET-DECORATION in decoration.lisp, DEFINE-REGION in region.lisp -- and change the
 ;;;; running compositor directly.  This package is the narrower namespace a file uses.
 
-(defpackage #:rattoon.config
+(uiop:define-package #:rattoon.config
   (:use #:cl)
   (:import-from #:rattoon
                 #:set-default-layout
@@ -642,7 +645,7 @@ namespace."))
 ;;;; RATTOON.INIT imports the compositor's own functions and RATTOON-USER uses
 ;;;; RATTOON.CONFIG for the setters.
 
-(defpackage #:rattoon.init
+(uiop:define-package #:rattoon.init
   (:use #:cl)
   (:import-from #:rattoon
                 #:config-error)
@@ -682,7 +685,7 @@ here is what a configuration file may call.")
    #:program-found-p
    #:*spawner*))
 
-(defpackage #:rattoon-user
+(uiop:define-package #:rattoon-user
   (:use #:cl #:rattoon #:rattoon.config)
   (:import-from #:rattoon
                 #:spawn #:program-found-p)

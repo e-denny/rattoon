@@ -11,14 +11,17 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.init
+(uiop:define-package #:wayland.test.init
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:scene #:cf.scene)
-                    (#:kb #:cf.keybindings)
-                    (#:input #:cf.input)
-                    (#:cf #:cf))
   (:documentation "Tests for the evaluated configuration: code, hooks, advice, plugins."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.init)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.init)
+  #+sbcl (sb-ext:add-package-local-nickname :kb :cf.keybindings :wayland.test.init)
+  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :wayland.test.init)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.init)
+)
 
 (in-package #:wayland.test.init)
 

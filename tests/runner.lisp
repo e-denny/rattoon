@@ -17,7 +17,7 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.runner
+(uiop:define-package #:wayland.test.runner
   (:use #:cl)
   (:import-from #:rove/core/suite/package #:suite-tests)
   (:import-from #:rove/core/stats #:*stats* #:stats)

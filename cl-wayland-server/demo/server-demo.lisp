@@ -11,7 +11,7 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.server.demo
+(uiop:define-package #:wayland.server.demo
   (:use #:cl)
   (:documentation "The runnable phase-1 server: two dummy globals, no drawing.")
   (:export #:main #:toplevel))

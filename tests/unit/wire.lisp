@@ -9,13 +9,16 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.wire
+(uiop:define-package #:wayland.test.wire
   (:use #:cl #:rove)
-  (:local-nicknames (#:wire #:wayland.wire))
   (:documentation "Tests for the Wayland wire codec.
 
 The suite covers message framing, argument encoding, descriptor passing, and
 the reader's bounds and length limits against hand-written octets."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.wire)
+)
 
 (in-package #:wayland.test.wire)
 

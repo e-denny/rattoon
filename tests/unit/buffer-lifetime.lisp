@@ -13,12 +13,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.buffer-lifetime
+(uiop:define-package #:wayland.test.buffer-lifetime
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:wire #:wayland.wire)
-                    (#:ffi #:wayland.ffi))
   (:import-from #:wayland.test.server
                 #:run-server
                 #:raw-connect
@@ -30,6 +26,13 @@
                 #:make-client-pool)
   (:documentation
    "Tests for the lifetime of a client buffer that is still on screen."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.buffer-lifetime)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.buffer-lifetime)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.buffer-lifetime)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.buffer-lifetime)
+)
 
 (in-package #:wayland.test.buffer-lifetime)
 

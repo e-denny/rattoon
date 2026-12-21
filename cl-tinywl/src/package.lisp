@@ -24,20 +24,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:tinywl
+(uiop:define-package #:tinywl
   (:use #:cl)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:reactor #:wayland.reactor)
-                    (#:scene #:cf.scene)
-                    (#:grab #:cf.grab)
-                    (#:kb #:cf.keybindings)
-                    (#:input #:cf.input)
-                    (#:nested #:cf.backend.nested)
-                    (#:headless #:cf.backend.headless)
-                    (#:vt #:cf.backend.vt)
-                    (#:drm #:cf.backend.drm)
-                    (#:seat #:cf.session)
-                    (#:ffi #:wayland.ffi))
   (:documentation
    "The API of the reference compositor: tinywl ported onto CF, and the
 framework's conformance target.
@@ -101,3 +89,18 @@ process interface.")
    #:stop
    ;; The command line, and the entry point a saved image calls.
    #:main))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :grab :cf.grab :tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :kb :cf.keybindings :tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :nested :cf.backend.nested :tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :headless :cf.backend.headless :tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :vt :cf.backend.vt :tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :seat :cf.session :tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :tinywl)
+)

@@ -17,11 +17,14 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.session
+(uiop:define-package #:wayland.test.session
   (:use #:cl #:rove)
-  (:local-nicknames (#:session #:cf.session)
-                    (#:ffi #:wayland.ffi))
   (:documentation "Tests for cf.session: the availability machine."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :session :cf.session :wayland.test.session)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.session)
+)
 
 (in-package #:wayland.test.session)
 

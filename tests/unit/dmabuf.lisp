@@ -12,17 +12,20 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.dmabuf
+(uiop:define-package #:wayland.test.dmabuf
   (:use #:cl #:rove)
-  (:local-nicknames (#:render #:cf.render)
-                    (#:dmabuf #:cf.dmabuf)
-                    (#:srv #:wayland.server)
-                    (#:wc #:wayland.client)
-                    (#:wire #:wayland.wire)
-                    (#:reactor #:wayland.reactor)
-                    (#:ffi #:wayland.ffi)
-                    (#:wp #:wayland.protocol))
   (:documentation "Tests for linux-dmabuf's format filtering and buffer drawability."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :wayland.test.dmabuf)
+  #+sbcl (sb-ext:add-package-local-nickname :dmabuf :cf.dmabuf :wayland.test.dmabuf)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.dmabuf)
+  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :wayland.test.dmabuf)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.dmabuf)
+  #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :wayland.test.dmabuf)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.dmabuf)
+  #+sbcl (sb-ext:add-package-local-nickname :wp :wayland.protocol :wayland.test.dmabuf)
+)
 
 (in-package #:wayland.test.dmabuf)
 

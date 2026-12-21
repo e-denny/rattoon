@@ -13,13 +13,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.text-input
+(uiop:define-package #:wayland.test.text-input
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:wire #:wayland.wire)
-                    (#:ffi #:wayland.ffi)
-                    (#:object #:wayland.object))
   (:import-from #:wayland.test.server
                 #:run-server
                 #:raw-connect
@@ -30,6 +25,14 @@
                 #:error-reply)
   (:documentation
    "Tests for zwp_text_input_manager_v3 and zwp_text_input_v3."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.text-input)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.text-input)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.text-input)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.text-input)
+  #+sbcl (sb-ext:add-package-local-nickname :object :wayland.object :wayland.test.text-input)
+)
 
 (in-package #:wayland.test.text-input)
 

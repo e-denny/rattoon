@@ -16,7 +16,7 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.wire
+(uiop:define-package #:wayland.wire
   (:use #:cl)
   (:documentation
    "Wayland wire format: message framing, argument encoding and decoding, and
@@ -88,7 +88,7 @@ implements.")
    #:invalid-array
    #:missing-fd))
 
-(defpackage #:wayland.ffi
+(uiop:define-package #:wayland.ffi
   (:use #:cl)
   (:documentation
    "The syscall edge: descriptors, socket pairs, sendmsg/recvmsg with
@@ -200,7 +200,7 @@ mis-sized msghdr leaks descriptors without any call reporting it.")
    #:+sigterm+
    #:+sigchld+))
 
-(defpackage #:wayland.io
+(uiop:define-package #:wayland.io
   (:use #:cl #:wayland.wire)
   (:documentation
    "Transport for a Wayland connection: flushing a message buffer with its
@@ -227,7 +227,7 @@ descriptors and socket errors meet.")
    #:surplus-descriptors
    #:surplus-descriptors-count))
 
-(defpackage #:wayland.object
+(uiop:define-package #:wayland.object
   (:use #:cl)
   (:documentation
    "Object tables and the two id namespaces, shared by both directions of the
@@ -260,7 +260,7 @@ ends.")
    #:id-space-exhausted
    #:id-space-exhausted-limit))
 
-(defpackage #:wayland.reactor
+(uiop:define-package #:wayland.reactor
   (:use #:cl)
   (:import-from #:wayland.ffi
                 #:+sighup+
@@ -337,7 +337,7 @@ docs/protocol-layer.md §7.  Nothing here knows what a Wayland client is.")
    #:epoll-error
    #:duplicate-source))
 
-(defpackage #:wayland.protocol
+(uiop:define-package #:wayland.protocol
   (:use #:cl)
   (:documentation
    "Protocol metadata: the XML corpus parsed into CLOS objects.
@@ -428,7 +428,7 @@ not open sockets.")
    #:conflicting-interface
    #:conflicting-interface-name))
 
-(defpackage #:wayland.codegen
+(uiop:define-package #:wayland.codegen
   (:use #:cl #:wayland.protocol)
   (:documentation
    "Schema to Lisp source: the DEFINE-* forms that the :WAYLAND-PROTOCOL ASDF

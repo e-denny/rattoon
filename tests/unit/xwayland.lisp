@@ -9,14 +9,17 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.xwayland
+(uiop:define-package #:wayland.test.xwayland
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:ffi #:wayland.ffi)
-                    (#:reactor #:wayland.reactor))
   (:documentation
    "Tests for rattoon's managed Xwayland: lock, sockets, satellite lifecycle and DISPLAY."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.xwayland)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.xwayland)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.xwayland)
+  #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :wayland.test.xwayland)
+)
 
 (in-package #:wayland.test.xwayland)
 

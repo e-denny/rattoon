@@ -33,13 +33,16 @@
 
 (asdf:load-system "cl-compositor-framework")
 
-(defpackage #:rattoon-screenshot
+(uiop:define-package #:rattoon-screenshot
   (:use #:cl)
-  (:local-nicknames (#:wc #:wayland.client)
-                    (#:ffi #:wayland.ffi)
-                    (#:png #:cf.backend.headless.png))
   (:export #:capture
            #:main))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :rattoon-screenshot)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :rattoon-screenshot)
+  #+sbcl (sb-ext:add-package-local-nickname :png :cf.backend.headless.png :rattoon-screenshot)
+)
 
 (in-package #:rattoon-screenshot)
 

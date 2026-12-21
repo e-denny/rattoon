@@ -11,14 +11,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.touch
+(uiop:define-package #:wayland.test.touch
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:li #:cf.backend.libinput)
-                    (#:wire #:wayland.wire)
-                    (#:ffi #:wayland.ffi)
-                    (#:object #:wayland.object))
   (:import-from #:wayland.test.server
                 #:with-display
                 #:run-server
@@ -34,6 +28,15 @@
                 #:attach-buffer)
   (:documentation
    "Tests for wl_touch on the server, framework and libinput layers."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.touch)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.touch)
+  #+sbcl (sb-ext:add-package-local-nickname :li :cf.backend.libinput :wayland.test.touch)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.touch)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.touch)
+  #+sbcl (sb-ext:add-package-local-nickname :object :wayland.object :wayland.test.touch)
+)
 
 (in-package #:wayland.test.touch)
 

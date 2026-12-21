@@ -11,12 +11,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.fuzz
+(uiop:define-package #:wayland.fuzz
   (:use #:cl)
-  (:local-nicknames (#:wire #:wayland.wire)
-                    (#:io #:wayland.io)
-                    (#:ffi #:wayland.ffi)
-                    (#:wp #:wayland.protocol))
   (:import-from #:wayland.protocol
                 #:registered-interfaces
                 #:interface-requests
@@ -37,6 +33,13 @@ decoder, random bodies through real message schemas, and random byte streams
 through a real socket pair.  A case either produces values or signals a
 WAYLAND.WIRE condition; any other condition is a finding.")
   (:export #:run #:main #:+default-iterations+))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.fuzz)
+  #+sbcl (sb-ext:add-package-local-nickname :io :wayland.io :wayland.fuzz)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.fuzz)
+  #+sbcl (sb-ext:add-package-local-nickname :wp :wayland.protocol :wayland.fuzz)
+)
 
 (in-package #:wayland.fuzz)
 

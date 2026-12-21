@@ -14,10 +14,14 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.codegen
+(uiop:define-package #:wayland.test.codegen
   (:use #:cl #:rove)
-  (:local-nicknames (#:wp #:wayland.protocol) (#:cg #:wayland.codegen))
   (:documentation "Tests for wayland.codegen and the :wayland-protocol component."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :wp :wayland.protocol :wayland.test.codegen)
+  #+sbcl (sb-ext:add-package-local-nickname :cg :wayland.codegen :wayland.test.codegen)
+)
 
 (in-package #:wayland.test.codegen)
 
@@ -164,7 +168,7 @@ arguments, enums and enum entries; the list is empty when the two agree."
          (set-title (find "set_title" (wp:interface-requests toplevel)
                           :key #'wp:message-name :test #'string=)))
     (ok (string= "XDG-SHELL" package))
-    (ok (search "(defpackage #:XDG-SHELL" text))
+    (ok (search "(uiop:define-package #:XDG-SHELL" text))
     (ok (search "#:define-request" text))
     (ok (search "(define-interface xdg-toplevel" text))
     (ok (search (format nil "(:version ~D)" (wp:interface-version toplevel)) text))

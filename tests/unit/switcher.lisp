@@ -18,15 +18,19 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.switcher
+(uiop:define-package #:wayland.test.switcher
   (:use #:cl #:rove)
-  (:local-nicknames (#:scene #:cf.scene)
-                    (#:sw #:cf.switcher)
-                    (#:font #:cf.font)
-                    (#:headless #:cf.backend.headless)
-                    (#:input #:cf.input)
-                    (#:srv #:wayland.server))  (:documentation
+    (:documentation
    "Tests for cf.font, the scene's overlay and cf.switcher."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.switcher)
+  #+sbcl (sb-ext:add-package-local-nickname :sw :cf.switcher :wayland.test.switcher)
+  #+sbcl (sb-ext:add-package-local-nickname :font :cf.font :wayland.test.switcher)
+  #+sbcl (sb-ext:add-package-local-nickname :headless :cf.backend.headless :wayland.test.switcher)
+  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :wayland.test.switcher)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.switcher)
+)
 
 (in-package #:wayland.test.switcher)
 

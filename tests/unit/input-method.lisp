@@ -13,13 +13,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.input-method
+(uiop:define-package #:wayland.test.input-method
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:wire #:wayland.wire)
-                    (#:ffi #:wayland.ffi)
-                    (#:object #:wayland.object))
   (:import-from #:wayland.test.server
                 #:run-server
                 #:raw-connect
@@ -31,6 +26,14 @@
   (:documentation
    "Tests for zwp_input_method_v1, zwp_input_method_context_v1, the input panel
 and the framework's text-input/input-method bridge."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.input-method)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.input-method)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.input-method)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.input-method)
+  #+sbcl (sb-ext:add-package-local-nickname :object :wayland.object :wayland.test.input-method)
+)
 
 (in-package #:wayland.test.input-method)
 

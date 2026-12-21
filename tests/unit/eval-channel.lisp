@@ -14,11 +14,14 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.eval-channel
+(uiop:define-package #:wayland.test.eval-channel
   (:use #:cl #:rove)
-  (:local-nicknames (#:ffi #:wayland.ffi))
   (:documentation
    "Tests for rattoon's eval channel: forms in, printed values out."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.eval-channel)
+)
 
 (in-package #:wayland.test.eval-channel)
 

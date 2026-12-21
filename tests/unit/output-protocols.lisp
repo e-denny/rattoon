@@ -11,12 +11,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.output-protocols
+(uiop:define-package #:wayland.test.output-protocols
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:wire #:wayland.wire)
-                    (#:ffi #:wayland.ffi))
   (:import-from #:wayland.test.server
                 #:run-server
                 #:raw-connect
@@ -28,6 +24,13 @@
                 #:server-object)
   (:documentation
    "Tests for xdg-output, fractional-scale and output announcement."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.output-protocols)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.output-protocols)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.output-protocols)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.output-protocols)
+)
 
 (in-package #:wayland.test.output-protocols)
 

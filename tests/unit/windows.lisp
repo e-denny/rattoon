@@ -11,7 +11,7 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.windows
+(uiop:define-package #:wayland.test.windows
   (:use #:cl #:rove)
   (:documentation "Tests for frames, tabs, regions and layout arithmetic."))
 

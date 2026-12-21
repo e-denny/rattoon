@@ -19,15 +19,18 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.drm-frame
+(uiop:define-package #:wayland.test.drm-frame
   (:use #:cl #:rove)
-  (:local-nicknames (#:drm #:cf.backend.drm)
-                    (#:ffi #:wayland.ffi)
-                    (#:render #:cf.render)
-                    (#:pix #:cf.render.pixman)
-                    (#:scene #:cf.scene))
   (:documentation "Rendering a scene -- cursor included -- into a padded scanout
 buffer."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :wayland.test.drm-frame)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.drm-frame)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :wayland.test.drm-frame)
+  #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :wayland.test.drm-frame)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.drm-frame)
+)
 
 (in-package #:wayland.test.drm-frame)
 

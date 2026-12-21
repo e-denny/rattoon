@@ -22,7 +22,7 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.server
+(uiop:define-package #:wayland.server
   (:use #:cl)
   (:nicknames #:wl.server)
   (:documentation

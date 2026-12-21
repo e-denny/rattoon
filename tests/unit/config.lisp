@@ -10,17 +10,20 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.config
+(uiop:define-package #:wayland.test.config
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:scene #:cf.scene)
-                    (#:kb #:cf.keybindings)
-                    (#:input #:cf.input)
-                    (#:cf #:cf)
-                    (#:reactor #:wayland.reactor)
-                    (#:cfg #:rattoon.config))
   (:documentation
    "Tests for rattoon's configuration: loading a Lisp file into a compositor."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.config)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.config)
+  #+sbcl (sb-ext:add-package-local-nickname :kb :cf.keybindings :wayland.test.config)
+  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :wayland.test.config)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.config)
+  #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :wayland.test.config)
+  #+sbcl (sb-ext:add-package-local-nickname :cfg :rattoon.config :wayland.test.config)
+)
 
 (in-package #:wayland.test.config)
 

@@ -30,11 +30,8 @@
 
 (asdf:load-system "cl-compositor-framework")
 
-(defpackage #:dmabuf-client
+(uiop:define-package #:dmabuf-client
   (:use #:cl)
-  (:local-nicknames (#:wc #:wayland.client)
-                    (#:drm #:cf.backend.drm)
-                    (#:ffi #:wayland.ffi))
   (:export #:run
           #:main
           #:fill-pattern
@@ -47,6 +44,12 @@
           #:+format-nv12+
           #:+modifier-linear+
           #:+modifier-invalid+))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :dmabuf-client)
+  #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :dmabuf-client)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :dmabuf-client)
+)
 
 (in-package #:dmabuf-client)
 

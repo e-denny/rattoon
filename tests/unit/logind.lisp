@@ -14,11 +14,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.logind
+(uiop:define-package #:wayland.test.logind
   (:use #:cl #:rove)
-  (:local-nicknames (#:cf #:cf)
-                    (#:dbus #:cf.dbus)
-                    (#:ffi #:wayland.ffi))
   (:import-from #:wayland.test.dbus
                 #:agree-unix-fd
                 #:auth-ok
@@ -27,6 +24,12 @@
                 #:write-octets)
   (:documentation
    "Tests for cf.backend.headless's logind monitor: the signals and the hooks."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.logind)
+  #+sbcl (sb-ext:add-package-local-nickname :dbus :cf.dbus :wayland.test.logind)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.logind)
+)
 
 (in-package #:wayland.test.logind)
 

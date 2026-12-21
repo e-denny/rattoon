@@ -17,14 +17,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.activation-toplevels
+(uiop:define-package #:wayland.test.activation-toplevels
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:wc #:wayland.client)
-                    (#:scene #:cf.scene)
-                    (#:wire #:wayland.wire)
-                    (#:ffi #:wayland.ffi))
   (:import-from #:wayland.test.server
                 #:run-server
                 #:raw-connect
@@ -36,6 +30,15 @@
                 #:server-object)
   (:documentation
    "Tests for xdg-activation, foreign-toplevel and the click-to-focus raise."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.activation-toplevels)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.activation-toplevels)
+  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :wayland.test.activation-toplevels)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.activation-toplevels)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.activation-toplevels)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.activation-toplevels)
+)
 
 (in-package #:wayland.test.activation-toplevels)
 

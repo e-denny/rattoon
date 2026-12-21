@@ -18,7 +18,7 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.client.demo
+(uiop:define-package #:wayland.client.demo
   (:use #:cl #:wayland.client)
   (:documentation
    "A demo client that connects to a compositor and prints its globals.")

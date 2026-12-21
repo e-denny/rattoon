@@ -13,13 +13,16 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.text
+(uiop:define-package #:wayland.test.text
   (:use #:cl #:rove)
-  (:local-nicknames (#:text #:cf.text)
-                    (#:font #:cf.font)
-                    (#:scene #:cf.scene))
   (:documentation "Tests for cf.text -- measurement, rendering and the shaping cache --
 and for the scene's text node on both the shaped and the bitmap path."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :text :cf.text :wayland.test.text)
+  #+sbcl (sb-ext:add-package-local-nickname :font :cf.font :wayland.test.text)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.text)
+)
 
 (in-package #:wayland.test.text)
 

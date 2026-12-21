@@ -48,8 +48,15 @@
 ;; advice.  It is made once and kept: redefinition is the point of an image-based
 ;; configuration, so a reload evaluates into the same package and the previous load's
 ;; functions stay until the new ones replace them.
+;;
+;; RATTOON-USER is defined again here, with a different import list from the one in
+;; package.lisp.  UIOP:DEFINE-PACKAGE cleans up stale imports with UNINTERN in the
+;; current package, so define it from CL-USER: defining it while RATTOON.INIT is
+;; current would unintern a dropped import such as PLUGIN-UNLOAD from RATTOON.INIT.
 
-(defpackage #:rattoon-user
+(in-package #:cl-user)
+
+(uiop:define-package #:rattoon-user
   (:use #:cl #:rattoon #:rattoon.config)
   (:import-from #:rattoon
                 ;; The group commands and the lookup a file's own command bodies call: a
@@ -68,6 +75,8 @@
 Setters come from RATTOON.CONFIG; hooks, advice and plugins from RATTOON.INIT.  A file
 that needs the compositor's commands writes its own IMPORT-FROM, or calls them with the
 package prefix; a function it defines stays here, where the next load can call it."))
+
+(in-package #:rattoon.init)
 
 (defvar *config-file* nil
   "The file being loaded, or NIL.  What an error message and a plugin's path use.")

@@ -12,17 +12,20 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.rattoon
+(uiop:define-package #:wayland.test.rattoon
   (:use #:cl #:rove)
   (:import-from #:wayland.protocol #:resolve-interface)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:input #:cf.input)
-                    (#:scene #:cf.scene)
-                    (#:text #:cf.text)
-                    (#:xdg #:xdg-shell)
-                    (#:ffi #:wayland.ffi))
   (:documentation "Tests for rattoon: layouts, workspaces and placement."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :wayland.test.rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :text :cf.text :wayland.test.rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :xdg :xdg-shell :wayland.test.rattoon)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.rattoon)
+)
 
 (in-package #:wayland.test.rattoon)
 

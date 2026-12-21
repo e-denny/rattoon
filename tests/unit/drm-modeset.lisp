@@ -23,18 +23,21 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.drm-modeset
+(uiop:define-package #:wayland.test.drm-modeset
   (:use #:cl #:rove)
-  (:local-nicknames (#:drm #:cf.backend.drm)
-                    (#:session #:cf.session)
-                    (#:vt #:cf.backend.vt)
-                    (#:headless #:cf.backend.headless)
-                    (#:render #:cf.render)
-                    (#:pix #:cf.render.pixman)
-                    (#:srv #:wayland.server)
-                    (#:ffi #:wayland.ffi))
   (:documentation "Tests for the DRM screen path: modes written back, events
 parsed, a scanout's order, and the screen a seat hands out."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :wayland.test.drm-modeset)
+  #+sbcl (sb-ext:add-package-local-nickname :session :cf.session :wayland.test.drm-modeset)
+  #+sbcl (sb-ext:add-package-local-nickname :vt :cf.backend.vt :wayland.test.drm-modeset)
+  #+sbcl (sb-ext:add-package-local-nickname :headless :cf.backend.headless :wayland.test.drm-modeset)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :wayland.test.drm-modeset)
+  #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :wayland.test.drm-modeset)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.drm-modeset)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.drm-modeset)
+)
 
 (in-package #:wayland.test.drm-modeset)
 

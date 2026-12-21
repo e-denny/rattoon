@@ -7,11 +7,14 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.reactor
+(uiop:define-package #:wayland.test.reactor
   (:use #:cl #:rove)
-  (:local-nicknames (#:ffi #:wayland.ffi)
-                    (#:rt #:wayland.reactor))
   (:documentation "Integration tests for wayland.reactor over real descriptors."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.reactor)
+  #+sbcl (sb-ext:add-package-local-nickname :rt :wayland.reactor :wayland.test.reactor)
+)
 
 (in-package #:wayland.test.reactor)
 

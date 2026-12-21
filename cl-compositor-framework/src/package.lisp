@@ -22,7 +22,7 @@
 
 (in-package #:cl-user)
 
-(defpackage #:cf.render
+(uiop:define-package #:cf.render
   (:use #:cl)
   (:documentation
    "The renderer seam: what a frame is drawn with, as opposed to what is in it
@@ -186,7 +186,7 @@ a difference between two frames of one scene is a renderer's own bug.")
    #:region-bounds
    #:region-area))
 
-(defpackage #:cf.render.pixman
+(uiop:define-package #:cf.render.pixman
   (:use #:cl)
   (:import-from #:cf.render
                 #:renderer
@@ -276,7 +276,7 @@ picture is shown at.")
    #:scale-premultiplied-bitmap
    #:scale-premultiplied-bitmap-rows))
 
-(defpackage #:cf.render.gles2
+(uiop:define-package #:cf.render.gles2
   (:use #:cl)
   (:import-from #:cf.render
                 #:renderer
@@ -417,11 +417,8 @@ rectangles, byte order -- is pure and testable without a GPU.")
    #:rgba-bytes-to-argb
    #:gles2-target-p))
 
-(defpackage #:cf.dmabuf
+(uiop:define-package #:cf.dmabuf
   (:use #:cl)
-  (:local-nicknames (#:render #:cf.render)
-                    (#:srv #:wayland.server)
-                    (#:wire #:wayland.wire))
   (:import-from #:linux-dmabuf-v1
                 #:zwp-linux-dmabuf-v1.destroy
                 #:zwp-linux-dmabuf-v1.create-params
@@ -541,7 +538,13 @@ memory this process does not own.")
    #:+dmabuf-max-planes+
    #:+drm-format-mod-invalid+))
 
-(defpackage #:cf.input
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :cf.dmabuf)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.dmabuf)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :cf.dmabuf)
+)
+
+(uiop:define-package #:cf.input
   (:use #:cl)
   (:documentation
    "Keymaps, keycodes and modifier state, through libxkbcommon (docs/framework.md §5).
@@ -597,7 +600,7 @@ updates per key.  XKB keycodes are evdev plus 8 and are computed, never stored."
    #:+modifier-mod1+
    #:+modifier-mod4+))
 
-(defpackage #:cf.font
+(uiop:define-package #:cf.font
   (:use #:cl)
   (:documentation
    "A 5x7 bitmap font and its rasteriser (docs/framework.md §4).
@@ -623,9 +626,8 @@ fallback when it is not, and the reference the headless tests compare against.")
    #:truncate-text
    #:rasterize-text))
 
-(defpackage #:cf.text
+(uiop:define-package #:cf.text
   (:use #:cl)
-  (:local-nicknames (#:srv #:wayland.server))
   (:documentation
    "Shaped single-line text behind a cached image (docs/framework.md §4).
 
@@ -651,15 +653,12 @@ the host's fonts.")
    #:clear-cache
    #:cache-size))
 
-(defpackage #:cf.scene
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.text)
+)
+
+(uiop:define-package #:cf.scene
   (:use #:cl)
-  (:local-nicknames (#:render #:cf.render)
-                    (#:font #:cf.font)
-                    (#:text #:cf.text)
-                    ;; SRV names the server's buffer objects: the scene keeps a copy of
-                    ;; the damage a renderer reports, on the shm buffer itself
-                    ;; (NOTE-BUFFER-DAMAGE), which the imported accessors do not reach.
-                    (#:srv #:wayland.server))
   (:import-from #:wayland.server
                 #:surface-current-buffer
                 #:surface-current-x
@@ -825,10 +824,18 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:set-scene-cursor-image
    #:set-scene-cursor-shape-image))
 
-(defpackage #:cf.grab
+;; SRV names the server's buffer objects: the scene keeps a copy of
+;; the damage a renderer reports, on the shm buffer itself
+;; (NOTE-BUFFER-DAMAGE), which the imported accessors do not reach.
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :cf.scene)
+  #+sbcl (sb-ext:add-package-local-nickname :font :cf.font :cf.scene)
+  #+sbcl (sb-ext:add-package-local-nickname :text :cf.text :cf.scene)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.scene)
+)
+
+(uiop:define-package #:cf.grab
   (:use #:cl)
-  (:local-nicknames (#:scene #:cf.scene)
-                    (#:srv #:wayland.server))
   (:documentation
    "Grabs: an interaction that owns the pointer until it ends (docs/framework.md §5).
 
@@ -891,7 +898,12 @@ no compositor at all.")
    #:+edge-left+
    #:+edge-right+))
 
-(defpackage #:cf.keybindings
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :cf.grab)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.grab)
+)
+
+(uiop:define-package #:cf.keybindings
   (:use #:cl)
   (:documentation
    "Compositor keybindings, consulted before the focused client (docs/framework.md §5).
@@ -916,7 +928,7 @@ than one modifier set adds more bindings.")
    #:binding-for
    #:dispatch-keybinding))
 
-(defpackage #:cf.backend.headless.png
+(uiop:define-package #:cf.backend.headless.png
   (:use #:cl)
   (:documentation
    "PNG writing for readback: RGBA8, real CRC-32 and Adler-32, stored deflate blocks,
@@ -928,12 +940,8 @@ a debugging artefact and a test fixture, not a compression benchmark: if PNG siz
 matters, a real deflate is a one-function change.")
   (:export #:write-png))
 
-(defpackage #:cf.backend.drm
+(uiop:define-package #:cf.backend.drm
   (:use #:cl)
-  (:local-nicknames (#:ffi #:wayland.ffi)
-                    (#:render #:cf.render)
-                    (#:pix #:cf.render.pixman)
-                    (#:scene #:cf.scene))
   (:documentation
    "The DRM backend: a card, what is plugged into it, a mode, dumb buffers, and the
 screen (docs/framework.md §2).
@@ -1310,11 +1318,15 @@ card would have been given.")
    #:drm-sysfs-state
    #:drm-sysfs-driver-name))
 
-(defpackage #:cf.syncobj
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :cf.backend.drm)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :cf.backend.drm)
+  #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :cf.backend.drm)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :cf.backend.drm)
+)
+
+(uiop:define-package #:cf.syncobj
   (:use #:cl)
-  (:local-nicknames (#:drm #:cf.backend.drm)
-                    (#:render #:cf.render)
-                    (#:srv #:wayland.server))
   (:documentation
    "Explicit synchronization's framework half: linux-drm-syncobj-v1 over DRM.
 
@@ -1339,11 +1351,14 @@ nested session without a DRM descriptor does not advertise it.")
    #:ensure-syncobj-global
    #:display-offers-interface-p))
 
-(defpackage #:cf.drm-lease
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :cf.syncobj)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :cf.syncobj)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.syncobj)
+)
+
+(uiop:define-package #:cf.drm-lease
   (:use #:cl)
-  (:local-nicknames (#:drm #:cf.backend.drm)
-                    (#:ffi #:wayland.ffi)
-                    (#:srv #:wayland.server))
   (:documentation
    "DRM leasing's framework half: wp_drm_lease_device_v1 over a DRM card.
 
@@ -1365,10 +1380,14 @@ compositor's master descriptor.")
    #:sync-drm-lease-connectors
    #:revoke-drm-leases))
 
-(defpackage #:cf.session
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :cf.drm-lease)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :cf.drm-lease)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.drm-lease)
+)
+
+(uiop:define-package #:cf.session
   (:use #:cl)
-  (:local-nicknames (#:ffi #:wayland.ffi)
-                    (#:srv #:wayland.server))
   (:documentation
    "The seat, through libseat (docs/framework.md §2).
 
@@ -1437,13 +1456,13 @@ a test can stand a recording session in their place.")
    #:%switch-session
    #:%seat-fd))
 
-(defpackage #:cf.backend.libinput
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :cf.session)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.session)
+)
+
+(uiop:define-package #:cf.backend.libinput
   (:use #:cl)
-  (:local-nicknames (#:ffi #:wayland.ffi)
-                    (#:input #:cf.input)
-                    (#:session #:cf.session)
-                    (#:reactor #:wayland.reactor)
-                    (#:srv #:wayland.server))
   (:documentation
    "Devices into events, events into the seat (docs/framework.md §2).
 
@@ -1615,7 +1634,15 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    #:+accel-profile-flat+
    #:+accel-profile-adaptive+))
 
-(defpackage #:cf.backend.xcursor
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :cf.backend.libinput)
+  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :cf.backend.libinput)
+  #+sbcl (sb-ext:add-package-local-nickname :session :cf.session :cf.backend.libinput)
+  #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :cf.backend.libinput)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.backend.libinput)
+)
+
+(uiop:define-package #:cf.backend.xcursor
   (:use #:cl)
   (:documentation
    "Reading X cursor theme files, and resizing a cursor picture (docs/framework.md §2).
@@ -1643,10 +1670,8 @@ tests write.")
    #:cursor-theme-directories
    #:cursor-theme-file))
 
-(defpackage #:cf.dbus
+(uiop:define-package #:cf.dbus
   (:use #:cl)
-  (:local-nicknames (#:ffi #:wayland.ffi)
-                    (#:wire #:wayland.wire))
   (:documentation
    "The D-Bus wire protocol, as much of it as a session monitor needs.
 
@@ -1720,20 +1745,13 @@ uses are implemented; anything else raises DBUS-ERROR naming it.")
    #:*system-bus-address*
    #:parse-address))
 
-(defpackage #:cf.backend.headless
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :cf.dbus)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :cf.dbus)
+)
+
+(uiop:define-package #:cf.backend.headless
   (:use #:cl)
-  (:local-nicknames (#:render #:cf.render)
-                    (#:pix #:cf.render.pixman)
-                    (#:png #:cf.backend.headless.png)
-                    (#:input #:cf.input)
-                    (#:scene #:cf.scene)
-                    (#:grab #:cf.grab)
-                    (#:kb #:cf.keybindings)
-                    (#:dmabuf #:cf.dmabuf)
-                    (#:srv #:wayland.server)
-                    (#:dbus #:cf.dbus)
-                    (#:ffi #:wayland.ffi)
-                    (#:reactor #:wayland.reactor))
   (:import-from #:wayland
                 #:wl-surface.enter
                 #:wl-surface.leave
@@ -2029,17 +2047,23 @@ the INJECT-* calls stand in for an input device.")
    #:cf-output-compositor
    #:cf-output-primary-p))
 
-(defpackage #:cf.backend.vt
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :cf.backend.headless)
+  #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :cf.backend.headless)
+  #+sbcl (sb-ext:add-package-local-nickname :png :cf.backend.headless.png :cf.backend.headless)
+  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :cf.backend.headless)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :cf.backend.headless)
+  #+sbcl (sb-ext:add-package-local-nickname :grab :cf.grab :cf.backend.headless)
+  #+sbcl (sb-ext:add-package-local-nickname :kb :cf.keybindings :cf.backend.headless)
+  #+sbcl (sb-ext:add-package-local-nickname :dmabuf :cf.dmabuf :cf.backend.headless)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.backend.headless)
+  #+sbcl (sb-ext:add-package-local-nickname :dbus :cf.dbus :cf.backend.headless)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :cf.backend.headless)
+  #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :cf.backend.headless)
+)
+
+(uiop:define-package #:cf.backend.vt
   (:use #:cl)
-  (:local-nicknames (#:ffi #:wayland.ffi)
-                    (#:drm #:cf.backend.drm)
-                    (#:headless #:cf.backend.headless)
-                    (#:session #:cf.session)
-                    (#:render #:cf.render)
-                    (#:pix #:cf.render.pixman)
-                    (#:srv #:wayland.server)
-                    (#:scene #:cf.scene)
-                    (#:syncobj #:cf.syncobj))
   (:documentation
    "The card a seat hands out: a DRM output that lives through a VT switch
 (docs/framework.md §2).
@@ -2153,16 +2177,20 @@ descriptor's reactor source wake the loop for its completion.")
    ;; The seam a test replaces: a descriptor into a card
    #:open-vt-device))
 
-(defpackage #:cf.backend.nested
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :cf.backend.vt)
+  #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :cf.backend.vt)
+  #+sbcl (sb-ext:add-package-local-nickname :headless :cf.backend.headless :cf.backend.vt)
+  #+sbcl (sb-ext:add-package-local-nickname :session :cf.session :cf.backend.vt)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :cf.backend.vt)
+  #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :cf.backend.vt)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.backend.vt)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :cf.backend.vt)
+  #+sbcl (sb-ext:add-package-local-nickname :syncobj :cf.syncobj :cf.backend.vt)
+)
+
+(uiop:define-package #:cf.backend.nested
   (:use #:cl)
-  (:local-nicknames (#:wc #:wayland.client)
-                    (#:srv #:wayland.server)
-                    (#:render #:cf.render)
-                    (#:pix #:cf.render.pixman)
-                    (#:input #:cf.input)
-                    (#:headless #:cf.backend.headless)
-                    (#:reactor #:wayland.reactor)
-                    (#:ffi #:wayland.ffi))
   (:documentation
    "The nested backend: this compositor running as a client of another compositor
 (docs/framework.md §2).
@@ -2222,13 +2250,19 @@ masks belong to the parent's keymap and this compositor's clients are sent its o
    #:nested-key-count
    #:nested-parent-keymap-size))
 
-(defpackage #:cf.switcher
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :cf.backend.nested)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.backend.nested)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :cf.backend.nested)
+  #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :cf.backend.nested)
+  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :cf.backend.nested)
+  #+sbcl (sb-ext:add-package-local-nickname :headless :cf.backend.headless :cf.backend.nested)
+  #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :cf.backend.nested)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :cf.backend.nested)
+)
+
+(uiop:define-package #:cf.switcher
   (:use #:cl)
-  (:local-nicknames (#:scene #:cf.scene)
-                    (#:font #:cf.font)
-                    (#:headless #:cf.backend.headless)
-                    (#:input #:cf.input)
-                    (#:srv #:wayland.server))
   (:documentation
    "A visible Alt+Tab switcher: an overlay listing the focus stack, one row
 highlighted, driven by keys held down (docs/framework.md §5).
@@ -2269,7 +2303,15 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
    #:+switcher-thumbnail-height+
    #:+switcher-thumbnail-gap+))
 
-(defpackage #:cf
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :cf.switcher)
+  #+sbcl (sb-ext:add-package-local-nickname :font :cf.font :cf.switcher)
+  #+sbcl (sb-ext:add-package-local-nickname :headless :cf.backend.headless :cf.switcher)
+  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :cf.switcher)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.switcher)
+)
+
+(uiop:define-package #:cf
   (:nicknames #:cl-compositor-framework)
   (:import-from #:cf.backend.headless
                 #:headless-compositor

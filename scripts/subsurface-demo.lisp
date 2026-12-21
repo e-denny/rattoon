@@ -23,12 +23,15 @@
 
 (asdf:load-system "cl-wayland-client")
 
-(defpackage #:rattoon-subsurface-demo
+(uiop:define-package #:rattoon-subsurface-demo
   (:use #:cl)
-  (:local-nicknames (#:wc #:wayland.client)
-                    (#:ffi #:wayland.ffi))
   (:export #:main
            #:run-demo))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :rattoon-subsurface-demo)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :rattoon-subsurface-demo)
+)
 
 (in-package #:rattoon-subsurface-demo)
 

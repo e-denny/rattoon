@@ -12,13 +12,8 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.cursor-shape
+(uiop:define-package #:wayland.test.cursor-shape
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:cf #:cf)
-                    (#:scene #:cf.scene)
-                    (#:wire #:wayland.wire)
-                    (#:ffi #:wayland.ffi))
   (:import-from #:wayland.test.server
                 #:with-display
                 #:with-seat-display
@@ -37,6 +32,14 @@
                 #:seat-of)
   (:documentation
    "Tests for cursor-shape-v1: device lifetime, version gates and cursor drawing."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.cursor-shape)
+  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.cursor-shape)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.cursor-shape)
+  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.cursor-shape)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.cursor-shape)
+)
 
 (in-package #:wayland.test.cursor-shape)
 

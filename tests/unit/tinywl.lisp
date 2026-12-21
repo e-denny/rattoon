@@ -15,14 +15,17 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.test.tinywl
+(uiop:define-package #:wayland.test.tinywl
   (:use #:cl #:rove)
-  (:local-nicknames (#:srv #:wayland.server)
-                    (#:scene #:cf.scene)
-                    (#:grab #:cf.grab)
-                    (#:kb #:cf.keybindings)
-                    (#:input #:cf.input))
   (:documentation "Tests for cl-tinywl: placement, edges, drags and bindings."))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :grab :cf.grab :wayland.test.tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :kb :cf.keybindings :wayland.test.tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :wayland.test.tinywl)
+)
 
 (in-package #:wayland.test.tinywl)
 

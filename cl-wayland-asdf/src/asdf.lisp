@@ -23,7 +23,7 @@
 
 (in-package #:cl-user)
 
-(defpackage #:wayland.asdf
+(uiop:define-package #:wayland.asdf
   (:use #:cl)
   (:documentation "The ASDF component type for protocol XML.")
   (:export #:wayland-protocol

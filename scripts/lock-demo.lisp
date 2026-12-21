@@ -28,12 +28,15 @@
 
 (asdf:load-system "cl-wayland-client")
 
-(defpackage #:rattoon-lock-demo
+(uiop:define-package #:rattoon-lock-demo
   (:use #:cl)
-  (:local-nicknames (#:wc #:wayland.client)
-                    (#:ffi #:wayland.ffi))
   (:export #:main
            #:run-demo))
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :rattoon-lock-demo)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :rattoon-lock-demo)
+)
 
 (in-package #:rattoon-lock-demo)
 
