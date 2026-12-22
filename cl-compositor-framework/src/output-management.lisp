@@ -77,11 +77,11 @@
 
 Every change is validated before anything is modified, so a failed apply leaves
 the outputs as they were.  On apply, enabling/disabling, mode, scale, position,
-transform and adaptive sync are written to the framework output; resize and
-scale send their own wl_output events, and a position/transform/enable change
-calls UPDATE-OUTPUT-EVENTS once.  Output-management notifications are suppressed
-by the protocol layer around this call so the configuration's succeeded event
-precedes the resulting head changes."
+transform and adaptive sync are written to the framework output; the geometry keys go
+through SET-OUTPUT-GEOMETRY so the target, events and notification happen once per
+change, and enabling or transform changes call UPDATE-OUTPUT-EVENTS once.
+Output-management notifications are suppressed by the protocol layer around this call
+so the configuration's succeeded event precedes the resulting head changes."
   (let ((outputs (compositor-outputs compositor)))
     (unless (every (lambda (change) (output-management-change-valid-p change outputs))
                    changes)
@@ -92,30 +92,24 @@ precedes the resulting head changes."
       (dolist (change changes)
         (let* ((output (getf change :head))
                (current-scale (output-scale output))
-               (new-scale (or (getf change :scale) current-scale)))
+               (new-scale (or (getf change :scale) current-scale))
+               (mode (getf change :mode))
+               (position (getf change :position))
+               (mode-width (and mode (max 1 (ceiling (/ (getf mode :width) new-scale)))))
+               (mode-height (and mode (max 1 (ceiling (/ (getf mode :height) new-scale))))))
           (when (member :enabled-p change)
             (let ((enabled (not (null (getf change :enabled-p)))))
               (unless (eq enabled (output-enabled-p output))
                 (setf (output-enabled-p output) enabled
                       needs-output-events t))))
-          (cond
-            ((getf change :mode)
-             (let* ((mode (getf change :mode))
-                    (width (max 1 (ceiling (/ (getf mode :width) new-scale))))
-                    (height (max 1 (ceiling (/ (getf mode :height) new-scale)))))
-               (when (/= new-scale current-scale)
-                 (set-output-scale output new-scale))
-               (when (or (/= width (output-width output))
-                         (/= height (output-height output)))
-                 (resize-output output width height))
-               (setf (output-refresh output) (or (getf mode :refresh) 0))))
-            ((/= new-scale current-scale)
-             (set-output-scale output new-scale)))
-          (when (getf change :position)
-            (let ((position (getf change :position)))
-              (setf (output-x output) (first position)
-                    (output-y output) (second position)
-                    needs-output-events t)))
+          (set-output-geometry output
+                               :x (and position (first position))
+                               :y (and position (second position))
+                               :width mode-width
+                               :height mode-height
+                               :scale (and (/= new-scale current-scale) new-scale))
+          (when mode
+            (setf (output-refresh output) (or (getf mode :refresh) 0)))
           (when (member :transform change)
             (setf (output-transform output) (getf change :transform)
                   needs-output-events t))

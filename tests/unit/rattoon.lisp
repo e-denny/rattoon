@@ -810,18 +810,22 @@ to go out."
       (when session (ignore-errors (rattoon:stop session)))
       (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
 
-(deftest a-session-gives-its-workspaces-the-new-output-size
+(deftest a-framework-resize-fits-the-model-and-the-regions
   (with-rattoon (compositor :width 800 :height 600)
-    (setf (cf:compositor-width compositor) 640
-          (cf:compositor-height compositor) 480)
-    (ok (rattoon:sync-output-size compositor)
-        "a resize is noticed")
-    (ok (= 640 (rattoon:output-width (rattoon:focused-output compositor)))
-        "the output takes the compositor's width")
-    (ok (= 480 (rattoon:output-height (rattoon:focused-output compositor)))
-        "and its height")
-    (ok (null (rattoon:sync-output-size compositor))
-        "a second call has nothing to change")))
+    (let ((output (rattoon:focused-output compositor)))
+      (cf:resize-compositor compositor 640 480)
+      (ok (= 640 (rattoon:output-width output))
+          "the model reads the framework's new width through the owner")
+      (ok (= 480 (rattoon:output-height output))
+          "and its height")
+      (let ((region (rattoon:output-primary-region output)))
+        (ok (= 640 (rattoon:region-width region))
+            "the framework geometry change fits the region tree without a poll")
+        (ok (= 480 (rattoon:region-height region))))
+      (cf:resize-output (rattoon:output-framework output) 500 400)
+      (ok (= 500 (rattoon:output-width output)))
+      (ok (= 500 (rattoon:region-width (rattoon:output-primary-region output)))
+          "and a framework output resize notifies rattoon too"))))
 
 (deftest a-second-output-gets-its-own-regions-groups-and-place
   (with-rattoon (compositor :width 400 :height 300)
@@ -3840,6 +3844,84 @@ the groups its region starts with."
           "the framework output is the same size")
       (ok (= 640 (rattoon:region-width (rattoon:output-primary-region output)))
           "and the region tree fits the new screen"))))
+
+(deftest set-output-geometry-writes-the-owner-and-fits-the-screen
+  (with-rattoon (compositor :width 800 :height 600)
+    (let ((output (rattoon:focused-output compositor)))
+      (ok (eq output (rattoon:set-output-geometry output
+                                                  :x 10 :y 20
+                                                  :width 640 :height 480))
+          "the command returns the output")
+      (ok (and (= 10 (rattoon:output-x output))
+               (= 20 (rattoon:output-y output))
+               (= 640 (rattoon:output-width output))
+               (= 480 (rattoon:output-height output)))
+          "the accessors read the new rectangle")
+      (ok (and (= 10 (cf:output-x (rattoon:output-framework output)))
+               (= 20 (cf:output-y (rattoon:output-framework output)))
+               (= 640 (cf:output-width (rattoon:output-framework output)))
+               (= 480 (cf:output-height (rattoon:output-framework output))))
+          "and the framework output is the owner that changed")
+      (let ((region (rattoon:output-primary-region output)))
+        (ok (and (= 10 (rattoon:region-x region))
+                 (= 20 (rattoon:region-y region))
+                 (= 640 (rattoon:region-width region))
+                 (= 480 (rattoon:region-height region)))
+            "the region tree follows without a copy pass"))
+      (ok (eq output (rattoon:set-output-geometry output :scale 2))
+          "a scale alone is accepted")
+      (ok (= 2 (rattoon:output-scale output)))
+      (ok (= 2 (cf:output-scale (rattoon:output-framework output))))
+      (ok (= 640 (rattoon:output-width output))
+          "and a memory output keeps its layout size")
+      (ok (signals (rattoon:set-output-geometry output :scale 0) 'error)
+          "a non-positive scale is refused"))))
+
+(deftest set-output-geometry-updates-a-model-only-output
+  (with-rattoon (compositor :width 400 :height 300)
+    (let ((output (add-second-output compositor :name "HDMI-A-1"
+                                                :width 320 :height 240)))
+      (ok (null (rattoon:output-framework output))
+          "the second output here has no framework behind it")
+      (ok (eq output (rattoon:set-output-geometry output
+                                                  :x 400 :y 0
+                                                  :width 640 :height 480))
+          "the fallback owner takes the new geometry")
+      (ok (and (= 400 (rattoon:output-x output))
+               (= 640 (rattoon:output-width output))
+               (= 480 (rattoon:output-height output)))
+          "the model accessors read the fallback slots")
+      (let ((region (rattoon:output-primary-region output)))
+        (ok (and (= 400 (rattoon:region-x region))
+                 (= 640 (rattoon:region-width region))
+                 (= 480 (rattoon:region-height region)))
+            "and its region tree is fitted without a framework callback")))))
+
+(deftest a-vt-mode-the-connector-refuses-leaves-the-size-and-keeps-its-scale
+  (with-rattoon (compositor :width 400 :height 300)
+    (let* ((output (rattoon:focused-output compositor))
+           (vt-output (make-instance 'cf.backend.vt:vt-output
+                                     :path "/dev/dri/card0"))
+           (card (make-instance 'fake-card :connectors '("HDMI-A-1"))))
+      (setf (cf.backend.vt:vt-output-device vt-output) card
+            (cf.backend.vt:vt-output-connector-name vt-output) "HDMI-A-1"
+            (cf.backend.vt:vt-output-width vt-output) 400
+            (cf.backend.vt:vt-output-height vt-output) 300)
+      (setf (rattoon:output-screen output) vt-output)
+      (ok (null (rattoon:set-output-geometry output :width 640 :height 480))
+          "a mode the connector does not offer is refused")
+      (ok (and (= 400 (rattoon:output-width output))
+               (= 300 (rattoon:output-height output)))
+          "the screen keeps the size it had")
+      (ok (null (rattoon:set-output-geometry output
+                                             :scale 2
+                                             :width 640 :height 480))
+          "the mode is still refused when a scale came with it")
+      (ok (= 2 (rattoon:output-scale output))
+          "the scale applied before the refusal stays")
+      (ok (and (= 200 (rattoon:output-width output))
+               (= 150 (rattoon:output-height output)))
+          "and the VT layout follows the current mode at the new scale"))))
 
 (deftest configure-output-can-turn-adaptive-sync-on-and-off
   (with-rattoon (compositor :width 400 :height 300)

@@ -1785,7 +1785,9 @@ have reported.")
    #:frame-octets
    #:resize-compositor
    #:resize-output
+   #:set-output-geometry
    #:set-output-scale
+   #:output-geometry-changed
    #:add-output-global
    #:remove-output-global
    #:update-output-events
@@ -2317,7 +2319,9 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:frame-octets
                 #:resize-compositor
                 #:resize-output
+                #:set-output-geometry
                 #:set-output-scale
+                #:output-geometry-changed
                 #:install-keymap
                 #:compositor-keymap
                 #:compositor-effective-keymap
@@ -2666,7 +2670,9 @@ defines it.")
    #:frame-octets
    #:resize-compositor
    #:resize-output
+   #:set-output-geometry
    #:set-output-scale
+   #:output-geometry-changed
    #:install-keymap
    #:compositor-keymap
    #:compositor-effective-keymap

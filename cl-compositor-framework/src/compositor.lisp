@@ -3678,30 +3678,67 @@ belongs to the backend's buffers and a new one would be a target nobody presents
         (and (eq output (compositor-primary-output compositor))
              (compositor-frame-preparer compositor)))))
 
-(defun set-output-scale (output scale)
-  "Give OUTPUT SCALE device pixels per layout coordinate; returns OUTPUT.
+(defgeneric output-geometry-changed (compositor output)
+  (:documentation
+   "Called after OUTPUT's geometry changed, so a compositor program can follow it.
 
-SCALE is a positive number and may be fractional: 3/2 is a 4K panel laid out as
-2560x1440.  A screen whose scale changed keeps its layout size and draws into a larger
-or smaller target (or, when a backend prepares the frames, into whatever the backend
-prepares next).  The target is rebuilt only when the framework owns it, the output's
-history is forgotten because the new target holds nothing, the wl_output scale goes out
-as its ceiling, the fractional answer in 120ths follows through UPDATE-OUTPUT-EVENTS,
-and the next frame is a full repaint."
-  (unless (and (realp scale) (plusp scale))
-    (error "SCALE must be a positive number, not ~S" scale))
-  (unless (= scale (output-scale output))
-    (let ((compositor (output-compositor output)))
-      (setf (output-scale output) scale)
-      ;; The scene converts a layout coordinate into device pixels with one number, and it
-      ;; is the primary output's scale.  A scene that keeps the number the session was
-      ;; made with draws a HiDPI frame against the wrong density everywhere it is asked
-      ;; for the default -- the background region without a clip, a snapshot, a hit test
-      ;; -- and the caller that passes the scale explicitly is the only one that stays
-      ;; right (D221).
-      (when (eq output (compositor-primary-output compositor))
-        (setf (scene:scene-scale (compositor-scene compositor)) scale))
-      (unless (output-prepared-p output)
+The framework calls this once per geometry change from SET-OUTPUT-GEOMETRY, after the
+output's state, target, output events and frame request have been updated.  The
+default does nothing; a policy compositor such as rattoon fits its region tree and
+lays out there.")
+  (:method ((compositor compositor) (output output))
+    (declare (ignore compositor output))
+    nil))
+
+(defun set-output-geometry (output &key x y width height scale)
+  "Set OUTPUT's rectangle and scale from the supplied keys; return OUTPUT.
+
+Only the keys given change.  X and Y are layout coordinates in the compositor's layout
+space, WIDTH and HEIGHT are its layout size and SCALE is device pixels per layout
+coordinate, a positive number that may be fractional.  The framework applies them as
+one change: the target is rebuilt once when the framework owns it, windows are brought
+back inside after a size change, frame history is forgotten, output events go out once,
+the next frame is a full repaint, and OUTPUT-GEOMETRY-CHANGED is called once so policy
+can follow.  A backend that prepares its own frames keeps its target; its preparer
+sizes the next one from the new geometry."
+  (when scale
+    (unless (and (realp scale) (plusp scale))
+      (error "SCALE must be a positive number, not ~S" scale)))
+  (when width
+    (unless (and (integerp width) (plusp width))
+      (error "WIDTH must be a positive integer, not ~S" width)))
+  (when height
+    (unless (and (integerp height) (plusp height))
+      (error "HEIGHT must be a positive integer, not ~S" height)))
+  (let* ((compositor (output-compositor output))
+         (old-scale (output-scale output))
+         (old-width (output-width output))
+         (old-height (output-height output))
+         (old-x (output-x output))
+         (old-y (output-y output))
+         (new-scale (if scale scale old-scale))
+         (new-width (if width width old-width))
+         (new-height (if height height old-height))
+         (new-x (if x x old-x))
+         (new-y (if y y old-y))
+         (scale-changed (/= new-scale old-scale))
+         (size-changed (or (/= new-width old-width)
+                           (/= new-height old-height)))
+         (position-changed (or (/= new-x old-x)
+                               (/= new-y old-y))))
+    (when (or scale-changed size-changed position-changed)
+      (setf (output-scale output) new-scale
+            (output-width output) new-width
+            (output-height output) new-height
+            (output-x output) new-x
+            (output-y output) new-y)
+      ;; The scene converts layout to device pixels with the primary output's scale.  A
+      ;; scene left on the old scale draws a HiDPI frame against the wrong density
+      ;; everywhere it is asked for the default, which is D221's defect.
+      (when (and scale-changed (eq output (compositor-primary-output compositor)))
+        (setf (scene:scene-scale (compositor-scene compositor)) new-scale))
+      (when (and (or scale-changed size-changed)
+                 (not (output-prepared-p output)))
         (let ((target (output-target output)))
           (when target
             (render:destroy-target target)
@@ -3714,43 +3751,32 @@ and the next frame is a full repaint."
                                 (compositor-background compositor)))))
       (setf (output-frame-history-p output) nil
             (output-last-items output) nil)
+      (when size-changed
+        (reclamp-windows compositor))
       (update-output-events compositor)
       (setf (compositor-dirty-p compositor) t)
-      (request-frame compositor)))
-  output)
+      (request-frame compositor)
+      (output-geometry-changed compositor output))
+    output))
+
+(defun set-output-scale (output scale)
+  "Give OUTPUT SCALE device pixels per layout coordinate; returns OUTPUT.
+
+SCALE is a positive number and may be fractional: 3/2 is a 4K panel laid out as
+2560x1440.  A screen whose scale changed keeps its layout size and draws into a larger
+or smaller target (or, when a backend prepares the frames, into whatever the backend
+prepares next).  This is SET-OUTPUT-GEOMETRY with one key, so the target, history,
+wl_output events, fractional-scale answer and notification follow that one path."
+  (set-output-geometry output :scale scale))
 
 (defun resize-output (output width height)
-  "Make OUTPUT WIDTH by HEIGHT layout coordinates, and announce it; return OUTPUT.
+  "Make OUTPUT WIDTH by HEIGHT layout coordinates; return OUTPUT.
 
 A screen whose mode changed is the caller: the VT backend reprograms a connector after
 a cable change or a different monitor and knows the new size, and this makes the model
-agree.  The output's own target is rebuilt only when the framework owns it; an output a
-backend prepares gets the next frame's target from that backend's preparer, which is
-sized from the new scanout.  Windows on the output are brought back inside it, the
-wl_output and xdg-output events go out, and the next frame is a full repaint because
-the new target holds nothing that can be trusted."
-  (unless (and (= width (output-width output)) (= height (output-height output)))
-    (let ((compositor (output-compositor output)))
-      (setf (output-width output) width
-            (output-height output) height)
-      (unless (output-prepared-p output)
-        (let ((target (output-target output)))
-          (when target
-            (render:destroy-target target)
-            (setf (output-target output)
-                  (render:make-render-target
-                   (or (compositor-renderer compositor) (render:reference-renderer))
-                   (round (* width (output-scale output)))
-                   (round (* height (output-scale output)))))
-            (render:fill-target (output-target output)
-                                (compositor-background compositor)))))
-      (setf (output-frame-history-p output) nil
-            (output-last-items output) nil)
-      (reclamp-windows compositor)
-      (update-output-events compositor)
-      (setf (compositor-dirty-p compositor) t)
-      (request-frame compositor)))
-  output)
+agree.  This is SET-OUTPUT-GEOMETRY with the two size keys, so a framework-owned target
+is rebuilt, windows are brought back inside, output events go out and policy is told."
+  (set-output-geometry output :width width :height height))
 
 (defun resize-compositor (compositor width height)
   "Make COMPOSITOR a WIDTH x HEIGHT output; returns it.
@@ -3765,32 +3791,18 @@ Windows are kept on the output (RECLAMP-WINDOWS) and the next frame is a full
 repaint, because the new target holds nothing that can be trusted."
   (unless (and (= width (compositor-width compositor))
                (= height (compositor-height compositor)))
-    (setf (compositor-width compositor) width
-          (compositor-height compositor) height
-          (scene:scene-width (compositor-scene compositor)) width
-          (scene:scene-height (compositor-scene compositor)) height)
-    (unless (compositor-frame-preparer compositor)
-      (let ((target (compositor-target compositor)))
-        (when target
-          (render:destroy-target target)
-          (setf (compositor-target compositor)
-                (render:make-render-target
-                 (or (compositor-renderer compositor) (render:reference-renderer))
-                 (round (* width (compositor-scale compositor)))
-                 (round (* height (compositor-scale compositor)))))
-          (render:fill-target (compositor-target compositor)
-                              (compositor-background compositor)))))
-    ;; The windows are the size they are; the output is not.  Anything that no longer
-    ;; fits is brought back inside, each into the output it belongs to.
-    (reclamp-windows compositor)
-    ;; The target is new (memory) or the parent's buffer is (nested), so nothing it
-    ;; holds can be trusted: every output repaints in full.
-    (setf (compositor-last-items compositor) nil
-          (compositor-frame-history-p compositor) nil)
-    (dolist (output (compositor-outputs compositor))
-      (setf (output-frame-history-p output) nil))
-    (setf (compositor-dirty-p compositor) t)
-    (update-output-events compositor))
+    (let ((primary (compositor-primary-output compositor))
+          (scene (compositor-scene compositor)))
+      (setf (scene:scene-width scene) width
+            (scene:scene-height scene) height)
+      (set-output-geometry primary :width width :height height)
+      ;; The target is new (memory) or the parent's buffer is (nested), so nothing it
+      ;; holds can be trusted: every output repaints in full.
+      (setf (compositor-last-items compositor) nil
+            (compositor-frame-history-p compositor) nil)
+      (dolist (output (compositor-outputs compositor))
+        (setf (output-frame-history-p output) nil))
+      (setf (compositor-dirty-p compositor) t)))
   compositor)
 
 (defun write-frame-png (compositor path)

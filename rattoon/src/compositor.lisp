@@ -31,19 +31,19 @@ The control functions default to it, so a REPL or a script asks about the sessio
 that is running rather than naming it on every call.")
 
 (defclass rattoon-output ()
-  ((name :initarg :name :initform "output-1" :accessor output-name)
-   (x :initarg :x :initform 0 :accessor output-x)
-   (y :initarg :y :initform 0 :accessor output-y)
-   (width :initarg :width :initform 1280 :accessor output-width)
-   (height :initarg :height :initform 800 :accessor output-height)
+  ((name :initarg :name :initform "output-1" :accessor %output-name)
+   (x :initarg :x :initform 0 :accessor %output-x)
+   (y :initarg :y :initform 0 :accessor %output-y)
+   (width :initarg :width :initform 1280 :accessor %output-width)
+   (height :initarg :height :initform 800 :accessor %output-height)
    ;; Device pixels per layout coordinate, as the framework output draws it.  Kept here
    ;; too because a mode is chosen in layout terms and a card's mode is in device pixels.
-   (scale :initarg :scale :initform 1 :accessor output-scale)
+   (scale :initarg :scale :initform 1 :accessor %output-scale)
    (regions :initarg :regions :initform nil :accessor output-regions)
    ;; The rectangle the layer shells' exclusive zones last left, as (X Y WIDTH HEIGHT),
    ;; or NIL before the first sync.  The region tree's root is this rectangle, so a
    ;; bar's zone reaches the layout rather than drawing over it.
-   (usable-area :initform nil :accessor output-usable-area)
+   (usable-area :initform nil :accessor %output-usable-area)
    ;; The framework output this model describes: its target, its scale and its
    ;; exclusive zones.  NIL for an output this compositor only models, which a test
    ;; that wants a second screen without a backend uses.
@@ -66,6 +66,102 @@ coordinates.  REGIONS is a list of top-level REGION-NODEs -- normally one region
 covering the screen, or a split of several -- and the first leaf is the primary region,
 which is where a window goes when nothing else is asked for.  FRAMEWORK is the framework
 output behind it, or NIL for one only this model knows."))
+
+;;; The owned geometry (D292).  A framework output owns the scalars whenever there is
+;;; one; the slots above are only the fallback a model-only output uses.  Every reader
+;;; and writer in rattoon goes through these accessors, so no caller copies a rectangle
+;;; between the two records or has to know which record holds it.
+
+(defun output-name (output)
+  "OUTPUT's name: the framework output's when it has one, else the fallback."
+  (let ((framework (output-framework output)))
+    (if framework (cf:output-name framework) (%output-name output))))
+
+(defun (setf output-name) (value output)
+  "Set OUTPUT's name on its owner and return VALUE."
+  (let ((framework (output-framework output)))
+    (if framework
+        (setf (cf:output-name framework) value)
+        (setf (%output-name output) value)))
+  value)
+
+(defun output-x (output)
+  "OUTPUT's layout-space X: the framework output's when it has one, else the fallback."
+  (let ((framework (output-framework output)))
+    (if framework (cf:output-x framework) (%output-x output))))
+
+(defun (setf output-x) (value output)
+  "Set OUTPUT's layout-space X on its owner and return VALUE."
+  (let ((framework (output-framework output)))
+    (if framework
+        (setf (cf:output-x framework) value)
+        (setf (%output-x output) value)))
+  value)
+
+(defun output-y (output)
+  "OUTPUT's layout-space Y: the framework output's when it has one, else the fallback."
+  (let ((framework (output-framework output)))
+    (if framework (cf:output-y framework) (%output-y output))))
+
+(defun (setf output-y) (value output)
+  "Set OUTPUT's layout-space Y on its owner and return VALUE."
+  (let ((framework (output-framework output)))
+    (if framework
+        (setf (cf:output-y framework) value)
+        (setf (%output-y output) value)))
+  value)
+
+(defun output-width (output)
+  "OUTPUT's layout width: the framework output's when it has one, else the fallback."
+  (let ((framework (output-framework output)))
+    (if framework (cf:output-width framework) (%output-width output))))
+
+(defun (setf output-width) (value output)
+  "Set OUTPUT's layout width on its owner and return VALUE."
+  (let ((framework (output-framework output)))
+    (if framework
+        (setf (cf:output-width framework) value)
+        (setf (%output-width output) value)))
+  value)
+
+(defun output-height (output)
+  "OUTPUT's layout height: the framework output's when it has one, else the fallback."
+  (let ((framework (output-framework output)))
+    (if framework (cf:output-height framework) (%output-height output))))
+
+(defun (setf output-height) (value output)
+  "Set OUTPUT's layout height on its owner and return VALUE."
+  (let ((framework (output-framework output)))
+    (if framework
+        (setf (cf:output-height framework) value)
+        (setf (%output-height output) value)))
+  value)
+
+(defun output-scale (output)
+  "OUTPUT's device-pixels-per-layout-coordinate ratio on its owner."
+  (let ((framework (output-framework output)))
+    (if framework (cf:output-scale framework) (%output-scale output))))
+
+(defun (setf output-scale) (value output)
+  "Set OUTPUT's scale on its owner and return VALUE."
+  (let ((framework (output-framework output)))
+    (if framework
+        (setf (cf:output-scale framework) value)
+        (setf (%output-scale output) value)))
+  value)
+
+(defun output-usable-area (output)
+  "OUTPUT's usable area on its owner: the framework output's when it has one."
+  (let ((framework (output-framework output)))
+    (if framework (cf:output-usable-area framework) (%output-usable-area output))))
+
+(defun (setf output-usable-area) (value output)
+  "Set OUTPUT's usable area on its owner and return VALUE."
+  (let ((framework (output-framework output)))
+    (if framework
+        (setf (cf:output-usable-area framework) value)
+        (setf (%output-usable-area output) value)))
+  value)
 
 (defun make-rattoon-output (&key (name "output-1") (x 0) (y 0) (width 1280) (height 800)
                                  (scale 1) (workspace-count 9) (grouping :desktops)
@@ -803,11 +899,8 @@ it, as they do to a screen plugged in later."
     (when existing
       (unless (output-virtual-p existing)
         (error "~A is a physical output, not a virtual one" name))
-      (when (or width height)
-        (set-output-mode existing (or width (output-width existing))
-                                 (or height (output-height existing))))
-      (when parsed-scale
-        (set-output-scale existing parsed-scale))
+      (when (or width height parsed-scale)
+        (set-output-geometry existing :width width :height height :scale parsed-scale))
       (relayout-outputs compositor)
       (return-from add-virtual-output existing))
     (let ((output (add-output :compositor compositor
@@ -1226,86 +1319,44 @@ caller asked for it (INITIALIZE-RATTOON's RESTORE-WORKSPACE, the command line's
           (apply-layout compositor))))
     compositor))
 
-(defun sync-output-size (&optional (compositor *compositor*))
-  "Copy every output's current size and position from the framework, and report a
-change.
+(defun output-regions-match-area-p (output x y width height)
+  "Whether every top-level region of OUTPUT already has the rectangle X Y WIDTH HEIGHT.
 
-A nested session's window can be resized by its parent, and the framework updates the
-output it resizes while this model's cached layout size stays where it was.  This copies
-the geometry to each output, resizes its region tree to match and returns true when
-anything changed, so the caller can lay the outputs out again."
-  (let ((changed nil))
-    (dolist (output (compositor-outputs compositor))
-      (let ((framework (output-framework output)))
-        (when framework
-          (unless (and (= (cf:output-width framework) (output-width output))
-                       (= (cf:output-height framework) (output-height output))
-                       (= (cf:output-x framework) (output-x output))
-                       (= (cf:output-y framework) (output-y output))
-                       (= (cf:output-scale framework) (output-scale output)))
-            (setf (output-width output) (cf:output-width framework)
-                  (output-height output) (cf:output-height framework)
-                  (output-x output) (cf:output-x framework)
-                  (output-y output) (cf:output-y framework)
-                  (output-scale output) (cf:output-scale framework))
-            (setf changed t)))))
-    (when changed
-      ;; The usable area is computed from the output's size, so growing an output
-      ;; changes it and the region tree follows here.
-      (sync-usable-area compositor)
-      (apply-layout compositor))
-    changed))
+The comparison clamps to at least one pixel because REGION-RESIZE does; a zero-width
+usable area and a one-pixel region are the same fitted tree."
+  (let ((width (max 1 width))
+        (height (max 1 height)))
+    (every (lambda (region)
+             (and (= (region-x region) x)
+                  (= (region-y region) y)
+                  (= (region-width region) width)
+                  (= (region-height region) height)))
+           (output-regions output))))
 
 (defun sync-usable-area (&optional (compositor *compositor*))
   "Fit every output's region tree to the area the layer shells' exclusive zones leave.
 
 The tree's root is the usable rectangle, so a bar's zone shrinks the layout instead of
 drawing over it, and every placement inside the tree -- tiling, floating, fullscreen --
-inherits the answer.  Returns true when an output's area changed, which is when the
-caller has to lay out again; an unchanged area costs one comparison."
+inherits the answer.  The comparison is against the region tree itself rather than the
+stored usable area, because the framework records its own answer before it notifies
+policy of a change (D292).  Returns true when a region tree had to be resized, which is
+when the caller has to lay out again; an unchanged tree costs one comparison."
   (let ((changed nil))
     (dolist (output (compositor-outputs compositor))
       (multiple-value-bind (x y width height)
           (if (output-framework output)
               (cf:layer-usable-area compositor :output (output-framework output))
-              (values 0 0 (output-width output) (output-height output)))
+              (values (output-x output) (output-y output)
+                      (output-width output) (output-height output)))
         (let ((area (list x y width height)))
-          (unless (equal area (output-usable-area output))
-            (setf (output-usable-area output) area)
+          (unless (output-regions-match-area-p output x y width height)
             (dolist (region (output-regions output))
               (region-resize region x y width height))
-            (setf changed t)))))
+            (setf changed t))
+          (unless (equal area (output-usable-area output))
+            (setf (output-usable-area output) area)))))
     changed))
-
-(defun set-output-mode (output width height)
-  "Make OUTPUT WIDTH by HEIGHT layout coordinates, and the card's mode that size times its
-scale; return true when the screen is that size now.
-
-WIDTH and HEIGHT are layout coordinates, which is the space a configuration speaks.  A VT
-output asks its connector for exactly (WIDTH x SCALE) by (HEIGHT x SCALE) device pixels and
-keeps the size only if the monitor offers that mode: a mode the card does not have leaves
-the screen as it was and answers NIL, because naming a mode a monitor cannot show is a
-mistake to report rather than a reason to refuse the session.  A memory or nested output
-has no connector, so the size is simply the output's.  The model's size, its framework
-output and -- through SYNC-OUTPUT-SIZE at the caller -- its region tree follow."
-  (let* ((screen (output-screen output))
-         (scale (output-scale output))
-         ;; A card's mode is whole pixels.  The scale may be fractional, so the
-         ;; mode is the layout size times it rounded here, and the layout size
-         ;; that comes back from a mode is the ceiling of the division in
-         ;; SET-OUTPUT-SCALE -- the two roundings are what make 2560x1440 at 3/2
-         ;; and 3840x2160 at 1 the same screen.
-         (device-width (round (* width scale)))
-         (device-height (round (* height scale))))
-    (when (and screen
-               (not (vt:set-vt-output-mode screen device-width device-height)))
-      (return-from set-output-mode nil))
-    (setf (output-width output) width
-          (output-height output) height)
-    (let ((framework (output-framework output)))
-      (when framework
-        (cf:resize-output framework width height)))
-    t))
 
 (defun layout-size-for-mode (width height scale)
   "Return the layout size a WIDTH by HEIGHT device mode gives at SCALE; two values.
@@ -1320,32 +1371,105 @@ layout space drew a whole session one scale too large (D235)."
   (values (max 1 (ceiling width scale))
           (max 1 (ceiling height scale))))
 
-(defun set-output-scale (output scale)
-  "Give OUTPUT SCALE device pixels per layout coordinate; return OUTPUT.
+(defun write-output-geometry (output &key x y width height scale)
+  "Write OUTPUT's geometry to its owner and fit its screen; return OUTPUT.
 
-A card's mode is in device pixels, so with a new scale the layout size of a VT output is
-its mode over the scale, and that is the size the model and the framework output take.  A
-memory or nested output keeps its layout size and draws into a larger or smaller target.
-A caller that has also named a mode applies the scale first, so the mode decides the final
-size."
-  (unless (and (realp scale) (plusp scale))
-    (error "SCALE must be a positive number, not ~S" scale))
-  (unless (= scale (output-scale output))
-    (let ((screen (output-screen output))
-          (framework (output-framework output)))
-      (setf (output-scale output) scale)
-      (when framework
-        (cf:set-output-scale framework scale))
-      (when screen
-        (multiple-value-bind (layout-width layout-height)
+A framework output is the owner when one is behind OUTPUT, so the write goes through
+CF:SET-OUTPUT-GEOMETRY and the framework's OUTPUT-GEOMETRY-CHANGED hook fits the regions
+and lays out.  A model-only output writes its fallback slots and fits the compositor
+that holds it directly."
+  (let ((framework (output-framework output)))
+    (if framework
+        (progn
+          (cf:set-output-geometry framework
+                                  :x x :y y
+                                  :width width :height height :scale scale)
+          output)
+        (progn
+          (when scale (setf (%output-scale output) scale))
+          (when width (setf (%output-width output) width))
+          (when height (setf (%output-height output) height))
+          (when x (setf (%output-x output) x))
+          (when y (setf (%output-y output) y))
+          (let ((compositor (and *compositor*
+                                 (member output (compositor-outputs *compositor*))
+                                 *compositor*)))
+            (when compositor
+              (when (sync-usable-area compositor)
+                (apply-layout compositor))))
+          output))))
+
+(defun set-output-geometry (output &key x y width height scale)
+  "Give OUTPUT a new geometry and fit its screen; return OUTPUT, or NIL when refused.
+
+X and Y place OUTPUT in layout space, WIDTH and HEIGHT are its layout size and SCALE is
+device pixels per layout coordinate, a positive number that may be fractional.  Any key
+may be omitted, and SCALE applies before the size so a caller naming both gets the mode
+it asked for.  A VT output asks its connector for the mode WIDTH by HEIGHT times SCALE
+in device pixels whenever a size is named, unless the connector's current mode already
+lays out at that rectangle (the replug path, which has just programmed it); a mode the
+monitor does not offer leaves the size as it was and answers NIL, because naming a mode
+that cannot be shown is a mistake to report rather than a reason to refuse the session.
+A scale applied before the refused mode stays.  A memory or nested output has no
+connector, so the size is simply the output's.  The owner write, region fit and layout
+happen once through WRITE-OUTPUT-GEOMETRY and the framework hook (D292)."
+  (when scale
+    (unless (and (realp scale) (plusp scale))
+      (error "SCALE must be a positive number, not ~S" scale)))
+  (when width
+    (unless (and (integerp width) (plusp width))
+      (error "WIDTH must be a positive integer, not ~S" width)))
+  (when height
+    (unless (and (integerp height) (plusp height))
+      (error "HEIGHT must be a positive integer, not ~S" height)))
+  (let* ((screen (output-screen output))
+         (old-width (output-width output))
+         (old-height (output-height output))
+         (old-scale (output-scale output))
+         (new-scale (or scale old-scale))
+         (scale-changed (and scale (/= scale old-scale)))
+         (base-width old-width)
+         (base-height old-height))
+    ;; A card's mode is device pixels and a layout coordinate may be fractional, so a
+    ;; new scale on a VT output gives the layout size its current mode rounds to.  That
+    ;; is the one arithmetic (LAYOUT-SIZE-FOR-MODE), not a second rounding here (D235).
+    (when (and scale-changed screen)
+      (multiple-value-bind (layout-width layout-height)
+          (layout-size-for-mode (vt:vt-output-width screen)
+                                (vt:vt-output-height screen)
+                                new-scale)
+        (setf base-width layout-width
+              base-height layout-height)))
+    (let* ((target-width (or width base-width))
+           (target-height (or height base-height)))
+      (when (and screen (or width height))
+        ;; A connector whose current mode already gives this layout rectangle does not
+        ;; need programming again: the cable-change path has just set the mode, and
+        ;; rounding a fractional scale back to device pixels can miss the mode by one
+        ;; pixel.  Every other request asks the card for exactly WIDTH x SCALE by
+        ;; HEIGHT x SCALE device pixels.
+        (multiple-value-bind (current-width current-height)
             (layout-size-for-mode (vt:vt-output-width screen)
                                   (vt:vt-output-height screen)
-                                  scale)
-          (setf (output-width output) layout-width
-                (output-height output) layout-height)
-          (when framework
-            (cf:resize-output framework layout-width layout-height))))))
-  output)
+                                  new-scale)
+          (unless (and (= target-width current-width)
+                       (= target-height current-height))
+            (unless (vt:set-vt-output-mode
+                     screen
+                     (round (* target-width new-scale))
+                     (round (* target-height new-scale)))
+              (when scale-changed
+                (write-output-geometry output
+                                       :scale new-scale
+                                       :width base-width
+                                       :height base-height))
+              (return-from set-output-geometry nil)))))
+      (write-output-geometry output
+                             :x x :y y
+                             :width target-width
+                             :height target-height
+                             :scale new-scale)
+      output)))
 
 (defun relayout-outputs (&optional (compositor *compositor*))
   "Place COMPOSITOR's outputs left to right in draw order, and re-fit them; return it.
@@ -1353,15 +1477,11 @@ size."
 The first output starts at the origin and each next one begins where the previous ends,
 which is where a screen plugged in beside another goes.  The model's position and the
 framework output's position are the same number, so a window placed on the second output
-is at its own coordinates instead of over the first.  The usable areas, the region trees
-and every layout follow from the new positions, and the wl_output and xdg-output events
-go out because a client's idea of where the output is has changed."
+is at its own coordinates instead of over the first.  Positions are written through the
+owner, then the output events go out and one region fit and layout follow (D292)."
   (let ((x 0))
     (dolist (output (compositor-outputs compositor))
-      (let ((framework (output-framework output)))
-        (setf (output-x output) x)
-        (when framework
-          (setf (cf:output-x framework) x)))
+      (setf (output-x output) x)
       (incf x (output-width output)))
     (when (compositor-outputs compositor)
       (cf:update-output-events compositor))
@@ -1466,6 +1586,16 @@ still configured and still owns its buffer, and the bar comes back when fullscre
     (and rule (getf rule :hide) output
          (output-fullscreen-window-p compositor output))))
 
+(defun fit-output-regions (compositor)
+  "Fit COMPOSITOR's region trees to its usable areas and lay out when one changed.
+
+Returns true when a layout ran.  Both hooks that follow an output change -- a layer
+surface's exclusive zone and a framework geometry change -- end here so there is one
+answer to whether the screen moved (D292)."
+  (when (sync-usable-area compositor)
+    (apply-layout compositor)
+    t))
+
 (defun refresh-layer-layout (&optional (compositor *compositor*))
   "Re-arrange the layers and the area after a policy change, and lay the windows out.
 
@@ -1486,9 +1616,18 @@ The framework calls this from an arrangement, which is the only moment a layer s
 exclusive zone can change.  X, Y, WIDTH and HEIGHT are the new area; SYNCHRONISE-AREA
 reads the same answer and moves the region tree to it.  Returns true when a layout ran."
   (declare (ignore output x y width height))
-  (when (sync-usable-area compositor)
-    (apply-layout compositor)
-    t))
+  (fit-output-regions compositor))
+
+(defmethod cf:output-geometry-changed ((compositor rattoon-compositor)
+                                       (output cf:output))
+  "A framework output changed geometry: fit the model's regions and lay out.
+
+OUTPUT is the framework output the writer changed.  The framework calls this once per
+change after updating its state, target and output events; a framework output with no
+model output yet -- the moment MAKE-COMPOSITOR creates one before RATTOON-OUTPUT
+exists -- is ignored.  Returns true when a layout ran."
+  (when (model-output-for compositor output)
+    (fit-output-regions compositor)))
 
 (defun switch-group-by (region step)
   "The group STEP groups after REGION's selection, creating one at the end if needed.
@@ -2106,7 +2245,9 @@ A mode is the size in layout coordinates and the scale how many device pixels ea
 them is, so a 4K panel at scale 2 asks for the 1920x1080 layout on its own 3840x2160
 mode.  A mode the card does not offer is logged and the screen keeps the one it has.
 ADAPTIVE-SYNC turns variable refresh on or off through the framework output's
-backend hook; a card that cannot program it leaves the screen alone and says so."
+backend hook; a card that cannot program it leaves the screen alone and says so.  The
+mode and scale go through SET-OUTPUT-GEOMETRY, so a configured output and a screen
+that just came back from a cable share the one geometry path (D292)."
   (let ((changed nil)
         (scale (getf options :scale))
         (mode (getf options :mode))
@@ -2114,16 +2255,17 @@ backend hook; a card that cannot program it leaves the screen alone and says so.
                       (if (member :adaptive-sync-p options)
                           (getf options :adaptive-sync-p)
                           :unset))))
-    (when (and scale (/= scale (output-scale output)))
-      (set-output-scale output scale)
-      (setf changed t))
-    (when (and mode
-               (not (set-output-mode output (getf mode :width) (getf mode :height))))
-      (srv:log-message
-       :warn "config: ~A offers no ~Dx~D mode; the screen keeps the one it has"
-       (output-name output) (getf mode :width) (getf mode :height)))
-    (when mode
-      (setf changed t))
+    (when (or (and scale (/= scale (output-scale output))) mode)
+      (if (set-output-geometry output
+                               :scale scale
+                               :width (and mode (getf mode :width))
+                               :height (and mode (getf mode :height)))
+          (setf changed t)
+          (progn
+            (srv:log-message
+             :warn "config: ~A offers no ~Dx~D mode; the screen keeps the one it has"
+             (output-name output) (getf mode :width) (getf mode :height))
+            (setf changed t))))
     (when (and (not (eq adaptive :unset))
                (not (eq (and adaptive t)
                         (and (output-framework output)
@@ -2132,7 +2274,6 @@ backend hook; a card that cannot program it leaves the screen alone and says so.
         (cf:set-output-adaptive-sync (output-framework output) (and adaptive t)))
       (setf changed t))
     (when changed
-      (sync-output-size compositor)
       (relayout-outputs compositor))
     changed))
 

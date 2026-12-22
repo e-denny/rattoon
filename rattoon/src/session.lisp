@@ -546,9 +546,7 @@ scanout buffers and its own flip."
   (let* ((compositor (session-compositor session))
          (first-output (first (compositor-outputs compositor)))
          (primary (output-primary-region first-output))
-         (scale (if (output-framework first-output)
-                    (cf:output-scale (output-framework first-output))
-                    1))
+         (scale (output-scale first-output))
          (name (screen-output-name session vt-output))
          (mode-width (vt:vt-output-width vt-output))
          (mode-height (vt:vt-output-height vt-output))
@@ -694,7 +692,7 @@ connectors are asked separately, because two cards can each have an `HDMI-A-1'."
            (let* ((vt-output (vt-screen-vt-output screen))
                   (output (vt-screen-output screen))
                   (name (screen-output-name session vt-output)))
-             ;; A connector's mode is device pixels and RESIZE-OUTPUT speaks layout
+             ;; A connector's mode is device pixels and SET-OUTPUT-GEOMETRY speaks layout
              ;; coordinates, so the mode is divided by the screen's scale here.  A screen
              ;; that came back from a VT switch went through this branch with the device
              ;; size as its layout and the whole desktop was drawn one scale too large:
@@ -704,7 +702,8 @@ connectors are asked separately, because two cards can each have an `HDMI-A-1'."
                  (layout-size-for-mode (vt:vt-output-width vt-output)
                                        (vt:vt-output-height vt-output)
                                        (output-scale output))
-               (cf:resize-output (output-framework output) layout-width layout-height))
+               (set-output-geometry output
+                                    :width layout-width :height layout-height))
              (unless (string-equal name (output-name output))
                ;; An automatic screen followed the card to another socket, so the name
                ;; a configuration and a rule match has to follow it.
@@ -752,7 +751,6 @@ connectors are asked separately, because two cards can each have an `HDMI-A-1'."
           (when device
             (drm-lease:sync-drm-lease-connectors
              (session-lease-entry-record entry) :device device))))
-      (sync-output-size compositor)
       (relayout-outputs compositor))
     changed))
 
@@ -1137,7 +1135,6 @@ its parent gets a new layout."
          (seat:dispatch-session seat :timeout 0))
        (srv:run-once (cf:compositor-display compositor) :timeout timeout)))
     (let ((changed (or (poll-connectors session)
-                       (sync-output-size compositor)
                        (prune-workspaces compositor))))
       (when changed
         (let ((workspace (current-workspace compositor)))

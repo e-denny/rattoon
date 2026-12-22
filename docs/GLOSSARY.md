@@ -188,6 +188,10 @@ _Avoid_: input manager
 A screen the compositor presents to: one mode, **Scale** and transform, a **Render target**, its own **Damage** history and **Frame clock**, advertised to clients as `wl_output`.
 _Avoid_: monitor, display, screen (when the object is meant)
 
+**Output geometry**:
+An **Output**'s rectangle in **Layout space**, its **Scale** and its name; one owner holds those values and every reader and setter goes through it.
+_Avoid_: screen rect, output state
+
 **Card**:
 A DRM device node representing one GPU and its display pipeline.
 _Avoid_: device (unqualified)

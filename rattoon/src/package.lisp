@@ -181,9 +181,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:remove-virtual-output
    #:output-virtual-p
    #:relayout-outputs
-   #:set-output-mode
+   #:set-output-geometry
    #:layout-size-for-mode
-   #:set-output-scale
    #:output-scale
    #:output-screen
    #:output-name
@@ -321,7 +320,6 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:switch-group-by
    #:apply-layout
    #:prune-workspaces
-   #:sync-output-size
    #:install-output-region-tree
    #:compositor-drag-modifier
    #:compositor-environment
