@@ -76,16 +76,6 @@ another one instead of losing the gesture."
        (logtest (compositor-drag-modifier compositor)
                 (input:modifiers-depressed (cf:compositor-modifiers compositor)))))
 
-(defun tiled-window-p (client &optional (compositor *compositor*))
-  "True when CLIENT is in a frame the arrangement owns rather than a floating one.
-
-A client the model does not hold yet -- one being placed, or one that has mapped without
-a frame -- is not tiled: the arrangement has not claimed its rectangle, so a gesture on
-it is the framework's to make."
-  (and client compositor
-       (let ((frame (window-frame client compositor)))
-         (and frame (null (floating-frame-of-client compositor client))))))
-
 ;;; A tiled window's rectangle is the layout's, so a client that asks to move or resize
 ;;; itself is asking the compositor to take it out of the arrangement.  Running that as a
 ;;; free grab is what makes a window slide out from under its frame's border and bar, and
@@ -485,24 +475,6 @@ call an edge, and a corner of the bar still resizes from its corner.  Returns th
                                 rect x y)))
     (cf:start-grab compositor grab)))
 
-(defun floating-frame-of-client (compositor client)
-  "The floating frame holding CLIENT, and the group and region it belongs to.
-
-Returns three values: the frame, or NIL when the client is tiled or not placed; the
-group; the region.  Every group of every region is searched, not only the selected
-ones, because a client that asked to move is on screen but the model does not have to
-agree about which group is showing to say where it lives."
-  (dolist (output (compositor-outputs compositor))
-    (dolist (region (region-leaves (first (output-regions output))))
-      (dolist (group (coerce (region-groups region) 'list))
-        (let ((frame (workspace-frame-of group client)))
-          (when (and frame
-                     (workspace-floating-frame-p group frame)
-                     (not (frame-maximized-p frame)))
-            (return-from floating-frame-of-client
-              (values frame group region)))))))
-  nil)
-
 (defun frame-chrome-hit (compositor x y)
   "The topmost frame under (X, Y) and what a bare press on its chrome would do, or NIL.
 
@@ -600,17 +572,18 @@ for a compositor whose windows are rattoon's regions and frames."
   "The surface drawn by scene NODE, or NIL when NODE is not a client's buffer."
   (and (typep node 'scene:buffer-node) (scene:buffer-node-surface node)))
 
-(defun commit-floating-rect (compositor client rect)
-  "Set the floating frame holding CLIENT to RECT, clamped inside its region, or do nothing.
+(defun commit-floating-rect (slot rect)
+  "Set the floating frame in SLOT to RECT, clamped inside its region, or do nothing.
 
-This is how a drag that the framework ran ends in the model: the grab moved a scene node,
-and a floating window's place is the frame's rectangle, so the node becomes the rectangle
-rather than the next layout pass undoing the move.  A tiled client has no floating frame,
-so nothing is committed and the layout pass is what puts it back where the arrangement
-says.  Returns the frame it wrote, or NIL."
-  (multiple-value-bind (frame group region) (floating-frame-of-client compositor client)
-    (declare (ignore group))
-    (when frame
+SLOT is the (REGION GROUP FRAME) membership the caller already found, so a drag never
+looks it up twice.  This is how a drag that the framework ran ends in the model: the
+grab moved a scene node, and a floating window's place is the frame's rectangle, so the
+node becomes the rectangle rather than the next layout pass undoing the move.  A tiled
+client has no floating slot, so nothing is committed and the layout pass is what puts it
+back where the arrangement says.  Returns the frame it wrote, or NIL."
+  (when slot
+    (destructuring-bind (region group frame) slot
+      (declare (ignore group))
       (setf (frame-rect frame)
             (clamp-frame-rect rect
                               (region-x region) (region-y region)
@@ -633,17 +606,17 @@ what it had done rather than losing it, so REASON is not consulted."
     (when compositor
       (let ((client (client-of-node node)))
         (when client
-          (multiple-value-bind (frame group region)
-              (floating-frame-of-client compositor client)
-            (declare (ignore group region))
-            (when frame
-              (multiple-value-bind (content-x content-y) (client-visible-position client)
-                (multiple-value-bind (left top)
-                    (frame-content-insets (frame-drawing-decoration frame))
-                  (let ((rect (frame-rect frame)))
-                    (commit-floating-rect compositor client
-                                          (list (- content-x left) (- content-y top)
-                                                (third rect) (fourth rect))))))))))
+          (let ((slot (window-movable-floating-slot client compositor)))
+            (when slot
+              (let ((frame (third slot)))
+                (multiple-value-bind (content-x content-y) (client-visible-position client)
+                  (multiple-value-bind (left top)
+                      (frame-content-insets (frame-drawing-decoration frame))
+                    (let ((rect (frame-rect frame)))
+                      (commit-floating-rect
+                       slot
+                       (list (- content-x left) (- content-y top)
+                             (third rect) (fourth rect)))))))))))
       (apply-layout compositor)
       (update-cursor-shape compositor))))
 
@@ -662,18 +635,17 @@ as above."
     (when compositor
       (let ((client (client-of-node node)))
         (when client
-          (multiple-value-bind (frame group region)
-              (floating-frame-of-client compositor client)
-            (declare (ignore group region))
-            (when frame
-              (multiple-value-bind (content-x content-y) (client-visible-position client)
-                (multiple-value-bind (left top right bottom)
-                    (frame-content-insets (frame-drawing-decoration frame))
-                  (commit-floating-rect
-                   compositor client
-                   (list (- content-x left) (- content-y top)
-                         (+ (cf.grab:resize-grab-requested-width grab) left right)
-                         (+ (cf.grab:resize-grab-requested-height grab) top bottom)))))))))
+          (let ((slot (window-movable-floating-slot client compositor)))
+            (when slot
+              (let ((frame (third slot)))
+                (multiple-value-bind (content-x content-y) (client-visible-position client)
+                  (multiple-value-bind (left top right bottom)
+                      (frame-content-insets (frame-drawing-decoration frame))
+                    (commit-floating-rect
+                     slot
+                     (list (- content-x left) (- content-y top)
+                           (+ (cf.grab:resize-grab-requested-width grab) left right)
+                           (+ (cf.grab:resize-grab-requested-height grab) top bottom))))))))))
       (apply-layout compositor)
       (update-cursor-shape compositor))))
 
@@ -860,10 +832,11 @@ region the frame is clamped to; and the group it belongs to.  Keyboard focus is 
 which window a key means, so a key that nudges a floating window works on the window the
 person is looking at rather than on whichever floating window a pointer touched last, and
 the group is what says which other windows it can line up with."
-  (multiple-value-bind (frame group region)
-      (floating-frame-of-client compositor
-                                (first (cf:compositor-focus-stack compositor)))
-    (when frame (values frame region group))))
+  (let ((slot (window-movable-floating-slot
+               (first (cf:compositor-focus-stack compositor)) compositor)))
+    (when slot
+      (destructuring-bind (region group frame) slot
+        (values frame region group)))))
 
 (defun floating-frame-current-rect (group frame region)
   "The rectangle GROUP's layout currently draws FRAME with, as (X Y WIDTH HEIGHT).

@@ -52,7 +52,8 @@
 The first value is every (REGION GROUP FRAME) slot WINDOW occupies, in output,
 region and group order -- more than one in a :TAGS region, always in one region
 under the single-display rule.  The second is the first slot whose Frame is
-floating, or NIL, so a rule that resizes a floating window finds it even when the
+floating under WORKSPACE-FLOATING-FRAME-P, which includes a :FLOATING layout's
+frames, or NIL; a rule that resizes a floating window finds it even when the
 window also lives in a tiled tag.  The third is the first Group that holds the
 window in a frame or in its minimized list, which is the group a minimize or
 taskbar-activation question asks for."
@@ -67,8 +68,7 @@ taskbar-activation question asks for."
              (let ((slot (list region group frame)))
                (push slot slots)
                (when (and (null floating)
-                          (member frame (workspace-floating-frames group)
-                                  :test #'eq))
+                          (workspace-floating-frame-p group frame))
                  (setf floating slot))
                (unless holding-group
                  (setf holding-group group)))))
@@ -149,8 +149,41 @@ taskbar activation has to find a home for."
 
 This is the frame SIZE-FLOATING-WINDOW resizes, so a tagged window that is tiled in one
 group and floating in another answers with the floating frame rather than the first
-slot."
+slot.  A frame floating under a :FLOATING layout counts, like one in the group's
+floating list, and a maximized floating frame is still this slot because its rectangle
+remains the state a size rule writes."
   (nth-value 1 (window-membership window compositor)))
+
+(defun movable-floating-slot-p (slot)
+  "True when SLOT holds a floating frame a drag or nudge may move.
+
+A maximized frame is drawn at its Group's area rather than at its own rectangle, so it
+is a floating membership for a size rule but has nowhere to be dragged."
+  (destructuring-bind (region group frame) slot
+    (declare (ignore region))
+    (and (workspace-floating-frame-p group frame)
+         (not (frame-maximized-p frame)))))
+
+(defun window-movable-floating-slot (window &optional (compositor *compositor*))
+  "The (REGION GROUP FRAME) slot of WINDOW's first movable floating frame, or NIL.
+
+This is the frame a drag or nudge moves: the first slot whose frame floats and is not
+maximized.  WINDOW-FLOATING-SLOT answers the first floating slot including a maximized
+one, which is the frame a size rule writes; both scan WINDOW-MEMBERSHIP's slot list and
+differ only by the maximized filter."
+  (find-if #'movable-floating-slot-p (window-membership window compositor)))
+
+(defun tiled-window-p (client &optional (compositor *compositor*))
+  "True when CLIENT is in a frame the arrangement owns rather than a movable floating one.
+
+A client the model does not hold yet -- one being placed, or one that has mapped without
+a frame -- is not tiled: the arrangement has not claimed its rectangle, so a gesture on
+it is the framework's to make.  A maximized floating frame is arrangement-owned, and a
+tagged client with a movable floating slot is not tiled; both answers are what a
+client-requested move or resize in DRAG.LISP sees."
+  (and client compositor
+       (let ((slots (window-membership client compositor)))
+         (and slots (notany #'movable-floating-slot-p slots)))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Every window, minimized window and scratchpad member

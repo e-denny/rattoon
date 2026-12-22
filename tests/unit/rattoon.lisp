@@ -1223,9 +1223,60 @@ to go out."
               "workspace-holding uses the same first holding group")
           (ok (eq surface (rattoon:frame-shown-client floating-frame))
               "the second slot is the floating membership")
+          (ok (equal (rattoon::window-floating-slot surface compositor)
+                     (rattoon::window-movable-floating-slot surface compositor))
+              "the floating membership is movable too")
+          (ok (not (rattoon::tiled-window-p surface compositor))
+              "so a tag client with a floating slot is not tiled")
           (rattoon::size-floating-window surface '(230 180) compositor)
           (ok (equal '(230 180) (subseq (rattoon:frame-rect floating-frame) 2))
               "the floating slot is found behind the tiled one and resized"))))))
+
+(deftest a-floating-layout-frame-is-a-floating-membership
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (let ((group (rattoon:current-workspace compositor)))
+      (multiple-value-bind (surface) (fake-window compositor)
+        (let ((frame (rattoon:window-frame surface compositor)))
+          (rattoon:set-layout :floating :group group :compositor compositor)
+          (let ((slot (rattoon::window-floating-slot surface compositor)))
+            (ok (equal (list (rattoon:current-region compositor) group frame) slot)
+                "a frame held by the floating layout is a floating membership")
+            (ok (equal slot (rattoon::window-movable-floating-slot surface compositor))
+                "and the movable query finds the same slot")
+            (ok (not (rattoon::tiled-window-p surface compositor))
+                "so the arrangement does not claim it as a tile")))))))
+
+(deftest a-maximized-floating-frame-is-not-movable
+  (with-rattoon (compositor :width 800 :height 600)
+    (multiple-value-bind (tiled) (fake-window compositor)
+      (ok (rattoon::tiled-window-p tiled compositor)
+          "a framed tile is arrangement-owned")
+      (ok (null (rattoon::window-movable-floating-slot tiled compositor))
+          "and has no movable floating slot"))
+    (multiple-value-bind (surface) (fake-window compositor)
+      (let* ((group (rattoon:current-workspace compositor))
+             (frame (rattoon::workspace-float-window group surface)))
+        (ok frame "the window floats in its own frame")
+        (let ((slot (rattoon::window-floating-slot surface compositor)))
+          (ok (eq frame (third slot))
+              "the floating slot names the frame")
+          (ok (equal slot (rattoon::window-movable-floating-slot surface compositor))
+              "an ordinary floating frame is movable")
+          (ok (not (rattoon::tiled-window-p surface compositor))
+              "so the arrangement does not claim it as a tile"))
+        (rattoon::set-frame-maximized frame t compositor)
+        (ok (rattoon:frame-maximized-p frame) "the floating frame is maximized")
+        (ok (eq frame (third (rattoon::window-floating-slot surface compositor)))
+            "the maximized frame is still the floating slot")
+        (ok (null (rattoon::window-movable-floating-slot surface compositor))
+            "but it has nowhere to move, so no movable floating slot")
+        (ok (rattoon::tiled-window-p surface compositor)
+            "and the arrangement owns its rectangle as it does a tile")))
+    (multiple-value-bind (unplaced) (pending-window compositor)
+      (ok (null (rattoon::window-movable-floating-slot unplaced compositor))
+          "a window the model does not hold yet has no floating slot")
+      (ok (not (rattoon::tiled-window-p unplaced compositor))
+          "and is not tiled until the arrangement claims it"))))
 
 (deftest a-client-belongs-to-one-region-only
   (with-rattoon (compositor :width 1200 :height 600)
@@ -6161,6 +6212,19 @@ would have committed."
                          (rattoon:current-workspace compositor)))))
       (ok (equal '(400 300) (cddr (rattoon:frame-rect frame)))
           "a reapply rule resizes the window that is already floating"))))
+
+(deftest a-size-rule-resizes-a-window-in-a-floating-layout
+  ;; A :FLOATING layout keeps its frames in the group's tree, so the floating membership
+  ;; has to include them for a rule's size to reach the rectangle the layout draws.
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (multiple-value-bind (surface) (fake-window compositor :app-id "player"
+                                                   :width 640 :height 480)
+      (let ((frame (rattoon:window-frame surface compositor)))
+        (load-config-text
+         compositor
+         "(add-window-rule :app-id \"player\" :layout :floating :size '(320 200) :reapply t)")
+        (ok (equal '(320 200) (cddr (rattoon:frame-rect frame)))
+            "the size rule reaches the frame held by the floating layout")))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Layer rules that name an output, refuse a zone, or hide the bar
