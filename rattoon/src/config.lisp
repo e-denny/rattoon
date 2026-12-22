@@ -118,7 +118,6 @@ and the session keeps running."
     (setf (workspace-layout group)
           (layout-from-spec (list :type :master) :compositor compositor)))
   (answer-decoration-modes compositor)
-  (sync-decorations compositor)
   (refresh-cursor compositor)
   (refresh-layer-layout compositor)
   (sync-usable-area compositor)

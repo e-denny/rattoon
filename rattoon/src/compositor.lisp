@@ -1074,18 +1074,6 @@ the keyboard.  Returns CLIENT."
       (frame-add-client frame client))
     (unless (workspace-frame-of group client)
       (workspace-add-window group client :focus focus :float float))
-    ;; The frame the client landed in gets its chrome *before* the layout that places it:
-    ;; the border and the bar are the client's inset, and a frame that has not been
-    ;; synced yet has no decoration -- FRAME-DRAWING-DECORATION falls back to the plain
-    ;; one, the client is given the whole rectangle, and the chrome drawn afterwards is
-    ;; underneath the client.  That is a new window with square corners and no border,
-    ;; which only the *next* layout would repair (and only for the windows that were
-    ;; already there).  SYNC-DECORATIONS resolves the same value again; doing it here as
-    ;; well is what makes the first frame after a map right.
-    (let ((landed (workspace-frame-of group client)))
-      (when landed
-        (setf (frame-decoration landed)
-              (decoration-for-window client compositor))))
     ;; A move empties the group it left as surely as a close does, so a dynamic region
     ;; prunes first and only then keeps an empty group ahead -- the other order would
     ;; prune away the group that was just created for the next launch.
@@ -1284,80 +1272,6 @@ caller asked for it (INITIALIZE-RATTOON's RESTORE-WORKSPACE, the command line's
             (region-select region group)
             (show-workspace group t)))))
     compositor))
-
-(defun apply-layout (&optional (compositor *compositor*))
-  "Give every region of every output its selected group's layout.
-
-COMPOSITOR defaults to *COMPOSITOR*.  Windows move at once and clients are asked for
-their slots' sizes; the frame is requested so the new geometry is drawn even though
-no client committed anything.  A region's rectangle is its own, so a split screen has
-two of these running with different layouts.  Returns COMPOSITOR."
-  (when *animate-layout-changes*
-    (cancel-layout-animations compositor))
-  (let ((before (and *animate-layout-changes* (capture-visible-frame-rects compositor))))
-    (dolist (output (compositor-outputs compositor))
-      (dolist (region (region-leaves (first (output-regions output))))
-        (region-apply-layout region)))
-    (sync-decorations compositor)
-    (when before
-      (animate-layout-changes compositor before)))
-  compositor)
-
-(defun sync-decorations (&optional (compositor *compositor*))
-  "Draw the chrome of every visible frame and hide it for a group that is not shown.
-
-Called after a layout, a focus change or a configuration change.  The geometry is the
-frame's own; the colours are the active ones for the frame holding the keyboard and the
-inactive ones for the rest; and a frame of a hidden group has its nodes hidden with the
-group's clients, so switching back finds the chrome where it was.  Each frame's
-decoration is resolved from the client it shows, so the rule in force is the shown
-tab's.  Requests a frame, because chrome that no client committed is still new pixels.
-COMPOSITOR defaults to *COMPOSITOR*.  Returns COMPOSITOR."
-  (when compositor
-    (let ((scene (cf:compositor-scene compositor))
-          (focused (first (cf:compositor-focus-stack compositor)))
-          (base (or (compositor-decoration compositor) +plain-decoration+)))
-      (dolist (output (compositor-outputs compositor))
-        (dolist (region (region-leaves (first (output-regions output))))
-          (let ((selection (region-selection region)))
-            (dolist (group (coerce (region-groups region) 'list))
-              (if (eq group selection)
-                  (let ((maximized (find-if #'frame-maximized-p
-                                            (append (container-frames
-                                                     (workspace-frames group))
-                                                    (workspace-floating-frames group)))))
-                    (dolist (rect (workspace-frame-rects group
-                                                         (region-x region)
-                                                         (region-y region)
-                                                         (region-width region)
-                                                         (region-height region)))
-                      (destructuring-bind (frame x y width height) rect
-                        (let* ((client (frame-shown-client frame))
-                               (decoration (if client
-                                               (decoration-for-window client compositor)
-                                               base))
-                               (old-nodes (frame-decoration-nodes frame))
-                               (old-active (and old-nodes (frame-decoration-nodes-active old-nodes)))
-                               (old-border-colour
-                                 (and old-nodes
-                                      (scene:rect-node-color
-                                       (frame-decoration-nodes-border old-nodes)))))
-                          (setf (frame-decoration frame) decoration)
-                          (sync-frame-decoration scene frame x y width height
-                                                 :decoration (frame-drawing-decoration frame)
-                                                 :active (and client (eq client focused))
-                                                 :visible (or (null maximized)
-                                                              (eq frame maximized))
-                                                 :dim (event-dim compositor :dim-unfocused))
-                          (sync-frame-focus-animations compositor frame old-active
-                                                       old-border-colour)))))
-                  (unless (member group (compositor-transition-groups compositor)
-                                  :test #'eq)
-                    (dolist (frame (append (container-frames (workspace-frames group))
-                                           (workspace-floating-frames group)))
-                      (hide-frame-decoration frame))))))))
-      (cf:request-frame compositor)))
-  compositor)
 
 (defun sync-output-size (&optional (compositor *compositor*))
   "Copy every output's current size and position from the framework, and report a

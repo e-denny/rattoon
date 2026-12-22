@@ -86,7 +86,6 @@ maximized while the output was one size comes back correctly at another.  Return
   (unless (eq (frame-maximized-p frame) (and maximized t))
     (setf (frame-maximized-p frame) (and maximized t))
     (apply-layout compositor)
-    (sync-decorations compositor)
     (notify-frame-state frame)
     (cf:request-frame compositor))
   frame)

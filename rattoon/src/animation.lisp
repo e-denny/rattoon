@@ -1077,8 +1077,7 @@ whose timing is not active does nothing."
                            (remove old (compositor-transition-groups compositor)
                                    :test #'eq))
                      (when old (show-workspace old nil))
-                     (sync-decorations compositor)
-                     (cf:request-frame compositor))))))))
+                     (refresh-chrome compositor))))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Accessor documentation

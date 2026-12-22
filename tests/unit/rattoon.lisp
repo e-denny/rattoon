@@ -4410,7 +4410,7 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
         "and no bar")
     (ok (equal '(10 20 300 200)
                (multiple-value-list
-                (rattoon:frame-content-rect decoration 10 20 300 200)))
+                (rattoon::frame-content-rect decoration 10 20 300 200)))
         "so its content is the whole frame")))
 
 (deftest an-unconfigured-frame-leaves-the-output-alone
@@ -4428,25 +4428,52 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
                                              :bar-height 26)))
     (ok (equal '(2 28 996 570)
                (multiple-value-list
-                (rattoon:frame-content-rect decoration 0 0 1000 600)))
+                (rattoon::frame-content-rect decoration 0 0 1000 600)))
         "the client starts inside the border and below the top bar")
     (let ((bottom (rattoon:make-decoration :border-width 2 :bar :always
                                            :bar-height 26 :bar-position :bottom)))
       (ok (equal '(2 2 996 570)
                  (multiple-value-list
-                  (rattoon:frame-content-rect bottom 0 0 1000 600)))
+                  (rattoon::frame-content-rect bottom 0 0 1000 600)))
           "a bottom bar is taken from the bottom instead"))))
+
+(deftest apply-layout-returns-the-arrangement-it-settled
+  ;; The settle pass computes a frame's outer and inner rectangles once; the arrangement
+  ;; is its answer, so a test can check geometry and chrome without recomputing either.
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 2 :bar :always :bar-height 26)")
+    (multiple-value-bind (surface) (fake-window compositor)
+      (multiple-value-bind (result arrangement)
+          (rattoon:apply-layout compositor)
+        (ok (eq result compositor) "the first value is still the compositor")
+        (ok (= 1 (length arrangement)) "one visible frame gives one arrangement entry")
+        (let* ((entry (first arrangement))
+               (frame (getf entry :frame))
+               (decoration (rattoon:frame-drawing-decoration frame)))
+          (ok (eq frame (rattoon:window-frame surface compositor)))
+          (ok (equal (getf entry :rect) (list 0 0 800 600)))
+          (ok (equal (getf entry :content) (list 2 28 796 570)))
+          (ok (equal (getf entry :bar) (list 2 2 796 26)))
+          (ok (eq t (getf entry :active)))
+          (ok (eq t (getf entry :visible)))
+          (ok (equal (getf entry :content)
+                     (multiple-value-list
+                      (rattoon::frame-content-rect decoration 0 0 800 600)))
+              "the content rectangle is the one the decoration resolves to")
+          (ok (equal (node-position surface) (list 2 28))
+              "the client is placed inside that content rectangle"))))))
 
 (deftest a-bar-mode-decides-whether-the-bar-is-reserved
   (let ((never (rattoon:make-decoration :border-width 2 :bar :never :bar-height 26)))
     (ok (equal '(2 2 996 596)
                (multiple-value-list
-                (rattoon:frame-content-rect never 0 0 1000 600)))
+                (rattoon::frame-content-rect never 0 0 1000 600)))
         "a bar that is never drawn takes no room")
-    (ok (null (rattoon:frame-bar-rect never 0 0 1000 600))
+    (ok (null (rattoon::frame-bar-rect never 0 0 1000 600))
         "and has no rectangle")
     (let ((always (rattoon:make-decoration :border-width 2 :bar :always :bar-height 26)))
-      (ok (equal '(2 2 996 26) (rattoon:frame-bar-rect always 0 0 1000 600))
+      (ok (equal '(2 2 996 26) (rattoon::frame-bar-rect always 0 0 1000 600))
           "the bar spans the frame's inner width, inside the border"))))
 
 (deftest a-decoration-section-is-the-frame-default
@@ -5720,10 +5747,10 @@ would have committed."
                 (rattoon:focused-output compositor))
             "and its Output becomes the focused Output")
         (multiple-value-bind (first-x)
-            (rattoon:frame-content-rect
+            (rattoon::frame-content-rect
              (rattoon:frame-decoration first-frame) 0 0 600 600)
           (multiple-value-bind (second-x)
-              (rattoon:frame-content-rect
+              (rattoon::frame-content-rect
                (rattoon:frame-decoration second-frame) 600 0 300 600)
             (ok (and (= first-x (first (node-position first)))
                      (= second-x (first (node-position second))))
@@ -6475,7 +6502,7 @@ the point of the fake is that nobody has to remember to pass anything."
                                      :key #'first :test #'eq))))
               (destructuring-bind (frame-x frame-y frame-width frame-height) rect
                 (multiple-value-bind (content-x content-y new-width new-height)
-                    (rattoon:frame-content-rect
+                    (rattoon::frame-content-rect
                      (rattoon::frame-drawing-decoration frame)
                      frame-x frame-y frame-width frame-height)
                   (declare (ignore content-x content-y))

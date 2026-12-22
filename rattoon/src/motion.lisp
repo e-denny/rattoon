@@ -23,12 +23,6 @@
 
 (in-package #:rattoon)
 
-(defvar *animate-layout-changes* t
-  "Whether APPLY-LAYOUT animates frames whose rectangles changed.
-
-Bound to NIL while a pointer grab is moving or resizing a window, because the
-grab's own motion is the animation and a second one would fight it.")
-
 (defparameter +window-slide-distance+ 24
   "How far, in layout pixels, a window slides in or out for a :SLIDE transition.")
 

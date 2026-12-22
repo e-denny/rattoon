@@ -350,6 +350,10 @@ _Avoid_: mouse pointer, arrow
 A transition that makes a **Window**'s **Group** focus, the focused **Output**, **Keyboard focus**, **Layout** and **Decoration** agree. A requested Focus change names a **Group** and an optional **Window**; a reconciled one follows the **Seat**'s **Keyboard focus**.
 _Avoid_: focus sync, focus refresh
 
+**Screen settle**:
+The pass that makes every visible **Frame**'s **Layout** rectangle, resolved **Decoration**, content rectangle and **Scene** nodes agree, and hides the chrome of **Group**s not shown. It is the one place a change of geometry or chrome is applied to the screen.
+_Avoid_: layout sync, decoration sync
+
 **Session**:
 One running rattoon instance: its **Output**s, **Region**s, **Group**s, windows, configuration, clients and **State file**.
 _Avoid_: compositor (the object), server; use **Seat session** for libseat's handle

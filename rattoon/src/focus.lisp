@@ -13,9 +13,9 @@
 ;;;; wrong.  Raising a Window stays separate, because focus and stacking are different
 ;;;; answers (D45).
 ;;;;
-;;;; The layout pass ends in SYNC-DECORATIONS, so a requested Focus change needs one pass
-;;;; for both.  A reconciled focus that is not a Window in a Frame changes no model
-;;;; focus, so it resolves the Decoration only.
+;;;; The settle pass resolves Decoration, geometry and chrome together, so a requested
+;;;; Focus change needs one pass for both.  A reconciled focus that is not a Window in a
+;;;; Frame changes no model focus, so it calls the chrome-only branch, REFRESH-CHROME.
 
 (in-package #:cl-user)
 
@@ -25,7 +25,7 @@
   "Update the focused Output for GROUP and settle the screen on COMPOSITOR.
 
 When GROUP names a Region, its Output becomes the focused one.  LAYOUT-P true runs
-APPLY-LAYOUT, which also resolves the Decoration; NIL runs SYNC-DECORATIONS alone, for
+APPLY-LAYOUT, which also resolves the Decoration; NIL runs REFRESH-CHROME alone, for
 a Keyboard focus that is not a Window in a Frame and so changed no model focus.  Returns
 COMPOSITOR."
   (when compositor
@@ -36,7 +36,7 @@ COMPOSITOR."
                 (or (region-output region) (focused-output compositor))))))
     (if layout-p
         (apply-layout compositor)
-        (sync-decorations compositor)))
+        (refresh-chrome compositor)))
   compositor)
 
 (defun focus-change (group window &optional (compositor *compositor*))

@@ -219,57 +219,6 @@ frame with no title at all is worse than a frame whose title is doubled."
   (and (plusp (decoration-bar-height decoration))
        (not (eq (decoration-bar decoration) :never))))
 
-;;; ---------------------------------------------------------------------------
-;;; Geometry
-;;; ---------------------------------------------------------------------------
-
-(defun frame-content-insets (decoration)
-  "Four values: the space DECORATION takes on the left, top, right and bottom of a frame.
-
-The border is on every side and the bar on the top or the bottom, whichever
-BAR-POSITION says.  This is the one statement of the division between a frame's chrome
-and its content: FRAME-CONTENT-RECT subtracts these to place a client, and a caller that
-has a content rectangle and wants the frame's own adds them back (a drag writing its
-result into the model)."
-  (let* ((border (max 0 (decoration-border-width decoration)))
-         (bar (if (decoration-bar-drawn-p decoration)
-                  (max 0 (decoration-bar-height decoration))
-                  0))
-         (top (if (eq (decoration-bar-position decoration) :bottom) 0 bar))
-         (bottom (if (eq (decoration-bar-position decoration) :bottom) bar 0)))
-    (values border (+ border top) border (+ border bottom))))
-
-(defun frame-content-rect (decoration x y width height)
-  "Four values: the rectangle inside DECORATION's border and bar in X, Y, WIDTH, HEIGHT.
-
-X, Y, WIDTH and HEIGHT are a frame's outer rectangle, as its layout gives it.  The
-border is taken from all four sides and the bar from the top or the bottom, whichever
-BAR-POSITION says.  That inner rectangle is what the frame's shown client is configured
-to, so dragging, hit testing and the client's own pixels all agree with the chrome.  A
-frame too small to hold its chrome still answers a rectangle at least one pixel wide and
-high, because a client is asked for a size and zero is not one."
-  (multiple-value-bind (left top right bottom) (frame-content-insets decoration)
-    (values (+ x left)
-            (+ y top)
-            (max 1 (- width left right))
-            (max 1 (- height top bottom)))))
-
-(defun frame-bar-rect (decoration x y width height)
-  "The bar's rectangle inside DECORATION in X, Y, WIDTH, HEIGHT, or NIL.
-
-Answers (X Y WIDTH HEIGHT) inside the frame's border, at the top or the bottom as
-BAR-POSITION says, or NIL when DECORATION draws no bar.  The bar spans the frame's inner
-width: the border is beside it, not over it."
-  (when (decoration-bar-drawn-p decoration)
-    (let* ((border (max 0 (decoration-border-width decoration)))
-           (bar-height (max 0 (decoration-bar-height decoration)))
-           (inner-x (+ x border))
-           (inner-width (max 1 (- width (* 2 border))))
-           (bar-y (if (eq (decoration-bar-position decoration) :bottom)
-                      (- (+ y height) border bar-height)
-                      (+ y border))))
-      (list inner-x bar-y inner-width bar-height))))
-
 (defun client-decoration-title (client)
   "CLIENT's title, else its application id, else the empty string.
 
@@ -516,20 +465,23 @@ Returns true when one was removed, which means the block has to be placed again.
 (defun sync-frame-decoration (scene frame x y width height
                               &key (decoration (or (frame-decoration frame)
                                                    +plain-decoration+))
+                                   content-rect
                                    (active nil)
                                    (visible t)
                                    (dim 0.0d0))
   "Draw FRAME's decoration in SCENE for the rectangle X, Y, WIDTH, HEIGHT.
 
 DECORATION is the frame's values, ACTIVE says whether the frame holds the keyboard and
-therefore which colours are used, and VISIBLE says whether the frame is on screen.  A
-frame whose shown window has not drawn its first buffer is not on screen, whatever the
-caller says: chrome around an empty rectangle is a flash, not a frame (D246).  The
-frame's background, border, bar text and tab accent are created on first use and then
-moved, resized, recoloured or hidden, so the nodes outlive a layout change and the
-scene's own diff repaints only what changed.  The block is re-placed around the shown
-client on every sync so that a raised client carries its chrome with it.  A frame with several clients draws one tab
-per client, the shown one accented and the rest in the inactive title colour.  Returns
+therefore which colours are used, and VISIBLE says whether the frame is on screen.
+CONTENT-RECT, when given, is the frame's inner rectangle as the settle pass computed
+it; when omitted it is derived from DECORATION.  A frame whose shown window has not
+drawn its first buffer is not on screen, whatever the caller says: chrome around an
+empty rectangle is a flash, not a frame (D246).  The frame's background, border, bar
+text and tab accent are created on first use and then moved, resized, recoloured or
+hidden, so the nodes outlive a layout change and the scene's own diff repaints only what
+changed.  The block is re-placed around the shown client on every sync so that a raised
+client carries its chrome with it.  A frame with several clients draws one tab per
+client, the shown one accented and the rest in the inactive title colour.  Returns
 FRAME."
   (let* ((nodes (decoration-nodes frame scene))
          (background (frame-decoration-nodes-background nodes))
@@ -608,23 +560,26 @@ FRAME."
                          :radius radius :thickness border)
     (let ((shade-node (frame-decoration-nodes-shade nodes)))
       (when shade-node
-        (multiple-value-bind (content-x content-y content-width content-height)
-            (frame-content-rect decoration x y width height)
-          (if (and on-screen-p shown anchor (plusp dim))
-              (progn
-                ;; The shade sits directly above the client so it darkens content
-                ;; without darkening the border, with the border above it.
-                (scene:scene-place-node-above scene shade-node :above anchor)
-                (scene:scene-place-node-above scene border-node :above shade-node)
-                (set-decoration-rect shade-node content-x content-y
-                                     content-width content-height
-                                     (logior (ash (round (* 255 (max 0d0 (min 1d0 dim)))) 24)
-                                             0)
-                                     t :radius 0))
-              (progn
-                (scene:scene-remove-node shade-node)
-                (set-decoration-rect shade-node content-x content-y content-width
-                                     content-height 0 nil :radius 0))))))
+        (let ((content (or content-rect
+                           (multiple-value-list
+                            (frame-content-rect decoration x y width height)))))
+          (destructuring-bind (content-x content-y content-width content-height) content
+            (if (and on-screen-p shown anchor (plusp dim))
+                (progn
+                  ;; The shade sits directly above the client so it darkens content
+                  ;; without darkening the border, with the border above it.
+                  (scene:scene-place-node-above scene shade-node :above anchor)
+                  (scene:scene-place-node-above scene border-node :above shade-node)
+                  (set-decoration-rect shade-node content-x content-y
+                                       content-width content-height
+                                       (logior (ash (round (* 255 (max 0d0 (min 1d0 dim))))
+                                                    24)
+                                               0)
+                                       t :radius 0))
+                (progn
+                  (scene:scene-remove-node shade-node)
+                  (set-decoration-rect shade-node content-x content-y content-width
+                                       content-height 0 nil :radius 0)))))))
     (dolist (tab tabs)
       (destructuring-bind (client tab-x tab-y tab-width tab-height text) tab
         (multiple-value-bind (node made) (ensure-tab-node nodes client)
@@ -767,10 +722,14 @@ been drawn.  Returns FRAME."
          (rect (and nodes (frame-decoration-nodes-rect nodes))))
     (when (and nodes rect)
       (destructuring-bind (x y width height) rect
-        (sync-frame-decoration (frame-decoration-nodes-scene nodes) frame x y width height
-                               :decoration (frame-decoration-nodes-decoration nodes)
-                               :active (frame-decoration-nodes-active nodes)
-                               :visible (frame-decoration-nodes-visible nodes))))
+        (let ((decoration (frame-decoration-nodes-decoration nodes)))
+          (sync-frame-decoration (frame-decoration-nodes-scene nodes) frame x y width height
+                                 :decoration decoration
+                                 :content-rect (multiple-value-list
+                                                (frame-content-rect decoration
+                                                                     x y width height))
+                                 :active (frame-decoration-nodes-active nodes)
+                                 :visible (frame-decoration-nodes-visible nodes)))))
     frame))
 
 ;;; ---------------------------------------------------------------------------
@@ -791,6 +750,5 @@ renderer's premultiplied value here."
     (setf (compositor-decoration compositor) (apply #'make-decoration plist)
           (compositor-client-side-decorations compositor) (and client-side t))
     (answer-decoration-modes compositor)
-    (sync-decorations compositor)
     (apply-layout compositor)
     plist))

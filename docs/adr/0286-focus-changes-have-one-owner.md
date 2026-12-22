@@ -25,7 +25,9 @@ model and focused Output alone and resolves only the Decoration.  Raising a Wind
 outside a Focus change (D45).  Every rattoon direct focus caller uses one of the two
 operations; Group switch and Overview keep hiding, showing and animating their Groups but
 delegate the focus tail.  Framework-internal focus and the `*focus-changed-hook*` advice
-stay unchanged.  `sync-decorations` remains exported for non-focus callers, and the old
+stay unchanged.  `sync-decorations` remained exported for non-focus callers at the
+time; D289 later makes `apply-layout` the one Screen settle pass and replaces it with
+an internal `refresh-chrome`, leaving the focus ownership here unchanged.  The old
 internal helpers `focus-client` and `sync-focused-window` are gone.
 
 **Consequences.** The order "model and seat focus, then Layout, then Decoration" is

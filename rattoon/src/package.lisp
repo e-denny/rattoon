@@ -109,7 +109,6 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:output-usable-area
    #:output-framework
    #:compositor-decoration
-   #:sync-decorations
    #:window-frame
    #:frame-workspace
    #:tab-at
@@ -481,8 +480,6 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:decoration-tab-gap
    #:decoration-bar-position
    #:decoration-bar-drawn-p
-   #:frame-content-rect
-   #:frame-bar-rect
    #:frame-title-text
    #:frame-tab-clients
    #:frame-tab-layout
