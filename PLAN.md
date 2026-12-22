@@ -1,7 +1,7 @@
 # PLAN — a Wayland compositor stack in Common Lisp
 
 Status: **planning, no code written**. This document is the master plan; the design
-documents in `docs/` go deeper on each layer, and `DECISIONS.md` records the choices that
+documents in `docs/` go deeper on each layer, and `docs/adr/` records the choices that
 constrain them.
 
 ---
@@ -106,7 +106,7 @@ of the framework).
 
 ## 4. Decisions that shape everything
 
-Full rationale in `DECISIONS.md`; the ones that constrain phases 0-6:
+Full rationale in `docs/adr/`; the ones that constrain phases 0-6:
 
 - **D1** From-scratch protocol. No libwayland linkage, ever.
 - **D2** Framework is Lisp reimplementation of wlroots' *role*, not CFFI over wlroots.

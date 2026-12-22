@@ -9,8 +9,9 @@ How the pieces fit, what owns what, and where the sharp edges are. Companion to
 
 ```
 cl-wayland-project/
-├── README.md  PLAN.md  DECISIONS.md
+├── README.md  PLAN.md  GLOSSARY.md
 ├── docs/                        this documentation
+│   └── adr/                     one markdown file per decision (NNNN-slug.md)
 ├── protocols/                   vendored XML, pinned by commit
 │   ├── wayland/                 wayland.xml (core)
 │   ├── wayland-protocols/       stable/, unstable/, staging/

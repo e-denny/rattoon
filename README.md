@@ -600,6 +600,7 @@ a window on it. From the REPL, the demo server without the compositor:
 
 ## License
 
-GPL-3.0-or-later. See [`DECISIONS.md`](DECISIONS.md) D13 for what that does and does not
-cover: the framework and compositors are copyleft, Wayland clients that connect to them are
-not derived works, and vendored protocol XML retains its MIT/HPND license.
+GPL-3.0-or-later. See the [D13 ADR](docs/adr/0013-license-gpl-3-0-or-later-for-everything.md)
+for what that does and does not cover: the framework and compositors are copyleft,
+Wayland clients that connect to them are not derived works, and vendored protocol XML
+retains its MIT/HPND license.

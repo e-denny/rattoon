@@ -1,7 +1,7 @@
 # AGENTS.md
 
 Notes for an agent working in this repository. Read `README.md`, `PLAN.md`,
-`DECISIONS.md` and `docs/` for the project itself; this file is about how to work here
+`docs/adr/` and `docs/` for the project itself; this file is about how to work here
 without wasting a session.
 
 ## What this is
@@ -15,9 +15,11 @@ everything else is the stack it stands on.
 
 ## Where the truth lives
 
-- `DECISIONS.md` — ADR log, numbered `D1`…`D231+`, newest at the bottom. Every
-  behaviour or design change gets an entry, with context, decision and consequences.
-  A decision is "accepted" only once its consequences show up in `PLAN.md` or `docs/`.
+- `docs/adr/` — ADR log, one decision per file named `NNNN-slug.md`; each title keeps
+  its `D` number (`D1`…`D287+`). Every behaviour or design change gets a new file,
+  numbered by scanning for the highest existing number. Each entry records context,
+  decision and consequences. A decision is "accepted" only once its consequences show
+  up in `PLAN.md` or `docs/`.
 - `docs/roadmap.md` — phase-by-phase working checklists. Do items in the order listed.
 - `docs/testing.md` — the test layers, the fixtures, and what each gate proves.
 - `docs/architecture.md`, `docs/framework.md`, `docs/protocol-layer.md`,
