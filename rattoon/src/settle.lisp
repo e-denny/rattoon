@@ -97,11 +97,6 @@ FRAME."
               base)))
   frame)
 
-(defun group-frames (group)
-  "Every Frame of GROUP: the tiled ones in layout order, then the floating ones."
-  (append (container-frames (workspace-frames group))
-          (workspace-floating-frames group)))
-
 (defun group-maximized-frame (group)
   "The Frame of GROUP that is maximized, or NIL when none is."
   (find-if #'frame-maximized-p (group-frames group)))

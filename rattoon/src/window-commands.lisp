@@ -140,7 +140,7 @@ nothing is focused."
     (when window
       (multiple-value-bind (group) (window-context window compositor)
         (when group
-          (if (member window (compositor-scratchpad compositor) :test #'eq)
+          (if (scratchpad-window-p window compositor)
               (progn (hide-scratchpad-window window group compositor) window)
               (progn
                 (let ((node (cf:surface-scene-node window)))

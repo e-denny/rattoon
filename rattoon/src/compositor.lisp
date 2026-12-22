@@ -418,20 +418,6 @@ have changed.  Returns a DECORATION."
         (decoration-over base overrides)
         base)))
 
-(defun frame-workspace (frame &optional (compositor *compositor*))
-  "The group FRAME belongs to in COMPOSITOR, or NIL when it belongs to none.
-
-A frame is a leaf of one group's tree or one of its floating frames, so the first group
-that holds it is the answer."
-  (when (and frame compositor)
-    (dolist (output (compositor-outputs compositor))
-      (dolist (region (region-leaves (first (output-regions output))))
-        (dolist (group (coerce (region-groups region) 'list))
-          (when (or (member frame (container-frames (workspace-frames group))
-                            :test #'eq)
-                    (member frame (workspace-floating-frames group) :test #'eq))
-            (return-from frame-workspace group)))))))
-
 (defun tab-at (compositor x y)
   "The frame and client whose tab in COMPOSITOR contains X, Y; two values or NIL.
 
@@ -459,19 +445,6 @@ when CLIENT is not one of FRAME's tabs."
     (when (and group client (member client (frame-stack frame) :test #'eq))
       (focus-change group client compositor)
       client)))
-
-(defun window-frame (window &optional (compositor *compositor*))
-  "The frame WINDOW is a member of in COMPOSITOR, or NIL.
-
-A client belongs to one frame of one group of one region per output, so the first frame
-that holds it is the answer; a client that is in no frame -- one being moved, or one
-that has just mapped -- answers NIL."
-  (when (and window compositor)
-    (dolist (output (compositor-outputs compositor))
-      (dolist (region (region-leaves (first (output-regions output))))
-        (dolist (group (coerce (region-groups region) 'list))
-          (let ((frame (workspace-frame-of group window)))
-            (when frame (return-from window-frame frame))))))))
 
 (defun rule-destination (compositor rule)
   "Where RULE sends a window: two values, the REGION and the GROUP.
@@ -506,20 +479,19 @@ group is on; a client that is not floating, or has gone, answers NIL.  Applying 
 is what makes the next frame draw at the new size, since the rectangle is the state D156
 established."
   (when (and client (live-window-p client))
-    (dolist (output (compositor-outputs compositor))
-      (dolist (leaf (region-leaves (first (output-regions output))))
-        (dolist (group (coerce (region-groups leaf) 'list))
-          (dolist (frame (workspace-floating-frames group))
-            (when (member client (frame-stack frame) :test #'eq)
-              (let* ((current (frame-rect frame))
-                     (x (or (first current) (region-x leaf)))
-                     (y (or (second current) (region-y leaf)))
-                     (rect (clamp-frame-rect (list x y (first size) (second size))
-                                             (region-x leaf) (region-y leaf)
-                                             (region-width leaf) (region-height leaf))))
-                (setf (frame-rect frame) rect)
-                (apply-layout compositor)
-                (return-from size-floating-window rect))))))))
+    (let ((slot (window-floating-slot client compositor)))
+      (when slot
+        (let* ((leaf (first slot))
+               (frame (third slot))
+               (current (frame-rect frame))
+               (x (or (first current) (region-x leaf)))
+               (y (or (second current) (region-y leaf)))
+               (rect (clamp-frame-rect (list x y (first size) (second size))
+                                       (region-x leaf) (region-y leaf)
+                                       (region-width leaf) (region-height leaf))))
+          (setf (frame-rect frame) rect)
+          (apply-layout compositor)
+          rect))))
   nil)
 
 (defun place-new-window (compositor surface)
@@ -999,37 +971,11 @@ or one not yet given a region) has only its nodes to change.  Returns WORKSPACE.
   (and window (cf:surface-scene-node window)))
 
 ;;; ---------------------------------------------------------------------------
-;;; Memberships: who is where, and the one-display rule
+;;; Filing: the one-display rule
 ;;; ---------------------------------------------------------------------------
-
-(defun client-slots (&optional client (compositor *compositor*))
-  "Every (REGION GROUP FRAME) CLIENT is a member of, across every region.
-
-A client may appear in several groups of one region -- that is what a :TAGS region is
-for -- but every slot it has is in the same region, which is the invariant the move
-operations keep."
-  (loop for output in (compositor-outputs compositor)
-        append (loop for leaf in (region-leaves (first (output-regions output)))
-                     append (loop for group across (region-groups leaf)
-                                  for frame = (and client
-                                                   (workspace-frame-of group client))
-                                  when frame
-                                    collect (list leaf group frame)))))
-
-(defun client-region (&optional client (compositor *compositor*))
-  "The region CLIENT's memberships all live in, or NIL when it is not placed."
-  (first (first (client-slots client compositor))))
-
-(defun client-displayed-p (&optional client (compositor *compositor*))
-  "True when CLIENT is the tab of a frame in a selected group of its region.
-
-A :TAGS client has several slots and exactly one of them can be the displayed one, so
-the question is whether any slot is in its region's selection with the client shown --
-not whether the first one is."
-  (some (lambda (slot)
-          (and (region-selected-p (first slot) (second slot))
-               (eq client (frame-shown-client (third slot)))))
-        (client-slots client compositor)))
+;;
+;; Where a window is lives in MEMBERSHIP.lisp; this section changes the memberships
+;; and keeps the single-display invariant.
 
 (defun assign-client (&key client (region nil) group frame (focus t) float
                         (compositor *compositor*))
@@ -1954,26 +1900,25 @@ leave a hole where a window used to be.  Every region's every group is checked,
 because a :TAGS client may be in several at once.  Returns true when something was
 removed."
   (let ((removed nil))
-    (dolist (output (compositor-outputs compositor))
-      (dolist (region (region-leaves (first (output-regions output))))
-        (dolist (workspace (coerce (region-groups region) 'list))
-          (dolist (window (copy-list (workspace-windows workspace)))
-            (unless (or (live-window-p window) (awaiting-first-frame-p window))
-              (workspace-remove-window workspace window)
-              (setf removed t)))
-          (dolist (window (copy-list (workspace-minimized workspace)))
-            (unless (or (live-window-p window) (awaiting-first-frame-p window))
-              (setf (workspace-minimized workspace)
-                    (remove window (workspace-minimized workspace) :test #'eq)
-                    removed t))))
-        (when (plusp (region-prune-groups region))
-          (setf removed t))))
+    (map-compositor-regions
+     (lambda (region)
+       (dolist (workspace (coerce (region-groups region) 'list))
+         (dolist (window (copy-list (workspace-windows workspace)))
+           (unless (or (live-window-p window) (awaiting-first-frame-p window))
+             (workspace-remove-window workspace window)
+             (setf removed t)))
+         (dolist (window (copy-list (workspace-minimized workspace)))
+           (unless (or (live-window-p window) (awaiting-first-frame-p window))
+             (setf (workspace-minimized workspace)
+                   (remove window (workspace-minimized workspace) :test #'eq)
+                   removed t))))
+       (when (plusp (region-prune-groups region))
+         (setf removed t)))
+     compositor)
     ;; A scratchpad window is in no group, so the loop above never sees it; a closed one
     ;; would otherwise stay on the list and be offered again.
-    (let ((alive (remove-if-not #'live-window-p (compositor-scratchpad compositor))))
-      (unless (= (length alive) (length (compositor-scratchpad compositor)))
-        (setf (compositor-scratchpad compositor) alive
-              removed t)))
+    (when (prune-dead-scratchpad-windows compositor)
+      (setf removed t))
     (prune-dialog-shades compositor)
     removed))
 
@@ -2294,14 +2239,8 @@ A rule is about where a new window goes, which is why adding one does not move t
 windows already on screen; :reapply is the exception the file asks for.  Minimized and
 hidden windows are not in a group's window list and are left where they are.  Returns
 how many windows were moved."
-  (let ((moved 0)
-        (windows '()))
-    (dolist (output (compositor-outputs compositor))
-      (dolist (leaf (region-leaves (first (output-regions output))))
-        (dolist (group (coerce (region-groups leaf) 'list))
-          (dolist (window (workspace-windows group))
-            (pushnew window windows :test #'eq)))))
-    (dolist (window windows)
+  (let ((moved 0))
+    (dolist (window (compositor-windows compositor))
       (let ((rule (matching-rule window compositor)))
         (when (and rule (getf rule :reapply))
           (multiple-value-bind (region group) (rule-destination compositor rule)

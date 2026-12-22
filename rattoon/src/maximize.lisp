@@ -27,35 +27,12 @@
 (in-package #:rattoon)
 
 ;;; ---------------------------------------------------------------------------
-;;; Where a client is
+;;; The protocol's view of a client
 ;;; ---------------------------------------------------------------------------
-
-(defun window-context (window &optional (compositor *compositor*))
-  "The group, region and frame WINDOW occupies, as three values, or NIL.
-
-A client is in one frame of one group of one region per output.  Three values rather
-than one object because max and min need the frame for their question and the region
-for the area, and a minimized client has a group but no frame."
-  (when (and window compositor)
-    (dolist (output (compositor-outputs compositor))
-      (dolist (region (region-leaves (first (output-regions output))))
-        (dolist (group (coerce (region-groups region) 'list))
-          (let ((frame (workspace-frame-of group window)))
-            (when frame
-              (return-from window-context (values group region frame)))))))))
-
-(defun workspace-holding (window &optional (compositor *compositor*))
-  "The group that holds WINDOW, in a frame or minimized, or NIL when none does.
-
-The minimized list is searched too, because a minimized window is exactly the one a
-taskbar activation has to find a home for."
-  (when (and window compositor)
-    (dolist (output (compositor-outputs compositor))
-      (dolist (region (region-leaves (first (output-regions output))))
-        (dolist (group (coerce (region-groups region) 'list))
-          (when (or (workspace-frame-of group window)
-                    (member window (workspace-minimized group) :test #'eq))
-            (return-from workspace-holding group)))))))
+;;
+;; Where a client is lives in MEMBERSHIP.lisp; WINDOW-CONTEXT and WORKSPACE-HOLDING
+;; are answered there, so the protocol hooks below ask the same lookup as every
+;; other command.
 
 (defun toplevel-surface (toplevel)
   "The wl_surface a toplevel draws through, or NIL when its shell is gone."
@@ -226,16 +203,14 @@ through SHOW-AND-FOCUS-SURFACE."
                                  compositor))
       (t
        (block search
-         (dolist (output (compositor-outputs compositor))
-           (dolist (leaf (region-leaves (first (output-regions output))))
-             (dolist (group (coerce (region-groups leaf) 'list))
-               (dolist (candidate (copy-list (workspace-minimized group)))
-                 (when (live-window-p candidate)
-                   (return-from search
-                     (restore-minimized-window group candidate compositor)))
+         (dolist (entry (minimized-window-entries compositor))
+           (destructuring-bind (group candidate) entry
+             (if (live-window-p candidate)
+                 (return-from search
+                   (restore-minimized-window group candidate compositor))
                  (setf (workspace-minimized group)
-                       (remove candidate (workspace-minimized group) :test #'eq)))))
-           nil))))))
+                       (remove candidate (workspace-minimized group)
+                               :test #'eq))))))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The protocol

@@ -29,6 +29,8 @@ and a control surface that is just the running Lisp image."
                              (:file "stacking")))
                (:file "src/state")
                (:file "src/compositor")
+               ;; Window membership: the one lookup for where a window is.
+               (:file "src/membership")
                ;; Screen settle: the one pass that turns Layout and Decoration into the Scene.
                (:file "src/settle")
                ;; Focus changes: the ordering of Keyboard focus, Layout and Decoration.

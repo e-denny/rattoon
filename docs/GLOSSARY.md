@@ -362,6 +362,10 @@ _Avoid_: compositor (the object), server; use **Seat session** for libseat's han
 A mapped **Toplevel** that rattoon arranges, decorates and focuses. Rattoon code often calls a window a client, but a **Client** is the connection.
 _Avoid_: client, app
 
+**Window membership**:
+A **Window**'s places in the model: its (**Region**, **Group**, **Frame**) slots, the **Group** that has minimized it, and its place on the **Scratchpad**. Every location question -- which frame, group or region, or whether it is floating or minimized -- is a question about this relation.
+_Avoid_: window location, membership index
+
 **Region**:
 A rectangle of an **Output** with its own grouping model, ordered set of **Group**s, selected group and **Layout**; a leaf of the output's region tree.
 _Avoid_: workspace, area, pane
