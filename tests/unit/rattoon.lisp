@@ -3666,6 +3666,89 @@ the groups its region starts with."
           (ok (string= "2" (rattoon:workspace-name (second (first slots))))
               "in the group of the same name"))))))
 
+(deftest relocating-recorded-clients-uses-the-named-region-and-group-fallbacks
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
+    (let* ((output (rattoon:focused-output compositor))
+           (region (rattoon:output-primary-region output)))
+      (multiple-value-bind (first-window) (fake-window compositor)
+        (multiple-value-bind (second-window) (fake-window compositor)
+          (ok (= 2 (rattoon::relocate-clients
+                    compositor
+                    (list (list first-window "missing" "2")
+                          (list second-window "missing" "missing"))
+                    output))
+              "both recorded clients moved")
+          (ok (member first-window
+                      (rattoon:workspace-windows (rattoon:region-group region "2")))
+              "a recorded group name finds its group")
+          (ok (member second-window
+                      (rattoon:workspace-windows (rattoon:region-group region "2")))
+              "a missing region uses the primary and a missing group its selection")
+          (ok (and (eq region (first (first (rattoon:client-slots first-window compositor))))
+                   (eq region (first (first (rattoon:client-slots second-window compositor)))))
+              "both clients stayed on the target region"))
+        (multiple-value-bind (third-window) (fake-window compositor)
+          (ok (= 1 (rattoon::relocate-clients
+                    compositor
+                    (list (list third-window "missing" "3"))
+                    (first (rattoon:output-regions output))))
+              "a region tree is a target as well")
+          (ok (member third-window
+                      (rattoon:workspace-windows (rattoon:region-group region "3")))
+              "and its recorded group name still resolves"))))))
+
+(deftest removing-the-first-output-files-its-windows-onto-the-next
+  (with-rattoon (compositor :width 400 :height 300)
+    (let* ((first-output (first (rattoon:compositor-outputs compositor)))
+           (region (rattoon:output-primary-region first-output)))
+      (rattoon:add-output :compositor compositor :name "SECOND-1"
+                          :width 320 :height 240 :workspace-count 3)
+      (multiple-value-bind (surface) (fake-window compositor)
+        (rattoon:assign-client :client surface :region region
+                               :group (rattoon:region-group region "2")
+                               :compositor compositor)
+        (rattoon:remove-output first-output compositor)
+        (let ((slots (rattoon:client-slots surface compositor))
+              (remaining (rattoon:output-primary-region
+                          (first (rattoon:compositor-outputs compositor)))))
+          (ok (= 1 (length slots)) "the window keeps one membership")
+          (ok (eq remaining (first (first slots)))
+              "it is filed onto the output that remains")
+          (ok (string= "2" (rattoon:workspace-name (second (first slots))))
+              "in the group of the same name"))))))
+
+(deftest replacing-an-output-tree-removes-the-old-frames-chrome
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (multiple-value-bind (surface) (fake-window compositor)
+      (let ((old-frame (rattoon:window-frame surface compositor)))
+        (ok (not (null (rattoon::frame-decoration-nodes old-frame)))
+            "the old frame has chrome before the tree is replaced")
+        (apply-rule-config
+         compositor
+         "(define-region \"left\" :groups '(\"1\" \"2\"))
+(define-region \"right\" :groups '(\"1\"))
+(define-split :row 1/2 \"left\" \"right\")")
+        (ok (null (rattoon::frame-decoration-nodes old-frame))
+            "the discarded tree's frame nodes are taken out of the scene")
+        (ok (not (eq old-frame (rattoon:window-frame surface compositor)))
+            "and the window lives in a frame of the new tree")))))
+
+(deftest removing-an-output-removes-the-discarded-chromes-nodes
+  (with-rattoon (compositor :width 400 :height 300)
+    (let* ((second (rattoon:add-output :compositor compositor :name "SECOND-1"
+                                       :width 320 :height 240 :workspace-count 2))
+           (region (rattoon:output-primary-region second)))
+      (multiple-value-bind (surface) (fake-window compositor)
+        (rattoon:assign-client :client surface :region region
+                               :group (rattoon:region-selection region)
+                               :compositor compositor)
+        (let ((frame (rattoon:window-frame surface compositor)))
+          (ok (not (null (rattoon::frame-decoration-nodes frame)))
+              "the frame has chrome before its output goes")
+          (rattoon:remove-output second compositor)
+          (ok (null (rattoon::frame-decoration-nodes frame))
+              "removing the output takes the old frame's nodes out of the scene"))))))
+
 (deftest a-vanished-output-gives-its-windows-back-when-it-returns
   (with-rattoon (compositor :width 400 :height 300)
     (let* ((second (rattoon:add-output :compositor compositor :name "HDMI-A-1"

@@ -819,32 +819,26 @@ the default tree a new output starts with may not have them."
   "Take OUTPUT off COMPOSITOR, framework output and model together; return it.
 
 The last output is refused: a compositor always has one to draw into.  The framework
-moves the surfaces that were on it to the primary output, and this model drops their
-regions with it -- a window on a vanished output has nowhere to be shown, and the
-framework's own answer is the output that is left."
+moves the surfaces that were on it to the primary output, and this model files the
+windows onto the first output that remains by their recorded region and group names;
+the discarded tree's frame chrome is removed with it."
   (unless compositor
     (error "REMOVE-OUTPUT needs a running compositor"))
   (when (= 1 (length (compositor-outputs compositor)))
     (error "REMOVE-OUTPUT refused: a compositor keeps at least one output"))
-  (let ((framework (output-framework output))
-        (primary (output-primary-region (first (compositor-outputs compositor)))))
+  (let* ((framework (output-framework output))
+         (old (first (output-regions output)))
+         (target (find-if (lambda (candidate) (not (eq candidate output)))
+                          (compositor-outputs compositor))))
     ;; What the screen was doing is remembered before its windows are filed away, so a
     ;; monitor that comes back is the screen it was rather than a fresh one.
     (remember-output-windows compositor output)
-    ;; A window on a screen that is going away has to arrive somewhere: the primary
-    ;; region's group of the same name when there is one, and its selection otherwise.
-    ;; The frames' chrome goes with them: a group's decoration would otherwise outlive
-    ;; its region as an invisible node in the scene.
-    (dolist (leaf (region-leaves (first (output-regions output))))
-      (dolist (group (coerce (region-groups leaf) 'list))
-        (dolist (client (workspace-windows group))
-          (assign-client :client client :region primary
-                         :group (or (region-group primary (workspace-name group))
-                                    (region-selection primary))
-                         :focus nil :compositor compositor))
-        (dolist (frame (append (container-frames (workspace-frames group))
-                               (workspace-floating-frames group)))
-          (hide-frame-decoration frame))))
+    ;; A window on a screen that is going away has to arrive somewhere: the first
+    ;; remaining screen, where the relocation operation uses the same region and group
+    ;; names it would on a returning screen.  The discarded tree's frame chrome leaves
+    ;; with it, so no node outlives the region it was drawn for.
+    (relocate-clients compositor (and old (region-tree-clients old)) target
+                      :discard-tree old)
     (when framework
       (let ((global (cf:output-global framework)))
         (cf:remove-output-global compositor global)))
@@ -954,13 +948,7 @@ file: a client cannot be given back by a file that outlives it."
   (let ((entry
           (list :workspace (let ((group (output-current-workspace output)))
                              (and group (workspace-name group)))
-                :clients
-                (loop for leaf in (region-leaves (first (output-regions output)))
-                      append (loop for group across (region-groups leaf)
-                                   append (loop for client in (workspace-windows group)
-                                                collect (list client
-                                                              (region-name leaf)
-                                                              (workspace-name group))))))))
+                :clients (region-tree-clients (first (output-regions output))))))
     (setf (compositor-remembered-outputs compositor)
           (acons (output-name output) entry
                  (remove (output-name output) (compositor-remembered-outputs compositor)
@@ -983,26 +971,16 @@ the recording was for.  Returns the number of windows moved."
       (setf (compositor-remembered-outputs compositor)
             (remove (output-name output) (compositor-remembered-outputs compositor)
                     :key #'car :test #'string-equal))
-      (let* ((leaves (region-leaves (first (output-regions output))))
-             (primary (output-primary-region output))
+      (let* ((primary (output-primary-region output))
              (showing (and primary
                            (region-group primary (getf entry :workspace)))))
         (when showing
           (select-group primary showing compositor))
-        (loop for (client region-name group-name) in (getf entry :clients)
-              when (live-window-p client)
-                count (let* ((leaf (or (and region-name
-                                            (find region-name leaves
-                                                  :key #'region-name
-                                                  :test #'string-equal))
-                                       primary))
-                             (group (and leaf
-                                         (or (region-group leaf group-name)
-                                             (region-selection leaf)))))
-                        (when group
-                          (assign-client :client client :region leaf :group group
-                                         :focus nil :compositor compositor)
-                          t)))))))
+        (relocate-clients
+         compositor
+         (remove-if-not (lambda (record) (live-window-p (first record)))
+                        (getf entry :clients))
+         output)))))
 
 (defun screens (&optional (compositor *compositor*))
   "Every leaf region of every output, in output order, as a list.
@@ -2421,34 +2399,62 @@ how many windows were moved."
                                   collect (list client (region-name leaf)
                                                 (workspace-name group))))))
 
-(defun install-region-tree-object (compositor output tree)
-  "Give OUTPUT TREE, moving the clients of the old tree by group name.
+(defun relocate-clients (compositor clients target &key discard-tree)
+  "Move recorded CLIENTS onto TARGET, returning how many moved.
 
-A client that was in the old tree moves to the group of the same name in the region of
-the same name, or to the primary region's selected group when there is no such group;
-nothing is closed.  Returns TREE."
-  (let* ((old (first (output-regions output)))
-         (clients (and old (region-tree-clients old))))
-    (when old
-      (dolist (leaf (region-leaves old))
-        (dolist (group (coerce (region-groups leaf) 'list))
-          (dolist (frame (append (container-frames (workspace-frames group))
-                                 (workspace-floating-frames group)))
-            (remove-frame-decoration frame)))))
-    (setf (output-regions output) (list tree))
-    (dolist (leaf (region-leaves tree))
-      (setf (region-output leaf) output))
+CLIENTS is a list of (CLIENT REGION-NAME GROUP-NAME) records as REGION-TREE-CLIENTS returns
+them.  TARGET is an output or a region tree; each record goes to the leaf whose name
+matches REGION-NAME (or TARGET's primary leaf) and the group whose name matches GROUP-NAME
+(or that leaf's selection), through ASSIGN-CLIENT with the keyboard left alone.  A record
+whose destination has no group is skipped.
+
+DISCARD-TREE, when given, is the old tree being thrown away: its frames' decoration nodes
+are removed once the moves finish, so the nodes of a discarded tree do not outlive it in
+the scene.  They are removed after the moves because an output still in the compositor
+settles during each ASSIGN-CLIENT and would draw the old frame's chrome again; the frame
+snapshot is taken first so a group pruned by the move cannot hide its chrome from this.
+The caller owns selecting the destination group when a restoring screen must show a
+remembered group first."
+  (let* ((tree (etypecase target
+                 (rattoon-output (first (output-regions target)))
+                 (region-node target)))
+         (leaves (region-leaves tree))
+         (primary (first leaves))
+         (discarded-frames
+           (when discard-tree
+             (loop for leaf in (region-leaves discard-tree)
+                   append (loop for group across (region-groups leaf)
+                                append (group-frames group)))))
+         (moved 0))
     (dolist (move clients)
       (destructuring-bind (client region-name group-name) move
         (let* ((leaf (or (and region-name
-                              (find region-name (region-leaves tree)
+                              (find region-name leaves
                                     :key #'region-name :test #'string-equal))
-                         (output-primary-region output)))
-               (group (or (and leaf (region-group leaf group-name))
-                          (and leaf (region-selection leaf)))))
+                         primary))
+               (group (and leaf
+                           (or (region-group leaf group-name)
+                               (region-selection leaf)))))
           (when group
             (assign-client :client client :region leaf :group group
-                           :focus nil :compositor compositor)))))
+                           :focus nil :compositor compositor)
+            (incf moved)))))
+    (dolist (frame discarded-frames)
+      (remove-frame-decoration frame))
+    moved))
+
+(defun install-region-tree-object (compositor output tree)
+  "Give OUTPUT TREE, relocating the clients of the old tree by region and group name.
+
+A client that was in the old tree moves to the group of the same name in the region of
+the same name, or to the primary leaf's selection when there is no such name; nothing is
+closed and the old frames' chrome is removed.  Returns TREE."
+  (let* ((old (first (output-regions output)))
+         (clients (and old (region-tree-clients old))))
+    (setf (output-regions output) (list tree))
+    (dolist (leaf (region-leaves tree))
+      (setf (region-output leaf) output))
+    (relocate-clients compositor clients tree :discard-tree old)
     tree))
 
 (defun install-output-region-tree (compositor output)
