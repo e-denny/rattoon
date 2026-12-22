@@ -951,8 +951,9 @@ way, so a client that asks for a size and then exits empties its slot."
 VISIBLE true shows each frame's tab and hides the frame's other clients; NIL hides the
 group.  Visibility is the scene node's, so a hidden group keeps its clients, their state
 and their frame arrangement without drawing them.  A group that knows its region is
-shown through REGION-SHOW, which also places the frames; a group on its own (a test's,
-or one not yet given a region) has only its nodes to change.  Returns WORKSPACE."
+shown through REGION-SHOW; a group on its own (a test's, or one not yet given a region)
+has only its nodes to change.  Neither places the frames: the screen settle pass does
+that, so a caller that changes the shown group settles it.  Returns WORKSPACE."
   (let ((region (workspace-region workspace)))
     (if region
         (region-show region workspace visible)
@@ -1209,14 +1210,20 @@ caller asked for it (INITIALIZE-RATTOON's RESTORE-WORKSPACE, the command line's
                         (compositor-state-file compositor)
                         (read-state (compositor-state-file compositor))))))
     (when state
-      (dolist (output (compositor-outputs compositor))
-        (let* ((region (output-primary-region output))
-               (name (state-output-workspace state (output-name output)))
-               (group (and region name (region-group region name))))
-          (when (and group (not (eq group (region-selection region))))
-            (show-workspace (region-selection region) nil)
-            (region-select region group)
-            (show-workspace group t)))))
+      (let ((changed nil))
+        (dolist (output (compositor-outputs compositor))
+          (let* ((region (output-primary-region output))
+                 (name (state-output-workspace state (output-name output)))
+                 (group (and region name (region-group region name))))
+            (when (and group (not (eq group (region-selection region))))
+              (show-workspace (region-selection region) nil)
+              (region-select region group)
+              (show-workspace group t)
+              (setf changed t))))
+        ;; SHOW-WORKSPACE only flips visibility; the settle pass places the shown group
+        ;; when restore-state runs on a compositor that already has clients.
+        (when changed
+          (apply-layout compositor))))
     compositor))
 
 (defun sync-output-size (&optional (compositor *compositor*))

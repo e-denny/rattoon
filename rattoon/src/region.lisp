@@ -468,34 +468,24 @@ A group with no region has no place on a screen yet and nothing to record."
               (setf (frame-rect frame) (rest rect))))))))
   (call-next-method))
 
-(defun region-apply-layout (region)
-  "Lay REGION's selected group out inside REGION and return the frame rectangles.
-
-The group's own layout, or the region's, divides the rectangle; each frame's shown
-client is placed in its frame.  A leaf with no group selected does nothing, which is a
-region waiting for its groups to be given to it."
-  (let ((selection (region-selection region)))
-    (when selection
-      (apply-workspace-layout selection
-                              (region-x region) (region-y region)
-                              (region-width region) (region-height region)))))
-
 (defun region-show (region group visible)
   "Show or hide GROUP's clients on REGION.
 
 VISIBLE true shows each frame's tab and hides the other members of the frame; NIL hides
 the whole group.  A group that is not selected is not shown, whatever VISIBLE says,
-because a region displays one group and the selection is the answer to which.  Hiding
-moves nothing: only the scene nodes change, so a hidden group keeps its geometry until
-it is shown again.  Returns GROUP."
-  (if (and visible (region-selected-p region group))
-      (apply-workspace-layout group
-                              (region-x region) (region-y region)
-                              (region-width region) (region-height region))
-      (dolist (client (workspace-windows group))
+because a region displays one group and the selection is the answer to which.  Only the
+scene nodes change here: moving and configuring clients is the screen settle pass's
+business, so a hidden group keeps its geometry until the settle pass places it again.
+Returns GROUP."
+  (let ((shown (and visible (region-selected-p region group)
+                    (workspace-visible-clients group))))
+    (dolist (frame (append (container-frames (workspace-frames group))
+                           (workspace-floating-frames group)))
+      (dolist (client (frame-stack frame))
         (let ((node (and client (cf:surface-scene-node client))))
           (when node
-            (setf (scene:node-visible-p node) nil)))))
+            (setf (scene:node-visible-p node)
+                  (and shown (member client shown :test #'eq) t)))))))
   group)
 
 ;;; ---------------------------------------------------------------------------

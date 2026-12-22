@@ -411,7 +411,6 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:region-prune-groups
    #:region-ensure-empty-ahead
    #:region-live-groups
-   #:region-apply-layout
    #:region-show
    #:region-leaves
    #:region-first

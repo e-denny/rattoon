@@ -51,7 +51,9 @@ longer needs `assign-client` to anticipate the layout.  `sync-decorations`,
 `frame-content-rect` and `frame-bar-rect` leave the public control surface; internal code
 and tests use the internal helpers or the arrangement.  **Screen settle** is in
 `docs/GLOSSARY.md`; D286's focus ownership stands, with its note about the exported
-`sync-decorations` updated.
+`sync-decorations` updated.  D291 later removes the residual `apply-workspace-layout`
+path that still placed clients before the settle pass, completing the single placement
+order this decision states.
 
 **Evidence.** `wayland.test.rattoon` gains
 `apply-layout-returns-the-arrangement-it-settled`, which checks the second value and that

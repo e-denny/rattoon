@@ -463,6 +463,34 @@ to go out."
         (ok (eq surface (rattoon:workspace-focused first))
             "and it gets the keyboard back")))))
 
+(deftest showing-a-group-only-toggles-visibility-until-settle-places
+  ;; D291: REGION-SHOW and SHOW-WORKSPACE flip client nodes; the screen settle pass is
+  ;; the one place that places and configures them.  A hidden group whose layout changed
+  ;; keeps its old node position until APPLY-LAYOUT runs.
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (let ((region (rattoon:current-region compositor))
+          (group (rattoon:current-workspace compositor)))
+      (fake-window compositor)
+      (fake-window compositor)
+      (let* ((windows (rattoon:workspace-windows group))
+             (first (first windows))
+             (second (second windows)))
+        (rattoon:focus-change group second compositor)
+        (let ((old-position (node-position second)))
+          (rattoon:switch-workspace "2" :compositor compositor)
+          (rattoon:set-layout :monocle :group group :compositor compositor)
+          (rattoon:region-select region group)
+          (rattoon:region-show region group t)
+          (ok (scene:node-visible-p (cf:surface-scene-node second))
+              "the focused frame's client is shown")
+          (ok (not (scene:node-visible-p (cf:surface-scene-node first)))
+              "the frame monocle hides is not shown")
+          (ok (equal old-position (node-position second))
+              "showing the group moves no client")
+          (rattoon:apply-layout compositor)
+          (ok (equal '(0 0) (node-position second))
+              "the settle pass places the client in the monocle slot"))))))
+
 (deftest a-workspace-can-be-chosen-by-name-or-index
   (with-rattoon (compositor :workspace-count 3)
     (ok (eq (rattoon:workspace-named "3" compositor)

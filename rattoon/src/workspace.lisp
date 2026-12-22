@@ -772,37 +772,3 @@ nothing from sending a configure per window.  Returns FRAME."
             ((and (not maximized) (srv:xdg-toplevel-maximized-p toplevel))
              (srv:unset-toplevel-maximized toplevel width height)))))))
   frame)
-
-(defun apply-workspace-layout (workspace x y width height)
-  "Place WORKSPACE's frames in X, Y, WIDTH, HEIGHT and return the rectangles.
-
-Every client moves inside its frame's own decoration -- the border and the bar are not
-the client's space -- and is asked for that inner size; whether it is shown is the
-layout's answer (WORKSPACE-VISIBLE-CLIENTS), so a tabbed frame shows one client, a
-stacking layout shows the pile, and a monocle shows the focused frame.  Empty frames
-place nothing and still take their share of the space.  Returns the frame rectangles,
-as WORKSPACE-FRAME-RECTS gives them, so a caller that draws the chrome has the outer
-rectangle the frame was given."
-  (let ((rects (workspace-frame-rects workspace x y width height))
-        (visible (workspace-visible-clients workspace)))
-    (dolist (rect rects)
-      (destructuring-bind (frame frame-x frame-y frame-width frame-height) rect
-        (multiple-value-bind (content-x content-y content-width content-height)
-            (frame-content-rect (frame-drawing-decoration frame)
-                                frame-x frame-y frame-width frame-height)
-          (setf (frame-content-origin frame) (list content-x content-y))
-          (sync-frame-maximized-state frame content-width content-height)
-          (dolist (client (frame-stack frame))
-            ;; Every client of the frame keeps its slot's geometry, so a tab that is
-            ;; shown later is already right; what the layout decides is which of them
-            ;; is on screen, and that is a hide as well as a show -- a maximized frame
-            ;; has to make its neighbours invisible, not merely leave them alone.
-            (if (member client visible :test #'eq)
-                (place-window client content-x content-y content-width content-height
-                              :visible t :frame frame)
-                (progn
-                  (place-window client content-x content-y content-width content-height
-                                :frame frame)
-                  (let ((node (cf:surface-scene-node client)))
-                    (when node (setf (scene:node-visible-p node) nil)))))))))
-    rects))

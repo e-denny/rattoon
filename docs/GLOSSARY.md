@@ -351,7 +351,7 @@ A transition that makes a **Window**'s **Group** focus, the focused **Output**, 
 _Avoid_: focus sync, focus refresh
 
 **Screen settle**:
-The pass that makes every visible **Frame**'s **Layout** rectangle, resolved **Decoration**, content rectangle and **Scene** nodes agree, and hides the chrome of **Group**s not shown. It is the one place a change of geometry or chrome is applied to the screen.
+The pass that makes every visible **Frame**'s **Layout** rectangle, resolved **Decoration**, content rectangle and **Scene** nodes agree, places its clients and configures them, and hides the chrome of **Group**s not shown. It is the one place a change of geometry or chrome is applied to the screen.
 _Avoid_: layout sync, decoration sync
 
 **Session**:
