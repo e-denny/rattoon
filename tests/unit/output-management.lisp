@@ -18,15 +18,13 @@
                 #:read-events
                 #:error-reply)
   (:documentation
-   "Tests for zwlr_output_manager_v1 and the framework's output-management seam."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.output-management)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.output-management)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.output-management)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.output-management)
-  #+sbcl (sb-ext:add-package-local-nickname :object :wayland.object :wayland.test.output-management)
-)
+   "Tests for zwlr_output_manager_v1 and the framework's output-management seam.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)
+   (:object :wayland.object)))
 
 (in-package #:wayland.test.output-management)
 

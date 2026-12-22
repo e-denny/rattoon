@@ -19,16 +19,14 @@
                 #:read-events-and-fds
                 #:error-reply)
   (:documentation
-   "Tests for wp_drm_lease_v1 and the framework's DRM lease backend."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.drm-lease)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.drm-lease)
-  #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :wayland.test.drm-lease)
-  #+sbcl (sb-ext:add-package-local-nickname :lease :cf.drm-lease :wayland.test.drm-lease)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.drm-lease)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.drm-lease)
-)
+   "Tests for wp_drm_lease_v1 and the framework's DRM lease backend.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:drm :cf.backend.drm)
+   (:lease :cf.drm-lease)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.drm-lease)
 

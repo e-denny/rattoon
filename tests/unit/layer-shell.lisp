@@ -32,16 +32,14 @@
                 #:server-object
                 #:seat-of)
   (:documentation
-   "Tests for wlr-layer-shell: state, the configure handshake, and placement."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.layer-shell)
-  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.layer-shell)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.layer-shell)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.layer-shell)
-  #+sbcl (sb-ext:add-package-local-nickname :wlr :wlr-layer-shell-unstable-v1 :wayland.test.layer-shell)
-  #+sbcl (sb-ext:add-package-local-nickname :xdg :xdg-shell :wayland.test.layer-shell)
-)
+   "Tests for wlr-layer-shell: state, the configure handshake, and placement.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:scene :cf.scene)
+   (:ffi :wayland.ffi)
+   (:wire :wayland.wire)
+   (:wlr :wlr-layer-shell-unstable-v1)
+   (:xdg :xdg-shell)))
 
 (in-package #:wayland.test.layer-shell)
 

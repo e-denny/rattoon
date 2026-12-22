@@ -19,15 +19,13 @@
 
 (uiop:define-package #:wayland.test.scene
   (:use #:cl #:rove)
-  (:documentation "Tests for cf.scene: hit testing, stacking, positions, cursor."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.scene)
-  #+sbcl (sb-ext:add-package-local-nickname :grab :cf.grab :wayland.test.scene)
-  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :wayland.test.scene)
-  #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :wayland.test.scene)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.scene)
-)
+  (:documentation "Tests for cf.scene: hit testing, stacking, positions, cursor.")
+  (:local-nicknames
+   (:scene :cf.scene)
+   (:grab :cf.grab)
+   (:render :cf.render)
+   (:pix :cf.render.pixman)
+   (:srv :wayland.server)))
 
 (in-package #:wayland.test.scene)
 

@@ -68,9 +68,10 @@ two-line change: the component in `tests/cl-wayland-tests.asd` and the name in
 - A VT session needs a free TTY; a nested session needs a live `WAYLAND_DISPLAY` and
   `XDG_RUNTIME_DIR` (the user runs rattoon nested inside umbriel on `rattoon-1`, or on
   TTY2). The running session's log goes to the tty it was started from, not a file.
-- `scripts/lib.sh` is the one hermetic SBCL invocation: this checkout on ASDF's source
-  registry plus CFFI from Quicklisp (found at `~/Packages/quicklisp/setup.lisp`). Use
-  it via the scripts rather than inventing a `sbcl` command line.
+- `scripts/lib.sh` is the one hermetic SBCL invocation: it loads the vendored ASDF
+  3.3.7.4 (`vendor/asdf/asdf.lisp`), registers this checkout on ASDF's source registry,
+  then loads CFFI from Quicklisp (found at `~/Packages/quicklisp/setup.lisp`). Use it via
+  the scripts rather than inventing a `sbcl` command line.
 - A cold image compiles the vendored protocols; `CL_WAYLAND_HEAP_MB` (default 4096) is
   the heap, and a first load legitimately takes minutes. Do not kill it early.
 

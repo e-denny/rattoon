@@ -21,11 +21,9 @@
 
 (uiop:define-package #:wayland.test.input
   (:use #:cl #:rove)
-  (:documentation "Tests for cf.input: keymaps, key names and modifier state."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :wayland.test.input)
-)
+  (:documentation "Tests for cf.input: keymaps, key names and modifier state.")
+  (:local-nicknames
+   (:input :cf.input)))
 
 (in-package #:wayland.test.input)
 

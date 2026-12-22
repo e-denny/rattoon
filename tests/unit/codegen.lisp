@@ -16,12 +16,10 @@
 
 (uiop:define-package #:wayland.test.codegen
   (:use #:cl #:rove)
-  (:documentation "Tests for wayland.codegen and the :wayland-protocol component."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :wp :wayland.protocol :wayland.test.codegen)
-  #+sbcl (sb-ext:add-package-local-nickname :cg :wayland.codegen :wayland.test.codegen)
-)
+  (:documentation "Tests for wayland.codegen and the :wayland-protocol component.")
+  (:local-nicknames
+   (:wp :wayland.protocol)
+   (:cg :wayland.codegen)))
 
 (in-package #:wayland.test.codegen)
 

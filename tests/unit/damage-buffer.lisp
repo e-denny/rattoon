@@ -26,14 +26,12 @@
                 #:server-object
                 #:make-client-pool)
   (:documentation
-   "Tests for wl_compositor v4's damage_buffer: the version gate and the conversion."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.damage-buffer)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.damage-buffer)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.damage-buffer)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.damage-buffer)
-)
+   "Tests for wl_compositor v4's damage_buffer: the version gate and the conversion.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.damage-buffer)
 

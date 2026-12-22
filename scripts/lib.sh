@@ -44,10 +44,12 @@ MESSAGE
   exit 1
 fi
 
-# Hermetic: no user init files, nothing inherited, only this checkout on the
-# source registry -- plus Quicklisp, which supplies CFFI.
+# Hermetic: no user init files, nothing inherited, the vendored ASDF 3.3.7.4
+# (SBCL's bundled 3.3.1 predates uiop:define-package's :local-nicknames clause),
+# only this checkout on the source registry -- plus Quicklisp, which supplies CFFI.
+asdf_lisp="$repo_root/vendor/asdf/asdf.lisp"
 sbcl_evals=(
-  --eval '(require :asdf)'
+  --eval "(load \"$asdf_lisp\")"
   --eval "(asdf:initialize-source-registry '(:source-registry (:tree \"$repo_root/\") :ignore-inherited-configuration))"
   --eval "(load \"$quicklisp_setup\")"
 )

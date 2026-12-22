@@ -25,14 +25,12 @@
                 #:error-reply
                 #:server-object)
   (:documentation
-   "Tests for zwp_pointer_gestures_v1 and the seat's gesture path."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.pointer-gestures)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.pointer-gestures)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.pointer-gestures)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.pointer-gestures)
-)
+   "Tests for zwp_pointer_gestures_v1 and the seat's gesture path.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.pointer-gestures)
 

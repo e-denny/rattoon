@@ -415,7 +415,11 @@ server), `scripts/c-probe.sh` (an independent libwayland C client), `scripts/fuz
 (sockets, `sendmsg`/`recvmsg` with `SCM_RIGHTS`, `memfd_create`), never for libwayland. The
 test suite additionally uses [Rove](https://github.com/fukamachi/rove); no shipped system
 loads it. The scripts find Quicklisp at the usual places or through `QUICKLISP_SETUP`, or
-use `qlot` if you prefer the pinned `qlfile`.
+use `qlot` if you prefer the pinned `qlfile`.  They load the vendored ASDF 3.3.7.4 from
+`vendor/asdf/asdf.lisp` first, because SBCL 2.6.11's bundled ASDF 3.3.1 predates
+`uiop:define-package`'s `:local-nicknames` clause (D288). The direct `sbcl` examples below
+load that file too and assume the checkout and CFFI are findable, as `scripts/lib.sh`
+arranges.
 
 ## Hello, compositor
 
@@ -423,12 +427,12 @@ use `qlot` if you prefer the pinned `qlfile`.
 and prints every global: the phase-0 walking skeleton.
 
 ```
-sbcl --eval '(require :asdf)' \
+sbcl --load vendor/asdf/asdf.lisp \
      --eval '(asdf:load-system "cl-wayland-client/demo")' \
      --eval '(wayland.client.demo:main)'
 
 # or build a binary (written to cl-wayland-client/demo-globals)
-sbcl --eval '(require :asdf)' --eval '(asdf:make "cl-wayland-client/demo")'
+sbcl --load vendor/asdf/asdf.lisp --eval '(asdf:make "cl-wayland-client/demo")'
 ./cl-wayland-client/demo-globals
 ```
 
@@ -447,7 +451,7 @@ client talks to. `wayland-info` against it exits 0.
 # in one terminal: a private runtime directory, so the live session is untouched
 export XDG_RUNTIME_DIR="$(mktemp -d)" WAYLAND_DISPLAY=wayland-0
 chmod 700 "$XDG_RUNTIME_DIR"
-sbcl --eval '(require :asdf)' \
+sbcl --load vendor/asdf/asdf.lisp \
      --eval '(asdf:load-system "cl-wayland-server/demo")' \
      --eval '(wayland.server.demo:toplevel)'
 
@@ -603,4 +607,4 @@ a window on it. From the REPL, the demo server without the compositor:
 GPL-3.0-or-later. See the [D13 ADR](docs/adr/0013-license-gpl-3-0-or-later-for-everything.md)
 for what that does and does not cover: the framework and compositors are copyleft,
 Wayland clients that connect to them are not derived works, and vendored protocol XML
-retains its MIT/HPND license.
+retains its MIT/HPND license.  The vendored ASDF retains its MIT license.

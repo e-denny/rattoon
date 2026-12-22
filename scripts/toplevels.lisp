@@ -24,11 +24,9 @@
 (uiop:define-package #:rattoon-toplevels
   (:use #:cl)
   (:export #:main
-           #:list-toplevels))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :rattoon-toplevels)
-)
+           #:list-toplevels)
+  (:local-nicknames
+   (:wc :wayland.client)))
 
 (in-package #:rattoon-toplevels)
 

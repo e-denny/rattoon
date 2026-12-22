@@ -34,11 +34,9 @@
                                                            :defaults *load-truename*)))
 
 (uiop:define-package #:dmabuf-gate
-  (:use #:cl))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :dmabuf-gate)
-)
+  (:use #:cl)
+  (:local-nicknames
+   (:wc :wayland.client)))
 
 (in-package #:dmabuf-gate)
 

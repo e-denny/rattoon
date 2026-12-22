@@ -23,15 +23,13 @@
 (asdf:load-system "cl-compositor-framework")
 
 (uiop:define-package #:screenshot-gate
-  (:use #:cl))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :screenshot-gate)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :screenshot-gate)
-  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :screenshot-gate)
-  #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :screenshot-gate)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :screenshot-gate)
-)
+  (:use #:cl)
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:wc :wayland.client)
+   (:reactor :wayland.reactor)
+   (:ffi :wayland.ffi)))
 
 (in-package #:screenshot-gate)
 

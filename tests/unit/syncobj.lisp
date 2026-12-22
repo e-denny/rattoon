@@ -28,18 +28,16 @@
                 #:server-object
                 #:only-client)
   (:documentation
-   "Tests for linux-drm-syncobj-v1, its surface points and the DRM timeline backend."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.syncobj)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.syncobj)
-  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :wayland.test.syncobj)
-  #+sbcl (sb-ext:add-package-local-nickname :syncobj :cf.syncobj :wayland.test.syncobj)
-  #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :wayland.test.syncobj)
-  #+sbcl (sb-ext:add-package-local-nickname :wp :wayland.protocol :wayland.test.syncobj)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.syncobj)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.syncobj)
-)
+   "Tests for linux-drm-syncobj-v1, its surface points and the DRM timeline backend.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:render :cf.render)
+   (:syncobj :cf.syncobj)
+   (:drm :cf.backend.drm)
+   (:wp :wayland.protocol)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.syncobj)
 

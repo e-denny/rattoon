@@ -10,11 +10,9 @@
 
 (uiop:define-package #:wayland.test.schema
   (:use #:cl #:rove)
-  (:documentation "Tests for wayland.protocol: reader, schema, registry and the scanner oracle."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :wp :wayland.protocol :wayland.test.schema)
-)
+  (:documentation "Tests for wayland.protocol: reader, schema, registry and the scanner oracle.")
+  (:local-nicknames
+   (:wp :wayland.protocol)))
 
 (in-package #:wayland.test.schema)
 

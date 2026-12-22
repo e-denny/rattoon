@@ -31,15 +31,13 @@
                 #:server-object)
   (:documentation
    "Tests for presentation-time: the clock announcement, feedback lifetime, the
-presented timestamp and the compositor's sync_output."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.presentation-time)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.presentation-time)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.presentation-time)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.presentation-time)
-  #+sbcl (sb-ext:add-package-local-nickname :rt :wayland.reactor :wayland.test.presentation-time)
-)
+presented timestamp and the compositor's sync_output.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)
+   (:rt :wayland.reactor)))
 
 (in-package #:wayland.test.presentation-time)
 

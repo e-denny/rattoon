@@ -28,15 +28,13 @@
                 #:server-object
                 #:make-client-pool)
   (:documentation
-   "Tests for wp_viewporter and wp_viewport: state, validation, layout size and pixels."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.viewporter)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.viewporter)
-  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.viewporter)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.viewporter)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.viewporter)
-)
+   "Tests for wp_viewporter and wp_viewport: state, validation, layout size and pixels.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:scene :cf.scene)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.viewporter)
 

@@ -19,12 +19,10 @@
 
 (uiop:define-package #:wayland.test.session
   (:use #:cl #:rove)
-  (:documentation "Tests for cf.session: the availability machine."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :session :cf.session :wayland.test.session)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.session)
-)
+  (:documentation "Tests for cf.session: the availability machine.")
+  (:local-nicknames
+   (:session :cf.session)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.session)
 

@@ -35,16 +35,14 @@
 (asdf:load-system "cl-compositor-framework")
 
 (uiop:define-package #:perf-gate
-  (:use #:cl))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cl-compositor-framework :perf-gate)
-  #+sbcl (sb-ext:add-package-local-nickname :cf.scene :cf.scene :perf-gate)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :perf-gate)
-  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :perf-gate)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :perf-gate)
-  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :perf-gate)
-)
+  (:use #:cl)
+  (:local-nicknames
+   (:cf :cl-compositor-framework)
+   (:cf.scene :cf.scene)
+   (:srv :wayland.server)
+   (:render :cf.render)
+   (:ffi :wayland.ffi)
+   (:wc :wayland.client)))
 
 (in-package #:perf-gate)
 

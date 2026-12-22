@@ -27,16 +27,14 @@
                 #:send-create-buffer
                 #:attach-buffer)
   (:documentation
-   "Tests for wl_touch on the server, framework and libinput layers."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.touch)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.touch)
-  #+sbcl (sb-ext:add-package-local-nickname :li :cf.backend.libinput :wayland.test.touch)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.touch)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.touch)
-  #+sbcl (sb-ext:add-package-local-nickname :object :wayland.object :wayland.test.touch)
-)
+   "Tests for wl_touch on the server, framework and libinput layers.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:li :cf.backend.libinput)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)
+   (:object :wayland.object)))
 
 (in-package #:wayland.test.touch)
 

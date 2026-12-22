@@ -25,13 +25,11 @@
    #:write-octets
    #:octets-of-hex)
   (:documentation
-   "Tests for cf.dbus: the capture, the framing rules and a scripted bus."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :dbus :cf.dbus :wayland.test.dbus)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.dbus)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.dbus)
-)
+   "Tests for cf.dbus: the capture, the framing rules and a scripted bus.")
+  (:local-nicknames
+   (:dbus :cf.dbus)
+   (:ffi :wayland.ffi)
+   (:wire :wayland.wire)))
 
 (in-package #:wayland.test.dbus)
 

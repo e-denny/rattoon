@@ -14,11 +14,9 @@
 
 (uiop:define-package #:wayland.test.xcursor
   (:use #:cl #:rove)
-  (:documentation "Tests for cf.backend.xcursor: the file format, sizing and themes."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :xc :cf.backend.xcursor :wayland.test.xcursor)
-)
+  (:documentation "Tests for cf.backend.xcursor: the file format, sizing and themes.")
+  (:local-nicknames
+   (:xc :cf.backend.xcursor)))
 
 (in-package #:wayland.test.xcursor)
 

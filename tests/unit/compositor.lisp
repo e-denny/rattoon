@@ -14,14 +14,12 @@
 (uiop:define-package #:wayland.test.compositor
   (:use #:cl #:rove)
   (:documentation
-   "Tests for the shared compositor core and the headless adapter over it."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.compositor)
-  #+sbcl (sb-ext:add-package-local-nickname :compositor :cf.compositor :wayland.test.compositor)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.compositor)
-  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :wayland.test.compositor)
-)
+   "Tests for the shared compositor core and the headless adapter over it.")
+  (:local-nicknames
+   (:cf :cf)
+   (:compositor :cf.compositor)
+   (:srv :wayland.server)
+   (:render :cf.render)))
 
 (in-package #:wayland.test.compositor)
 

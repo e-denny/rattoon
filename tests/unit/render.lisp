@@ -23,15 +23,13 @@
 
 (uiop:define-package #:wayland.test.render
   (:use #:cl #:rove)
-  (:documentation "Tests for the renderer's regions, transforms, scale and damage."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.render)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.render)
-  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :wayland.test.render)
-  #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :wayland.test.render)
-  #+sbcl (sb-ext:add-package-local-nickname :gles2 :cf.render.gles2 :wayland.test.render)
-)
+  (:documentation "Tests for the renderer's regions, transforms, scale and damage.")
+  (:local-nicknames
+   (:scene :cf.scene)
+   (:srv :wayland.server)
+   (:render :cf.render)
+   (:pix :cf.render.pixman)
+   (:gles2 :cf.render.gles2)))
 
 (in-package #:wayland.test.render)
 

@@ -23,13 +23,11 @@
                 #:signal-message
                 #:write-octets)
   (:documentation
-   "Tests for cf.compositor's logind monitor: the signals and the hooks."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.logind)
-  #+sbcl (sb-ext:add-package-local-nickname :dbus :cf.dbus :wayland.test.logind)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.logind)
-)
+   "Tests for cf.compositor's logind monitor: the signals and the hooks.")
+  (:local-nicknames
+   (:cf :cf)
+   (:dbus :cf.dbus)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.logind)
 

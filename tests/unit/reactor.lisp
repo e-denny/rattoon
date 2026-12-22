@@ -9,12 +9,10 @@
 
 (uiop:define-package #:wayland.test.reactor
   (:use #:cl #:rove)
-  (:documentation "Integration tests for wayland.reactor over real descriptors."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.reactor)
-  #+sbcl (sb-ext:add-package-local-nickname :rt :wayland.reactor :wayland.test.reactor)
-)
+  (:documentation "Integration tests for wayland.reactor over real descriptors.")
+  (:local-nicknames
+   (:ffi :wayland.ffi)
+   (:rt :wayland.reactor)))
 
 (in-package #:wayland.test.reactor)
 

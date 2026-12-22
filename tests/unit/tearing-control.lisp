@@ -29,14 +29,12 @@
                 #:attach-buffer
                 #:server-object)
   (:documentation
-   "Tests for wp_tearing_control_manager_v1, surface presentation hints and VRR."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.tearing-control)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.tearing-control)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.tearing-control)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.tearing-control)
-)
+   "Tests for wp_tearing_control_manager_v1, surface presentation hints and VRR.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.tearing-control)
 

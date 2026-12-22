@@ -16,13 +16,11 @@
   (:use #:cl #:rove)
   (:import-from #:wayland.protocol #:resolve-interface)
   (:documentation
-   "Tests for several outputs sharing one scene: draw lists, damage, zones, placement."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.multi-output)
-  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :wayland.test.multi-output)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.multi-output)
-)
+   "Tests for several outputs sharing one scene: draw lists, damage, zones, placement.")
+  (:local-nicknames
+   (:scene :cf.scene)
+   (:render :cf.render)
+   (:srv :wayland.server)))
 
 (in-package #:wayland.test.multi-output)
 

@@ -31,12 +31,10 @@
 (uiop:define-package #:rattoon-lock-demo
   (:use #:cl)
   (:export #:main
-           #:run-demo))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :rattoon-lock-demo)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :rattoon-lock-demo)
-)
+           #:run-demo)
+  (:local-nicknames
+   (:wc :wayland.client)
+   (:ffi :wayland.ffi)))
 
 (in-package #:rattoon-lock-demo)
 

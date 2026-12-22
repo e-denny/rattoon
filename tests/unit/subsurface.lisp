@@ -28,15 +28,13 @@
                 #:server-object
                 #:make-client-pool)
   (:documentation
-   "Tests for wl_subcompositor and wl_subsurface: state, placement, errors, pixels."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.subsurface)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.subsurface)
-  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.subsurface)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.subsurface)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.subsurface)
-)
+   "Tests for wl_subcompositor and wl_subsurface: state, placement, errors, pixels.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:scene :cf.scene)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.subsurface)
 

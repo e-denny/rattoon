@@ -19,13 +19,11 @@
                 #:read-events
                 #:error-reply)
   (:documentation
-   "Tests for wp_security_context_manager_v1 and its sandboxed listeners."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.security-context)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.security-context)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.security-context)
-)
+   "Tests for wp_security_context_manager_v1 and its sandboxed listeners.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.security-context)
 

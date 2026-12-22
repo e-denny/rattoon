@@ -31,14 +31,12 @@
                 #:server-object)
   (:documentation
    "Tests for zwp_keyboard_shortcuts_inhibit_manager_v1 and the framework's
-shortcut-suppression path."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.keyboard-shortcuts-inhibit)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.keyboard-shortcuts-inhibit)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.keyboard-shortcuts-inhibit)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.keyboard-shortcuts-inhibit)
-)
+shortcut-suppression path.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.keyboard-shortcuts-inhibit)
 

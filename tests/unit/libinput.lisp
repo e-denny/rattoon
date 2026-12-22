@@ -24,16 +24,14 @@
 (uiop:define-package #:wayland.test.libinput
   (:use #:cl #:rove)
   (:documentation "Tests for cf.backend.libinput: the decode chain below the C
-boundary."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :li :cf.backend.libinput :wayland.test.libinput)
-  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :wayland.test.libinput)
-  #+sbcl (sb-ext:add-package-local-nickname :session :cf.session :wayland.test.libinput)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.libinput)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.libinput)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.libinput)
-)
+boundary.")
+  (:local-nicknames
+   (:li :cf.backend.libinput)
+   (:input :cf.input)
+   (:session :cf.session)
+   (:srv :wayland.server)
+   (:ffi :wayland.ffi)
+   (:cf :cf)))
 
 (in-package #:wayland.test.libinput)
 

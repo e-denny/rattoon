@@ -17,6 +17,7 @@ cl-wayland-project/
 │   ├── wayland-protocols/       stable/, unstable/, staging/
 │   ├── wlr-protocols/           layer-shell, screencopy, foreign-toplevel, …
 │   └── rattoon/                 our own protocols, if any (none planned: control is Lisp, D14)
+├── vendor/asdf/                 ASDF 3.3.7.4 single-file bootstrap, pinned (D288)
 ├── cl-wayland-core/
 │   ├── cl-wayland-core.asd
 │   └── src/  packages.lisp  ffi-util.lisp  wire.lisp  object.lisp  io.lisp

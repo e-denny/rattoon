@@ -25,14 +25,12 @@
                 #:server-object
                 #:make-client-pool)
   (:documentation
-   "Tests for the lifetime of a client buffer that is still on screen."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.buffer-lifetime)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.buffer-lifetime)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.buffer-lifetime)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.buffer-lifetime)
-)
+   "Tests for the lifetime of a client buffer that is still on screen.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.buffer-lifetime)
 

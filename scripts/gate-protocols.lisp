@@ -19,12 +19,10 @@
 (uiop:define-package #:wayland.gate.protocols
   (:use #:cl)
   (:export #:compile-all
-           #:collect-xml-files))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :wp :wayland.protocol :wayland.gate.protocols)
-  #+sbcl (sb-ext:add-package-local-nickname :cg :wayland.codegen :wayland.gate.protocols)
-)
+           #:collect-xml-files)
+  (:local-nicknames
+   (:wp :wayland.protocol)
+   (:cg :wayland.codegen)))
 
 (in-package #:wayland.gate.protocols)
 

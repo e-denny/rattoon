@@ -26,12 +26,10 @@
 (uiop:define-package #:rattoon-subsurface-demo
   (:use #:cl)
   (:export #:main
-           #:run-demo))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :rattoon-subsurface-demo)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :rattoon-subsurface-demo)
-)
+           #:run-demo)
+  (:local-nicknames
+   (:wc :wayland.client)
+   (:ffi :wayland.ffi)))
 
 (in-package #:rattoon-subsurface-demo)
 

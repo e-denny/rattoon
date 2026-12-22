@@ -36,12 +36,10 @@
 (uiop:define-package #:rattoon-screenshot
   (:use #:cl)
   (:export #:capture
-           #:main))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :rattoon-screenshot)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :rattoon-screenshot)
-)
+           #:main)
+  (:local-nicknames
+   (:wc :wayland.client)
+   (:ffi :wayland.ffi)))
 
 (in-package #:rattoon-screenshot)
 

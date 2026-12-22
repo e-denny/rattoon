@@ -14,11 +14,9 @@
   (:documentation "Tests for the Wayland wire codec.
 
 The suite covers message framing, argument encoding, descriptor passing, and
-the reader's bounds and length limits against hand-written octets."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.wire)
-)
+the reader's bounds and length limits against hand-written octets.")
+  (:local-nicknames
+   (:wire :wayland.wire)))
 
 (in-package #:wayland.test.wire)
 

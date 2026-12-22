@@ -19,16 +19,14 @@
                 #:error-reply)
   (:documentation
    "Tests for tablet-v2 state machines, cursor shapes for tools, and the
-framework tablet seam."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.tablet)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.tablet)
-  #+sbcl (sb-ext:add-package-local-nickname :li :cf.backend.libinput :wayland.test.tablet)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.tablet)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.tablet)
-  #+sbcl (sb-ext:add-package-local-nickname :object :wayland.object :wayland.test.tablet)
-)
+framework tablet seam.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:li :cf.backend.libinput)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)
+   (:object :wayland.object)))
 
 (in-package #:wayland.test.tablet)
 

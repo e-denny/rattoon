@@ -29,15 +29,13 @@
                 #:server-object
                 #:make-client-pool)
   (:documentation
-   "Tests for wlr-screencopy: buffer events, copy, errors, regions and pixels."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.screencopy)
-  #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.screencopy)
-  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :wayland.test.screencopy)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.screencopy)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.screencopy)
-)
+   "Tests for wlr-screencopy: buffer events, copy, errors, regions and pixels.")
+  (:local-nicknames
+   (:srv :wayland.server)
+   (:cf :cf)
+   (:wc :wayland.client)
+   (:wire :wayland.wire)
+   (:ffi :wayland.ffi)))
 
 (in-package #:wayland.test.screencopy)
 

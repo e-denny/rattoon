@@ -15,15 +15,13 @@
 (uiop:define-package #:wayland.test.client
   (:use #:cl #:rove)
   (:documentation "Tests for wayland.client: socket paths, the bytes requests and events
-occupy on the wire, roundtrips and object lifetimes."))
-
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :wayland.test.client)
-  #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :wayland.test.client)
-  #+sbcl (sb-ext:add-package-local-nickname :io :wayland.io :wayland.test.client)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :wayland.test.client)
-  #+sbcl (sb-ext:add-package-local-nickname :wp :wayland.protocol :wayland.test.client)
-)
+occupy on the wire, roundtrips and object lifetimes.")
+  (:local-nicknames
+   (:wc :wayland.client)
+   (:wire :wayland.wire)
+   (:io :wayland.io)
+   (:ffi :wayland.ffi)
+   (:wp :wayland.protocol)))
 
 (in-package #:wayland.test.client)
 
