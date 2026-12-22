@@ -543,7 +543,7 @@ values."
   (let ((compositor (vt-output-frame-compositor output))
         (state (vt-output-frame-output output)))
     (when (and compositor state)
-      (headless:complete-output-presentation compositor state :time time)))
+      (compositor:complete-output-presentation compositor state :time time)))
   (values))
 
 (defun disable-vt-output (output)
@@ -1835,7 +1835,7 @@ A direct frame is still a frame: the sequence advanced in the preparer and the f
 counted here, so sequence minus flips stays 0 across the transition and a stall cannot
 hide in it."
   (multiple-value-bind (buffer item reason detail)
-      (vt-direct-scanout-decision output (headless:compositor-scene compositor))
+      (vt-direct-scanout-decision output (compositor:compositor-scene compositor))
     (declare (ignore item))
     (unless buffer (vt-note-direct-refusal output reason detail))
     (let* ((scanout (vt-output-scanout output))
@@ -2066,7 +2066,7 @@ The compositor's own image is preferred while the scene says it overrides the cl
 which is how a resize arrow chosen from what is under the pointer reaches the plane too;
 its hotspot is the image's, so a centred shape stays centred.  A plane that drew a
 different picture from the frame would be a pointer that changes when the plane gives up."
-  (let* ((scene (headless:compositor-scene compositor))
+  (let* ((scene (compositor:compositor-scene compositor))
          (surface (scene:scene-cursor-surface scene))
          (own-image (scene:scene-cursor-override-p scene)))
     (cond
@@ -2075,7 +2075,7 @@ different picture from the frame would be a pointer that changes when the plane 
       ;; respected it only for the built-in arrow would leave a client's hidden
       ;; pointer on the screen while the frame was told to paint none -- the "stuck
       ;; pointer" shape the mover exists to avoid.
-      ((and (headless:compositor-cursor-visible-p compositor)
+      ((and (compositor:compositor-cursor-visible-p compositor)
             (not own-image)
             (scene:client-cursor-usable-p surface)
             (zerop (or (srv:surface-buffer-transform surface) 0)))
@@ -2100,7 +2100,7 @@ different picture from the frame would be a pointer that changes when the plane 
                              (scene:scene-cursor-hotspot-x scene)
                              (scene:scene-cursor-hotspot-y scene))
                      (values nil)))))
-      ((headless:compositor-cursor-visible-p compositor)
+      ((compositor:compositor-cursor-visible-p compositor)
        (let ((cursor (scene:scene-cursor scene)))
          ;; The layout box is what the pointer appears as; the picture's own pixels are
          ;; what the plane has to read.  They differ on a fractional output with a themed
@@ -2172,8 +2172,8 @@ call would cons per motion (docs/memory-and-rendering.md §11)."
       ((not (drm:drm-scanout-cursor-available-p scanout))
        :scene)
       (t
-       (let ((scale (headless:compositor-scale compositor))
-             (cursor (scene:scene-cursor (headless:compositor-scene compositor))))
+       (let ((scale (compositor:compositor-scale compositor))
+             (cursor (scene:scene-cursor (compositor:compositor-scene compositor))))
          (multiple-value-bind (kind first second third fourth fifth sixth seventh
                                eighth)
              (vt-cursor-image compositor)
@@ -2505,7 +2505,7 @@ the answer is NIL and the debt is painted, which is slower and always correct."
                     (result nil)
                     (presentation-time nil))
                 (when frame
-                  (let* ((change (headless:compositor-frame-change compositor))
+                  (let* ((change (compositor:compositor-frame-change compositor))
                          (change-box (if (eq change :full)
                                          :full
                                          (render:region-bounds change)))
@@ -2515,7 +2515,7 @@ the answer is NIL and the debt is painted, which is slower and always correct."
                                         ;; our buffer and must be given the client's.
                                         (and (not (vt-output-direct-p output))
                                              (vt-direct-scanout-candidate
-                                              output (headless:compositor-scene compositor)))
+                                              output (compositor:compositor-scene compositor)))
                                         (not (and (not (eq damage :full))
                                                   (render:region-empty-p damage)))
                                         (let ((copied (vt-output-current-copied output)))
@@ -2548,7 +2548,7 @@ the answer is NIL and the debt is painted, which is slower and always correct."
                                 (vt-output-present-frame
                                  output compositor
                                  :tearing-p (and state
-                                                 (headless:output-frame-tearing-p state))
+                                                 (compositor:output-frame-tearing-p state))
                                  :queue-p queue-p)
                               (setf event presented
                                     direct-frame direct-p
@@ -2569,7 +2569,7 @@ the answer is NIL and the debt is painted, which is slower and always correct."
                       (let* ((start (or (vt-output-frame-log-start output)
                                         (setf (vt-output-frame-log-start output)
                                               (ffi:monotonic-seconds))))
-                             (client-region (headless:compositor-client-damage-region
+                             (client-region (compositor:compositor-client-damage-region
                                              compositor))
                              (copied (vt-output-current-copied output)))
                         (multiple-value-bind (damage-area damage-rectangles)
@@ -2603,10 +2603,10 @@ the answer is NIL and the debt is painted, which is slower and always correct."
                                             :full
                                             (render:region-bounds damage))
                                 :change change-box
-                                :client (headless:compositor-client-damage compositor)
-                                :cursor (headless:compositor-cursor-plane-p compositor)
+                                :client (compositor:compositor-client-damage compositor)
+                                :cursor (compositor:compositor-cursor-plane-p compositor)
                                 :direct direct-frame
-                                :draw-ms (headless:compositor-draw-ms compositor)
+                                :draw-ms (compositor:compositor-draw-ms compositor)
                                 ;; Only a frame that drew something has a measurement to
                                 ;; report: a `px=empty' frame opens no query, and the
                                 ;; number still in hand belongs to a frame several lines
@@ -2706,7 +2706,7 @@ connector's signal off, not the first one's.  The output's adaptive-sync hook an
 vertical-retrace flag are installed here too, on the framework output this screen
 belongs to.  Returns COMPOSITOR."
   (let* ((explicit-state state)
-         (state (or state (headless:compositor-primary-output compositor)))
+         (state (or state (compositor:compositor-primary-output compositor)))
          (adaptive-hook (lambda (enabled)
                           (set-vt-output-adaptive-sync output enabled))))
     ;; Remember where the output's deferred presentation callbacks go and which
@@ -2714,17 +2714,17 @@ belongs to.  Returns COMPOSITOR."
     (setf (vt-output-frame-compositor output) compositor
           (vt-output-frame-output output) state
           (vt-output-reactor output)
-          (srv:display-reactor (headless:compositor-display compositor)))
+          (srv:display-reactor (compositor:compositor-display compositor)))
     (when state
-      (setf (headless:output-vertical-retrace-p state) t
-            (headless:output-adaptive-sync-hook state) adaptive-hook)
-      (when (headless:output-adaptive-sync-p state)
+      (setf (compositor:output-vertical-retrace-p state) t
+            (compositor:output-adaptive-sync-hook state) adaptive-hook)
+      (when (compositor:output-adaptive-sync-p state)
         (funcall adaptive-hook t)))
     ;; Explicit sync is offered once the session has a card that supports it and a
     ;; dma-buf path to attach the points to.  The device function lets a VT switch
     ;; reopen the card without replacing the global clients already bound.
     (syncobj:ensure-syncobj-global
-     (headless:compositor-display compositor)
+     (compositor:compositor-display compositor)
      (vt-output-device output)
      :device-function (lambda () (vt-output-device output)))
     (multiple-value-bind (preparer presenter repairer)
@@ -2733,21 +2733,21 @@ belongs to.  Returns COMPOSITOR."
                      (declare (ignore compositor))
                      (vt-output-set-power output on-p))))
         (if explicit-state
-            (setf (headless:output-frame-preparer state) preparer
-                  (headless:output-frame-presenter state) presenter
-                  (headless:output-frame-repairer state) repairer
-                  (headless:output-power-hook state) power)
-            (setf (headless:compositor-frame-preparer compositor) preparer
-                  (headless:compositor-frame-presenter compositor) presenter
-                  (headless:compositor-frame-repairer compositor) repairer
+            (setf (compositor:output-frame-preparer state) preparer
+                  (compositor:output-frame-presenter state) presenter
+                  (compositor:output-frame-repairer state) repairer
+                  (compositor:output-power-hook state) power)
+            (setf (compositor:compositor-frame-preparer compositor) preparer
+                  (compositor:compositor-frame-presenter compositor) presenter
+                  (compositor:compositor-frame-repairer compositor) repairer
                   ;; An idle blank can switch the connector's signal off, which is what
                   ;; makes it a blank of the screen rather than a black picture of pixels.
-                  (headless:compositor-output-power compositor) power
+                  (compositor:compositor-output-power compositor) power
                   ;; The fourth hook, and the one a frame does not need: it decides
                   ;; whether the pointer is a plane's business at all.  Installed here
                   ;; rather than at enable so that a VT switch (which destroys the
                   ;; scanout and makes another) does not have to remember it, and
                   ;; answered per call rather than per session.
-                  (headless:compositor-cursor-mover compositor)
+                  (compositor:compositor-cursor-mover compositor)
                   (vt-output-cursor-mover output compositor)))))
     compositor))

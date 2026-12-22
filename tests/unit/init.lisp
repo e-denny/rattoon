@@ -426,7 +426,7 @@ the tests can observe what the advice does to its call and its result."
         (setf (srv:surface-owner surface)
               (make-instance 'cf:cf-compositor :client client :id 503
                                                :interface nil :version 1
-                                               :headless compositor)
+                                               :core compositor)
               (srv:surface-current-buffer surface)
               (make-instance 'srv:shm-buffer :pool nil :offset 0 :width 4 :height 4
                                              :stride 16 :format 0)

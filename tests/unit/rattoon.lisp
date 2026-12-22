@@ -147,10 +147,10 @@ which is the link WL_COMPOSITOR.CREATE_SURFACE makes in a real session."
          (surface (make-instance 'cf:cf-surface
                                  :client client :id 9 :interface nil :version 1))
          (buffer (make-mapped-buffer width height))
-         (owner (make-instance 'cf.backend.headless:cf-compositor
+         (owner (make-instance 'cf.compositor:cf-compositor
                                :client client :id 3 :interface nil :version 3
-                               :surface-class 'cf.backend.headless:cf-surface
-                               :headless compositor))
+                               :surface-class 'cf.compositor:cf-surface
+                               :core compositor))
          (shell (make-instance 'recording-shell
                                :client client :id 11 :interface nil :version 1))
          (toplevel (make-instance 'recording-toplevel
@@ -184,10 +184,10 @@ it in the model and tells the client its slot."
          (client (make-instance 'srv:client :id 99 :display display :fd -1))
          (surface (make-instance 'cf:cf-surface
                                  :client client :id 9 :interface nil :version 1))
-         (owner (make-instance 'cf.backend.headless:cf-compositor
+         (owner (make-instance 'cf.compositor:cf-compositor
                                :client client :id 3 :interface nil :version 3
-                               :surface-class 'cf.backend.headless:cf-surface
-                               :headless compositor))
+                               :surface-class 'cf.compositor:cf-surface
+                               :core compositor))
          (shell (make-instance 'recording-shell
                                :client client :id 11 :interface nil :version 1))
          (toplevel (make-instance 'recording-toplevel
@@ -817,7 +817,7 @@ to go out."
                  (loop for output in (rest (rattoon:compositor-outputs compositor))
                        collect (multiple-value-list
                                 (cf:layer-usable-area compositor
-                                                      :output (rattoon:output-headless
+                                                      :output (rattoon:output-framework
                                                                output)))))
           "its usable area is its own rectangle")
       (rattoon:remove-output second compositor)
@@ -841,7 +841,7 @@ to go out."
           "it starts the size of the last screen")
       (ok (= 400 (rattoon:output-x virtual))
           "placed beside the first one")
-      (ok (cf:output-target (rattoon:output-headless virtual))
+      (ok (cf:output-target (rattoon:output-framework virtual))
           "it renders into a memory target of its own")
       (ok (= (1+ outputs-before)
              (count "wl_output" (srv:display-globals display)
@@ -3518,12 +3518,12 @@ the groups its region starts with."
       (ok (= 0 (rattoon:output-x first)) "the first output is at the origin")
       (ok (= 400 (rattoon:output-x second))
           "the second starts where the first one ends")
-      (ok (= 400 (cf:output-x (rattoon:output-headless second)))
+      (ok (= 400 (cf:output-x (rattoon:output-framework second)))
           "and the framework draws it there, in the shared layout space")
       (ok (equal (list 400 0 320 240)
                  (multiple-value-list
                   (cf:layer-usable-area compositor
-                                        :output (rattoon:output-headless second))))
+                                        :output (rattoon:output-framework second))))
           "its usable area moved with it")
       (ok (= 400 (rattoon:region-x (rattoon:output-primary-region second)))
           "and its region tree is where its pixels are"))))
@@ -3604,7 +3604,7 @@ the groups its region starts with."
                    :output (first (rattoon:compositor-outputs compositor)))))
       (let* ((screen (rattoon:add-vt-screen rattoon:*session* vt-output))
              (output (rattoon:vt-screen-output screen))
-             (state (rattoon:output-headless output)))
+             (state (rattoon:output-framework output)))
         (ok (= 2 (length (rattoon:compositor-outputs compositor)))
             "the session has a second output")
         (ok (= 2 (length (rattoon:session-screens rattoon:*session*)))
@@ -3616,11 +3616,11 @@ the groups its region starts with."
             "placed beside the first screen")
         (ok (null (cf:output-target state))
             "the framework makes no target: the card prepares every frame")
-        (ok (functionp (cf.backend.headless:output-frame-preparer state))
+        (ok (functionp (cf.compositor:output-frame-preparer state))
             "the screen has its own frame seam")
-        (ok (functionp (cf.backend.headless:output-power-hook state))
+        (ok (functionp (cf.compositor:output-power-hook state))
             "and its own signal switch")
-        (ok (null (cf.backend.headless:compositor-frame-preparer compositor))
+        (ok (null (cf.compositor:compositor-frame-preparer compositor))
             "the compositor's seam was not overwritten by the second screen")
         (multiple-value-bind (surface node toplevel) (fake-window compositor)
           (declare (ignore node toplevel))
@@ -3777,7 +3777,7 @@ the groups its region starts with."
     (let ((output (first (rattoon:compositor-outputs compositor))))
       (ok (= 640 (rattoon:output-width output)))
       (ok (= 480 (rattoon:output-height output)))
-      (ok (= 640 (cf:output-width (rattoon:output-headless output)))
+      (ok (= 640 (cf:output-width (rattoon:output-framework output)))
           "the framework output is the same size")
       (ok (= 640 (rattoon:region-width (rattoon:output-primary-region output)))
           "and the region tree fits the new screen"))))
@@ -3805,11 +3805,11 @@ the groups its region starts with."
     (apply-rule-config compositor "(configure-output \"output-1\" :scale 2)")
     (let ((output (first (rattoon:compositor-outputs compositor))))
       (ok (= 2 (rattoon:output-scale output)))
-      (ok (= 2 (cf:output-scale (rattoon:output-headless output))))
+      (ok (= 2 (cf:output-scale (rattoon:output-framework output))))
       (ok (= 400 (rattoon:output-width output))
           "the layout size is unchanged")
       (ok (= 800 (cf.render:target-width
-                  (cf:output-target (rattoon:output-headless output))))
+                  (cf:output-target (rattoon:output-framework output))))
           "while the target is twice as many device pixels"))))
 
 (deftest a-fractional-scale-is-a-positive-ratio-the-model-keeps-exactly
@@ -3822,15 +3822,15 @@ the groups its region starts with."
     (let ((output (first (rattoon:compositor-outputs compositor))))
       (ok (= 3/2 (rattoon:output-scale output))
           "1.5 is the ratio 3/2 in the model")
-      (ok (= 3/2 (cf:output-scale (rattoon:output-headless output)))
+      (ok (= 3/2 (cf:output-scale (rattoon:output-framework output)))
           "and the framework output draws at it")
       (ok (= 400 (rattoon:output-width output))
           "the layout size is unchanged")
       (ok (= 600 (cf.render:target-width
-                  (cf:output-target (rattoon:output-headless output))))
+                  (cf:output-target (rattoon:output-framework output))))
           "while the target is 400 times 3/2 device pixels")
       (ok (= 450 (cf.render:target-height
-                  (cf:output-target (rattoon:output-headless output))))))
+                  (cf:output-target (rattoon:output-framework output))))))
     (apply-rule-config compositor "(configure-output \"output-1\" :scale 3/2)")
     (ok (= 3/2 (rattoon:output-scale (first (rattoon:compositor-outputs compositor))))
         "a ratio written as a ratio is the same scale")))
@@ -5232,7 +5232,7 @@ in the process table."))
 ;;; ---------------------------------------------------------------------------
 ;;; The session manager's signals
 ;;;
-;;; cf.backend.headless gets the signal off the bus and calls a hook; what this compositor
+;;; cf.compositor gets the signal off the bus and calls a hook; what this compositor
 ;;; does with it is here.  Sleep and Lock both go through LOCK-NOW, so they are the idle
 ;;; timeout's own path and are supervised the same way.
 
@@ -5381,7 +5381,7 @@ would have committed."
           (srv:surface-owner surface)
           (make-instance 'cf:cf-compositor
                          :client client :id (incf *fake-layer-id*)
-                         :interface nil :version 1 :headless compositor)
+                         :interface nil :version 1 :core compositor)
           (srv:surface-committed-p surface) t
           (srv:surface-mapped-p surface) t
           (srv:zwlr-layer-surface-v1-mapped-p layer-surface) t)
@@ -5983,7 +5983,7 @@ would have committed."
   (with-rattoon (compositor :width 800 :height 600)
     (let* ((second (rattoon:add-output :compositor compositor :name "SECOND-1"
                                        :x 800 :y 0 :width 640 :height 480))
-           (second-state (rattoon:output-headless second))
+           (second-state (rattoon:output-framework second))
            (bar (add-fake-layer-surface compositor :namespace "bar" :layer :top))
            (surface (srv:zwlr-layer-surface-v1-surface bar)))
       (setf (rattoon:compositor-layer-rules compositor)
@@ -6889,7 +6889,7 @@ the point of the fake is that nobody has to remember to pass anything."
                    "the dump names the compositor class")
                (ok (search "display " text) "and includes the server display")
                (ok (search "client " text) "and its connected clients")
-               (ok (search "output HEADLESS-1:" text)
+               (ok (search "output output-1:" text)
                    "and each output with its geometry")
                (ok (search "surfaces:" text) "and the surface count")))
         (ignore-errors (wayland.ffi:close-fd peer))
@@ -6916,7 +6916,7 @@ the point of the fake is that nobody has to remember to pass anything."
                      "and the captured backtrace")
                  (ok (search "compositor: RATTOON-COMPOSITOR" text)
                      "and the framework state dump")
-                 (ok (search "output HEADLESS-1:" text)
+                 (ok (search "output output-1:" text)
                      "which includes the outputs")))))
       (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
 

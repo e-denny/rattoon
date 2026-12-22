@@ -450,7 +450,7 @@ the log is at :WARN, and the runtime directory is removed afterwards."
        (ensure-directories-exist ,directory)
        (ffi:chmod-path (string-right-trim "/" ,directory) #o700)
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width 64 :height 64
                                 :display-name "libinput-seat-test-0"
                                 :runtime-dir ,directory)))

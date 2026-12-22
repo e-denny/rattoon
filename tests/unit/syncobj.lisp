@@ -122,7 +122,7 @@ number the server handed over so a test can prove the server closed its copy."))
            (srv:*log-level* :warn))
        (unwind-protect
             (let* ((,backend (make-instance 'fake-syncobj-backend ,@backend-initargs))
-                   (,compositor (cf:make-headless-compositor
+                   (,compositor (cf:make-compositor :target t
                                  :width 64 :height 64
                                  :display-name "syncobj-test-0"
                                  :runtime-dir ,directory)))

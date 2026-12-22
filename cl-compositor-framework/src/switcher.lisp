@@ -139,8 +139,8 @@ take, the second row what two taps would take, and so on; holding Tab then walks
 same cycle tapping walks, and the key means the same thing whether or not the overlay
 is up.  Windows that are gone or no longer mapped are dropped here rather than at
 commit, so every row the person can see is a row that still exists."
-  (reverse (remove-if-not #'headless:focusable-window-p
-                          (headless:compositor-focus-stack compositor))))
+  (reverse (remove-if-not #'compositor:focusable-window-p
+                          (compositor:compositor-focus-stack compositor))))
 
 (defun switcher-selected (switcher)
   "The window under SWITCHER's highlight, or NIL.
@@ -185,13 +185,13 @@ opens."
             ;; The window's surface tree, not its toplevel buffer: a client that
             ;; paints its page into a sub-surface has a toplevel buffer that is
             ;; chrome with a hole in it (D245).
-            (headless:snapshot-window
+            (compositor:snapshot-window
              surface width height
-             :scale (scene:scene-scale (headless:compositor-scene compositor))
+             :scale (scene:scene-scale (compositor:compositor-scene compositor))
              ;; The renderer that imported the client's buffer: a dma-buf has no
              ;; picture under the reference renderer, and a switcher row that is
              ;; all titles is not what a picture is for.
-             :renderer (headless:compositor-renderer compositor))
+             :renderer (compositor:compositor-renderer compositor))
           (when octets
             (list :octets octets :pixel-width pixel-width :pixel-height pixel-height
                   :width width :height height)))))))
@@ -225,8 +225,8 @@ its row.  A title is cut to what the output can show rather than allowed to wide
 panel past the screen: a 300-character title is unreadable anyway, and a panel that
 hangs off the edge is a bug."
   (let* ((compositor (switcher-compositor switcher))
-         (output-width (headless:compositor-width compositor))
-         (output-height (headless:compositor-height compositor))
+         (output-width (compositor:compositor-width compositor))
+         (output-height (compositor:compositor-height compositor))
          (snapshots (switcher-snapshots switcher))
          ;; The picture column exists only if some row has a picture: a switcher over
          ;; windows with no buffers is a title-only switcher, gutter and all.
@@ -288,7 +288,7 @@ order, and a changed order is a full repaint by definition -- the damage diff ca
 tell a reordered scene from a different one, and it is right not to.  Returns
 SWITCHER."
   (let* ((compositor (switcher-compositor switcher))
-         (scene (headless:compositor-scene compositor))
+         (scene (compositor:compositor-scene compositor))
          (layout (switcher-layout switcher))
          (x (getf layout :x))
          (y (getf layout :y))
@@ -377,7 +377,7 @@ function still consumes the key, because a binding that ran consumed it.
 
 Side effects: takes one snapshot per window, builds the overlay, and requests a
 frame."
-  (let ((existing (headless:compositor-switcher compositor)))
+  (let ((existing (compositor:compositor-switcher compositor)))
     (if (and existing (switcher-open-p existing))
         (advance-switcher compositor 1)
         (let ((entries (switcher-windows compositor)))
@@ -387,7 +387,7 @@ frame."
                                            :modifier modifier)))
               (setf (switcher-titles switcher)
                     (mapcar (lambda (surface)
-                              (or (headless:window-title surface)
+                              (or (compositor:window-title surface)
                                   +switcher-fallback-title+))
                             entries))
               ;; Pictures before the overlay exists, because the layout needs to know
@@ -395,11 +395,11 @@ frame."
               (setf (switcher-snapshots switcher)
                     (mapcar (lambda (surface) (snapshot-window compositor surface))
                             entries))
-              (setf (headless:compositor-switcher compositor) switcher)
+              (setf (compositor:compositor-switcher compositor) switcher)
               (build-switcher-overlay switcher)
               (unless (zerop step)
                 (advance-switcher compositor step))
-              (headless:request-frame compositor)
+              (compositor:request-frame compositor)
               switcher))))))
 
 (defun advance-switcher (compositor step)
@@ -412,13 +412,13 @@ rotation was chosen for.  The highlight moves without rebuilding the overlay.
 
 Returns the switcher, or NIL when no switcher is open.  Requests a frame so the new
 highlight is drawn."
-  (let ((switcher (headless:compositor-switcher compositor)))
+  (let ((switcher (compositor:compositor-switcher compositor)))
     (when (and switcher (switcher-open-p switcher))
       (let ((count (length (switcher-entries switcher))))
         (setf (switcher-index switcher)
               (mod (+ (switcher-index switcher) step) count))
         (move-highlight switcher)
-        (headless:request-frame compositor))
+        (compositor:request-frame compositor))
       switcher)))
 
 (defun close-switcher (switcher)
@@ -427,11 +427,11 @@ highlight is drawn."
 Clears the scene's overlay root, marks SWITCHER closed, drops the highlight, and
 clears COMPOSITOR-SWITCHER when that still holds SWITCHER."
   (let ((compositor (switcher-compositor switcher)))
-    (scene:scene-clear-overlay (headless:compositor-scene compositor))
+    (scene:scene-clear-overlay (compositor:compositor-scene compositor))
     (setf (switcher-open-p switcher) nil
           (switcher-highlight switcher) nil)
-    (when (eq switcher (headless:compositor-switcher compositor))
-      (setf (headless:compositor-switcher compositor) nil))
+    (when (eq switcher (compositor:compositor-switcher compositor))
+      (setf (compositor:compositor-switcher compositor) nil))
     switcher))
 
 (defun commit-switcher (compositor)
@@ -446,15 +446,15 @@ A window that closed while the overlay was open is not chosen: the overlay showe
 was there when it opened, and focusing a tombstone is worse than doing nothing, so the
 answer is NIL and the keys stay where they were.  Requests a frame whenever a switcher
 was open."
-  (let ((switcher (headless:compositor-switcher compositor)))
+  (let ((switcher (compositor:compositor-switcher compositor)))
     (when (and switcher (switcher-open-p switcher))
       (let ((surface (switcher-selected switcher)))
         (close-switcher switcher)
-        (headless:request-frame compositor)
-        (when (headless:focusable-window-p surface)
-          (headless:focus-surface compositor surface)
-          (let ((node (headless:surface-scene-node surface)))
-            (when node (headless:raise-window-with-popups compositor node)))
+        (compositor:request-frame compositor)
+        (when (compositor:focusable-window-p surface)
+          (compositor:focus-surface compositor surface)
+          (let ((node (compositor:surface-scene-node surface)))
+            (when node (compositor:raise-window-with-popups compositor node)))
           surface)))))
 
 (defun cancel-switcher (compositor &key (reason :cancelled))
@@ -464,18 +464,18 @@ REASON labels the cancel for the log and for whoever calls this -- :escape,
 :other-key, :pointer, or the default :cancelled -- and nothing in the switcher's
 behaviour depends on it: cancelling is cancelling.  Requests a frame so the overlay
 disappears, and returns NIL when no switcher was open."
-  (let ((switcher (headless:compositor-switcher compositor)))
+  (let ((switcher (compositor:compositor-switcher compositor)))
     (when (and switcher (switcher-open-p switcher))
       (srv:log-message :debug "switcher cancelled: ~A" reason)
       (close-switcher switcher)
-      (headless:request-frame compositor)
+      (compositor:request-frame compositor)
       switcher)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Keys
 ;;; ---------------------------------------------------------------------------
 ;
-;; The seams are headless:SWITCHER-KEY and headless:SWITCHER-POINTER-PRESS: the key
+;; The seams are compositor:SWITCHER-KEY and compositor:SWITCHER-POINTER-PRESS: the key
 ;; path and the pointer path ask, and this file answers.  None of it is in the
 ;; framework's hot path, and a compositor that never binds START-SWITCHER never has a
 ;; switcher to answer about.
@@ -483,13 +483,13 @@ disappears, and returns NIL when no switcher was open."
 (defun modifier-hold-p (compositor mask)
   "Is any of MASK down, according to the modifier state the key path maintains?"
   (logtest mask (input:modifiers-depressed
-                 (headless:compositor-modifiers compositor))))
+                 (compositor:compositor-modifiers compositor))))
 
 (defun shift-held-p (compositor)
   "Is Shift down?  The one direction control the switcher has."
   (modifier-hold-p compositor input:+modifier-shift+))
 
-(defmethod headless:switcher-key ((compositor headless:headless-compositor)
+(defmethod compositor:switcher-key ((compositor compositor:compositor)
                                   name state)
   "Hold Tab to walk the list, release the modifier to take the row, Escape cancels.
 
@@ -515,7 +515,7 @@ moment the person stopped choosing -- and is not consumed either.  The client sa
 modifier go down, so it must see it come up, or it spends the rest of the session
 believing it is held.  Tab's own release is consumed, because Tab's press was: the
 pair means one thing, and the client saw neither of them."
-  (let ((switcher (headless:compositor-switcher compositor)))
+  (let ((switcher (compositor:compositor-switcher compositor)))
     (when (and switcher (switcher-open-p switcher))
       (if (eq state :pressed)
           (cond
@@ -533,7 +533,7 @@ pair means one thing, and the client saw neither of them."
               (commit-switcher compositor))
             (string-equal name "Tab"))))))
 
-(defmethod headless:switcher-pointer-press ((compositor headless:headless-compositor))
+(defmethod compositor:switcher-pointer-press ((compositor compositor:compositor))
   "A click means the overlay was not what was wanted: cancel it, then click.
 
 The press still reaches whatever is under the pointer -- a click that dismissed the

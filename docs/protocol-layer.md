@@ -105,7 +105,7 @@ octets and `wayland.ffi` making the syscalls):
 Flush after render: a compositor generates events *after* the client's readable callback has
 finished (`wl_callback.done` from a frame, `wl_buffer.release`), so per-client flushing inside
 the read loop is not enough. Whoever presents a frame flushes the connections it produced
-events for, in the same cycle; `cf.backend.headless` calls `flush-all` right after
+events for, in the same cycle; `cf.compositor` calls `flush-all` right after
 `render-frame`, and phase-1's request-driven events keep the per-client flush they had.
 
 Implementation status (phase 1, `cl-wayland-server`): the out buffer is batched and

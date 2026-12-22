@@ -17,7 +17,8 @@ decomposition is the part worth copying.
 | Module | Corresponds to | Phase | Responsibility |
 |---|---|---|---|
 | `cf.backend` | `wlr_backend` + autocreate | 2 | one interface over headless, nested, DRM; outputs and input device events |
-| `cf.backend.headless` | `wlr_backend_headless` | 2 | fake output(s), frame timer, deterministic pixels |
+| `cf.compositor` | `wlr_compositor` + shared output arrangement | 2 | the shared compositor core: display, globals, output state, scene and seat wiring, focus stack, keybindings, grabs, frame clock, damage accounting, readback, PNG writer and synthetic input seam; backends supply frame targets and presentation (D287) |
+| `cf.backend.headless` | `wlr_backend_headless` | 2 | thin adapter: `make-headless-compositor` and `make-headless-output` give the core a memory target; no compositor mechanism of its own |
 | `cf.backend.nested` | `wlr_backend_wayland` | 3 | our compositor as a client of a parent compositor |
 | `cf.backend.drm` | `wlr_backend_drm` (dumb path) | 4 | the card, connectors, encoders, CRTCs, mode choice, dumb buffers (D54), and the screen: master, SETCRTC, queued and synchronous page flips, and restore (D55, D283); the cursor is in the scanout (D58); adopting a descriptor somebody else opened is here too (D59) |
 | `cf.backend.vt` | `wlr_backend_session` + the DRM half of `BACKEND_DRM` | 4 | the card a seat hands out: a `vt-output` that enables itself from the seat's callbacks, programs the screen on every enable and gives it back on every disable, plus the two frame hooks a compositor renders through (D59); one card drives every connector, each screen with its own buffers, flip and signal switch (D192), and a session takes every card with a screen (D275); three scanout buffers by default with queued flips and deferred callbacks (D283) |
@@ -42,22 +43,22 @@ decomposition is the part worth copying.
 | `cf.types.seat`, `.cursor` | `wlr_seat`, `wlr_cursor` | 3 | focus, capabilities, pointer/keyboard/touch, cursor; touch injection and libinput translation in `src/touch.lisp` (D281) |
 | `cf.types.xdg-shell` | `wlr_xdg_shell` | 3 | policy over the v1 state machine in `cl-wayland-server`; popups and positioners in 3f (D44); the global is advertised at v2, whose only addition is the tiled state values xwayland-satellite requires (D262) |
 | `cf.types.subcompositor` | `wlr_subcompositor` | 3 | the state machine and commit rule are `cl-wayland-server/src/subcompositor.lisp` (D177); the scene gathers a surface's sub-surfaces around its node every frame, so a window's place stays the compositor's |
-| `cf.types.layer-shell` | `wlr_layer_shell_v1` | 6 | panels, notifications, exclusive zones; the state machine is `cl-wayland-server/src/layer-shell.lisp`, the placement policy `cf.backend.headless`'s `src/layer-shell.lisp`, with the two policy seams a compositor answers -- `effective-layer`, `effective-exclusive-zone` and `layer-surface-hidden-p` (D180, D189) |
+| `cf.types.layer-shell` | `wlr_layer_shell_v1` | 6 | panels, notifications, exclusive zones; the state machine is `cl-wayland-server/src/layer-shell.lisp`, the placement policy `cf.compositor`'s `src/layer-shell.lisp`, with the two policy seams a compositor answers -- `effective-layer`, `effective-exclusive-zone` and `layer-surface-hidden-p` (D180, D189) |
 | `cf.types.data-device` | `wlr_data_device_manager` | 6 | the v3 protocol (selection + DnD) lives in `cl-wayland-server/src/data-device.lisp` and is published by the compositor (D64); primary selection and data-control are beside it in `primary-selection.lisp` and `data-control.lisp` (D165), sharing one source interface; the drag icon surface is recorded and not drawn (D64) |
 | `cf.types.decoration` | `wlr_xdg_decoration` | 6 | server-side decoration negotiation |
 | `cf.types.screencopy` | `wlr_screencopy` | 6 | capture, portals |
-| `cf.types.session-lock` | `wlr_session_lock` | 6 | lock screens; the state machine is `cl-wayland-server/src/session-lock.lisp`, the policy `cf.backend.headless`'s `src/session-lock.lisp` (D173), and the flow -- idle clock, blank (and a VT screen's DPMS through the CRTC's ACTIVE property, D182/D185), lock request, child supervision, unlock restore -- is `src/idle.lisp` and rattoon's `src/lock.lisp` (D174); logind's sleep and session lock signals arrive through `src/dbus.lisp` and `src/logind.lisp` (D175) |
+| `cf.types.session-lock` | `wlr_session_lock` | 6 | lock screens; the state machine is `cl-wayland-server/src/session-lock.lisp`, the policy `cf.compositor`'s `src/session-lock.lisp` (D173), and the flow -- idle clock, blank (and a VT screen's DPMS through the CRTC's ACTIVE property, D182/D185), lock request, child supervision, unlock restore -- is `src/idle.lisp` and rattoon's `src/lock.lisp` (D174); logind's sleep and session lock signals arrive through `src/dbus.lisp` and `src/logind.lisp` (D175) |
 | `cf.dbus` | (none) | 6 | the D-Bus wire protocol, spoken rather than linked: authenticate, negotiate descriptor passing, call, and listen for logind's signals (D175, D176) |
 | `cf.types.activation`, `.foreign-toplevel`, `.output-management`, `.idle-inhibit`, `.shortcuts-inhibit` | same | 6 | desktop integration; `idle-inhibit` (D167), `xdg-activation`/`foreign-toplevel` (D172), `keyboard-shortcuts-inhibit` (D280) and `wlr-output-management` (D282) are implemented |
 | `cf.types.color` | `wlr_color_management` / output colour metadata | 7 | `wp_color_manager_v1` state machine in `cl-wayland-server/src/color-management.lisp`, the framework's output description and preference hooks in `src/color.lisp`, and the renderer's gamut/transfer tone mapping in `cf.render` (D259); the DRM connector's `HDR_OUTPUT_METADATA`/`Colorspace` programming is still open |
 | `cf.types.drm-lease` / `cf.drm-lease` | `wlr_drm_lease_v1` | 7 | `wp_drm_lease_device_v1` and its connector, request and lease state machine in `cl-wayland-server/src/drm-lease.lisp`; libdrm `drmModeCreateLease`/`drmModeRevokeLease` in `cf.backend.drm`, the card's connector offers and backend calls in `src/drm-lease.lisp`, and VT-session advertisement with revoke on disable and hotplug sync, one device per card (D274, D275) |
-| `cf.types.security-context` | `wlr_security_context_v1` | 7 | `wp_security_context_manager_v1` and `wp_security_context_v1` state machines in `cl-wayland-server/src/security-context.lisp`; display-owned committed listeners, accepted clients tagged with sandbox metadata, and the manager global hidden from sandboxed clients (D276); the headless compositor advertises the manager global |
+| `cf.types.security-context` | `wlr_security_context_v1` | 7 | `wp_security_context_manager_v1` and `wp_security_context_v1` state machines in `cl-wayland-server/src/security-context.lisp`; display-owned committed listeners, accepted clients tagged with sandbox metadata, and the manager global hidden from sandboxed clients (D276); the compositor core advertises the manager global |
 | `cf.diagnostics` | (none) | 7 | `cf:dump-state` in `src/diagnostics.lisp`: a readable snapshot of the server's clients/resources/globals, outputs and surface count for a bug report or crash report (D277) |
 | `cf.types.tearing` | `wlr_tearing_control` / output VRR | 7 | `wp_tearing_control_manager_v1` state machine in `cl-wayland-server/src/tearing-control.lisp`, output `adaptive-sync-p` metadata and its backend hook in `src/tearing.lisp`, and asynchronous flips through `drm-scanout-present`'s `:async-p` (D260) |
 | `cf.types.syncobj` | `wlr_linux_drm_syncobj_v1` | 7 | `wp_linux_drm_syncobj_manager_v1` state machine in `cl-wayland-server/src/sync-drm.lisp`, DRM timeline calls in `cf.backend.drm` and the backend/advertise gate in `src/syncobj.lisp` (D261) |
-| `cf.types.pointer-constraints` | `wlr_pointer_constraints_v1` | 7 | `zwp_pointer_constraints_v1` state machine in `cl-wayland-server/src/pointer-constraints.lisp` (lock/confine activation over pointer focus, motion and commit); the framework's `src/headless.lisp` freezes the scene cursor under a lock and clamps it into a confine region (D266) |
+| `cf.types.pointer-constraints` | `wlr_pointer_constraints_v1` | 7 | `zwp_pointer_constraints_v1` state machine in `cl-wayland-server/src/pointer-constraints.lisp` (lock/confine activation over pointer focus, motion and commit); the framework's `cf.compositor` (`src/compositor.lisp`) freezes the scene cursor under a lock and clamps it into a confine region (D266) |
 | `cf.types.relative-pointer` | `wlr_relative_pointer_v1` | 7 | `zwp_relative_pointer_manager_v1` state machine in `cl-wayland-server/src/relative-pointer.lisp`, `send-relative-motion` as the backend seam, and libinput's unaccelerated deltas in `src/libinput.lisp` (D267) |
-| `cf.types.gestures` | `wlr_pointer_gestures_v1` | 7 | `zwp_pointer_gestures_v1` state machine in `cl-wayland-server/src/pointer-gestures.lisp` (swipe, pinch and hold objects, focus cancellation, inert objects) with libinput's gesture decode and `cf:inject-pointer-gesture` in `src/libinput.lisp`/`src/headless.lisp` (D269) |
+| `cf.types.gestures` | `wlr_pointer_gestures_v1` | 7 | `zwp_pointer_gestures_v1` state machine in `cl-wayland-server/src/pointer-gestures.lisp` (swipe, pinch and hold objects, focus cancellation, inert objects) with libinput's gesture decode and `cf:inject-pointer-gesture` in `src/libinput.lisp`/`src/compositor.lisp` (D269) |
 | `cf.types.ime` | `wlr_text_input_v3`, `wlr_input_method_v1` | 7 | `zwp_text_input_manager_v3` (version 2) and `zwp_input_method_v1` state machines in `cl-wayland-server/src/text-input.lisp` and `input-method.lisp` (text-input focus following the keyboard, double-buffered state, commit serial and staged cursor rectangle; input-method contexts, serials and panel roles), with the framework bridge in `src/input-method.lisp` activating/updating/deactivating contexts and translating preedit, commit and delete requests (D270) |
 | `cf.types.tablet` | `wlr_tablet_v2` | 7 | `tablet-v2` state machines in `cl-wayland-server/src/tablet.lisp` (manager, per-seat tablet seat, tablet, tool, pad, group, ring, strip, dial), virtual injection and libinput translation in `src/tablet.lisp`, and tool/pad event decode in `src/libinput.lisp`; cursor shapes for tools are served by `src/cursor-shape.lisp` (D271) |
 | `cf.util` | `wlr_util` | 2 | box, region, matrix, edges, time, log, xcursor |
@@ -85,17 +86,22 @@ Events are generic functions on the compositor object:
 (defgeneric on-session-switch (compositor backend active-p))
 ```
 
-Phase 2a implements the headless case as one object rather than a backend/compositor pair:
-`cf:make-headless-compositor` creates a display with `wl_compositor`, `wl_shm` and `wl_output`
-globals, a pixman target, and a scene (§4). Phase 3e added the second backend, and the seam it
-needed turned out to be two function slots rather than a class hierarchy — the compositor owns
-everything except *where the frame goes* and *what presenting it means*:
+The shared compositor mechanism is `cf.compositor` (`src/compositor.lisp`, D287): the class
+`compositor`, the per-output state `output`, the display and its globals, scene and seat wiring,
+focus stack, keybindings, grabs, damage accounting and frame clock. `cf:make-compositor` builds
+the core and its first output; its `:target` argument is `T` for a renderer-allocated memory
+target, `NIL` for a backend whose frame hook supplies the target, or an existing render target.
+`cf:make-headless-compositor` is the thin headless adapter that passes `:target T`; a backend
+with a screen passes `:target NIL` and installs the frame seam below. `cf:make-output` adds
+another output the same way. The frame hook slots are two function slots rather than a class
+hierarchy — the compositor owns everything except *where the frame goes* and *what presenting
+it means*:
 
 ```lisp
-(setf (cf.backend.headless:compositor-frame-preparer c)
+(setf (cf.compositor:compositor-frame-preparer c)
       (lambda (compositor) ...))   ; -> the target to draw into, and its minimum damage
                                    ;    (:full, a region, or NIL), or NIL to defer
-(setf (cf.backend.headless:compositor-frame-presenter c)
+(setf (cf.compositor:compositor-frame-presenter c)
       (lambda (compositor target damage) ...))  ; after the draw, before frame callbacks
 ```
 
@@ -103,7 +109,7 @@ The presenter is handed a target that already holds the frame it is presenting: 
 the damage), prune, draw, present, then release the clients' buffers and fire their callbacks.
 `damage` is `:full` or a region in device pixels — what the frame actually painted — and a
 nested presenter turns exactly that into `wl_surface.damage`, so a nested frame costs its damage
-rather than its size (D48, D50). Separately, `cf.backend.headless:compositor-frame-change` is the
+rather than its size (D48, D50). Separately, `cf.compositor:compositor-frame-change` is the
 frame's *change* — its difference from the frame before — computed before the backend's minimum
 damage is merged in: `:full` or a region the compositor reuses. A backend whose buffers each need
 their own history records the change, because a buffer that must repaint whole for its own reasons
@@ -113,7 +119,7 @@ else — a flickering, half-drawn window in the parent (D38). An empty frame is 
 an empty region: the backend decides that there is nothing to send, and returns the buffer it was
 holding.
 
-`cf.backend.nested` is a `nested-backend` object that *owns* a headless compositor and sets
+`cf.backend.nested` is a `nested-backend` object that *owns* a compositor core and sets
 those two slots:
 
 ```lisp
@@ -243,8 +249,8 @@ that join, and the whole of a compositor's VT story is holding one object.
          (height (cf.backend.vt:vt-output-height output))
          (compositor (make-my-compositor :width width :height height)))
     (multiple-value-bind (preparer presenter) (cf.backend.vt:make-vt-frame-hooks output)
-      (setf (cf.backend.headless:compositor-frame-preparer compositor) preparer
-            (cf.backend.headless:compositor-frame-presenter compositor) presenter))
+      (setf (cf.compositor:compositor-frame-preparer compositor) preparer
+            (cf.compositor:compositor-frame-presenter compositor) presenter))
     (unwind-protect
          (loop (cf.session:dispatch-session session :timeout 0)
                (run-once (cf:compositor-display compositor)))
@@ -496,7 +502,7 @@ better than magic, so the default is a flag, and autocreate is a convenience wra
 - **Colour output metadata** (D259). An output carries a `color-description`: its expected
   colour encoding, advertised through `wp_color_management_output_v1`. The framework default
   is BT.709 primaries with the sRGB `compound_power_2_4` curve and the protocol's 0.2/80/80
-  cd/m2 luminances; `make-headless-output` and `add-output-global` accept
+  cd/m2 luminances; `make-output`, `make-headless-output` and `add-output-global` accept
   `:color-description`, and `set-output-color-description` changes a live output. A change
   tells every colour-output object and surface feedback on that output and invalidates the
   frame so the renderer recomputes its tone mapping.
@@ -822,7 +828,7 @@ and framework seam landed with D281.*
 - **Focus** is explicit: `(set-keyboard-focus seat surface serial)`,
   `(set-pointer-focus seat surface x y serial)`. Enter/leave, `set_activated` on the toplevel,
   and keyboard `enter`/`leave` events all follow from one call, so they cannot drift apart.
-  `cf:focus-surface` is that call for a compositor, and the headless backend makes it **once per
+  `cf:focus-surface` is that call for a compositor, and the compositor core makes it **once per
   map** — the condition is "this surface's node was just created", not "this surface is not
   focused", because the second rule hands the keyboard to whichever of two redrawing clients
   committed last (D32.3).
@@ -950,7 +956,7 @@ and framework seam landed with D281.*
   a screenshot without a screencopy protocol, because the frame the CRTC is showing is in this
   process's own memory, and comparing two compositors' pixels needs both sides to have a file.
 - **Capabilities** are recomputed from actual devices and re-advertised on change. The
-  headless backend advertises `pointer|keyboard|touch`, so a client can obtain a `wl_touch`
+  compositor core advertises `pointer|keyboard|touch`, so a client can obtain a `wl_touch`
   object on a machine with no touch device and tests can inject touch points; a seat without
   the touch bit still refuses `get_touch` with `missing_capability`, as the protocol asks.
 - **Keymap**: one keymap per seat, compiled with libxkbcommon and sent via
@@ -970,7 +976,7 @@ and framework seam landed with D281.*
   `compile-keymap`; the *session's* keymap falls back to `evdev`/`pc105`/`us` with a line on
   stderr rather than stopping a compositor over a preference.
 - **Input without a device**: `send-key-event` and `send-pointer-motion`/`-button`/`-axis` are
-  the seam a backend calls; the headless backend wraps them as `cf:inject-*` so a test can type
+  the seam a backend calls; the compositor core exposes them as `cf:inject-*` so a test can type
   at a real client, and `cf.backend.libinput` calls the same four functions from real events
   (D56).
 - **Version**: `wl_seat` is offered at 5 (D27, D237).  Version 5's `wl_pointer.frame`,
@@ -1076,7 +1082,7 @@ The protocol's double-buffered state and the configure/ack exchange are the serv
 (`cl-wayland-server/src/layer-shell.lisp`), because they are the same kind of thing as
 xdg-shell's handshake.  What needs the framework is the one question the state machine cannot
 answer: a zero size means "compositor assigns it", and only the compositor knows the output.
-`cf.backend.headless`'s `src/layer-shell.lisp` therefore answers `layer-surface-committed` with
+`cf.compositor`'s `src/layer-shell.lisp` therefore answers `layer-surface-committed` with
 `configure-layer-surface` and owns the placement:
 
 - a positive exclusive zone, with a single edge or a bar's edge plus both perpendicular ones,
@@ -1100,8 +1106,8 @@ layer rules -- a namespace choosing a layer, a named bar's placement -- remain t
 `zwp_keyboard_shortcuts_inhibit_manager_v1` and `zwp_keyboard_shortcuts_inhibitor_v1`:
 one active inhibitor per surface and seat (`already_inhibited` for a duplicate,
 `active` sent on creation, surface destruction/unmapping making it irrelevant
-without `inactive`, manager destruction leaving inhibitors alive).  The headless
-compositor advertises the global; `cf:keyboard-shortcuts-inhibited-p` answers for
+without `inactive`, manager destruction leaving inhibitors alive).  The compositor
+core advertises the global; `cf:keyboard-shortcuts-inhibited-p` answers for
 the keyboard-focused surface, and `handle-key` routes keys to an inhibited client
 while still running `:reserved` bindings (rattoon marks its VT chord reserved).
 
@@ -1281,7 +1287,7 @@ source without a destination is `bad_size`, a source outside the buffer is
 is drawn by stretching the whole buffer into an expanded rectangle and clipping it to the
 destination, so the existing renderer scale path does the work.  A second output is a
 full participant: `add-output-global` announces it *and* gives it a target, and
-`make-headless-output` is the same thing without a global.  See §4 for how one scene is
+`make-output` is the same thing without requiring a global; `make-headless-output` adds the memory target and global.  See §4 for how one scene is
 drawn into several targets (D181).
 
 **cursor-shape-v1**: a manager hands a client a device for one `wl_pointer`;
@@ -1319,7 +1325,7 @@ master from a VT session), a VT switch leaves the globals advertised and finishe
 leases, and leases on later cards share the first card's renderer and dma-buf feedback.
 
 **security-context-v1** (D276): a sandbox engine binds `wp_security_context_manager_v1`
-(the headless compositor advertises it for every mode), sends a listening socket and a
+(the compositor core advertises it for every mode), sends a listening socket and a
 close-signal descriptor, sets sandbox engine/application/instance metadata and commits.
 The server (`cl-wayland-server/src/security-context.lisp`) validates the listener with
 `SO_ACCEPTCONN`, takes ownership of both descriptors, enforces `already_used`,
@@ -1393,7 +1399,7 @@ recomputed from the toplevel's slots.  `activate` reaches a compositor hook, `cl
 sends `xdg_toplevel.close`, and `set_fullscreen`, `set_maximized` and `set_minimized`
 go through the same hooks a client's own request uses, so a bar cannot get a different
 answer from the layout than the client does.  The framework's answers are in
-`headless.lisp` (`activation-requested`, `foreign-toplevel-activate-requested`,
+`compositor.lisp` (`activation-requested`, `foreign-toplevel-activate-requested`,
 `foreign-toplevel-outputs`): show the window, raise it with its popups, give it the
 keyboard -- and, through `show-and-focus-surface`, let a compositor with a window model
 put a minimized window back into its group rather than showing an unmanaged node.  The same policy is what a click now does: `on-pointer-button` raises the
@@ -1531,7 +1537,7 @@ This is the sketch this document was written around, and `cl-tinywl` now exists 
 methods — the framework owns everything else:
 
 ```lisp
-(defclass tinywl-compositor (cf:headless-compositor) ())
+(defclass tinywl-compositor (cf:compositor) ())
 
 ;; Placement: tinywl.c puts every window at the origin, so the stack is the layout.
 (defmethod cf:on-new-toplevel ((tinywl tinywl-compositor) surface)

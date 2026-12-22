@@ -224,7 +224,7 @@ NIL when the open is refused."
 
 (defun probe-chain ()
   (format t "~&the chain~%")
-  (let* ((compositor (cf:make-headless-compositor :width 800 :height 600
+  (let* ((compositor (cf:make-compositor :target t :width 800 :height 600
                                                   :background #xFF000000))
          (fired '())
          ;; START-INPUT is what a compositor calls: it builds the driver, opens the

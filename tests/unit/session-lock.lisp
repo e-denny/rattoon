@@ -582,7 +582,7 @@ disconnected and the display is closed."
            (*clients* '())
            (*globals* (make-hash-table :test #'eq)))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height
                                 :background #xFF202020
                                 :display-name "lock-test-0"

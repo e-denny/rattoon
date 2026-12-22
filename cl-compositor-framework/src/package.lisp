@@ -928,17 +928,7 @@ than one modifier set adds more bindings.")
    #:binding-for
    #:dispatch-keybinding))
 
-(uiop:define-package #:cf.backend.headless.png
-  (:use #:cl)
-  (:documentation
-   "PNG writing for readback: RGBA8, real CRC-32 and Adler-32, stored deflate blocks,
-and one filter byte per scanline.
 
-The smallest correct encoder, so a screenshot needs no compression library and no
-external dependency, and any viewer and any test can read the result.  A screenshot is
-a debugging artefact and a test fixture, not a compression benchmark: if PNG size ever
-matters, a real deflate is a one-function change.")
-  (:export #:write-png))
 
 (uiop:define-package #:cf.backend.drm
   (:use #:cl)
@@ -1750,7 +1740,7 @@ uses are implemented; anything else raises DBUS-ERROR naming it.")
   #+sbcl (sb-ext:add-package-local-nickname :wire :wayland.wire :cf.dbus)
 )
 
-(uiop:define-package #:cf.backend.headless
+(uiop:define-package #:cf.compositor
   (:use #:cl)
   (:import-from #:wayland
                 #:wl-surface.enter
@@ -1771,21 +1761,23 @@ uses are implemented; anything else raises DBUS-ERROR naming it.")
                 #:+zwlr-layer-surface-v1-anchor-left+
                 #:+zwlr-layer-surface-v1-anchor-right+)
   (:documentation
-   "The headless backend: an in-memory target of a configured size, an idle-driven
-frame clock, and the readback a golden test needs
-(docs/memory-and-rendering.md §8.1).
+   "The shared compositor core: display, outputs, scene, seat, focus, damage, frame
+loop and shell wiring (docs/framework.md §2).
 
-CF-COMPOSITOR is a whole compositor, not just an output: it owns the display, the
-globals, the scene, the seat and the frame loop.  A commit marks it dirty and one
-render happens at the end of that reactor cycle, which is the presented moment for
-frame callbacks.  A real output clock would replace the idle without changing the
-renderer or the surfaces.
+It owns the display and its globals, the output states with their targets and damage
+histories, the scene and seat, the focus stack, grabs, keybindings and the frame
+clock.  A backend supplies where a frame goes, what presenting it means, and input;
+an output without a backend frame hook draws into its own target.
 
-FRAME-PIXEL and FRAME-OCTETS read the target back and WRITE-FRAME-PNG writes it out;
-the INJECT-* calls stand in for an input device.")
+The package also holds the framework's readback and synthetic input seams: FRAME-PIXEL
+and WRITE-PNG inspect a target, and INJECT-* feeds a seat the events a device would
+have reported.")
+
   (:export
-   #:headless-compositor
-   #:make-headless-compositor
+   #:compositor
+   #:make-compositor
+   #:output
+   #:make-output
    #:dump-state
    #:request-frame
    #:render-frame
@@ -1816,9 +1808,7 @@ the INJECT-* calls stand in for an input device.")
    #:set-output-scale
    #:add-output-global
    #:remove-output-global
-   #:make-headless-output
    #:update-output-events
-   #:headless-output
    #:compositor-outputs
    #:compositor-primary-output
    #:output-compositor
@@ -1919,7 +1909,6 @@ the INJECT-* calls stand in for an input device.")
    #:request-session-lock
    #:blank-outputs
    #:unblank-outputs
-   ;; logind: the session's own sleep and lock signals
    #:logind-monitor
    #:logind-monitor-connection
    #:logind-monitor-compositor
@@ -2045,21 +2034,35 @@ the INJECT-* calls stand in for an input device.")
    #:cf-compositor
    #:cf-output
    #:cf-output-compositor
-   #:cf-output-primary-p))
+   #:cf-output-primary-p
+   #:write-png
+))
+
+(uiop:define-package #:cf.backend.headless
+  (:use #:cl)
+  (:documentation
+   "The headless backend: the thin adapter that gives the compositor core a memory
+target (docs/memory-and-rendering.md §8.1).
+
+It owns no compositor mechanism of its own.  MAKE-HEADLESS-COMPOSITOR and
+MAKE-HEADLESS-OUTPUT construct a CF.COMPOSITOR:COMPOSITOR/OUTPUT whose target is a
+renderer-allocated memory target; readback and input injection live in CF.COMPOSITOR.")
+  (:export
+   #:make-headless-compositor
+   #:make-headless-output))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
-  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :cf.backend.headless)
-  #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :cf.backend.headless)
-  #+sbcl (sb-ext:add-package-local-nickname :png :cf.backend.headless.png :cf.backend.headless)
-  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :cf.backend.headless)
-  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :cf.backend.headless)
-  #+sbcl (sb-ext:add-package-local-nickname :grab :cf.grab :cf.backend.headless)
-  #+sbcl (sb-ext:add-package-local-nickname :kb :cf.keybindings :cf.backend.headless)
-  #+sbcl (sb-ext:add-package-local-nickname :dmabuf :cf.dmabuf :cf.backend.headless)
-  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.backend.headless)
-  #+sbcl (sb-ext:add-package-local-nickname :dbus :cf.dbus :cf.backend.headless)
-  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :cf.backend.headless)
-  #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :cf.backend.headless)
+  #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :cf.compositor)
+  #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :cf.compositor)
+  #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :cf.compositor)
+  #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :cf.compositor)
+  #+sbcl (sb-ext:add-package-local-nickname :grab :cf.grab :cf.compositor)
+  #+sbcl (sb-ext:add-package-local-nickname :kb :cf.keybindings :cf.compositor)
+  #+sbcl (sb-ext:add-package-local-nickname :dmabuf :cf.dmabuf :cf.compositor)
+  #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.compositor)
+  #+sbcl (sb-ext:add-package-local-nickname :dbus :cf.dbus :cf.compositor)
+  #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :cf.compositor)
+  #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :cf.compositor)
 )
 
 (uiop:define-package #:cf.backend.vt
@@ -2180,7 +2183,7 @@ descriptor's reactor source wake the loop for its completion.")
 (eval-when (:compile-toplevel :load-toplevel :execute)
   #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :cf.backend.vt)
   #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :cf.backend.vt)
-  #+sbcl (sb-ext:add-package-local-nickname :headless :cf.backend.headless :cf.backend.vt)
+  #+sbcl (sb-ext:add-package-local-nickname :compositor :cf.compositor :cf.backend.vt)
   #+sbcl (sb-ext:add-package-local-nickname :session :cf.session :cf.backend.vt)
   #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :cf.backend.vt)
   #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :cf.backend.vt)
@@ -2199,7 +2202,7 @@ The nested output is a parent wl_surface with shm buffers; the nested input devi
 are the parent's wl_pointer and wl_keyboard; the parent's frame callback is our frame
 clock.
 
-Nothing new is rendered here: a nested session is a headless compositor whose frame
+Nothing new is rendered here: a nested session is a compositor core whose frame
 destination is a wl_shm buffer in the parent, so the inner compositor draws into a
 mapping this package owns and the presentation step is attach, damage and commit.  Each
 buffer remembers the frame its pixels were brought up to date with and the damage it
@@ -2256,7 +2259,7 @@ masks belong to the parent's keymap and this compositor's clients are sent its o
   #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :cf.backend.nested)
   #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :cf.backend.nested)
   #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :cf.backend.nested)
-  #+sbcl (sb-ext:add-package-local-nickname :headless :cf.backend.headless :cf.backend.nested)
+  #+sbcl (sb-ext:add-package-local-nickname :compositor :cf.compositor :cf.backend.nested)
   #+sbcl (sb-ext:add-package-local-nickname :reactor :wayland.reactor :cf.backend.nested)
   #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :cf.backend.nested)
 )
@@ -2306,16 +2309,15 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
 (eval-when (:compile-toplevel :load-toplevel :execute)
   #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :cf.switcher)
   #+sbcl (sb-ext:add-package-local-nickname :font :cf.font :cf.switcher)
-  #+sbcl (sb-ext:add-package-local-nickname :headless :cf.backend.headless :cf.switcher)
+  #+sbcl (sb-ext:add-package-local-nickname :compositor :cf.compositor :cf.switcher)
   #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :cf.switcher)
   #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :cf.switcher)
 )
 
 (uiop:define-package #:cf
   (:nicknames #:cl-compositor-framework)
-  (:import-from #:cf.backend.headless
-                #:headless-compositor
-                #:make-headless-compositor
+  (:import-from #:cf.compositor
+                #:compositor
                 #:dump-state
                 #:request-frame
                 #:write-frame-png
@@ -2351,9 +2353,8 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:compositor-pointer-settings
                 #:add-output-global
                 #:remove-output-global
-                #:make-headless-output
                 #:update-output-events
-                #:headless-output
+                #:output
                 #:compositor-outputs
                 #:compositor-primary-output
                 #:output-compositor
@@ -2448,7 +2449,6 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:request-session-lock
                 #:blank-outputs
                 #:unblank-outputs
-                ;; logind: the session's own sleep and lock signals
                 #:logind-monitor
                 #:logind-monitor-connection
                 #:logind-monitor-compositor
@@ -2464,7 +2464,7 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:prepare-for-sleep
                 #:logind-session-lock-requested
                 #:logind-session-unlock-requested
-   #:*logind-connector*
+                #:*logind-connector*
                 #:arrange-layer-surfaces
                 #:effective-layer
                 #:effective-exclusive-zone
@@ -2565,7 +2565,13 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:cf-compositor
                 #:cf-output
                 #:cf-output-compositor
-                #:cf-output-primary-p)
+                #:cf-output-primary-p
+                #:make-compositor
+                #:make-output
+                #:write-png)
+  (:import-from #:cf.backend.headless
+                #:make-headless-compositor
+                #:make-headless-output)
   (:import-from #:cf.backend.nested
                 #:nested-backend
                 #:start-nested
@@ -2615,8 +2621,6 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:region-rectangles)
   (:import-from #:cf.render.pixman
                 #:pixman-format-for-shm)
-  (:import-from #:cf.backend.headless.png
-                #:write-png)
   (:import-from #:cf.font
                 #:rasterize-text
                 #:text-width
@@ -2652,15 +2656,19 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
   (:documentation
    "The compositor framework: the package a compositor author writes against.
 
-It re-exports the names a compositor needs from the modules: the headless compositor
-with its frame clock and readback, the renderer seam with its renderers, targets,
+It re-exports the names a compositor needs from the modules: the compositor core
+with its frame clock and readback, the headless backend's memory constructors, the
+renderer seam with its renderers, targets,
 regions and drawing calls, the font and the switcher, input control, the VT output and
 the nested backend.  Everything else is reached through the module package that owns
 it, and the CL-COMPOSITOR-FRAMEWORK nickname matches the name of the system that
 defines it.")
   (:export
-   ;; The headless compositor
-   #:headless-compositor
+   ;; The compositor core and the headless adapter
+   #:compositor
+   #:output
+   #:make-compositor
+   #:make-output
    #:make-headless-compositor
    #:dump-state
    #:request-frame
@@ -2695,7 +2703,6 @@ defines it.")
    #:add-output-global
    #:remove-output-global
    #:make-headless-output
-   #:headless-output
    #:compositor-outputs
    #:compositor-primary-output
    #:output-compositor

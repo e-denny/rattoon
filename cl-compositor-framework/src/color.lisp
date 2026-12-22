@@ -15,21 +15,21 @@
 ;;;; metadata; a headless output starts with the sRGB default and a caller may set
 ;;;; any description the protocol can express.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 (defmethod srv:color-output-key ((output cf-output))
   "The framework output behind the wl_output resource, or the resource itself."
   (or (cf-output-state output) output))
 
-(defmethod srv:color-output-key ((output headless-output))
+(defmethod srv:color-output-key ((output output))
   "A framework output is its own colour-output key."
   output)
 
-(defmethod srv:color-output-description ((output headless-output))
+(defmethod srv:color-output-description ((output output))
   "OUTPUT's current colour description."
   (output-color-description output))
 
-(defmethod srv:color-output-live-p ((output headless-output))
+(defmethod srv:color-output-live-p ((output output))
   "True while OUTPUT is still one of its compositor's outputs."
   (let ((compositor (output-compositor output)))
     (and compositor (member output (compositor-outputs compositor)) t)))
@@ -37,14 +37,14 @@
 (defmethod srv:surface-color-output-key ((surface cf-surface))
   "The key of the output SURFACE is on, or NIL before it belongs to one."
   (let* ((owner (srv:surface-owner surface))
-         (compositor (and owner (cf-compositor-headless owner)))
+         (compositor (and owner (cf-compositor-core owner)))
          (output (and compositor (surface-output-of compositor surface))))
     (and output (srv:color-output-key output))))
 
 (defmethod srv:surface-preferred-image-description ((surface cf-surface))
   "The description of the output SURFACE is on, or the sRGB default."
   (let* ((owner (srv:surface-owner surface))
-         (compositor (and owner (cf-compositor-headless owner)))
+         (compositor (and owner (cf-compositor-core owner)))
          (output (and compositor (surface-output-of compositor surface))))
     (if output
         (output-color-description output)

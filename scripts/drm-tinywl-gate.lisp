@@ -239,7 +239,7 @@ another compositor's"
                    ;; flips and waits for the kernel's completion.
                    ;; A socket name of its own per run: a fixed one can collide with
                    ;; the previous run's lock, and this gate must not fail for that.
-                   (setf compositor (cf:make-headless-compositor
+                   (setf compositor (cf:make-compositor :target t
                                      :width width :height height
                                      :display-name (format nil "tinywl-vt-gate-~D-~D"
                                                            (get-universal-time)

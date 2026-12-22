@@ -142,10 +142,10 @@ pointing back at TINYWL, which is what lets the framework's fullscreen hook find
 output size -- the link WL_COMPOSITOR.CREATE_SURFACE makes."
   (let* ((surface (fake-window tinywl :width width :height height))
          (client (srv:resource-client surface))
-         (owner (make-instance 'cf.backend.headless:cf-compositor
+         (owner (make-instance 'cf.compositor:cf-compositor
                                :client client :id 3 :interface nil :version 3
-                               :surface-class 'cf.backend.headless:cf-surface
-                               :headless tinywl))
+                               :surface-class 'cf.compositor:cf-surface
+                               :core tinywl))
          (shell (make-instance 'recording-shell
                                :client client :id 11 :interface nil :version 1))
          (toplevel (make-instance 'recording-toplevel
@@ -207,14 +207,14 @@ output size -- the link WL_COMPOSITOR.CREATE_SURFACE makes."
       (srv:set-toplevel-activated toplevel t)
       ;; No frame: this asks what the *shell* sends, and the fake window's buffer has
       ;; no pool to draw from.  The configure idle is its own idle and runs anyway.
-      (setf (cf.backend.headless:compositor-dirty-p tinywl) nil)
+      (setf (cf.compositor:compositor-dirty-p tinywl) nil)
       (srv:run-once (cf:compositor-display tinywl) :timeout 0)
       (ok (equal (list 512 400 (list xdg-shell:+xdg-toplevel-state-fullscreen+
                                      xdg-shell:+xdg-toplevel-state-activated+))
                  (first (configure-shapes toplevel)))
           "active and fullscreen, at the output's size")
       (srv:set-toplevel-activated toplevel nil)
-      (setf (cf.backend.headless:compositor-dirty-p tinywl) nil)
+      (setf (cf.compositor:compositor-dirty-p tinywl) nil)
       (srv:run-once (cf:compositor-display tinywl) :timeout 0)
       (ok (equal (list 512 400 (list xdg-shell:+xdg-toplevel-state-fullscreen+))
                  (first (configure-shapes toplevel)))
@@ -519,13 +519,13 @@ output size -- the link WL_COMPOSITOR.CREATE_SURFACE makes."
   ;; scene that hit-tests in its space, and the memory target all change size
   ;; together, because a target that did not would be written past its end.
   (with-tinywl (tinywl :width 100 :height 80)
-    (let ((before (cf.backend.headless:compositor-target tinywl)))
+    (let ((before (cf.compositor:compositor-target tinywl)))
       (cf:resize-compositor tinywl 200 120)
       (ok (= 200 (cf:compositor-width tinywl)) "the output reports its new width")
       (ok (= 120 (cf:compositor-height tinywl)) "and height")
       (ok (= 200 (scene:scene-width (cf:compositor-scene tinywl)))
           "the scene is sized with it, so hit testing stays in bounds")
-      (ok (not (eq before (cf.backend.headless:compositor-target tinywl)))
+      (ok (not (eq before (cf.compositor:compositor-target tinywl)))
           "the target was replaced, not resized in place")
       (cf:render-frame tinywl)
       (ok (= *background* (cf:frame-pixel tinywl 199 119))
@@ -578,22 +578,22 @@ output size -- the link WL_COMPOSITOR.CREATE_SURFACE makes."
 ;;; ---------------------------------------------------------------------------
 
 (deftest a-compositor-can-supply-its-own-class
-  ;; The framework's one-line seam: MAKE-HEADLESS-COMPOSITOR builds whatever class
-  ;; it is given, which is how a compositor's methods get to see its events.
+  ;; The framework's one-line seam: MAKE-COMPOSITOR builds whatever class it is given,
+  ;; which is how a compositor's methods get to see its events.
   (with-tinywl (tinywl)
     (ok (typep tinywl 'tinywl:tinywl-compositor)
         "MAKE-TINYWL returns the subclass")
-    (ok (typep tinywl 'cf:headless-compositor)
-        "which is a headless compositor")
+    (ok (typep tinywl 'cf:compositor)
+        "which is a compositor core")
     (let* ((directory (make-test-directory))
-           (seam (cf:make-headless-compositor
+           (seam (cf:make-compositor :target t
                  :width 8 :height 8
                  :display-name "tinywl-seam-0"
                  :runtime-dir directory
                  :compositor-class 'tinywl:tinywl-compositor)))
       (unwind-protect
            (ok (typep seam 'tinywl:tinywl-compositor)
-               "and the class is what MAKE-HEADLESS-COMPOSITOR was asked for")
+               "and the class is what MAKE-COMPOSITOR was asked for")
         (srv:close-display (cf:compositor-display seam))
         (ignore-errors (uiop:delete-directory-tree (pathname directory)
                                                    :validate t))))))

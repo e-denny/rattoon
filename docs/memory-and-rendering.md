@@ -480,10 +480,12 @@ viable. That is exactly why the next section is ordered DRM-dumb-first and GL-se
 Render into a memfd-backed shm target, then either measure time and drop it, or write a PNG
 on demand. This is the CI workhorse: no display, no privileges, deterministic pixels.
 
-Phase 2a implements it with the frame clock as a reactor *idle*: a commit marks the compositor
-dirty and one render happens at the end of that cycle. A commit-driven idle is the right shape
-for a headless output with no vblank; the timer/vblank clock replaces it without touching the
-renderer or the surface objects. Rendering flushes the connections it produced events for:
+The shared compositor core is `cf.compositor`; the headless backend is the thin adapter that
+gives its first output a renderer-allocated memory target (`make-headless-compositor`, D287).
+The frame clock is a reactor *idle*: a commit marks the compositor dirty and one render
+happens at the end of that cycle. A commit-driven idle is the right shape for an output with
+no vblank; the timer/vblank clock replaces it without touching the renderer or the surface
+objects. Rendering flushes the connections it produced events for:
 frame callbacks are queued by the render, after the read loop already flushed, and an event
 nobody writes is an event the client waits for forever.
 

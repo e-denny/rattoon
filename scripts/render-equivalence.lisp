@@ -67,7 +67,7 @@
 The compositor is WIDTH by HEIGHT, drawn by RENDERER at output scale SCALE.  Its
 display is closed when BODY leaves, however it leaves."
   `(let ((*compositor*
-           (cf:make-headless-compositor
+           (cf:make-compositor :target t
             :width ,width :height ,height :scale ,scale
             :display-name "wayland-0"
             :runtime-dir *directory*

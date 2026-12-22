@@ -250,7 +250,7 @@ following the pointer."
 (let* ((client (or (uiop:getenv "MOVE_CLIENT")
                    (error "MOVE_CLIENT is not set")))
        (png (or (uiop:getenv "FRAME_PNG") "/tmp/cl-wayland-grab.png"))
-       (compositor (cf:make-headless-compositor :width 512 :height 512
+       (compositor (cf:make-compositor :target t :width 512 :height 512
                                                 :background *background*))
        (display (cf:compositor-display compositor))
        (process nil)

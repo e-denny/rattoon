@@ -67,7 +67,7 @@
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height
                                 :display-name "color-test-0"
                                 :runtime-dir ,directory)))

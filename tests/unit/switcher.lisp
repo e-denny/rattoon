@@ -27,7 +27,7 @@
   #+sbcl (sb-ext:add-package-local-nickname :scene :cf.scene :wayland.test.switcher)
   #+sbcl (sb-ext:add-package-local-nickname :sw :cf.switcher :wayland.test.switcher)
   #+sbcl (sb-ext:add-package-local-nickname :font :cf.font :wayland.test.switcher)
-  #+sbcl (sb-ext:add-package-local-nickname :headless :cf.backend.headless :wayland.test.switcher)
+  #+sbcl (sb-ext:add-package-local-nickname :compositor :cf.compositor :wayland.test.switcher)
   #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :wayland.test.switcher)
   #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.switcher)
 )
@@ -61,7 +61,7 @@ failing test's output is the only signal.  Returns whatever BODY returns."
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height :scale ,scale
                                 :display-name "switcher-0"
                                 :runtime-dir ,directory)))

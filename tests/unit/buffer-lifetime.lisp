@@ -58,7 +58,7 @@
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width 40 :height 30
                                 :display-name "buffer-life-test-0"
                                 :runtime-dir ,directory)))

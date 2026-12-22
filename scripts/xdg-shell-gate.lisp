@@ -116,7 +116,7 @@ compositor with no layout lands. Returns the number of pixels that are not
 (let* ((client (or (uiop:getenv "WESTON_CLIENT")
                    (error "WESTON_CLIENT is not set")))
        (png (or (uiop:getenv "FRAME_PNG") "/tmp/cl-wayland-xdg.png"))
-       (compositor (cf:make-headless-compositor :width 256 :height 256
+       (compositor (cf:make-compositor :target t :width 256 :height 256
                                                 :background *background*))
        (display (cf:compositor-display compositor))
        (process nil)

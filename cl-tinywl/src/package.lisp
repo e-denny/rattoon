@@ -34,7 +34,7 @@ The framework owns the machinery -- xdg-shell state, the seat, the keymap, the
 scene, the renderers, the event loop -- so what this package adds is policy:
 where a new window goes, what a pointer press means, which edges a drag resizes
 from, which keys belong to the compositor, and how a session starts and stops.
-A running compositor is a TINYWL-COMPOSITOR, a CF headless compositor whose CF
+A running compositor is a TINYWL-COMPOSITOR, a CF compositor core whose CF
 hook methods are that policy; MAKE-TINYWL builds one.
 
 A SESSION pairs a compositor with the backend behind it and is the unit a
@@ -98,7 +98,7 @@ process interface.")
   #+sbcl (sb-ext:add-package-local-nickname :kb :cf.keybindings :tinywl)
   #+sbcl (sb-ext:add-package-local-nickname :input :cf.input :tinywl)
   #+sbcl (sb-ext:add-package-local-nickname :nested :cf.backend.nested :tinywl)
-  #+sbcl (sb-ext:add-package-local-nickname :headless :cf.backend.headless :tinywl)
+  #+sbcl (sb-ext:add-package-local-nickname :compositor :cf.compositor :tinywl)
   #+sbcl (sb-ext:add-package-local-nickname :vt :cf.backend.vt :tinywl)
   #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :tinywl)
   #+sbcl (sb-ext:add-package-local-nickname :seat :cf.session :tinywl)

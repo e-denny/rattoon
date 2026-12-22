@@ -59,7 +59,7 @@
     (ffi:chmod-path (string-right-trim "/" path) #o700)
     path))
 
-(defclass recording-compositor (cf:headless-compositor)
+(defclass recording-compositor (cf:compositor)
   ((last-commit-surface :initform nil :accessor recording-last-surface)
    (last-commit-damage :initform nil :accessor recording-last-damage))
   (:documentation
@@ -88,7 +88,7 @@ afterwards, whatever BODY does."
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width 100 :height 80
                                 :display-name "damage-buffer-test-0"
                                 :runtime-dir ,directory

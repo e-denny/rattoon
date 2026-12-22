@@ -206,7 +206,8 @@ naming the card's dev_t and its render node's is what lets the dma-buf global be
 ;; Bind a fresh headless compositor as *COMPOSITOR*, with clean *FRAME*, *CAPTURED* and
 ;; *CLIENT*, for BODY; its display is closed however BODY leaves.
 (defmacro with-compositor (&body body)
-  `(let ((*compositor* (apply #'cf:make-headless-compositor
+  `(let ((*compositor* (apply #'cf:make-compositor
+                              :target t
                               :width *width* :height *height* :scale 1
                               :display-name "wayland-0"
                               :runtime-dir *directory*
@@ -661,7 +662,7 @@ failed, when the client is not installed -- the binary is weston's, not this rep
 (defun the-pixman-case ()
   (format t "~%0. a session that cannot import does not offer the global (D72)~%")
   (let* ((directory *directory*)
-         (compositor (cf:make-headless-compositor
+         (compositor (cf:make-compositor :target t
                       :width 64 :height 64 :display-name "wayland-1"
                       :runtime-dir directory :renderer nil)))
     (unwind-protect
@@ -674,7 +675,7 @@ failed, when the client is not installed -- the binary is weston's, not this rep
 
 (defun the-global-case ()
   (format t "~%1. a GPU session offers it, at version 3, with the driver's formats~%")
-  (let* ((compositor (cf:make-headless-compositor
+  (let* ((compositor (cf:make-compositor :target t
                       :width 64 :height 64 :display-name "wayland-1"
                       :runtime-dir *directory* :renderer *gl*))
          (display (cf:compositor-display compositor)))

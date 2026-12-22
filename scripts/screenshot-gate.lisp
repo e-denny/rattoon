@@ -138,7 +138,7 @@ and NIL when PUMP-UNTIL has to terminate it first."
                    "/tmp/screenshot-gate/whole.png"))
          (region (or (uiop:getenv "SCREENSHOT_REGION_PNG")
                      "/tmp/screenshot-gate/region.png"))
-         (compositor (cf:make-headless-compositor
+         (compositor (cf:make-compositor :target t
                       :width 16 :height 12 :background *background*
                       :display-name (uiop:getenv "WAYLAND_DISPLAY")
                       :runtime-dir (uiop:getenv "XDG_RUNTIME_DIR")))

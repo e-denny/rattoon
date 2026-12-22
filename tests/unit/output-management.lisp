@@ -52,7 +52,7 @@
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height :scale ,scale
                                 :display-name "output-mgmt-test-0"
                                 :runtime-dir ,directory)))
@@ -214,7 +214,7 @@ manager.head, manager.done and head.mode readers consumed)."
              (ok (find 7 (event-opcodes events head)) "head.transform is opcode 7")
              (ok (find 8 (event-opcodes events head)) "head.scale is opcode 8")
              (ok (find 13 (event-opcodes events head)) "head.adaptive_sync is opcode 13")
-             (ok (equal "HEADLESS-1" (event-string events head 0)))
+             (ok (equal "output-1" (event-string events head 0)))
              (ok (search "cl-compositor-framework" (event-string events head 1)))
              (ok (= 1 (event-uint events head 4)) "the head starts enabled")
              (ok (= mode (event-uint events head 5))
@@ -331,7 +331,7 @@ manager.head, manager.done and head.mode readers consumed)."
                  (ok (find-event events 10 0) "disable succeeded")
                  (ok (= 0 (event-uint events head 4)) "head.enabled is zero")
                  (ok (not (cf:output-enabled-p output))))
-               (ok (null (cf.backend.headless:render-output-frame compositor output))
+               (ok (null (cf.compositor:render-output-frame compositor output))
                    "a disabled output renders nothing")
                ;; The initial manager done was serial 1 and disable bumped it to 2.
                ;; Fresh ids: the first configuration is still alive until its

@@ -57,7 +57,7 @@ when BODY finishes, whether it returns or unwinds.  Returns the value of BODY."
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height
                                 :display-name "multi-output-test-0"
                                 :runtime-dir ,directory)))
@@ -75,7 +75,7 @@ when BODY finishes, whether it returns or unwinds.  Returns the value of BODY."
 X and Y are its layout origin, WIDTH and HEIGHT its size in logical pixels, and SCALE its
 integer scale factor.  The defaults put a 20x10 output at (32, 0), small enough that every
 pixel of its target is easy to account for."
-  (cf:make-headless-output compositor
+  (cf:make-output compositor :target t
                            :name "SECOND-1"
                            :x x :y y :width width :height height :scale scale))
 
@@ -96,7 +96,7 @@ left out of it.  Returns the surface."
     (setf (srv:surface-owner surface)
           (make-instance 'cf:cf-compositor :client client :id (next-id)
                                            :interface nil :version 1
-                                           :headless compositor)
+                                           :core compositor)
           (srv:surface-current-buffer surface)
           (make-instance 'srv:shm-buffer
                          :pool nil :offset 0 :width width :height height
@@ -437,17 +437,17 @@ there."
 (deftest a-second-output-can-prepare-and-present-its-own-frame
   (with-outputs (compositor)
     (let* ((second (second-output compositor))
-           (target (render:make-render-target (cf.backend.headless:compositor-renderer compositor)
+           (target (render:make-render-target (cf.compositor:compositor-renderer compositor)
                                                      20 10))
            (prepared 0)
            (presented '()))
       (rect-node compositor 34 4 4 4 :colour #xFF405060)
-      (setf (cf.backend.headless:output-frame-preparer second)
+      (setf (cf.compositor:output-frame-preparer second)
             (lambda (compositor)
               (declare (ignore compositor))
               (incf prepared)
               (values target :full nil))
-            (cf.backend.headless:output-frame-presenter second)
+            (cf.compositor:output-frame-presenter second)
             (lambda (compositor frame-target damage)
               (declare (ignore compositor damage))
               (push frame-target presented)))
@@ -459,7 +459,7 @@ there."
           "the item on the second output is in that target")
       (ok (equal (list target) presented)
           "the presenter was told about that frame, once")
-      (ok (null (cf.backend.headless:compositor-frame-preparer compositor))
+      (ok (null (cf.compositor:compositor-frame-preparer compositor))
           "the compositor's own seam was not borrowed for a second output")
       (ok (= #xFF000000 (cf:frame-pixel compositor 5 5))
           "and the first output still draws into its own target"))))
@@ -468,13 +468,13 @@ there."
   (with-outputs (compositor)
     (let ((second (second-output compositor))
           (calls '()))
-      (setf (cf.backend.headless:output-power-hook
+      (setf (cf.compositor:output-power-hook
              (cf:compositor-primary-output compositor))
             (lambda (compositor on-p)
               (declare (ignore compositor))
               (push (list :primary on-p) calls)
               t)
-            (cf.backend.headless:output-power-hook second)
+            (cf.compositor:output-power-hook second)
             (lambda (compositor on-p)
               (declare (ignore compositor))
               (push (list :second on-p) calls)

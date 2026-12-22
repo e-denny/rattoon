@@ -73,7 +73,7 @@ own output readable."
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height :scale ,scale
                                 :display-name "render-0"
                                 :runtime-dir ,directory)))
@@ -576,7 +576,7 @@ default method -- the protocol layer's -- stores nothing."
       (ok (null (srv:surface-damage-since-frame surface))
           "the first frame painted the surface's damage and cleared it")
       (setf (srv:surface-damage-since-frame surface) '((4 4 8 8)))
-      (setf (cf.backend.headless:output-frame-preparer output)
+      (setf (cf.compositor:output-frame-preparer output)
             (lambda (compositor)
               (declare (ignore compositor))
               (if refused
@@ -586,8 +586,8 @@ default method -- the protocol layer's -- stores nothing."
       (ok (equal '((4 4 8 8)) (srv:surface-damage-since-frame surface))
           (format nil "a frame that could not be drawn keeps the damage for the frame that can, got ~S"
                   (srv:surface-damage-since-frame surface)))
-      (setf (cf.backend.headless:output-frame-preparer output) nil
-            (cf.backend.headless:output-frame-history-p output) nil)
+      (setf (cf.compositor:output-frame-preparer output) nil
+            (cf.compositor:output-frame-history-p output) nil)
       (cf:render-frame compositor)                    ; the frame that can
       (ok (null (srv:surface-damage-since-frame surface))
           "and the frame that can clears it, because it painted it"))))

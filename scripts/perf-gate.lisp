@@ -273,7 +273,7 @@ test: what is measured is the protocol's own cost, not a process switch."
 ;; whichever way BODY leaves, so one case cannot leak into the next.  Returns whatever BODY
 ;; returns.
 (defun call-with-compositor (width height renderer body)
-  (let ((*compositor* (cf:make-headless-compositor
+  (let ((*compositor* (cf:make-compositor :target t
                        :width width :height height :scale 1
                        :display-name "perf-0" :runtime-dir *directory*
                        :background #xFF000000 :renderer renderer)))

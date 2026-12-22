@@ -93,7 +93,7 @@ the stream PUMP drains."
        ;; Counted before the compositor exists, so the compositor's own descriptors
        ;; cancel against their closing later; a leaked keymap descriptor does not.
        (fds-before (fd-count))
-       (compositor (cf:make-headless-compositor :width 256 :height 256
+       (compositor (cf:make-compositor :target t :width 256 :height 256
                                                 :background *background*))
        (display (cf:compositor-display compositor))
        (seat (cf:compositor-seat compositor))

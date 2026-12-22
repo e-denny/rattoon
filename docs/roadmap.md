@@ -263,7 +263,7 @@ compositor is open below.
       explicit grab dismissed by a click outside or by Escape. `reposition`/reactive positioning
       and v3+ wait for a version bump (phase 6)
 - [x] `cf.types.xdg-shell`: map/unmap events, layout placement, activation policy
-      (the policy lives in `cf.backend.headless`'s hooks rather than a separate
+      (the policy lives in `cf.compositor`'s hooks rather than a separate
       module: `on-new-toplevel`, `on-surface-commit`, `on-surface-pruned`,
       `surface-ever-mapped-p`, `focus-surface`, `shell-takes-keyboard-focus`; rattoon
       supplies layout and rules on the same seams)
@@ -1201,7 +1201,7 @@ Session
       committed listeners that keep accepting after the creator disconnects and
       stop on `close_fd` hangup, accepted clients tagged with the context, and
       the manager global hidden from sandboxed clients (with `nested` if they
-      bind it anyway).  `make-headless-compositor` advertises the manager
+      bind it anyway).  The compositor core advertises the manager
       global.  Client log lines carry the sandbox engine, application id and
       instance id alongside the connection id and pid; `client-log` is
       exported.  `srv:dump-display-state` and `cf:dump-state` snapshot clients,

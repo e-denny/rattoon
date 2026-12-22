@@ -3,7 +3,7 @@
 ;;;;
 ;;;; logind: what the session manager asks the compositor to do.
 ;;;;
-;;;; The framework knows how to listen to logind (cf.backend.headless, LOGIND.lisp);
+;;;; The framework knows how to listen to logind (cf.compositor, LOGIND.lisp);
 ;;;; this file is the policy a running rattoon puts on top.  Two signals matter and they
 ;;;; lead to the same place:
 ;;;;

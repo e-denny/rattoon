@@ -357,7 +357,7 @@ requests, `wl_region` and `wl_buffer`; `wl_shm.create_pool` with a descriptor (D
 `wl_shm_pool.create_buffer`/`.resize`, wrapped as a client pool (memfd + read-write mapping)
 and buffer records with bounds-checked pixel access; the four `wl_seat` factories and device
 releases; the xdg-shell toplevel handshake with `ping` answered by the library. On the
-framework side, `cf.backend.nested` is a `headless-compositor` whose frame target is the
+framework side, `cf.backend.nested` is a `compositor` core whose frame target is the
 parent's `wl_shm` mapping (rendered into directly, no copy), presented by attach + damage +
 commit, with the parent's frame callback as the clock, two buffers and deferred frames, and
 parent pointer/keyboard events forwarded through `cf:inject-*`. Gate clause 15: in one image
@@ -367,7 +367,7 @@ nested compositor's own target, a motion and a Shift+q injected into the parent 
 (`scripts/nested-gate.sh`).
 
 **The exit slice, `cl-tinywl`** (D36), is policy and nothing else: `tinywl:tinywl-compositor` is
-a `cf:headless-compositor` subclass (the framework now builds the class it is given), and five
+a `cf:compositor` subclass (the framework now builds the class it is given), and five
 methods or functions on it are the whole compositor — `cf:on-new-toplevel` places every window
 at the origin the way tinywl.c does (the framework's cascade is overridden deliberately),
 `focus-toplevel` raises and focuses, `desktop-toplevel-at` hit-tests, `begin-interactive` with
@@ -1167,10 +1167,10 @@ and CF already owned, so the port calls them instead of writing them again.
 
 | `tinywl.c` | `cl-tinywl` |
 |---|---|
-| `struct tinywl_server` | `tinywl:tinywl-compositor`, a `cf:headless-compositor` subclass |
-| `wl_display_create` | `(cf:make-headless-compositor :compositor-class 'tinywl-compositor)` |
+| `struct tinywl_server` | `tinywl:tinywl-compositor`, a `cf:compositor` subclass |
+| `wl_display_create` | `(cf:make-compositor :target t :compositor-class 'tinywl-compositor)` |
 | `wlr_backend_autocreate` | `tinywl:start` — `:headless` (memory, injected input) or `:nested` |
-| `wlr_renderer_init_wl_display`, `wlr_compositor_create` | *framework*: the globals `make-headless-compositor` creates |
+| `wlr_renderer_init_wl_display`, `wlr_compositor_create` | *framework*: the globals `make-compositor` creates |
 | `wlr_output_layout_create`, `server_new_output`, `output_frame` | *framework*: the outputs list; one scene in shared layout space, a target and frame accounting per output (D181) |
 | `render_surface` | *framework*: `cf.scene:scene-render` |
 | `server_new_xdg_surface`, `xdg_toplevel_map` | `(defmethod cf:on-new-toplevel ((tinywl tinywl-compositor) surface))` |

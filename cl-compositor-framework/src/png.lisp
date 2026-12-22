@@ -14,7 +14,7 @@
 ;;;; the zlib wrapper around the pixel data carries an Adler-32, so a viewer
 ;;;; rejects a file that gets either wrong.  Both are big-endian on the wire.
 
-(in-package #:cf.backend.headless.png)
+(in-package #:cf.compositor)
 
 ;;; ---------------------------------------------------------------------------
 ;;; Checksums

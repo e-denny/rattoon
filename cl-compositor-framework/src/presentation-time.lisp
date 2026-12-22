@@ -14,7 +14,7 @@
 ;;;; refresh prediction to make -- the default, 0, is the protocol's \"unknown\" --
 ;;;; because a headless target has no vertical retrace.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 (defmethod srv:presentation-sync-outputs ((surface cf-surface))
   "The wl_output resource SURFACE's client bound for the output SURFACE is on.

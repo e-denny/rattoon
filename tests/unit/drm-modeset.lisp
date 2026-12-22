@@ -32,7 +32,7 @@ parsed, a scanout's order, and the screen a seat hands out."))
   #+sbcl (sb-ext:add-package-local-nickname :drm :cf.backend.drm :wayland.test.drm-modeset)
   #+sbcl (sb-ext:add-package-local-nickname :session :cf.session :wayland.test.drm-modeset)
   #+sbcl (sb-ext:add-package-local-nickname :vt :cf.backend.vt :wayland.test.drm-modeset)
-  #+sbcl (sb-ext:add-package-local-nickname :headless :cf.backend.headless :wayland.test.drm-modeset)
+  #+sbcl (sb-ext:add-package-local-nickname :compositor :cf.compositor :wayland.test.drm-modeset)
   #+sbcl (sb-ext:add-package-local-nickname :render :cf.render :wayland.test.drm-modeset)
   #+sbcl (sb-ext:add-package-local-nickname :pix :cf.render.pixman :wayland.test.drm-modeset)
   #+sbcl (sb-ext:add-package-local-nickname :srv :wayland.server :wayland.test.drm-modeset)
@@ -1376,7 +1376,7 @@ descriptor back."
             (let* ((,session (make-seat :card-class ,device-class))
                    (,output (vt:open-vt-output ,session :path "/dev/dri/card0"
                                                :buffer-count ,buffer-count))
-                   (,compositor (cf:make-headless-compositor
+                   (,compositor (cf:make-compositor :target t
                                  :width ,width :height ,height
                                  :background ,background
                                  :display-name "vt-damage-0"
@@ -1399,7 +1399,7 @@ descriptor back."
       (cf:render-frame compositor)
       (ok (= 0 (cf:compositor-partial-frame-count compositor))
           "the first frame has nothing to trust, so it paints everything")
-      (ok (null (headless:compositor-frame-copy compositor))
+      (ok (null (compositor:compositor-frame-copy compositor))
           "and no buffer holds a frame to copy from")
       ;; The other buffer has never been painted.  Repainting it whole would read every
       ;; client's buffer a second time; it is copied from the buffer the first frame
@@ -1407,7 +1407,7 @@ descriptor back."
       ;; must match, which is the claim, and the paint must be empty.
       (let ((second-buffer (next-buffer output)))
         (cf:render-frame compositor)
-        (ok (not (null (headless:compositor-frame-copy compositor)))
+        (ok (not (null (compositor:compositor-frame-copy compositor)))
             "the second frame repairs the fresh buffer by copying the first")
         (ok (= 1 (cf:compositor-partial-frame-count compositor))
             "so it composites nothing at all")
@@ -1449,11 +1449,11 @@ descriptor back."
         (cf:render-frame compositor)            ; 2: copy of A, into B
         (cf:inject-pointer-motion compositor 50 40)
         (cf:render-frame compositor)            ; 3: paints the band, into A
-        (ok (null (headless:compositor-frame-copy compositor))
+        (ok (null (compositor:compositor-frame-copy compositor))
             "the frame that changed something paints it")
         (let ((band (cf:output-damage-bounds compositor)))
           (cf:render-frame compositor)          ; 4: B owes that band, and copies it
-          (let ((copied (headless:compositor-frame-copy compositor)))
+          (let ((copied (compositor:compositor-frame-copy compositor)))
             (ok (and copied (equal band (render:region-bounds copied)))
                 (format nil "the next frame copies exactly the band it missed: ~S~%         band ~S"
                         (and copied (render:region-bounds copied)) band)))
@@ -1495,7 +1495,7 @@ descriptor back."
           (ok (not (eq :full (vt::vt-output-current-required output)))
               "a buffer three frames old is not painted whole for that alone")
           (let ((required (vt::vt-output-current-required output))
-                (copied (headless:compositor-frame-copy compositor)))
+                (copied (compositor:compositor-frame-copy compositor)))
             (ok (equal band required)
                 (format nil "it owes the one change it missed: ~S, not ~S" required band))
             (ok (and copied (equal band (render:region-bounds copied)))
@@ -1624,7 +1624,7 @@ descriptor back."
       (ok (equal band (cf:output-damage-bounds compositor))
           (format nil "the frame's change is the band it owes: ~S vs ~S"
                   (cf:output-damage-bounds compositor) band))
-      (ok (null (headless:compositor-frame-copy compositor))
+      (ok (null (compositor:compositor-frame-copy compositor))
           "so it paints it, and copies nothing over the top"))))
 
 (deftest a-damaged-frame-leaves-the-pixels-it-did-not-damage-alone
@@ -2118,7 +2118,7 @@ the normal surface fires callbacks and presentation feedback but records nothing
 
 SURFACE-CLASS is the class of the surface object, so a test can substitute one
 that records how presentation was answered."
-  (let* ((display (headless:compositor-display compositor))
+  (let* ((display (compositor:compositor-display compositor))
          (client (make-instance 'srv:client :id 77 :display display :fd -1))
          (surface (make-instance surface-class
                                  :client client :id 21 :interface nil :version 1)))
@@ -2360,7 +2360,7 @@ check that a frame drawn into one buffer was not flipped over another."
                    (not (eq buffer-2 buffer-0)))
               "the three frames went into three distinct scanout buffers")
           (cf:render-frame compositor)      ; 3: buffer 0's first paint, copied from buffer 2
-          (ok (not (null (headless:compositor-frame-copy compositor)))
+          (ok (not (null (compositor:compositor-frame-copy compositor)))
               "the fresh third buffer's debt was copied from the newest buffer")
           (ok (null (cf:output-damage-bounds compositor))
               "so the frame painted nothing at all")
@@ -2964,7 +2964,7 @@ the plane is drawing, which is the state a fullscreen client leaves the desktop 
 
 COMPOSITOR supplies the scene, and its size replaces the fake card's mode."
   (let ((scanout (vt:vt-output-scanout output))
-        (scene (headless:compositor-scene compositor)))
+        (scene (compositor:compositor-scene compositor)))
     ;; The fake card opens on the legacy path, so the table a real atomic open would
     ;; have read from the primary plane is filled in here from the same fake device --
     ;; which is also what exercises the recording device's answer.
@@ -3263,7 +3263,7 @@ COMPOSITOR supplies the scene, and its size replaces the fake card's mode."
             (recording-flip-error device) nil
             (srv:surface-current-buffer surface) (dmabuf-buffer 200 150))
       (multiple-value-bind (candidate item reason detail)
-          (vt:vt-direct-scanout-decision output (headless:compositor-scene compositor))
+          (vt:vt-direct-scanout-decision output (compositor:compositor-scene compositor))
         (declare (ignore item detail))
         (ok (eq candidate (srv:surface-current-buffer surface))
             "the live buffer is the one the plane is offered")
@@ -3340,9 +3340,9 @@ COMPOSITOR supplies the scene, and its size replaces the fake card's mode."
            (buffer (srv:surface-current-buffer surface)))
       (declare (ignore scene))
       (flet ((reason () (nth-value 2 (vt:vt-direct-scanout-decision
-                                      output (headless:compositor-scene compositor))))
+                                      output (compositor:compositor-scene compositor))))
              (detail () (nth-value 3 (vt:vt-direct-scanout-decision
-                                      output (headless:compositor-scene compositor)))))
+                                      output (compositor:compositor-scene compositor)))))
         (ok (null (reason)) "a fullscreen dma-buf client has nothing to explain")
         (setf (render:dmabuf-buffer-opaque-p buffer) nil)
         (ok (eq :transparent (reason)) "alpha is named as the reason")
@@ -3447,7 +3447,7 @@ how the menu came to be there."
          (popup-surface (make-instance 'cf:cf-surface
                                        :client (make-instance 'srv:client
                                                               :id 78
-                                                              :display (headless:compositor-display
+                                                              :display (compositor:compositor-display
                                                                         compositor)
                                                               :fd -1)
                                        :id 23 :interface nil :version 1))
@@ -3484,7 +3484,7 @@ how the menu came to be there."
            (srv:*log-level* :info)
            (srv:*log-stream* log)
            (device (vt:vt-output-device output))
-           (preparer (headless:compositor-frame-preparer compositor)))
+           (preparer (compositor:compositor-frame-preparer compositor)))
       (direct-scanout-scene output compositor)
       ;; The screen with no client on it yet: its own kind of refusal, said once.  A
       ;; startup frame that shares `:items' with the menu makes a card run unreadable -- a
@@ -3520,7 +3520,7 @@ how the menu came to be there."
             (menu-over-window compositor surface)
           (declare (ignore popup popup-shell))
           (multiple-value-bind (candidate item reason detail)
-              (vt:vt-direct-scanout-decision output (headless:compositor-scene compositor))
+              (vt:vt-direct-scanout-decision output (compositor:compositor-scene compositor))
             (declare (ignore candidate item))
             (ok (eq :items reason)
                 "a menu is a second thing to draw, so the decision refuses the plane")
@@ -3574,11 +3574,11 @@ as the scene's cursor.
 
 SCALE is the buffer scale of BUFFER, and HOTSPOT-X and HOTSPOT-Y are where the pointer
 points inside the image.  No toplevel, because a cursor image is not a window."
-  (let* ((display (headless:compositor-display compositor))
+  (let* ((display (compositor:compositor-display compositor))
          (client (make-instance 'srv:client :id 78 :display display :fd -1))
          (surface (make-instance 'cf:cf-surface
                                  :client client :id 22 :interface nil :version 1))
-         (scene (headless:compositor-scene compositor)))
+         (scene (compositor:compositor-scene compositor)))
     (setf (srv:surface-current-buffer surface) buffer
           (srv:surface-buffer-scale surface) scale
           (cf.scene:scene-cursor-surface scene) surface
@@ -3624,7 +3624,7 @@ says whether it covers what is behind it."
   ;; the plane must be told where the image's hotspot is rather than assuming 0,0.
   (with-vt-frames (output compositor :width 200 :height 150)
     (declare (ignore output))
-    (let* ((scene (headless:compositor-scene compositor))
+    (let* ((scene (compositor:compositor-scene compositor))
            (octets (make-array (* 4 16 16) :element-type '(unsigned-byte 8)
                                           :initial-element 255)))
       (cf.scene:set-scene-cursor-image scene octets 16 16 :hotspot-x 8 :hotspot-y 8)
@@ -3640,7 +3640,7 @@ says whether it covers what is behind it."
 (deftest a-compositors-pointer-image-wins-over-a-clients-while-it-overrides
   (with-vt-frames (output compositor :width 200 :height 150)
     (declare (ignore output))
-    (let* ((scene (headless:compositor-scene compositor))
+    (let* ((scene (compositor:compositor-scene compositor))
            (buffer (make-instance 'srv:shm-buffer
                                   :pool (make-mapped-pool 24 24) :offset 0
                                   :width 24 :height 24
@@ -4138,7 +4138,7 @@ teardown would be a test that never closes a card."
   (with-vt-frames (output compositor :width 200 :height 150)
     (with-cursor-plane (output scanout)
       (setf (drm:drm-scanout-cursor-picture-max scanout) 256)
-      (let* ((scene (headless:compositor-scene compositor))
+      (let* ((scene (compositor:compositor-scene compositor))
              (node (cf.scene:scene-cursor scene)))
         (cf:inject-pointer-motion compositor 50 40)
         ;; The motion itself moves the pointer (the frame hooks are installed), so the
@@ -4215,7 +4215,7 @@ maximum and not the 16x16 image (D127)")
       (reset-cursor-plane-calls scanout)
       (ok (eq :plane (vt::vt-output-sync-cursor output compositor)) "the pointer is shown")
       (ok (drm:drm-scanout-cursor-shown-p scanout) "and the plane says so")
-      (setf (headless:compositor-cursor-visible-p compositor) nil)
+      (setf (compositor:compositor-cursor-visible-p compositor) nil)
       (reset-cursor-plane-calls scanout)
       (ok (eq :plane (vt::vt-output-sync-cursor output compositor))
           "a hidden pointer is still the plane's business")
@@ -4279,7 +4279,7 @@ once per frame: ~S" (cursor-plane-calls scanout)))
     (with-cursor-plane (output scanout)
       (setf (drm:drm-scanout-cursor-picture-max scanout) 256)
       (let* ((device (vt:vt-output-device output))
-             (scene (headless:compositor-scene compositor))
+             (scene (compositor:compositor-scene compositor))
              (buffer (dmabuf-buffer 64 64 :fourcc #x34325241 :modifier 0)))
         (cursor-image-surface compositor buffer :scale 1 :hotspot-x 3 :hotspot-y 4)
         (cf:inject-pointer-motion compositor 50 40)

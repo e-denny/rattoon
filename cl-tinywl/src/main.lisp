@@ -233,7 +233,7 @@ control surface."
              ;; has no way to present without a dma-buf, and the failure it prints says
              ;; nothing about the renderer that withheld it.
              (let* ((compositor (session-compositor session))
-                    (renderer (headless:compositor-renderer compositor)))
+                    (renderer (compositor:compositor-renderer compositor)))
                (format t "~A~%" (format-renderer-line
                                  renderer (session-dmabuf-version compositor))))
              (finish-output)

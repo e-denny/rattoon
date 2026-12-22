@@ -26,7 +26,7 @@ a bar, so there is no second command protocol (docs/config-and-control.md).  Que
 default to *COMPOSITOR*, the running session, and commands take the session as their
 last optional argument so a test can drive a session it made itself.
 
-RATTOON-COMPOSITOR extends CF:HEADLESS-COMPOSITOR with placement policy.
+RATTOON-COMPOSITOR extends CF:COMPOSITOR with placement policy.
 RATTOON-OUTPUT owns a vector of WORKSPACE objects, each with a LAYOUT; a window that
 maps joins the current workspace of the focused output.  A SESSION pairs a compositor
 with the backend it draws through -- headless, nested inside another compositor, or
@@ -107,7 +107,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:layer-rule-layer
    #:sync-usable-area
    #:output-usable-area
-   #:output-headless
+   #:output-framework
    #:compositor-decoration
    #:sync-decorations
    #:window-frame

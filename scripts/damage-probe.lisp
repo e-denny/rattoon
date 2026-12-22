@@ -370,7 +370,7 @@ are still open at this point on purpose."
                         (cf.backend.drm:drm-scanout-next-buffer scanout)))
                  (check (= 2 (cf.backend.drm:drm-scanout-buffer-count scanout))
                         "two buffers, so the frame on screen is never redrawn")
-                 (setf compositor (cf:make-headless-compositor
+                 (setf compositor (cf:make-compositor :target t
                                    :width width :height height
                                    :display-name (format nil "damage-probe-~D"
                                                          (get-universal-time))

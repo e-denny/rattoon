@@ -72,7 +72,7 @@ failed test leaves neither a socket nor a temporary tree behind."
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height :scale ,scale
                                 :display-name "output-test-0"
                                 :runtime-dir ,directory)))
@@ -207,7 +207,7 @@ The event's reader is consumed, and the width precedes the height on the wire."
                      (description (first (messages-on events 40 4))))
                  (ok (equal '(0 0) (read-position position)))
                  (ok (equal '(800 600) (read-size size)))
-                 (ok (equal "HEADLESS-1" (read-string-event name)))
+                 (ok (equal "output-1" (read-string-event name)))
                  (ok (search "cl-compositor-framework"
                              (read-string-event description)))
                  (ok (messages-on events 34 2)

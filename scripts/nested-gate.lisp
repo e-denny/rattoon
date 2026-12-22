@@ -104,7 +104,7 @@ assertions.  Returns UNTIL's value when it becomes true, or NIL when SECONDS exp
        (png (or (uiop:getenv "FRAME_PNG") "/tmp/cl-wayland-nested.png"))
        (runtime-dir (uiop:getenv "XDG_RUNTIME_DIR"))
        (fds-before (fd-count))
-       (parent (cf:make-headless-compositor :width 256 :height 256
+       (parent (cf:make-compositor :target t :width 256 :height 256
                                             :display-name "nested-parent"
                                             :runtime-dir runtime-dir
                                             :background *background*))

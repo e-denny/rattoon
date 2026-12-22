@@ -24,7 +24,7 @@
 ;;;; arrangement therefore works on one output's box, which is why the arithmetic takes
 ;;;; an output rather than reading the compositor everywhere.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 ;;; ---------------------------------------------------------------------------
 ;;; The state the protocol exposes
@@ -179,7 +179,7 @@ The default is the layer the client asked for.  A compositor that configures lay
 namespace -- a rule that puts the bar in the top layer whatever it asked for -- answers
 with its rule's layer here, and stacking, the usable area and keyboard interactivity all
 follow the answer.")
-  (:method ((compositor headless-compositor) (layer-surface srv:zwlr-layer-surface-v1))
+  (:method ((compositor compositor) (layer-surface srv:zwlr-layer-surface-v1))
     (declare (ignore compositor))
     (srv:layer-surface-layer layer-surface)))
 
@@ -192,7 +192,7 @@ surface by namespace answers differently: a panel it draws over the layout rathe
 beside it reserves nothing, and a bar hidden for a fullscreen window must not reserve the
 space it is not using.  The usable area and the surface's own placement both read this,
 so one answer keeps them consistent.")
-  (:method ((compositor headless-compositor)
+  (:method ((compositor compositor)
             (layer-surface srv:zwlr-layer-surface-v1))
     (declare (ignore compositor))
     (srv:layer-surface-exclusive-zone layer-surface)))
@@ -206,7 +206,7 @@ should not be drawn -- a bar that gets out of the way of a fullscreen window -- 
 arrangement hides its node and asks EFFECTIVE-EXCLUSIVE-ZONE for the space it may use.
 The client is not told: the protocol has no hidden state, and its configure still owes
 it the size it would have.")
-  (:method ((compositor headless-compositor)
+  (:method ((compositor compositor)
             (layer-surface srv:zwlr-layer-surface-v1))
     (declare (ignore compositor layer-surface))
     nil))
@@ -219,7 +219,7 @@ WIDTH and HEIGHT.
 Called when an arrangement finds it different from the last one, which is how a window
 policy learns that a bar appeared, grew, shrank or went away: the zones are layer-shell
 state, and nothing else in the tree changes when one does.  The default does nothing.")
-  (:method ((compositor headless-compositor) output x y width height)
+  (:method ((compositor compositor) output x y width height)
     (declare (ignore output x y width height))
     nil))
 
@@ -333,7 +333,7 @@ exclusive zone take effect on its neighbours: a bar that grows by eight pixels m
 the notification below it without the notification's client doing anything.  A
 compositor with no layer surfaces pays one walk of its surface list per commit."
   (let* ((owner (srv:surface-owner surface))
-         (compositor (and owner (cf-compositor-headless owner))))
+         (compositor (and owner (cf-compositor-core owner))))
     (when compositor
       ;; The commit path adds SURFACE to the list only after this hook, so the
       ;; first configure would otherwise be arranged without the surface that
@@ -349,12 +349,12 @@ compositor with no layer surfaces pays one walk of its surface list per commit."
   "Take a closed layer surface off the screen; its client may still destroy it."
   (declare (ignore layer-surface))
   (let* ((owner (srv:surface-owner surface))
-         (compositor (and owner (cf-compositor-headless owner))))
+         (compositor (and owner (cf-compositor-core owner))))
     (when compositor
       (forget-surface compositor surface)))
   nil)
 
-(defmethod on-new-layer-surface ((compositor headless-compositor) surface
+(defmethod on-new-layer-surface ((compositor compositor) surface
                                  (layer-surface srv:zwlr-layer-surface-v1))
   "Give a mapped layer surface its node, then place and stack it.
 
@@ -368,7 +368,7 @@ follows reads the state the commit just applied."
 ;;; Keyboard interactivity
 ;;; ---------------------------------------------------------------------------
 
-(defmethod shell-takes-keyboard-focus ((compositor headless-compositor)
+(defmethod shell-takes-keyboard-focus ((compositor compositor)
                                        (shell srv:zwlr-layer-surface-v1))
   "Whether a layer surface may take the keyboard, from its interactivity and layer.
 
@@ -384,7 +384,7 @@ it is hidden, and the lock client owns the session."
         (:on-demand t)
         (t nil))))
 
-(defmethod layer-exclusive-focus-held-p ((compositor headless-compositor))
+(defmethod layer-exclusive-focus-held-p ((compositor compositor))
   "Whether a mapped exclusive layer surface on the top or overlay layer exists."
   (loop for surface in (compositor-surfaces compositor)
         thereis (let ((shell (and (layer-surface-mapped-p surface)

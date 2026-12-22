@@ -22,7 +22,7 @@
 ;;;; focus on unlock.  Those are the lock *flow*, a policy of its own; this file
 ;;;; is the protocol's half of it.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 ;;; ---------------------------------------------------------------------------
 ;;; Reading the state
@@ -119,7 +119,7 @@ picture of a session that is no longer locked."
 ;;; The hooks the server calls
 ;;; ---------------------------------------------------------------------------
 
-(defmethod srv:session-lock-requested ((compositor headless-compositor) lock)
+(defmethod srv:session-lock-requested ((compositor compositor) lock)
   "Accept LOCK's request, hide the session, and present the locked frame.
 
 The protocol makes the locked event conditional on a frame that leaves none of the
@@ -160,7 +160,7 @@ One output is rendered, so one frame is the whole answer.  Returns true."
                    (srv:client-id (srv:resource-client lock)))
   t)
 
-(defmethod srv:session-lock-unlocked ((compositor headless-compositor) lock)
+(defmethod srv:session-lock-unlocked ((compositor compositor) lock)
   "The session is unlocked: give the window stack back and draw it.
 
 The client asked for this, so it is a restoration rather than a policy: what was
@@ -219,7 +219,7 @@ surface whose lock is not the one in force -- a refused lock, or one already
 unlocked -- keeps its node hidden: the protocol says a lock surface is only
 displayed while the lock succeeded.  Returns NIL."
   (let* ((owner (srv:surface-owner surface))
-         (compositor (and owner (cf-compositor-headless owner)))
+         (compositor (and owner (cf-compositor-core owner)))
          (node (and compositor (surface-scene-node surface))))
     (when (and compositor node)
       (if (lock-surface-node-visible-p compositor lock-surface)
@@ -244,7 +244,7 @@ needed here.  SURFACE is NIL when its wl_surface died first, and then the node h
 already been pruned with it.  Returns NIL."
   (declare (ignore lock-surface))
   (let* ((owner (srv:surface-owner surface))
-         (compositor (and owner (cf-compositor-headless owner))))
+         (compositor (and owner (cf-compositor-core owner))))
     (when compositor
       (forget-surface compositor surface)))
   nil)
@@ -253,7 +253,7 @@ already been pruned with it.  Returns NIL."
 ;;; The node a lock surface draws through
 ;;; ---------------------------------------------------------------------------
 
-(defmethod on-new-lock-surface ((compositor headless-compositor) surface
+(defmethod on-new-lock-surface ((compositor compositor) surface
                                 (lock-surface srv:ext-session-lock-surface-v1))
   "Give a mapped lock surface an overlay node at the output's origin, and return it.
 
@@ -274,7 +274,7 @@ surface may map before its lock is in force."
                      (srv:resource-id surface))
     node))
 
-(defmethod shell-takes-keyboard-focus ((compositor headless-compositor)
+(defmethod shell-takes-keyboard-focus ((compositor compositor)
                                        (shell srv:ext-session-lock-surface-v1))
   "Whether a lock surface may take the keyboard: yes once its lock is in force.
 

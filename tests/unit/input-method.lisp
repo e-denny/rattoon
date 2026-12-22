@@ -58,7 +58,7 @@ and the framework's text-input/input-method bridge."))
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height
                                 :display-name "input-method-test-0"
                                 :runtime-dir ,directory)))

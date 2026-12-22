@@ -22,7 +22,7 @@
 ;;;; client's, so the timeout asks REQUEST-SESSION-LOCK: the framework cannot hold the
 ;;;; session itself, and a compositor names the program that will.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 (defparameter *idle-tick-interval* 1.0
   "How often a running session asks the idle clock whether a delay has expired, in
@@ -205,7 +205,7 @@ session is a client's job under ext-session-lock, so a compositor names the prog
 will lock it.  A method that starts a client may return true at once, before the client
 has connected; what makes the session locked is the protocol's locked event, not this
 answer.")
-  (:method ((compositor headless-compositor))
+  (:method ((compositor compositor))
     (declare (ignore compositor))
     (srv:log-message :info
                      "idle: no lock client is configured, so the session stays unlocked")

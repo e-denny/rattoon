@@ -117,7 +117,7 @@ separates the open menu from the closed one."
 
 (let* ((client (or (uiop:getenv "POPUP_CLIENT")
                    (error "POPUP_CLIENT is not set")))
-       (compositor (cf:make-headless-compositor :width 320 :height 240
+       (compositor (cf:make-compositor :target t :width 320 :height 240
                                                 :background *background*))
        (display (cf:compositor-display compositor))
        (process nil))
@@ -250,7 +250,7 @@ separates the open menu from the closed one."
 
 (let* ((client (or (uiop:getenv "POPUP_CLIENT")
                    (error "POPUP_CLIENT is not set")))
-       (compositor (cf:make-headless-compositor :width 320 :height 240
+       (compositor (cf:make-compositor :target t :width 320 :height 240
                                                 :background *background*))
        (display (cf:compositor-display compositor))
        (process nil))

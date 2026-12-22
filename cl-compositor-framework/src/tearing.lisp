@@ -12,7 +12,7 @@
 ;;;; that advertises it -- so RENDER-OUTPUT-FRAME records whether the frame allows it
 ;;;; and the VT presenter reads that flag before choosing the flip.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 (defun set-output-adaptive-sync (output enabled-p)
   "Ask OUTPUT's backend to enable (ENABLED-P true) or disable variable refresh.
@@ -40,7 +40,7 @@ A headless or nested output answers NIL: it has no retrace to claim.  A VT outpu
 answers true unless the last frame it drew was presented asynchronously for a
 tearing-control surface."
   (let* ((owner (srv:surface-owner surface))
-         (compositor (and owner (cf-compositor-headless owner)))
+         (compositor (and owner (cf-compositor-core owner)))
          (output (and compositor (surface-output-of compositor surface))))
     (and output
          (output-vertical-retrace-p output)

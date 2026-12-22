@@ -84,7 +84,7 @@ finishes, whether it returns or unwinds.  Returns the value of BODY."
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height :scale ,scale
                                 :background ,background
                                 :display-name "screencopy-test-0"
@@ -657,7 +657,7 @@ buffer of the wrong shape is invalid_buffer."
     (let* ((display (cf:compositor-display compositor))
            ;; A second output beside the first, smaller, so the frame the capture
            ;; comes back with can only be that output's.
-           (second (cf:make-headless-output compositor :name "SECOND-1"
+           (second (cf:make-output compositor :target t :name "SECOND-1"
                                             :x 16 :y 0 :width 8 :height 6))
            (socket (raw-connect display)))
       (unwind-protect

@@ -62,7 +62,7 @@ differ from EXPECTED."
 (let* ((client (or (uiop:getenv "HEADLESS_CLIENT")
                    (error "HEADLESS_CLIENT is not set")))
        (png (or (uiop:getenv "FRAME_PNG") "/tmp/cl-wayland-frame.png"))
-       (compositor (cf:make-headless-compositor :width 256 :height 256
+       (compositor (cf:make-compositor :target t :width 256 :height 256
                                                 :background *background*))
        (process nil))
   (unwind-protect

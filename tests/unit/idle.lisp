@@ -66,7 +66,7 @@ slash, as the compositor's runtime directory expects."
     (ffi:chmod-path (string-right-trim "/" path) #o700)
     path))
 
-(defclass recording-idle-compositor (cf:headless-compositor)
+(defclass recording-idle-compositor (cf:compositor)
   ((lock-requests :initform 0 :accessor recording-lock-requests)
    (inhibited :initform nil :accessor recording-inhibited))
   (:documentation
@@ -105,7 +105,7 @@ removed afterwards, whether BODY returns or signals; the value of BODY is return
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width 160 :height 120
                                 :background ,background
                                 :display-name "idle-clock-test-0"
@@ -315,7 +315,7 @@ effect; NIL is what a map that failed looks like."
 
 (deftest the-idle-timer-drives-the-clock
   (with-idle-compositor (compositor)
-    (let ((cf.backend.headless::*idle-tick-interval* 0.01))
+    (let ((cf.compositor::*idle-tick-interval* 0.01))
       (cf:set-idle-policy compositor :timeout 0.03)
       (let ((display (cf:compositor-display compositor)))
         (loop repeat 500

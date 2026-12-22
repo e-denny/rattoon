@@ -42,6 +42,7 @@
     wayland.test.client
     wayland.test.server
     wayland.test.scene
+    wayland.test.compositor
     wayland.test.render
     wayland.test.dmabuf
     wayland.test.drm

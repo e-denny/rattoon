@@ -56,6 +56,7 @@
                              (:file "client")
                              (:file "server")
                              (:file "scene")
+                             (:file "compositor")
                              (:file "render")
                              (:file "dmabuf")
                              (:file "drm")

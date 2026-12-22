@@ -56,7 +56,7 @@ and the directory removed on exit, whether BODY returns or unwinds."
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height
                                 :display-name "scene-0"
                                 :runtime-dir ,directory)))
@@ -312,7 +312,7 @@ into it; it failed 100% of the time before targets moved to foreign memory."
       ;; can afford.
       (cf:inject-pointer-motion compositor 6 6)
       (cf:inject-pointer-motion compositor 7 6)
-      (ok (cf.backend.headless:compositor-dirty-p compositor)
+      (ok (cf.compositor:compositor-dirty-p compositor)
           "a motion a plane will handle still asks for a frame")
       (ok (= 1 asked) "and the backend is not asked by the motion itself")
       (cf:render-frame compositor)
@@ -338,7 +338,7 @@ into it; it failed 100% of the time before targets moved to foreign memory."
 
 WIDTH and HEIGHT size the buffer, four bytes per pixel.  The surface is mapped, since
 one that was never committed is not the case under test.  Returns the surface."
-  (let ((surface (make-instance 'cf.backend.headless:cf-surface
+  (let ((surface (make-instance 'cf.compositor:cf-surface
                                 :client nil :id 9 :interface nil :version 1))
         (buffer (make-instance 'srv:shm-buffer
                                :pool nil :offset 0
@@ -355,16 +355,16 @@ COMPOSITOR supplies the scene.  The slot is read, not the return value of the st
 that creates it: 'the commit created no node' and 'the surface is still drawn through
 the node it already had' are different states, and only the first is acceptable for a
 cursor image."
-  (cf.backend.headless::ensure-scene-node compositor surface)
+  (cf.compositor::ensure-scene-node compositor surface)
   (cf:surface-scene-node surface))
 
 (deftest a-surface-named-as-the-pointer-image-is-never-drawn
   (with-compositor (compositor :width 64 :height 64)
     (let* ((seat (cf:compositor-seat compositor))
-           (owner (make-instance 'cf.backend.headless:cf-compositor
+           (owner (make-instance 'cf.compositor:cf-compositor
                                  :client nil :id 3 :interface nil :version 3
-                                 :surface-class 'cf.backend.headless:cf-surface
-                                 :headless compositor))
+                                 :surface-class 'cf.compositor:cf-surface
+                                 :core compositor))
            ;; Ordinary order: the client names its cursor surface, then commits it.
            (named-first (cursor-image-surface))
            ;; The order the protocol also allows: commit, then name.  This one can leave
@@ -382,7 +382,7 @@ cursor image."
           "and naming it takes the node back")
       (ok (null (node-for compositor committed-first))
           "and the next commit does not bring it back")
-      (ok (cf.backend.headless:surface-pointer-image-p committed-first)
+      (ok (cf.compositor:surface-pointer-image-p committed-first)
           "because the surface is recorded as a pointer image for good"))))
 
 (deftest a-client-cursor-image-needs-pixels-to-be-drawn
@@ -977,18 +977,18 @@ COMPOSITOR supplies the scene.  Returns (values surface node)."
           (ok (eq c (srv:seat-keyboard-focus (cf:compositor-seat compositor))))
           ;; C's window closes: it leaves both the scene and the history.
           (setf (srv:surface-mapped-p c) nil)
-          (cf.backend.headless::prune-surfaces compositor)
+          (cf.compositor::prune-surfaces compositor)
           (ok (eq b (srv:seat-keyboard-focus (cf:compositor-seat compositor)))
               "the keys go to the most recently focused window that is still there")
           (ok (equal (list b a) (cf:compositor-focus-stack compositor))
               "and the closed window is out of the stack")
           ;; Closing the new front passes them on again, to the last one.
           (setf (srv:surface-mapped-p b) nil)
-          (cf.backend.headless::prune-surfaces compositor)
+          (cf.compositor::prune-surfaces compositor)
           (ok (eq a (srv:seat-keyboard-focus (cf:compositor-seat compositor))))
           ;; The last window leaving clears the focus rather than keeping a ghost.
           (setf (srv:surface-mapped-p a) nil)
-          (cf.backend.headless::prune-surfaces compositor)
+          (cf.compositor::prune-surfaces compositor)
           (ok (null (srv:seat-keyboard-focus (cf:compositor-seat compositor))))
           (ok (null (cf:compositor-focus-stack compositor))))))))
 
@@ -1194,7 +1194,7 @@ COMPOSITOR supplies the scene.  Returns (values surface node)."
 
 (defun surface-with-buffer (&key (width 100) (height 50))
   "A cf-surface with a buffer of a known size, and nothing else."
-  (let ((surface (make-instance 'cf.backend.headless:cf-surface
+  (let ((surface (make-instance 'cf.compositor:cf-surface
                                 :client nil :id 11 :interface nil :version 1))
         (buffer (make-instance 'srv:shm-buffer
                                :pool nil :offset 0

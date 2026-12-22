@@ -35,7 +35,7 @@
 ;;;; sleep after *SLEEP-INHIBITOR-GRACE-SECONDS* and says so, because holding a machine
 ;;;; awake for a frame that will never be painted is worse than sleeping unlocked.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 ;;; ---------------------------------------------------------------------------
 ;;; The hooks
@@ -55,7 +55,7 @@ RELEASE-SLEEP-INHIBITOR once the locked frame is presented, which is what keeps 
 sleep waiting.  NIL means nothing more is coming -- the session is already locked, no
 lock program is configured, or it would not start -- so a sleep that is waiting is
 released at once rather than held for a frame that will never be painted.")
-  (:method ((compositor headless-compositor) starting-p)
+  (:method ((compositor compositor) starting-p)
     (declare (ignore compositor))
     (srv:log-message :info "logind: the machine is ~:[waking~;going to sleep~]"
                      starting-p)
@@ -67,7 +67,7 @@ released at once rather than held for a frame that will never be painted.")
 
 This is the same request the idle timeout makes, arriving from the session manager
 instead of from a person's absence; the framework's method only logs.")
-  (:method ((compositor headless-compositor))
+  (:method ((compositor compositor))
     (declare (ignore compositor))
     (srv:log-message :info "logind: the session has been asked to lock")))
 
@@ -78,7 +78,7 @@ instead of from a person's absence; the framework's method only logs.")
 The session lock belongs to a client, so a compositor cannot release it and the
 framework's method only logs.  What a compositor with a lock client can do about it is
 that client's business, not this hook's.")
-  (:method ((compositor headless-compositor))
+  (:method ((compositor compositor))
     (declare (ignore compositor))
     (srv:log-message :info "logind: the session has been asked to unlock")))
 

@@ -19,7 +19,7 @@
 ;;;; change, and the virtual injection calls take protocol units directly so a
 ;;;; test can name exactly what it expects on the wire.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 ;;; ---------------------------------------------------------------------------
 ;;; Unit conversions from libinput

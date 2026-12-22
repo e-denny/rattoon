@@ -17,7 +17,7 @@
 ;;;; the same surface's scene transform instead of being hit-tested again.  The
 ;;;; pointer's cursor node is never moved by touch.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 ;;; ---------------------------------------------------------------------------
 ;;; Hit testing and surface-local conversion

@@ -19,11 +19,11 @@
 ;;;; The server owns both protocol state machines and the context object; the
 ;;;; association between a context and the text input it was activated for is
 ;;;; kept in the context by the server and the compositor's list of active
-;;;; associations is a slot on HEADLESS-COMPOSITOR.  Only the first live input
+;;;; associations is a slot on COMPOSITOR.  Only the first live input
 ;;;; method client is used: a session has one keyboard and one input method, and
 ;;;; choosing among several is policy this framework does not need yet.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 ;;; ---------------------------------------------------------------------------
 ;;; Finding the compositor and the input method
@@ -146,7 +146,7 @@ A text input that is focused and enabled gets a context (activating one when
 there was none) and its state resent; one that is not enabled or not focused
 causes any existing context to be deactivated.  Returns NIL."
   (let ((compositor (compositor-of-text-input object)))
-    (when (typep compositor 'headless-compositor)
+    (when (typep compositor 'compositor)
       (if (and (srv:text-input-surface object)
                (srv:text-input-current-enabled-p object))
           (let ((context (bridge-context compositor object)))
@@ -167,7 +167,7 @@ disabled, so there is nothing to activate until the client commits enable; only
 the leave needs to end the context.  Returns NIL."
   (when (null surface)
     (let ((compositor (compositor-of-text-input object)))
-      (when (typep compositor 'headless-compositor)
+      (when (typep compositor 'compositor)
         (bridge-deactivate compositor object))))
   nil)
 
@@ -177,7 +177,7 @@ the leave needs to end the context.  Returns NIL."
 The object still knows its seat while this runs, so the compositor can be found
 and the input method told its context is over.  Returns NIL."
   (let ((compositor (compositor-of-text-input object)))
-    (when (typep compositor 'headless-compositor)
+    (when (typep compositor 'compositor)
       (bridge-deactivate compositor object)))
   nil)
 
@@ -261,6 +261,6 @@ association can be removed from the right compositor; a context whose text input
 is already gone has no framework list left to clean.  Returns NIL."
   (let* ((object (srv:input-method-context-text-input context))
          (compositor (and object (compositor-of-text-input object))))
-    (when (typep compositor 'headless-compositor)
+    (when (typep compositor 'compositor)
       (bridge-remove-context compositor context)))
   nil)

@@ -4,7 +4,7 @@
 ;;;; State dump: one readable snapshot of a compositor for a bug report, an
 ;;;; interactive session or a crash report.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 (defun dump-state (compositor &optional (stream *standard-output*))
   "Write a readable snapshot of COMPOSITOR's display, outputs and surfaces.

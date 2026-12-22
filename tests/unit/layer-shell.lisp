@@ -577,22 +577,22 @@ SOCKET."
 (defmacro with-layer-compositor ((compositor &key (width 1000) (height 600)
                                             class)
                                  &body body)
-  "A headless compositor on a private socket, and a quiet server.
+  "A compositor on a private socket, and a quiet server.
 
 COMPOSITOR is the variable BODY sees.  WIDTH and HEIGHT are its layout size, 1000 by
-600 by default, and CLASS is the compositor class, HEADLESS-COMPOSITOR unless a test
-needs one that records an event.  The socket lives in a fresh private runtime
+600 by default, and CLASS is the compositor class, CF:COMPOSITOR unless a test needs
+one that records an event.  The socket lives in a fresh private runtime
 directory, removed when BODY finishes, and the server logs at :warn so a passing run
 stays quiet."
   (let ((directory (gensym "DIRECTORY")))
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
        (unwind-protect
-            (let ((,compositor (cf:make-headless-compositor
+            (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height
                                 :display-name "layer-test-0"
                                 :runtime-dir ,directory
-                                :compositor-class ,(or class ''cf:headless-compositor))))
+                                :compositor-class ,(or class ''cf:compositor))))
               (unwind-protect (locally ,@body)
                 (srv:close-display (cf:compositor-display ,compositor))))
          (ignore-errors (uiop:delete-directory-tree (pathname ,directory)
@@ -624,14 +624,14 @@ newest first, so the first element is the latest configure."
 
 MAPPED, true by default, decides whether the surface gets a scene node.  The surface is
 marked committed either way, and its owner is a fresh CF-COMPOSITOR with COMPOSITOR in
-its headless slot, because the framework walks from a surface to its compositor through
+its core slot, because the framework walks from a surface to its compositor through
 the owner.  Returns the scene node, or NIL when MAPPED is false."
   (setf (cf:compositor-surfaces compositor)
         (append (cf:compositor-surfaces compositor) (list surface)))
   (setf (srv:surface-owner surface)
         (make-instance 'cf:cf-compositor :client (srv::resource-client surface)
                                          :id (incf *fake-id*) :interface nil
-                                         :version 1 :headless compositor))
+                                         :version 1 :core compositor))
   (setf (srv:surface-committed-p surface) t
         (srv:surface-mapped-p surface) mapped)
   (when mapped
@@ -839,7 +839,7 @@ the scene node."
       (ok (> (node-index compositor window) (node-index compositor background-node))
           "with nothing above the windows, a raise is a raise"))))
 
-(defclass area-recording-compositor (cf:headless-compositor)
+(defclass area-recording-compositor (cf:compositor)
   ((areas :initform nil :accessor recording-areas))
   (:documentation
    "A compositor that records each usable area it is told about, newest first."))

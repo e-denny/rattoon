@@ -142,7 +142,7 @@ codes whose press the grab consumed, so that their releases are consumed too.
 
 It does not move or resize anything: it decides who hears each event, and it
 ends when the popup is dismissed.  GRAB-MOTION, GRAB-BUTTON and GRAB-KEY are
-specialised by the compositor (cf.backend.headless), which is where the pointer,
+specialised by the compositor (cf.compositor), which is where the pointer,
 the scene and the popup's stack are."))
 
 (defun begin-popup-grab (popup &key (button #x110))

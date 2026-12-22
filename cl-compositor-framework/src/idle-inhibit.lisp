@@ -16,7 +16,7 @@
 ;;;; SURFACE-IDLE-INHIBITED-P is that judgement, and keeping it there means the
 ;;;; module that owns the surface and the inhibitors owns the rule.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 (defgeneric idle-inhibited-p (compositor)
   (:documentation
@@ -27,6 +27,6 @@ surface that is unmapped or destroyed does not count, because the protocol does 
 honour an inhibitor whose surface is not visible.  There is no idle timeout in this
 compositor yet, so nothing calls this in the frame loop; it is the state a timer or
 lock flow will consult, and the tests call it directly.")
-  (:method ((compositor headless-compositor))
+  (:method ((compositor compositor))
     (loop for surface in (compositor-surfaces compositor)
           thereis (srv:surface-idle-inhibited-p surface))))

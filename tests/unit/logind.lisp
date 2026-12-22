@@ -23,7 +23,7 @@
                 #:signal-message
                 #:write-octets)
   (:documentation
-   "Tests for cf.backend.headless's logind monitor: the signals and the hooks."))
+   "Tests for cf.compositor's logind monitor: the signals and the hooks."))
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   #+sbcl (sb-ext:add-package-local-nickname :cf :cf :wayland.test.logind)
@@ -40,7 +40,7 @@
 ;;; environment, and two macros that put a scripted broker on the other end of a socket
 ;;; pair.
 
-(defclass recording-compositor (cf:headless-compositor)
+(defclass recording-compositor (cf:compositor)
   ((sleeps :initform nil :accessor recording-sleeps)
    (locks :initform 0 :accessor recording-locks)
    (unlocks :initform 0 :accessor recording-unlocks)
@@ -49,7 +49,7 @@
    "A compositor whose three logind hooks are recorded instead of performed.
 
 The display is not needed for these tests, because no hook draws anything, so instances are
-made with a NIL display rather than through MAKE-HEADLESS-COMPOSITOR, which would open a
+made with a NIL display rather than through CF:MAKE-COMPOSITOR, which would open a
 socket for a subject that never uses one."))
 
 (defmethod cf:prepare-for-sleep ((compositor recording-compositor) starting-p)
@@ -211,7 +211,7 @@ the way out.  Returns the value of the last form in BODY."
            (let ((connection nil) (asked :none) (asked-fds :none))
              (write-octets broker (logind-script))
              (setf connection (dbus:connect-fd client))
-             (let ((cf.backend.headless:*logind-connector*
+             (let ((cf.compositor:*logind-connector*
                      (lambda (&key address unix-fd)
                        (setf asked address asked-fds unix-fd)
                        connection)))
@@ -389,7 +389,7 @@ the way out.  Returns the value of the last form in BODY."
                          "org.freedesktop.login1.Manager" "PrepareForSleep"
                          :signature "b" :arguments '(t)))
       (setf (recording-prepares compositor) t)
-      (let ((cf.backend.headless:*sleep-inhibitor-grace-seconds* 0.0)
+      (let ((cf.compositor:*sleep-inhibitor-grace-seconds* 0.0)
             (held (cf:logind-monitor-inhibit-fd monitor)))
         (cf:poll-logind-monitor monitor)
         (ok (ffi:fd-open-p held) "the frame has until the deadline to arrive")

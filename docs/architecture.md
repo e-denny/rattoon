@@ -36,7 +36,7 @@ cl-wayland-project/
 │   ├── cl-compositor-framework.asd
 │   └── src/  package.lisp  render.lisp  render-pixman.lisp  render-gles2.lisp
 │             scene.lisp  grab.lisp  keybindings.lisp  xkb.lisp  png.lisp
-│             headless.lisp  nested.lisp  drm.lisp  session.lisp  vt.lisp
+│             compositor.lisp  headless.lisp  nested.lisp  drm.lisp  session.lisp  vt.lisp
 │             libinput.lisp  switcher.lisp  font.lisp
 │       ├── backend/   (phase 3+) protocol.lisp headless.lisp nested.lisp drm.lisp
 │       │              libinput.lisp multi.lisp session.lisp
@@ -74,9 +74,8 @@ One ASDF system per directory; each system declares the protocols it needs, so a
 does not compile the world.
 
 The framework's files are flat (`render.lisp`, `render-pixman.lisp`, `render-gles2.lisp`,
-`scene.lisp`, `xkb.lisp`, `png.lisp`,
-`headless.lisp`) and will move into `render/`, `scene/` and `backend/` when there is more than
-one of each; the module tree drawn below the core is the plan for phases 2b-5, and 2b's part of
+`scene.lisp`, `xkb.lisp`, `png.lisp`, `compositor.lisp`, `headless.lisp`) and will move into
+`render/`, `scene/` and `backend/` when there is more than one of each; the module tree drawn below the core is the plan for phases 2b-5, and 2b's part of
 it (damage, buffer age, scale and transforms) landed inside `render-pixman.lisp`, `scene.lisp`
 and the two backends rather than as the separate `cf.render.damage` module the table in
 `docs/framework.md` §1 still lists.  Phase 5a split the first of those out: `render.lisp` is
@@ -85,7 +84,9 @@ renderer is a second implementation of it.  Phase 5d added the framework's first
 module since the server's own: `dmabuf.lisp` is `cf.dmabuf`, `zwp_linux_dmabuf_v1`'s global,
 params state machine and `wl_buffer`s (D77), while the renderer's half of an import lives on
 the buffer (`cf.render`'s `dmabuf-buffer` and its per-renderer `EGLImage`) rather than in a
-module of its own.
+module of its own.  `compositor.lisp` is `cf.compositor`, the shared compositor core split out
+of the headless backend (D287): display, outputs, scene and seat wiring, focus, frame loop,
+readback and input injection, with `headless.lisp` left as the thin memory-target adapter.
 
 What is built, so a reader can tell the shape from the plan: the core (`wayland.wire`,
 `wayland.ffi`, `wayland.object`, `wayland.io`, `wayland.reactor`, `wayland.protocol`,
@@ -97,7 +98,7 @@ the error policy, flush batching with backpressure, and teardown, plus a demo se
 `wayland-info` can talk to. In phase 2a the server gained `wl_shm` (pools, buffers, formats,
 validation, the pool/buffer lifetime rule) and the `wl_compositor`/`wl_surface` state machine
 (attach, damage, frame, commit, destroy, regions stored and ignored), and the framework gained
-its first code: a pixman renderer, a headless compositor that draws committed surfaces into an
+its first code: a pixman renderer, a compositor core that draws committed surfaces into an
 in-memory target, `read-pixels`/`frame-pixel`, and a PNG writer. Phase 3a added `xdg-shell` v1
 (`xdg_wm_base`, `xdg_surface`, `xdg_toplevel`) and the three `wl_surface` commit hooks a shell
 role needs, so a real client can open a window. Phase 3b added `wl_seat` v4 with `wl_pointer`
@@ -112,7 +113,7 @@ serial the display issued and the shell validated) and `cf.keybindings` (a table
 before the focused client, with Alt+Esc and Alt+F1 by default), so a window can be moved,
 resized and cycled. Phase 3e completed the client library (surfaces and regions, shm pools,
 buffers and descriptor sending, seat devices, the xdg-shell toplevel handshake) and added
-`cf.backend.nested`: a headless compositor whose frame goes into a parent compositor's shm
+`cf.backend.nested`: a compositor core whose frame goes into a parent compositor's shm
 buffer and whose input devices are the parent's seat, with two function slots
 (`frame-preparer`/`frame-presenter`) as the whole backend seam. Two sockets, one image, a real
 client inside the nested session -- clause 15. Phase 4a added `cf.backend.drm` v0: libdrm

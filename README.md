@@ -114,8 +114,8 @@ What exists:
   and stacking, hit testing that honours input regions, a cascade placement policy behind
   `cf:on-new-toplevel`, and a built-in cursor composited last. The demo server offers two dummy
   globals so `wayland-info` has something true to print.
-- `cl-compositor-framework` — a pixman renderer (the reference), a headless compositor that
-  draws committed surfaces into an in-memory target and offers `wl_compositor`, `wl_shm`,
+- `cl-compositor-framework` — a pixman renderer (the reference), a shared compositor core
+  (`cf.compositor`) that draws committed surfaces into an in-memory target by default and offers `wl_compositor`, `wl_shm`,
   `wl_output`, `xdg_wm_base` and `wl_seat`, `read-pixels`, a PNG writer, `cf.input`
   (generated keymaps, keycodes, modifier state), `cf.scene` (buffer/rect/image nodes, hit
   testing, a software cursor), `cf.grab`, `cf.keybindings`, and `cf.backend.nested` (our
@@ -137,7 +137,7 @@ What exists:
   bitmap font with a validated table of printable ASCII), and the renderer tracks damage, applies
   buffer scale and the eight buffer
   transforms, and culls what an opaque window hides. `cf.dbus` is a D-Bus client spoken
-  over the socket rather than linked, and the headless backend's `logind.lisp` uses it to
+  over the socket rather than linked, and the compositor core's `logind.lisp` uses it to
   subscribe to logind's `PrepareForSleep` and the session's `Lock`/`Unlock`, including the
   delay inhibitor that makes a sleep wait for the locked frame (D175, D176).  `wl_subcompositor`
   and `wl_subsurface` let a client build one window out of several surfaces, with the
@@ -583,7 +583,7 @@ PNG.
 From the REPL, the same compositor is a few lines:
 
 ```lisp
-(defvar *c* (cf:make-headless-compositor :width 512 :height 512))
+(defvar *c* (cf:make-compositor :width 512 :height 512 :target t))
 (wayland.server:run (cf:compositor-display *c*))     ; serve clients
 (cf:frame-pixel *c* 10 20)                           ; one pixel, 0xAARRGGBB
 (cf:write-frame-png *c* "/tmp/frame.png")

@@ -158,7 +158,7 @@ the frontmost node is not a buffer node, and so has no surface."
 (let* ((client (or (uiop:getenv "WESTON_CLIENT")
                    (error "WESTON_CLIENT is not set")))
        (log-dir (uiop:getenv "FOCUS_LOG_DIR"))
-       (compositor (cf:make-headless-compositor :width 800 :height 600
+       (compositor (cf:make-compositor :target t :width 800 :height 600
                                                 :background *background*))
        (display (cf:compositor-display compositor))
        (processes '()))

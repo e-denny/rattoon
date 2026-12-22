@@ -16,7 +16,7 @@
 ;;;; client is that the shape it named is honoured and that the pointer points with
 ;;;; the right corner, not that every CSS name has unique art.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 (defparameter +cursor-shape-size+ 16
   "The side of every cursor-shape picture, in layout pixels.

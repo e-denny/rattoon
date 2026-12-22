@@ -317,7 +317,7 @@ already printing."
 WIDTH and HEIGHT size its output.  The parent's keybindings are cleared on purpose
 (see the header): a parent that bound Alt+Esc would swallow the key before its client --
 this session -- ever saw it."
-  (let ((parent (cf:make-headless-compositor :width width :height height
+  (let ((parent (cf:make-compositor :target t :width width :height height
                                              :display-name "parity-parent"
                                              :runtime-dir (uiop:getenv "XDG_RUNTIME_DIR")
                                              :background *background*)))
@@ -720,9 +720,9 @@ hundreds of lines of protocol."
          ;;    rectangle.  Measured by wrapping the presenter.
          (when *parent*
            (let* ((compositor *inner*)
-                  (presenter (cf.backend.headless:compositor-frame-presenter compositor))
+                  (presenter (cf.compositor:compositor-frame-presenter compositor))
                   (lit '()))
-             (setf (cf.backend.headless:compositor-frame-presenter compositor)
+             (setf (cf.compositor:compositor-frame-presenter compositor)
                    (lambda (inner target damage)
                      (declare (ignore target))
                      (push (lit-pixel-count inner) lit)
@@ -737,7 +737,7 @@ hundreds of lines of protocol."
                     (check (and (>= (length lit) 3) (every #'plusp lit))
                            "the frame handed to the presenter was already painted ~S"
                            (reverse (subseq lit 0 (min 3 (length lit))))))
-               (setf (cf.backend.headless:compositor-frame-presenter compositor)
+               (setf (cf.compositor:compositor-frame-presenter compositor)
                      presenter))))
 
          ;; 10. The pointer's picture follows the client.
@@ -825,7 +825,7 @@ hundreds of lines of protocol."
          ;;     keeps it out of the scene for good.  The terminal started by
          ;;     Alt+Shift+Return sets one as soon as the pointer is over it.
          (let* ((surfaces (cf:compositor-surfaces *inner*))
-                (images (remove-if-not #'cf.backend.headless:surface-pointer-image-p
+                (images (remove-if-not #'cf.compositor:surface-pointer-image-p
                                        surfaces))
                 (drawn (remove-if-not #'cf:surface-scene-node images)))
            (check images "a client named a cursor surface (~D of ~D surface(s))"

@@ -47,10 +47,10 @@ that is running rather than naming it on every call.")
    ;; The framework output this model describes: its target, its scale and its
    ;; exclusive zones.  NIL for an output this compositor only models, which a test
    ;; that wants a second screen without a backend uses.
-   (headless :initarg :headless :initform nil :accessor output-headless)
+   (framework :initarg :framework :initform nil :accessor output-framework)
    ;; The card's screen behind it, when a VT session drives this output: the object whose
    ;; connector is programmed and whose mode a configuration may change.  NIL for a
-   ;; headless or nested output, which has no connector.
+   ;; memory or nested output, which has no connector.
    (screen :initform nil :accessor output-screen)
    ;; True for an output this compositor made of memory rather than found on a card:
    ;; ADD-VIRTUAL-OUTPUT's, so REMOVE-VIRTUAL-OUTPUT can tell one it may take away from
@@ -64,17 +64,17 @@ coordinates, and the region tree is positioned at the output's own place in the
 compositor's layout space, so a second output's windows are not at the first one's
 coordinates.  REGIONS is a list of top-level REGION-NODEs -- normally one region
 covering the screen, or a split of several -- and the first leaf is the primary region,
-which is where a window goes when nothing else is asked for.  HEADLESS is the framework
+which is where a window goes when nothing else is asked for.  FRAMEWORK is the framework
 output behind it, or NIL for one only this model knows."))
 
 (defun make-rattoon-output (&key (name "output-1") (x 0) (y 0) (width 1280) (height 800)
                                  (scale 1) (workspace-count 9) (grouping :desktops)
-                                 (lifecycle :fixed) (minimum 1) layout headless screen
+                                 (lifecycle :fixed) (minimum 1) layout framework screen
                                  virtual-p)
   "An output named NAME at X, Y, WIDTH by HEIGHT, with WORKSPACE-COUNT groups.
 
 X and Y place the output in the compositor's layout space and default to the origin, so
-a second output beside the first is at its right-hand edge.  HEADLESS is the framework
+a second output beside the first is at its right-hand edge.  FRAMEWORK is the framework
 output this model describes, or NIL for one only this model knows.  The output has one
 region covering it, holding WORKSPACE-COUNT groups named \"1\" through the count,
 each with the region's LAYOUT.  GROUPING is :DESKTOPS by default, so the output behaves
@@ -96,14 +96,14 @@ WORKSPACE-COUNT must be positive.  Returns the output."
     (let ((output (make-instance 'rattoon-output
                                  :name name :x x :y y :width width :height height
                                  :scale scale
-                                 :headless headless
+                                 :framework framework
                                  :virtual-p (and virtual-p t)
                                  :regions (list region))))
       (setf (region-output region) output
             (output-screen output) screen)
       output)))
 
-(defclass rattoon-compositor (cf:headless-compositor)
+(defclass rattoon-compositor (cf:compositor)
   ((outputs :initform nil :accessor compositor-outputs)
    (focused-output :initform nil :accessor focused-output)
    (state-file :initform nil :accessor compositor-state-file)
@@ -236,12 +236,12 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    ;; when this session has no system bus or no logind session (LOGIND.lisp).
    (logind-monitor :initform nil :accessor compositor-logind-monitor))
   (:documentation
-   "A headless compositor whose placement policy is regions, groups and frames.
+   "A compositor core whose placement policy is regions, groups and frames.
 
 OUTPUTS is the list of RATTOON-OUTPUT objects, and FOCUSED-OUTPUT is the one that has
 the keyboard.  STATE-FILE is the file this session remembers its selections in, or NIL
-for a session that should not touch the disk.  The framework's headless compositor is
-one output; the model here already separates output, region, group and frame so that a
+for a session that should not touch the disk.  The framework's compositor core is one
+output; the model here already separates output, region, group and frame so that a
 second output or a split screen is another object, not a rewrite."))
 
 (defun initialize-rattoon (compositor &key width height (workspace-count 9)
@@ -259,22 +259,22 @@ non-NIL and holds a state this build understands, RESTORE-WORKSPACE true shows t
 each output was showing when the file was written; the default is NIL, so a session
 starts on the first group of each output unless a caller asks for the remembered one.
 Makes COMPOSITOR *COMPOSITOR* and returns it."
-  (let ((outputs (loop for headless in (cf:compositor-outputs compositor)
+  (let ((outputs (loop for framework in (cf:compositor-outputs compositor)
                        for index from 0
                        collect (make-rattoon-output
                                 :name (if (zerop index)
                                           name
-                                          (cf:output-name headless))
-                                :x (cf:output-x headless)
-                                :y (cf:output-y headless)
-                                :width (cf:output-width headless)
-                                :height (cf:output-height headless)
-                                :scale (cf:output-scale headless)
+                                          (cf:output-name framework))
+                                :x (cf:output-x framework)
+                                :y (cf:output-y framework)
+                                :width (cf:output-width framework)
+                                :height (cf:output-height framework)
+                                :scale (cf:output-scale framework)
                                 :workspace-count workspace-count
                                 :grouping grouping
                                 :lifecycle lifecycle
                                 :minimum minimum
-                                :headless headless))))
+                                :framework framework))))
     (setf (compositor-outputs compositor)
           (or outputs
               ;; A compositor made without a framework output -- a test that only
@@ -294,6 +294,7 @@ Makes COMPOSITOR *COMPOSITOR* and returns it."
 (defun make-rattoon (&key (width 1280) (height 800) (scale 1) (workspace-count 9)
                           (grouping :desktops) (lifecycle :fixed) (minimum 1)
                           (output-name "output-1")
+                          (target t)
                           (background #xFF000000)
                           (display-name "rattoon-1")
                           (runtime-dir (uiop:getenv "XDG_RUNTIME_DIR"))
@@ -315,15 +316,19 @@ output's grouping model: :DESKTOPS (the default) or :TAGS.
 
 SCANOUT-FORMATS, SCANOUT-DEVICE and MAIN-DEVICE describe the primary plane and the
 GPU when a session has them; a session that renders into memory passes none of them.
-STATE-FILE is where the selections are remembered, and NIL keeps a session from
-touching the disk; RESTORE-WORKSPACE true starts on the group the file remembers rather
-than on the output's first group (D218).
+TARGET is the primary output's target: T makes a renderer-allocated memory target,
+NIL leaves it for a backend frame hook (the VT path passes NIL), and a render target is
+used as given.  STATE-FILE is where the selections are remembered, and NIL keeps a
+session from touching the disk; RESTORE-WORKSPACE true starts on the group the file
+remembers rather than on the output's first group (D218).
 
 Installs the default keybindings and makes the new compositor *COMPOSITOR*.  Returns
 the compositor."
   (initialize-rattoon
-   (cf:make-headless-compositor
+   (cf:make-compositor
     :width width :height height :scale scale
+    :target target
+    :output-name output-name
     :background background
     :display-name display-name
     :runtime-dir (or runtime-dir (uiop:getenv "XDG_RUNTIME_DIR"))
@@ -591,7 +596,7 @@ answer HDMI's main rather than the first main there is."
   "COMPOSITOR's output called NAME, or NIL.
 
 An output's name comes from the backend -- a DRM session names it after the connector it
-programmed, and a headless or nested session calls it \"output-1\" -- and it is what a
+programmed, and a memory or nested session calls it \"output-1\" -- and it is what a
 configuration's (output ...) section and a rule's :OUTPUT key mean.  Compared
 case-insensitively, because a connector name is a label rather than a symbol."
   (and name
@@ -718,20 +723,20 @@ the default tree a new output starts with may not have them."
                  :width (or width (and last (output-width last)))
                  :height (or height (and last (output-height last)))
                  :scale scale))
-         (headless (find state (cf:compositor-outputs compositor)
+         (framework (find state (cf:compositor-outputs compositor)
                          :key #'cf:output-global :test #'eql))
          (output (make-rattoon-output
-                  :name (cf:output-name headless)
-                  :x (cf:output-x headless)
-                  :y (cf:output-y headless)
-                  :width (cf:output-width headless)
-                  :height (cf:output-height headless)
-                  :scale (cf:output-scale headless)
+                  :name (cf:output-name framework)
+                  :x (cf:output-x framework)
+                  :y (cf:output-y framework)
+                  :width (cf:output-width framework)
+                  :height (cf:output-height framework)
+                  :scale (cf:output-scale framework)
                   :workspace-count workspace-count
                   :grouping grouping
                   :lifecycle lifecycle
                   :minimum minimum
-                  :headless headless
+                  :framework framework
                   :screen screen
                   :virtual-p virtual-p)))
     (setf (compositor-outputs compositor)
@@ -753,7 +758,7 @@ framework's own answer is the output that is left."
     (error "REMOVE-OUTPUT needs a running compositor"))
   (when (= 1 (length (compositor-outputs compositor)))
     (error "REMOVE-OUTPUT refused: a compositor keeps at least one output"))
-  (let ((headless (output-headless output))
+  (let ((framework (output-framework output))
         (primary (output-primary-region (first (compositor-outputs compositor)))))
     ;; What the screen was doing is remembered before its windows are filed away, so a
     ;; monitor that comes back is the screen it was rather than a fresh one.
@@ -772,8 +777,8 @@ framework's own answer is the output that is left."
         (dolist (frame (append (container-frames (workspace-frames group))
                                (workspace-floating-frames group)))
           (hide-frame-decoration frame))))
-    (when headless
-      (let ((global (cf:output-global headless)))
+    (when framework
+      (let ((global (cf:output-global framework)))
         (cf:remove-output-global compositor global)))
     (setf (compositor-outputs compositor)
           (remove output (compositor-outputs compositor)))
@@ -797,7 +802,7 @@ framework's own answer is the output that is left."
   "Add a virtual output to COMPOSITOR and return it.
 
 A virtual output is an ordinary framework output rendered into memory -- the
-headless backend's target, a wl_output global, its own regions and groups, its
+framework output's target, a wl_output global, its own regions and groups, its
 own exclusive zones and cascade -- so it can be placed, split, targeted by rules
 and captured like a physical screen, but it is not on any card and no connector
 controls its mode.  NAME defaults to the first free \"virtual-N\"; WIDTH and
@@ -1364,18 +1369,18 @@ the geometry to each output, resizes its region tree to match and returns true w
 anything changed, so the caller can lay the outputs out again."
   (let ((changed nil))
     (dolist (output (compositor-outputs compositor))
-      (let ((headless (output-headless output)))
-        (when headless
-          (unless (and (= (cf:output-width headless) (output-width output))
-                       (= (cf:output-height headless) (output-height output))
-                       (= (cf:output-x headless) (output-x output))
-                       (= (cf:output-y headless) (output-y output))
-                       (= (cf:output-scale headless) (output-scale output)))
-            (setf (output-width output) (cf:output-width headless)
-                  (output-height output) (cf:output-height headless)
-                  (output-x output) (cf:output-x headless)
-                  (output-y output) (cf:output-y headless)
-                  (output-scale output) (cf:output-scale headless))
+      (let ((framework (output-framework output)))
+        (when framework
+          (unless (and (= (cf:output-width framework) (output-width output))
+                       (= (cf:output-height framework) (output-height output))
+                       (= (cf:output-x framework) (output-x output))
+                       (= (cf:output-y framework) (output-y output))
+                       (= (cf:output-scale framework) (output-scale output)))
+            (setf (output-width output) (cf:output-width framework)
+                  (output-height output) (cf:output-height framework)
+                  (output-x output) (cf:output-x framework)
+                  (output-y output) (cf:output-y framework)
+                  (output-scale output) (cf:output-scale framework))
             (setf changed t)))))
     (when changed
       ;; The usable area is computed from the output's size, so growing an output
@@ -1394,8 +1399,8 @@ caller has to lay out again; an unchanged area costs one comparison."
   (let ((changed nil))
     (dolist (output (compositor-outputs compositor))
       (multiple-value-bind (x y width height)
-          (if (output-headless output)
-              (cf:layer-usable-area compositor :output (output-headless output))
+          (if (output-framework output)
+              (cf:layer-usable-area compositor :output (output-framework output))
               (values 0 0 (output-width output) (output-height output)))
         (let ((area (list x y width height)))
           (unless (equal area (output-usable-area output))
@@ -1413,7 +1418,7 @@ WIDTH and HEIGHT are layout coordinates, which is the space a configuration spea
 output asks its connector for exactly (WIDTH x SCALE) by (HEIGHT x SCALE) device pixels and
 keeps the size only if the monitor offers that mode: a mode the card does not have leaves
 the screen as it was and answers NIL, because naming a mode a monitor cannot show is a
-mistake to report rather than a reason to refuse the session.  A headless or nested output
+mistake to report rather than a reason to refuse the session.  A memory or nested output
 has no connector, so the size is simply the output's.  The model's size, its framework
 output and -- through SYNC-OUTPUT-SIZE at the caller -- its region tree follow."
   (let* ((screen (output-screen output))
@@ -1430,9 +1435,9 @@ output and -- through SYNC-OUTPUT-SIZE at the caller -- its region tree follow."
       (return-from set-output-mode nil))
     (setf (output-width output) width
           (output-height output) height)
-    (let ((headless (output-headless output)))
-      (when headless
-        (cf:resize-output headless width height)))
+    (let ((framework (output-framework output)))
+      (when framework
+        (cf:resize-output framework width height)))
     t))
 
 (defun layout-size-for-mode (width height scale)
@@ -1453,17 +1458,17 @@ layout space drew a whole session one scale too large (D235)."
 
 A card's mode is in device pixels, so with a new scale the layout size of a VT output is
 its mode over the scale, and that is the size the model and the framework output take.  A
-headless or nested output keeps its layout size and draws into a larger or smaller target.
+memory or nested output keeps its layout size and draws into a larger or smaller target.
 A caller that has also named a mode applies the scale first, so the mode decides the final
 size."
   (unless (and (realp scale) (plusp scale))
     (error "SCALE must be a positive number, not ~S" scale))
   (unless (= scale (output-scale output))
     (let ((screen (output-screen output))
-          (headless (output-headless output)))
+          (framework (output-framework output)))
       (setf (output-scale output) scale)
-      (when headless
-        (cf:set-output-scale headless scale))
+      (when framework
+        (cf:set-output-scale framework scale))
       (when screen
         (multiple-value-bind (layout-width layout-height)
             (layout-size-for-mode (vt:vt-output-width screen)
@@ -1471,8 +1476,8 @@ size."
                                   scale)
           (setf (output-width output) layout-width
                 (output-height output) layout-height)
-          (when headless
-            (cf:resize-output headless layout-width layout-height))))))
+          (when framework
+            (cf:resize-output framework layout-width layout-height))))))
   output)
 
 (defun relayout-outputs (&optional (compositor *compositor*))
@@ -1486,10 +1491,10 @@ and every layout follow from the new positions, and the wl_output and xdg-output
 go out because a client's idea of where the output is has changed."
   (let ((x 0))
     (dolist (output (compositor-outputs compositor))
-      (let ((headless (output-headless output)))
+      (let ((framework (output-framework output)))
         (setf (output-x output) x)
-        (when headless
-          (setf (cf:output-x headless) x)))
+        (when framework
+          (setf (cf:output-x framework) x)))
       (incf x (output-width output)))
     (when (compositor-outputs compositor)
       (cf:update-output-events compositor))
@@ -1525,10 +1530,10 @@ rule wins, as window rules do."
   (let ((surface (srv:zwlr-layer-surface-v1-surface layer-surface)))
     (and surface (cf:surface-output surface))))
 
-(defun model-output-for (compositor headless-output)
-  "COMPOSITOR's model output for the framework output HEADLESS-OUTPUT, or NIL."
-  (find headless-output (compositor-outputs compositor)
-        :key #'output-headless :test #'eq))
+(defun model-output-for (compositor framework-output)
+  "COMPOSITOR's model output for the framework output FRAMEWORK-OUTPUT, or NIL."
+  (find framework-output (compositor-outputs compositor)
+        :key #'output-framework :test #'eq))
 
 (defun output-fullscreen-window-p (compositor output)
   "Whether a visible window on OUTPUT is fullscreen.
@@ -2097,7 +2102,7 @@ group, layout or floating placement (PLACE-NEW-WINDOW).  Returns its scene node.
     ;; it.  A rule may still name another output or region, and does.
     (let ((output (and (cf:surface-output surface)
                        (find (cf:surface-output surface) (compositor-outputs compositor)
-                             :key #'output-headless))))
+                             :key #'output-framework))))
       (when output (setf (focused-output compositor) output)))
     (when (current-region compositor)
       ;; Raised first: placement syncs the frame's chrome, and the border is drawn above
@@ -2255,10 +2260,10 @@ backend hook; a card that cannot program it leaves the screen alone and says so.
       (setf changed t))
     (when (and (not (eq adaptive :unset))
                (not (eq (and adaptive t)
-                        (and (output-headless output)
-                             (cf:output-adaptive-sync-p (output-headless output))))))
-      (when (output-headless output)
-        (cf:set-output-adaptive-sync (output-headless output) (and adaptive t)))
+                        (and (output-framework output)
+                             (cf:output-adaptive-sync-p (output-framework output))))))
+      (when (output-framework output)
+        (cf:set-output-adaptive-sync (output-framework output) (and adaptive t)))
       (setf changed t))
     (when changed
       (sync-output-size compositor)

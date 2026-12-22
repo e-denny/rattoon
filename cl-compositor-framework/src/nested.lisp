@@ -4,14 +4,13 @@
 ;;;; The nested backend: this compositor running as a client of another compositor
 ;;;; (docs/framework.md §2).
 ;;;;
-;;;; Nothing new is rendered here.  A nested session is a HEADLESS-COMPOSITOR -- same
+;;;; Nothing new is rendered here.  A nested session is a compositor core -- same
 ;;;; display, same scene, same seat -- whose frame destination is a wl_shm buffer in
 ;;;; a parent compositor instead of a target of its own, and whose input devices are
-;;;; the parent's wl_pointer and wl_keyboard instead of a test's INJECT-* calls.  Two
-;;;; function slots on the compositor (COMPOSITOR-FRAME-PREPARER and
-;;;; COMPOSITOR-FRAME-PRESENTER) are the whole seam, which is why this file lives
-;;;; outside cf.backend.headless and the headless backend never learns that a parent
-;;;; exists.
+;;;; the parent's wl_pointer and wl_keyboard instead of injected events.  Two function
+;;;; slots on the compositor (COMPOSITOR-FRAME-PREPARER and COMPOSITOR-FRAME-PRESENTER)
+;;;; are the whole seam, which is why this file lives outside CF.COMPOSITOR and the
+;;;; compositor core never learns that a parent exists.
 ;;;;
 ;;;; The parent sees an ordinary toplevel: an xdg_surface with a title and an app_id,
 ;;;; double-buffered shm buffers attached and committed, and a frame callback
@@ -119,7 +118,7 @@ regions are swapped when the answer is given, so a frame allocates nothing."
    "A nested session: the parent connection, the parent-side window, and the nested
 compositor that draws into it.
 
-DISPLAY is the parent's wl_display and COMPOSITOR the HEADLESS-COMPOSITOR drawing for
+DISPLAY is the parent's wl_display and COMPOSITOR the compositor core drawing for
 this session.  WIDTH and HEIGHT are the output's layout size in parent units; the
 buffers attached to the parent are that size times the output scale.  SURFACE,
 XDG-SURFACE and TOPLEVEL are the window on the parent side, and BUFFERS holds the two
@@ -273,7 +272,7 @@ xdg_wm_base leaves it without a toplevel to present into."
 
 One number, read from the compositor, so the output this session offers its clients,
 the buffers it hands the parent and the scene it draws cannot disagree."
-  (max 1 (round (headless:compositor-scale (nested-compositor backend)))))
+  (max 1 (round (compositor:compositor-scale (nested-compositor backend)))))
 
 (defun sync-parent-buffer-scale (backend)
   "Tell the parent what one layout coordinate of this session's buffer is worth.
@@ -362,8 +361,8 @@ the output scale.  At scale 1 the two sizes are the same."
                 (declare (ignore arguments))
                 (when (eq event :release)
                   (setf (buffer-slot-free-p slot) t)
-                  (when (headless:compositor-dirty-p (nested-compositor backend))
-                    (headless:request-frame (nested-compositor backend)))))
+                  (when (compositor:compositor-dirty-p (nested-compositor backend))
+                    (compositor:request-frame (nested-compositor backend)))))
               (wc:proxy-hooks (wc:client-buffer-proxy buffer)))
         (push slot (nested-buffers backend))))))
 
@@ -394,9 +393,9 @@ NESTED-CURRENT is this session's again by the time this runs."
       (ignore-errors (wc:destroy-client-pool (nested-pool backend)))
       (setf (nested-pool backend) nil))
     (create-buffers backend)
-    (headless:resize-compositor (nested-compositor backend) width height)
+    (compositor:resize-compositor (nested-compositor backend) width height)
     (srv:log-message :info "nested: the parent gave us ~Dx~D" width height)
-    (headless:request-frame (nested-compositor backend)))
+    (compositor:request-frame (nested-compositor backend)))
   backend)
 
 (defun create-parent-toplevel (backend)
@@ -420,7 +419,7 @@ to RESIZE-OUTPUT."
               ;; The user closed the window: end the nested session rather than
               ;; pretend the surface is still there.
               (setf (nested-closing-p backend) t)
-              (headless:stop-compositor (nested-compositor backend))))
+              (compositor:stop-compositor (nested-compositor backend))))
           (wc:proxy-hooks toplevel))
     ;; xdg_toplevel.configure carries the size the parent offers.  A tiling parent
     ;; offers the slot this session was given; 0x0 is "choose for yourself", which is
@@ -463,7 +462,7 @@ the parent downsamples, which is sharp.  Returns NIL when the parent announced n
   (let ((parent (nested-parent-scale backend)))
     (when parent
       (let ((scale (max 1 (round parent))))
-        (setf (headless:compositor-scale (nested-compositor backend)) scale)
+        (setf (compositor:compositor-scale (nested-compositor backend)) scale)
         ;; The parent surface exists already and was told scale 1 when it was made; the
         ;; buffers about to be made are scale times bigger, so it has to be told again or
         ;; the parent draws them at twice the size they describe.
@@ -476,7 +475,7 @@ the parent downsamples, which is sharp.  Returns NIL when the parent announced n
                           (display-name "wayland-1")
                           runtime-dir
                           (pump nil)
-                          (compositor-class 'headless:headless-compositor))
+                          (compositor-class 'compositor:compositor))
   "Run a compositor inside the compositor at PARENT-PATH.
 
 PARENT-PATH is the socket of the parent compositor; a nested session is a client of
@@ -495,8 +494,8 @@ name in that case.
 PUMP takes a timeout in seconds and is for a parent compositor in this image: it lets
 the parent run its own reactor.  It defaults to NIL, which is right when the parent is
 another process, because then the socket read is all the waiting there is.
-COMPOSITOR-CLASS is passed through to MAKE-HEADLESS-COMPOSITOR and defaults to
-HEADLESS:HEADLESS-COMPOSITOR: the nested session runs that class's policy (cl-tinywl's,
+COMPOSITOR-CLASS is passed through to CF.COMPOSITOR:MAKE-COMPOSITOR and defaults
+to COMPOSITOR:COMPOSITOR: the nested session runs that class's policy (cl-tinywl's,
 rattoon's) for placement and input, so it behaves as that compositor does on an output
 of its own.
 
@@ -511,8 +510,9 @@ before the error is resignalled."
     (handler-case
         (progn
           (setf display (wc:connect :path parent-path)
-                compositor (headless:make-headless-compositor
+                compositor (compositor:make-compositor
                             :width width :height height :scale (or scale 1)
+                            :target nil
                             :display-name display-name
                             :runtime-dir runtime-dir
                             :compositor-class compositor-class)
@@ -542,15 +542,15 @@ before the error is resignalled."
             ;; From here on the compositor owns the frame clock: a dirty output asks
             ;; for a render, the preparer hands it a free parent buffer, and the
             ;; presenter attaches and commits it.
-            (setf (headless:compositor-frame-preparer compositor)
+            (setf (compositor:compositor-frame-preparer compositor)
                   (lambda (inner)
                     (declare (ignore inner))
                     (prepare-nested-frame backend))
-                  (headless:compositor-frame-presenter compositor)
+                  (compositor:compositor-frame-presenter compositor)
                   (lambda (inner target damage)
                     (declare (ignore inner target))
                     (present-nested-frame backend damage)))
-            (headless:request-frame compositor)
+            (compositor:request-frame compositor)
             backend))
       (error (condition)
         ;; A half-started backend owns a socket, a parent connection and a display;
@@ -562,7 +562,7 @@ before the error is resignalled."
            (when display (ignore-errors (wc:disconnect display)))
            (when compositor
              (ignore-errors (srv:close-display
-                             (headless:compositor-display compositor))))))
+                             (compositor:compositor-display compositor))))))
         (error condition)))))
 
 ;;; ---------------------------------------------------------------------------
@@ -663,7 +663,7 @@ second commit before it arrives would be a frame the parent never asked for."
 wl_surface.damage takes surface-local coordinates, so a scaled output divides by the
 scale, rounding outwards: a damage rectangle a pixel too small leaves a stale pixel on
 screen, while one too large only repaints it."
-  (let ((scale (max 1 (round (headless:compositor-scale compositor)))))
+  (let ((scale (max 1 (round (compositor:compositor-scale compositor)))))
     (loop for (x y width height) in (render:region-rectangles damage)
           collect (list (floor x scale)
                         (floor y scale)
@@ -707,9 +707,9 @@ the parent's buffer now, so the frame that contains them exists."
       (request-parent-frame backend
                             :after (lambda ()
                                      (when (and (not (nested-closing-p backend))
-                                                (headless:compositor-dirty-p
+                                                (compositor:compositor-dirty-p
                                                  (nested-compositor backend)))
-                                       (headless:request-frame
+                                       (compositor:request-frame
                                         (nested-compositor backend)))))
       (wc:wl-surface.commit surface)
       (wc:flush (nested-display backend))
@@ -890,7 +890,7 @@ BACKEND."
   ;; After STOP-NESTED the inner display is closed, and running a closed reactor is
   ;; an error rather than a no-op: the caller may still pump the parent.
   (unless (nested-closing-p backend)
-    (srv:run-once (headless:compositor-display (nested-compositor backend))
+    (srv:run-once (compositor:compositor-display (nested-compositor backend))
                   :timeout 0)
     ;; At this point the scene has learned which client image to draw, because the
     ;; inner frame ran during it.
@@ -905,7 +905,7 @@ The loop ends when the session is closing or the nested compositor's reactor has
 stopped.  Returns BACKEND.  This blocks, so a caller with work of its own between
 passes drives NESTED-DISPATCH directly."
   (let ((reactor (srv:display-reactor
-                  (headless:compositor-display (nested-compositor backend)))))
+                  (compositor:compositor-display (nested-compositor backend)))))
     (loop until (or (nested-closing-p backend) (reactor:stopped-p reactor))
           do (nested-dispatch backend :timeout timeout))
     backend))
@@ -944,6 +944,6 @@ some of them.  A session that is already closing is left alone."
         (ignore-errors (wc:destroy-client-pool (nested-blank-cursor-pool backend))))
       (ignore-errors (wc:disconnect display)))
     (let ((compositor (nested-compositor backend)))
-      (headless:stop-compositor compositor)
-      (ignore-errors (srv:close-display (headless:compositor-display compositor)))))
+      (compositor:stop-compositor compositor)
+      (ignore-errors (srv:close-display (compositor:compositor-display compositor)))))
   backend)

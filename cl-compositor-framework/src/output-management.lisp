@@ -5,7 +5,7 @@
 ;;;;
 ;;;; The server module owns the protocol objects, serials, validation and
 ;;;; configuration lifecycle.  This file answers its three questions for every
-;;;; headless-compositor output -- which heads exist, what each head looks like,
+;;;; compositor output -- which heads exist, what each head looks like,
 ;;;; and how a validated configuration reaches the output model -- and calls the
 ;;;; notification hook whenever a framework setter changes an output.
 ;;;;
@@ -16,7 +16,7 @@
 ;;;; 3840x2160 mode at scale 3/2 is the 2560x1440 desktop a configuration asks
 ;;;; for.  Basic limits are stated in OUTPUT-MANAGEMENT.LISP.
 
-(in-package #:cf.backend.headless)
+(in-package #:cf.compositor)
 
 (defun output-management-mode-value (output)
   "The mode plist describing OUTPUT's current mode, ready for the protocol layer."
@@ -28,11 +28,11 @@
           :refresh (and (integerp refresh) (plusp refresh) refresh)
           :preferred-p t)))
 
-(defmethod srv:output-management-heads ((compositor headless-compositor))
+(defmethod srv:output-management-heads ((compositor compositor))
   "The framework's outputs are the heads in draw order."
   (copy-list (compositor-outputs compositor)))
 
-(defmethod srv:output-management-head-info ((compositor headless-compositor) output)
+(defmethod srv:output-management-head-info ((compositor compositor) output)
   "The current output-management description of OUTPUT, or NIL when it is gone."
   (when (find output (compositor-outputs compositor) :test #'eq)
     (let ((enabled (output-enabled-p output))
@@ -72,8 +72,8 @@
          (or (null transform) (<= 0 transform 7)))))
 
 (defmethod srv:output-management-apply
-    ((compositor headless-compositor) changes test-p)
-  "Validate or apply CHANGES to the headless outputs; return true on success.
+    ((compositor compositor) changes test-p)
+  "Validate or apply CHANGES to the compositor outputs; return true on success.
 
 Every change is validated before anything is modified, so a failed apply leaves
 the outputs as they were.  On apply, enabling/disabling, mode, scale, position,

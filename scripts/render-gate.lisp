@@ -103,7 +103,7 @@ WIDTH and HEIGHT are the layout size in logical pixels; SCALE is the output
 scale.  The compositor's display is closed when BODY finishes, however it leaves.
 Returns the value of BODY."
   `(let ((*compositor*
-           (cf:make-headless-compositor
+           (cf:make-compositor :target t
             :width ,width :height ,height :scale ,scale
             ;; The client connects through WAYLAND_DISPLAY, so each compositor in
             ;; turn takes the name the environment already has; the previous one is
@@ -290,7 +290,7 @@ full alpha.  PIXEL is a premultiplied #xAARRGGBB word."
 
 (defun the-nested-half ()
   (format t "~%8. a nested session at scale 2 tells its parent, and gets its pixels 1:1~%")
-  (let* ((parent (cf:make-headless-compositor
+  (let* ((parent (cf:make-compositor :target t
                   :width 300 :height 200 :display-name "wayland-0"
                   :runtime-dir *directory*
                   ;; A background of its own, so the nested window is visible as a

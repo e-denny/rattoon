@@ -41,7 +41,6 @@
 (eval-when (:compile-toplevel :load-toplevel :execute)
   #+sbcl (sb-ext:add-package-local-nickname :wc :wayland.client :rattoon-screenshot)
   #+sbcl (sb-ext:add-package-local-nickname :ffi :wayland.ffi :rattoon-screenshot)
-  #+sbcl (sb-ext:add-package-local-nickname :png :cf.backend.headless.png :rattoon-screenshot)
 )
 
 (in-package #:rattoon-screenshot)
@@ -199,7 +198,7 @@ refuses the capture or does not answer it within +CAPTURE-TIMEOUT+."
                  (error "the compositor failed the copy"))
                (let ((octets (ffi:mapped-octets (wc:client-buffer-pointer buffer)
                                                 0 (* stride height))))
-                 (png:write-png (capture-request-path request) octets
+                 (cf:write-png (capture-request-path request) octets
                                 width height)
                  (format t "screenshot: ~A, ~Dx~D~%"
                          (capture-request-path request) width height)

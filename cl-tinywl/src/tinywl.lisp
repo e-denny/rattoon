@@ -36,10 +36,10 @@
 ;;; The compositor
 ;;; ---------------------------------------------------------------------------
 
-(defclass tinywl-compositor (cf:headless-compositor)
+(defclass tinywl-compositor (cf:compositor)
   ((vt-seat :initform nil :accessor tinywl-vt-seat))
   (:documentation
-   "A headless compositor with tinywl's policy on it.
+   "A compositor core with tinywl's policy on it.
 
 A subclass rather than a table of hook functions, because that is how CF asks:
 `on-new-toplevel' and `on-pointer-button' dispatch on the compositor, so the class
@@ -48,7 +48,8 @@ seat a session on a VT opened.  Every other piece of state tinywl.c keeps -- the
 view list, the grabbed toplevel, the grab x/y -- is the framework's scene, grab and
 seat already, and a second copy here would be a second thing that can disagree."))
 
-(defun make-tinywl (&key (width 1280) (height 800) (scale 1) (background #xFF000000)
+(defun make-tinywl (&key (width 1280) (height 800) (scale 1) (target t)
+                         (background #xFF000000)
                          (display-name "wayland-0")
                          (runtime-dir (uiop:getenv "XDG_RUNTIME_DIR"))
                          (renderer nil)
@@ -56,16 +57,18 @@ seat already, and a second copy here would be a second thing that can disagree."
                          (scanout-formats nil)
                          (scanout-device nil)
                          (main-device nil))
-  "A tinywl compositor: CF's headless compositor, with tinywl's class and keys.
+  "A tinywl compositor: CF's compositor core, with tinywl's class and keys.
 
 The display is `(cf:compositor-display ...)`, and clients connect to its socket as
 they would to any compositor.
 
 WIDTH and HEIGHT are the layout size in pixels (1280x800 by default), SCALE the
-device pixels per layout coordinate (1 by default), and BACKGROUND the clear colour
-as #xAARRGGBB (#xFF000000 by default).  RENDERER is a CF renderer, and NIL leaves
-the choice to the framework; REACTOR is an existing wayland reactor, or NIL for a
-fresh one.
+device pixels per layout coordinate (1 by default), and TARGET the primary output's
+target: T makes a renderer-allocated memory target, NIL leaves it for a backend frame
+hook (the VT path passes NIL), and a render target is used as given.  BACKGROUND is
+the clear colour as #xAARRGGBB (#xFF000000 by default).  RENDERER is a CF renderer,
+and NIL leaves the choice to the framework; REACTOR is an existing wayland reactor,
+or NIL for a fresh one.
 
 DISPLAY-NAME is the socket name inside RUNTIME-DIR, which defaults to XDG_RUNTIME_DIR
 from the environment.  The name defaults to \"wayland-0\" rather than to the
@@ -79,17 +82,18 @@ scan, and the device numbers of the card and of its render node.  All three defa
 to NIL, which offers no such feedback.
 
 Returns the new TINYWL-COMPOSITOR, with tinywl's keybindings already installed."
-  (let ((tinywl (cf:make-headless-compositor :width width :height height
-                                             :scale scale
-                                             :background background
-                                             :display-name display-name
-                                             :runtime-dir runtime-dir
-                                             :reactor reactor
-                                             :renderer renderer
-                                             :scanout-formats scanout-formats
-                                             :scanout-device scanout-device
-                                             :main-device main-device
-                                             :compositor-class 'tinywl-compositor)))
+  (let ((tinywl (cf:make-compositor :width width :height height
+                                    :scale scale
+                                    :target target
+                                    :background background
+                                    :display-name display-name
+                                    :runtime-dir runtime-dir
+                                    :reactor reactor
+                                    :renderer renderer
+                                    :scanout-formats scanout-formats
+                                    :scanout-device scanout-device
+                                    :main-device main-device
+                                    :compositor-class 'tinywl-compositor)))
     (install-keybindings tinywl)
     tinywl))
 
@@ -515,7 +519,7 @@ the one that shows the problem.  The path is printed as well.
 
 TINYWL is the compositor whose whole output is written.  Returns the pathname of the
 PNG, or NIL when nothing has been drawn yet (which is reported and is not an error)."
-  (let ((target (headless:compositor-target tinywl)))
+  (let ((target (compositor:compositor-target tinywl)))
     (unless target
       (format t "~&screenshot: nothing has been drawn yet~%")
       (return-from write-screenshot nil))
@@ -817,7 +821,7 @@ needs a seat that is usable now, which is what dispatch inside OPEN-SESSION is f
                  (layout-height (or height (max 1 (floor device-height scale)))))
             (setf tinywl
                   (make-tinywl :width layout-width :height layout-height
-                               :scale scale :background background
+                               :scale scale :target nil :background background
                                ;; What the screen's primary plane will scan, so the
                                ;; dmabuf global tells a client to allocate a buffer
                                ;; that can go straight to the plane rather than one

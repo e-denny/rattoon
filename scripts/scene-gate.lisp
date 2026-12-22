@@ -126,7 +126,7 @@ rather than asking the scene what is under a point."
 (let* ((client (or (uiop:getenv "WESTON_CLIENT")
                    (error "WESTON_CLIENT is not set")))
        (png (or (uiop:getenv "FRAME_PNG") "/tmp/cl-wayland-scene.png"))
-       (compositor (cf:make-headless-compositor :width 512 :height 512
+       (compositor (cf:make-compositor :target t :width 512 :height 512
                                                 :background *background*))
        (display (cf:compositor-display compositor))
        (seat (cf:compositor-seat compositor))

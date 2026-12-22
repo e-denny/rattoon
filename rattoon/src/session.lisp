@@ -528,7 +528,7 @@ goes back to a single screen asks the backend for the plane again."
   (let* ((compositor (session-compositor session))
          (screens (session-screens session))
          (primary (first screens)))
-    (setf (cf.backend.headless:compositor-cursor-mover compositor)
+    (setf (cf:compositor-cursor-mover compositor)
           (and primary
                (= 1 (length screens))
                (vt:vt-output-cursor-mover (vt-screen-vt-output primary) compositor)))
@@ -546,8 +546,8 @@ scanout buffers and its own flip."
   (let* ((compositor (session-compositor session))
          (first-output (first (compositor-outputs compositor)))
          (primary (output-primary-region first-output))
-         (scale (if (output-headless first-output)
-                    (cf:output-scale (output-headless first-output))
+         (scale (if (output-framework first-output)
+                    (cf:output-scale (output-framework first-output))
                     1))
          (name (screen-output-name session vt-output))
          (mode-width (vt:vt-output-width vt-output))
@@ -574,7 +574,7 @@ scanout buffers and its own flip."
                   :restore-windows nil))
          (screen (make-vt-screen :vt-output vt-output :output output)))
     (vt:install-vt-frame-hooks compositor vt-output
-                               :state (output-headless output))
+                               :state (output-framework output))
     (install-output-region-tree compositor output)
     (restore-output-windows compositor output)
     (setf (session-screens session)
@@ -704,7 +704,7 @@ connectors are asked separately, because two cards can each have an `HDMI-A-1'."
                  (layout-size-for-mode (vt:vt-output-width vt-output)
                                        (vt:vt-output-height vt-output)
                                        (output-scale output))
-               (cf:resize-output (output-headless output) layout-width layout-height))
+               (cf:resize-output (output-framework output) layout-width layout-height))
              (unless (string-equal name (output-name output))
                ;; An automatic screen followed the card to another socket, so the name
                ;; a configuration and a rule match has to follow it.
@@ -976,6 +976,7 @@ is missing, the seat is refused, or the screen cannot be programmed."
                         :grouping grouping :lifecycle lifecycle :minimum minimum
                         :output-name (or (vt:vt-output-connector-name output)
                                          output-name)
+                        :target nil
                         :background background
                         :scanout-formats (vt:vt-output-scannable-formats output)
                         :scanout-device (drm:drm-device-number card)

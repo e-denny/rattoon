@@ -230,7 +230,7 @@ fixed place."
 
 (defun the-nested-half (client)
   (let* ((directory (uiop:getenv "XDG_RUNTIME_DIR"))
-         (parent (cf:make-headless-compositor :width 400 :height 300
+         (parent (cf:make-compositor :target t :width 400 :height 300
                                               :display-name "sw-parent"
                                               :runtime-dir directory))
          (parent-display (cf:compositor-display parent))

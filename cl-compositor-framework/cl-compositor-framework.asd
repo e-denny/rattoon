@@ -36,6 +36,9 @@ scene graph, seat and focus policy, and the shell protocol state machines."
                (:file "src/drm-lease")
                (:file "src/session")
                (:file "src/vt")
+               ;; The shared compositor core, then the headless adapter that gives it a
+               ;; memory target.
+               (:file "src/compositor")
                (:file "src/headless")
                ;; Readable state snapshots for crash reports and debugging.
                (:file "src/diagnostics")

@@ -153,15 +153,15 @@ _Avoid_: frame timing
 _Avoid_: toolkit, engine
 
 **Compositor**:
-A program built on the **Framework** that owns a **Display** and decides placement, focus, decoration and keybindings; rattoon and cl-tinywl are compositors.
-_Avoid_: window manager, WM, server, display server
+The **Framework**'s shared compositor object and module (`cf.compositor`): the **Display**, **Output**s, **Scene**, **Seat**, focus stack, damage accounting and frame loop a compositor program builds on. Rattoon and cl-tinywl are compositor programs whose policy classes extend it.
+_Avoid_: window manager, WM, server, display server, compositor core
 
 **Backend**:
 A source and sink of a compositor's **Output**s and input events.
 _Avoid_: driver, platform layer
 
 **Headless backend**:
-A **Backend** that renders into memory and receives injected input; it needs no hardware and gives deterministic frames for tests and configuration checks.
+A **Backend** that gives the **Compositor** a memory **Output**; it needs no hardware and gives deterministic frames for tests and configuration checks, with input supplied by the **Compositor**'s injection seam.
 _Avoid_: dummy backend
 
 **Nested backend**:
