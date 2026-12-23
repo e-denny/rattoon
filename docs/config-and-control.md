@@ -724,7 +724,7 @@ configuration check evaluates the setter without opening a socket or claiming a 
 (set-xwayland :enabled t :command '("/usr/local/bin/xwayland-satellite"))
 ```
 
-**The session's own environment is inherited, and it is smaller on a VT (D233).**  A session
+**The session's own environment is inherited, and it is smaller on a VT (D233, D300).**  A session
 started by a login manager gets what the session manager arranged; one started from a text
 console gets the login environment and nothing more, and in particular no `SSH_AUTH_SOCK`,
 although the socket is published to the user manager at login by whichever agent runs there
@@ -745,8 +745,16 @@ launcher cannot do it, since rattoon chooses the socket name; a session that ski
 leaves those services addressing the compositor it was nested in, or the one on the VT it
 was started from, which is how a dialog belonging to this session opens on the other one.
 Both directions are best effort: no user manager, no session bus or no agent is a session
-with a smaller environment, not a session that refuses to start, and the name a session
-leaves behind when it stops is a dead socket rather than a misdirecting one.
+with a smaller environment, not a session that refuses to start.  When a session stops it
+puts the user manager and D-Bus activation environment back to the values it inherited --
+`WAYLAND_DISPLAY` is restored to the parent compositor's name (or unset by systemd when it
+inherited none) and `DISPLAY` is restored only if managed Xwayland had published one
+(D300).  This is what keeps a stopped rattoon session from leaving a dead
+`WAYLAND_DISPLAY=rattoon-1` and `DISPLAY=:1` behind, which otherwise makes a later
+passphrase dialog or portal started by the user manager fail to open on the compositor
+still on screen.  The D-Bus activation environment has no unset operation, so a variable
+the session inherited no value for is only removed from systemd; restoring an inherited
+value works for both.
 
 A tiled window's rectangle is the layout's, so a client that asks to move or resize itself
 while it is tiled is refused rather than dragged out of its frame: the request is logged and

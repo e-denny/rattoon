@@ -246,34 +246,43 @@ ARGUMENTS defaults to the process command line.  Returns 0 after a normal stop o
               ;; the same reason the logind monitor does: a compositor built by a test
               ;; must not reach for the user manager, and only a person's session has
               ;; services outside it to tell.
-              (publish-display-name
-               (srv:display-name
-                (cf:compositor-display (session-compositor session)))
-               (xwayland-display (session-compositor session)))
-              (install-stop-signals session)
-              (format t "rattoon: ~A session on ~A, ~Dx~D, ~D workspace~:P~%"
-                      (string-downcase (symbol-name (session-mode session)))
-                      (srv:display-socket-path
-                       (cf:compositor-display (session-compositor session)))
-                      (output-width (focused-output (session-compositor session)))
-                      (output-height (focused-output (session-compositor session)))
-                      (length (output-workspaces
-                               (focused-output (session-compositor session)))))
-              (finish-output)
-              (unwind-protect
-                   (handler-case (progn (run session) 0)
-                     (error (condition)
-                       ;; RUN has already written the crash report and signalled the
-                       ;; original condition again; this is the program's short account
-                       ;; of it, without printing the usage text as if the command line
-                       ;; had been wrong.
-                       (format *error-output* "rattoon: the session stopped with an error: ~A~%"
-                               condition)
-                       (finish-output *error-output*)
-                       70))
-                (stop session)
-                (format t "rattoon: stopped~%")
-                (finish-output))))))
+              (let ((previous-wayland (uiop:getenv "WAYLAND_DISPLAY"))
+                    (previous-display (uiop:getenv "DISPLAY"))
+                    (published-display (xwayland-display (session-compositor session))))
+                (publish-display-name
+                 (srv:display-name
+                  (cf:compositor-display (session-compositor session)))
+                 published-display)
+                (install-stop-signals session)
+                (format t "rattoon: ~A session on ~A, ~Dx~D, ~D workspace~:P~%"
+                        (string-downcase (symbol-name (session-mode session)))
+                        (srv:display-socket-path
+                         (cf:compositor-display (session-compositor session)))
+                        (output-width (focused-output (session-compositor session)))
+                        (output-height (focused-output (session-compositor session)))
+                        (length (output-workspaces
+                                 (focused-output (session-compositor session)))))
+                (finish-output)
+                (unwind-protect
+                     (handler-case (progn (run session) 0)
+                       (error (condition)
+                         ;; RUN has already written the crash report and signalled the
+                         ;; original condition again; this is the program's short account
+                         ;; of it, without printing the usage text as if the command line
+                         ;; had been wrong.
+                         (format *error-output* "rattoon: the session stopped with an error: ~A~%"
+                                 condition)
+                         (finish-output *error-output*)
+                         70))
+                  (stop session)
+                  ;; A stopped session puts the user manager and activation environment
+                  ;; back to the session it was started from, so a dialog or service
+                  ;; started afterwards addresses the compositor still on screen rather
+                  ;; than this session's dead socket (D300).
+                  (restore-display-name previous-wayland previous-display
+                                        :published-display (and published-display t))
+                  (format t "rattoon: stopped~%")
+                  (finish-output)))))))
     (error (condition)
       (format *error-output* "rattoon: ~A~%" condition)
       (write-string +usage+ *error-output*)

@@ -2600,7 +2600,11 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       (dispatch, maintenance, supervise lock/Xwayland/logind, note-cycle heartbeat);
       <code>run</code> loops until stopped/parent closes/signal; <code>stop</code> saves
       state, stops services/inputs/server, closes outputs in reverse order, clears globals
-      and text caches. <code>stop</code> is idempotent.</li>
+      and text caches. <code>stop</code> is idempotent. <code>main</code> publishes the
+      session's <code>WAYLAND_DISPLAY</code> (and managed Xwayland's <code>DISPLAY</code>)
+      to the systemd user manager and D-Bus activation environment, and on stop restores
+      the values it inherited, so later services address the compositor still on screen
+      rather than the dead socket (D300).</li>
     <li><strong>Stall guard:</strong> <code>note-cycle</code> is called at the end of every
       <code>advance</code>; a watchdog thread/check sees no heartbeat past
       <code>*stall-seconds*</code> and writes a reason-only crash report before exiting.

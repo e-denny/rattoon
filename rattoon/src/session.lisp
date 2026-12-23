@@ -106,6 +106,25 @@ default that quietly drew nothing is what a console start used to get (D230)."
 ;;; Where the session's services look for it
 ;;; ---------------------------------------------------------------------------
 
+(defun run-display-environment-command (command words)
+  "Run one best-effort USER MANAGER or D-BUS environment COMMAND with WORDS.
+
+WORDS is what the command was told, repeated in the warning: a command that is there
+and fails leaves a record instead of quietly sending a dialog to another screen.  A
+missing command is skipped rather than signalled, because a machine with no user
+manager or no session bus is a smaller environment, not a session that refuses to run.
+Returns true when a command was found and attempted."
+  (when (program-found-p (first command))
+    (handler-case
+        (progn
+          (uiop:run-program command :output nil :error-output nil
+                                    :ignore-error-status t)
+          t)
+      (error (condition)
+        (srv:log-message :warn "session: ~A was not told about ~{~A~^ ~}: ~A"
+                         (first command) words condition)
+        nil))))
+
 (defun publish-display-name (name &optional x-display)
   "Tell the user manager and D-Bus activation that this session is on display NAME.
 
@@ -124,7 +143,8 @@ rather than signalled: a machine with no user manager, no session bus, or no
 DBUS-UPDATE-ACTIVATION-ENVIRONMENT has services that are addressed by hand, which is
 not a reason to refuse a session.  A command that is there and fails is one warning in
 the log, because the alternative is a session whose dialogs quietly appear on the other
-screen and no record of why.  Returns NAME."
+screen and no record of why.  RETURNS NAME; RESTORE-DISPLAY-NAME puts the previous
+environment back when the session stops (D300)."
   (let* ((words (append (list (format nil "WAYLAND_DISPLAY=~A" name))
                         (when x-display
                           (list (format nil "DISPLAY=~A" x-display)))))
@@ -132,14 +152,39 @@ screen and no record of why.  Returns NAME."
                          (append (list "dbus-update-activation-environment" "--systemd")
                                  words))))
     (dolist (command commands)
-      (when (program-found-p (first command))
-        (handler-case
-            (uiop:run-program command :output nil :error-output nil
-                                      :ignore-error-status t)
-          (error (condition)
-            (srv:log-message :warn "session: ~A was not told about ~{~A~^ ~}: ~A"
-                             (first command) words condition)))))
+      (run-display-environment-command command words))
     name))
+
+(defun restore-display-name (wayland-display display &key published-display)
+  "Put the user manager and D-Bus activation environment back after a session stops.
+
+WAYLAND-DISPLAY and DISPLAY are the values the rattoon process inherited from the
+session it was started in, or NIL when it had none.  PUBLISHED-DISPLAY says whether
+this session changed DISPLAY (managed Xwayland was on when it published); without it
+DISPLAY is left alone, because a session that never touched it does not own it.
+
+Systemd can set and unset variables, so a variable the session inherited is restored
+with SET-ENVIRONMENT and one it did not inherit is removed with UNSET-ENVIRONMENT.  The
+D-Bus activation environment has no unset operation, so variables with an inherited
+value are restored there too and one with no previous value is left for the session's
+predecessor (the limitation D300 records).  Both commands are best effort, exactly as
+PUBLISH-DISPLAY-NAME.  Returns the two inherited values."
+  (let ((assignments (append (when wayland-display
+                               (list (format nil "WAYLAND_DISPLAY=~A" wayland-display)))
+                             (when (and published-display display)
+                               (list (format nil "DISPLAY=~A" display)))))
+        (unsets (append (unless wayland-display (list "WAYLAND_DISPLAY"))
+                        (when (and published-display (null display))
+                          (list "DISPLAY")))))
+    (dolist (command (list (list "systemctl" "--user" "set-environment")
+                           (list "dbus-update-activation-environment" "--systemd")))
+      (when assignments
+        (run-display-environment-command (append command assignments) assignments)))
+    (when unsets
+      (run-display-environment-command
+       (append (list "systemctl" "--user" "unset-environment") unsets)
+       unsets))
+    (values wayland-display display)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The stall guard

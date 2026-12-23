@@ -7079,6 +7079,58 @@ the point of the fake is that nobody has to remember to pass anything."
       (setf (uiop:getenv "PATH") saved)
       (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
 
+(deftest restoring-display-name-puts-back-the-environment-the-session-inherited
+  (let* ((directory (make-test-directory))
+         (path (string-right-trim "/" directory))
+         (log (namestring (merge-pathnames "calls.log" directory)))
+         (saved (uiop:getenv "PATH")))
+    (unwind-protect
+         (progn
+           (write-fake-command directory "systemctl" log)
+           (write-fake-command directory "dbus-update-activation-environment" log)
+           (setf (uiop:getenv "PATH") path)
+           (multiple-value-bind (wayland display)
+               (rattoon::restore-display-name "wayland-0" ":0" :published-display t)
+             (ok (equal "wayland-0" wayland) "the inherited Wayland display is answered")
+             (ok (equal ":0" display) "and the inherited X display is answered"))
+           (let ((calls (call-log directory)))
+             (ok (search "--user set-environment WAYLAND_DISPLAY=wayland-0 DISPLAY=:0" calls)
+                 "the user manager gets the inherited Wayland and X display back")
+             (ok (search "--systemd WAYLAND_DISPLAY=wayland-0 DISPLAY=:0" calls)
+                 "and so does the D-Bus activation environment")
+             (ok (null (search "unset-environment" calls))
+                 "nothing is unset when the session inherited both values")))
+      (setf (uiop:getenv "PATH") saved)
+      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
+
+(deftest restoring-display-name-unsets-what-the-session-did-not-inherit
+  (let* ((directory (make-test-directory))
+         (path (string-right-trim "/" directory))
+         (log (namestring (merge-pathnames "calls.log" directory)))
+         (saved (uiop:getenv "PATH")))
+    (unwind-protect
+         (progn
+           (write-fake-command directory "systemctl" log)
+           (write-fake-command directory "dbus-update-activation-environment" log)
+           (setf (uiop:getenv "PATH") path)
+           (rattoon::restore-display-name nil nil :published-display t)
+           (let ((calls (call-log directory)))
+             (ok (search "--user unset-environment WAYLAND_DISPLAY DISPLAY" calls)
+                 "systemd removes both displays the session did not inherit")
+             (ok (null (search "--user set-environment" calls))
+                 "nothing is set to a value that was not inherited")
+             (ok (null (search "dbus-update-activation-environment" calls))
+                 "and the D-Bus environment has no unset operation to call"))
+           (rattoon::restore-display-name "wayland-0" ":0")
+           (let ((calls (call-log directory)))
+             (ok (search "--user set-environment WAYLAND_DISPLAY=wayland-0"
+                         calls)
+                 "a session that never published X still restores its Wayland display")
+             (ok (null (search "DISPLAY=:0" calls))
+                 "and leaves DISPLAY alone")))
+      (setf (uiop:getenv "PATH") saved)
+      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
+
 (deftest publishing-skips-commands-that-are-not-there
   (let* ((directory (make-test-directory))
          (path (string-right-trim "/" directory))
