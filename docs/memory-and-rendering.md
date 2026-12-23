@@ -565,7 +565,10 @@ The hardware cursor plane and atomic commits landed in 5f (D83, §8.4); on a dri
 atomic commits the pointer is composited into the scanout buffer, which is what this table
 describes.  Tearing control and VRR landed in phase 7 (D260): `drm-scanout-present` takes
 `:async-p` for an asynchronous flip and `drm-scanout-set-adaptive-sync` programs the
-connector's `VRR_ENABLED` property through the atomic path.  Explicit sync landed in phase 7
+connector's `VRR_ENABLED` property through the atomic path.  The per-output tearing and
+direct-scanout configuration gates (D297) are checked before that path: a disabled tearing
+gate keeps the frame synchronous, and a disabled direct-scanout gate answers `:disabled`
+so the frame composites.  Explicit sync landed in phase 7
 (D261): `drm.lisp` wraps libdrm's `drmSyncobjCreate/Destroy/HandleToFD/FDToHandle/TimelineWait/TimelineSignal`
 through CFFI, `cf.syncobj` turns them into the server's backend contract, and a frame waits
 on a committed acquire point before sampling a dma-buf and signals the release point after

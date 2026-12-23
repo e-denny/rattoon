@@ -179,6 +179,16 @@ for it.  PRIMARY-P says whether this is the output the compositor was made with.
    (adaptive-sync-p :initarg :adaptive-sync-p :initform nil
                     :accessor output-adaptive-sync-p)
    (adaptive-sync-hook :initform nil :accessor output-adaptive-sync-hook)
+   ;; Whether the configuration allows this output to present a tearable frame
+   ;; asynchronously.  Every drawn surface must still ask for it through
+   ;; wp_tearing_control_v1 (D260); this is the output's own opt-in (D297).
+   (tearing-allowed-p :initarg :tearing-allowed-p :initform t
+                      :accessor output-tearing-allowed-p)
+   ;; Whether the configuration allows this output to scan one fullscreen client's
+   ;; buffer straight to the plane.  VT-DIRECT-SCANOUT-DECISION refuses with
+   ;; :DISABLED when this is NIL (D297).
+   (direct-scanout-allowed-p :initarg :direct-scanout-allowed-p :initform t
+                             :accessor output-direct-scanout-allowed-p)
    ;; Whether the last frame drew any surface asking for asynchronous presentation
    ;; (wp_tearing_control_v1).  Set by RENDER-OUTPUT-FRAME before the presenter
    ;; runs: a presenter that has no retrace to pace does not need in-degree, and a
@@ -3605,11 +3615,13 @@ nothing, which is what the framework itself owns."
         (setf drawn (scene:scene-render-items scene target :items scene-items
                                                     :damage (unless full damage)
                                                     :blank blanked))
-        ;; Tearing is allowed only when the frame is not blank and every surface the
-        ;; output drew asked for it; a desktop with one game and a panel stays
-        ;; synchronised because the panel's content is not the game's to tear.
+        ;; Tearing is allowed only when the configuration has not turned it off for
+        ;; this output, the frame is not blank and every surface the output drew asked
+        ;; for it; a desktop with one game and a panel stays synchronised because the
+        ;; panel's content is not the game's to tear (D260, D297).
         (setf (output-frame-tearing-p output)
-              (and (not blanked)
+              (and (output-tearing-allowed-p output)
+                   (not blanked)
                    (not (null drawn))
                    (every (lambda (surface)
                             (eq :async (srv:surface-presentation-hint surface)))

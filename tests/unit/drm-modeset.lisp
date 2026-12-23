@@ -3322,6 +3322,26 @@ COMPOSITOR supplies the scene, and its size replaces the fake card's mode."
       (ok (null (vt:vt-output-scannable-formats output))
           "no plane is NIL -- `nobody described one', not `scans nothing'"))))
 
+(deftest direct-scanout-can-be-disabled-for-an-output
+  (with-vt-frames (output compositor :width 200 :height 150)
+    (let* ((scene (direct-scanout-scene output compositor))
+           (state (compositor:compositor-primary-output compositor))
+           (surface (dmabuf-client-surface compositor 200 150)))
+      (declare (ignore surface))
+      (ok (compositor:output-direct-scanout-allowed-p state)
+          "direct scanout is allowed unless an output's configuration disables it")
+      (setf (compositor:output-direct-scanout-allowed-p state) nil)
+      (multiple-value-bind (candidate item reason detail)
+          (vt:vt-direct-scanout-decision output scene)
+        (declare (ignore item))
+        (ok (null candidate) "a disabled output never scans a client buffer directly")
+        (ok (eq :disabled reason) "the refusal names the configuration gate")
+        (ok (search "direct scanout" detail) "and the line says what it means"))
+      (setf (compositor:output-direct-scanout-allowed-p state) t)
+      (multiple-value-bind (candidate)
+          (vt:vt-direct-scanout-decision output scene)
+        (ok candidate "turning the gate back on restores the direct frame")))))
+
 (deftest direct-scanout-names-the-clause-that-refused
   ;; A refusal list with no voice left a card run with `direct=' at zero saying nothing
   ;; about which clause refused.  Every clause answers with a reason and a line.

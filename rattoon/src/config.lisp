@@ -81,29 +81,57 @@ it was.
 The reset is not a validation pass.  A file that fails part-way leaves the state it had
 already changed, because loading code is applying it; the caller reports the condition
 and the session keeps running."
-  (dolist (pair (compositor-config-bindings compositor))
-    (cf:remove-keybinding compositor (car pair) :modifiers (cdr pair)))
-  (setf (compositor-config-bindings compositor) nil
-        (compositor-rules compositor) nil
-        (compositor-layer-rules compositor) nil
-        (compositor-decoration compositor) +plain-decoration+
-        (compositor-client-side-decorations compositor) nil
-        (compositor-animation-settings compositor) nil
-        (compositor-gaps compositor) 0
-        (compositor-margin compositor) 0
-        (compositor-environment compositor) nil
-        (compositor-drag-modifier compositor) input:+modifier-mod4+
-        (compositor-cursor-size compositor) +cursor-size+
-        (compositor-cursor-theme compositor) nil
-        (compositor-lock-command compositor) nil
-        (compositor-xwayland-enabled compositor) nil
-        (compositor-xwayland-command compositor) nil
-        (compositor-configured-outputs compositor) nil
-        (compositor-region-definitions compositor) nil
-        (compositor-region-splits compositor) nil
-        (compositor-group-layout-specs compositor) nil
-        (compositor-default-layout-spec compositor) nil
-        (compositor-workspace-layout-specs compositor) nil)
+  (let ((vrr-outputs
+          (loop for (name . options) in (compositor-configured-outputs compositor)
+                when (member :vrr options)
+                  collect name)))
+    (dolist (pair (compositor-config-bindings compositor))
+      (cf:remove-keybinding compositor (car pair) :modifiers (cdr pair)))
+    (setf (compositor-config-bindings compositor) nil
+          (compositor-rules compositor) nil
+          (compositor-layer-rules compositor) nil
+          (compositor-decoration compositor) +plain-decoration+
+          (compositor-client-side-decorations compositor) nil
+          (compositor-animation-settings compositor) nil
+          (compositor-gaps compositor) 0
+          (compositor-margin compositor) 0
+          (compositor-environment compositor) nil
+          (compositor-drag-modifier compositor) input:+modifier-mod4+
+          (compositor-cursor-size compositor) +cursor-size+
+          (compositor-cursor-theme compositor) nil
+          (compositor-lock-command compositor) nil
+          (compositor-xwayland-enabled compositor) nil
+          (compositor-xwayland-command compositor) nil
+          (compositor-configured-outputs compositor) nil
+          (compositor-region-definitions compositor) nil
+          (compositor-region-splits compositor) nil
+          (compositor-group-layout-specs compositor) nil
+          (compositor-default-layout-spec compositor) nil
+          (compositor-workspace-layout-specs compositor) nil)
+    ;; Display-feature policy is configuration state like enabled: a reload that drops
+    ;; :VRR or names an output without :TEARING/:DIRECT-SCANOUT starts from the
+    ;; framework defaults before the new file's CONFIGURE-OUTPUT forms run (D297).
+    (dolist (output (compositor-outputs compositor))
+      (let ((framework (output-framework output)))
+        (when framework
+          (when (and (member (output-name output) vrr-outputs :test #'string-equal)
+                     (cf:output-adaptive-sync-p framework))
+            (cf:set-output-adaptive-sync framework nil))
+          (unless (cf:output-tearing-allowed-p framework)
+            (setf (cf:output-tearing-allowed-p framework) t))
+          (unless (cf:output-direct-scanout-allowed-p framework)
+            (setf (cf:output-direct-scanout-allowed-p framework) t)))))
+    ;; Enabled is a configuration policy like the pointer picture: a reload that no
+    ;; longer disables an output brings it back, and one that still does disables it
+    ;; again when its CONFIGURE-OUTPUT form runs.
+    (let ((enabled-changed nil))
+      (dolist (output (compositor-outputs compositor))
+        (when (not (output-enabled-p output))
+          (setf (output-enabled-p output) t)
+          (setf enabled-changed t)))
+      (when enabled-changed
+        (cf:update-output-events compositor)
+        (cf:request-frame compositor))))
   (cancel-all-animations compositor)
   (clear-custom-curves)
   (cf.render:clear-custom-effects)
@@ -111,17 +139,6 @@ and the session keeps running."
         (compositor-scratchpad-dim compositor) nil
         (compositor-dialog-shades compositor) nil)
   (clrhash *defined-regions*)
-  ;; Enabled is a configuration policy like the pointer picture: a reload that no longer
-  ;; disables an output brings it back, and one that still does disables it again when
-  ;; its CONFIGURE-OUTPUT form runs.
-  (let ((enabled-changed nil))
-    (dolist (output (compositor-outputs compositor))
-      (when (not (output-enabled-p output))
-        (setf (output-enabled-p output) t)
-        (setf enabled-changed t)))
-    (when enabled-changed
-      (cf:update-output-events compositor)
-      (cf:request-frame compositor)))
   (cf:set-idle-policy compositor :timeout nil :blank nil)
   (cf:set-pointer-settings compositor nil)
   (set-focus-follows-mouse compositor nil)

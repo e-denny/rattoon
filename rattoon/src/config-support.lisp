@@ -178,6 +178,21 @@ hertz."
            (list :kind :size
                  :width (first size) :height (second size))))))))
 
+(defun parse-vrr-policy-value (value)
+  "VALUE as a VRR policy keyword, or NIL when it is not one.
+
+Accepts `:disabled', `:always', `:fullscreen' and `:fullscreen-any', plus the string
+spelling a TOML-shaped configuration might use ("disabled", "always", "fullscreen",
+"fullscreen_any")."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "disabled") :disabled)
+        ((string= name "always") :always)
+        ((string= name "fullscreen") :fullscreen)
+        ((string= name "fullscreen-any") :fullscreen-any)
+        (t nil)))))
+
 (defun config-layout-spec (type options)
   "The layout spec TYPE and OPTIONS describe, or NIL when neither is given.
 

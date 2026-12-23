@@ -1336,7 +1336,8 @@ of frame it was.  REASON names the first check that failed, in the order the che
 made, and DETAIL is the line a person reads: a run whose `direct=' is zero and whose log
 says nothing is a run nobody can diagnose.
 
-The refusal list, in order: `:no-scanout' (the output is disabled), `:no-plane' (the
+The refusal list, in order: `:disabled' (the output's configuration turns direct scanout
+off), `:no-scanout' (the output is disabled), `:no-plane' (the
 legacy path: no plane object), `:no-formats' (IN_FORMATS was never read), `:pointer' (the
 scene has to paint the pointer), `:empty' (nothing is drawn at all -- a screen with no
 client on it), `:items' (more than one thing is drawn: a second window, a menu),
@@ -1348,8 +1349,11 @@ function said yes: `:import` -- the card refused to name the buffer to the plane
 `:commit` -- the plane refused the flip, which is a verdict about that memory and is
 remembered; and `:room` -- the driver had no VRAM or IOMMU space to pin the framebuffer
 for that flip, which is a fact about the card at that moment and is *not* remembered."
-  (let ((scanout (vt-output-scanout output)))
+  (let ((scanout (vt-output-scanout output))
+        (state (vt-output-frame-output output)))
     (cond
+      ((and state (not (compositor:output-direct-scanout-allowed-p state)))
+       (values nil nil :disabled "the output configuration disables direct scanout"))
       ((null scanout)
        (values nil nil :no-scanout "the output is disabled"))
       ((null (drm:drm-scanout-plane scanout))

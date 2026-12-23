@@ -192,6 +192,10 @@ _Avoid_: monitor, display, screen (when the object is meant)
 An **Output**'s rectangle in **Layout space** -- its configured position or automatic place -- its **Scale** and its name; one owner holds those values and every reader and setter goes through it.  A disabled **Output** keeps its regions and windows but draws no frames and takes no pointer.
 _Avoid_: screen rect, output state
 
+**Output display policy**:
+The per-output features a configuration names for an **Output**: its VRR policy (`:disabled`, `:always`, `:fullscreen` or `:fullscreen-any`), the tearing gate that lets a client's asynchronous-presentation request turn into an asynchronous flip, and the direct-scanout gate that lets a fullscreen client's buffer bypass composition.  The policy is configuration; the framework's output holds the resulting request and gates.
+_Avoid_: display features (unqualified), VRR toggle
+
 **Card**:
 A DRM device node representing one GPU and its display pipeline.
 _Avoid_: device (unqualified)

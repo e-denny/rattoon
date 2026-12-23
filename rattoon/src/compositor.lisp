@@ -1581,6 +1581,58 @@ smart-hide bar and no other."
                   (return-from output-fullscreen-window-p t)))))))))
   nil)
 
+(defun output-any-fullscreen-window-p (compositor output)
+  "Whether any group on OUTPUT, shown or not, holds a mapped fullscreen window.
+
+OUTPUT is a framework output, as in OUTPUT-FULLSCREEN-WINDOW-P.  Every group of every
+region leaf counts, because :FULLSCREEN-ANY keeps adaptive sync on across a switch away
+from the fullscreen window's group and back (D297)."
+  (let ((model (model-output-for compositor output)))
+    (when model
+      (dolist (region (region-leaves (first (output-regions model))))
+        (loop for group across (region-groups region)
+              do (dolist (window (workspace-windows group))
+                   (let ((toplevel (window-toplevel window)))
+                     (when (and toplevel
+                                (srv:xdg-toplevel-fullscreen-p toplevel)
+                                (srv:surface-mapped-p window)
+                                (eq (cf:surface-output window) output))
+                       (return-from output-any-fullscreen-window-p t))))))))
+  nil)
+
+(defun output-vrr-enabled-p (compositor output policy)
+  "Whether VRR POLICY wants variable refresh on OUTPUT right now.
+
+OUTPUT is a framework output.  :ALWAYS and :DISABLED do not depend on the scene;
+:FULLSCREEN asks only the groups the output is showing (the same basis as the
+smart-hide bar), while :FULLSCREEN-ANY asks every group on the output (D297)."
+  (case policy
+    (:always t)
+    (:fullscreen (output-fullscreen-window-p compositor output))
+    (:fullscreen-any (output-any-fullscreen-window-p compositor output))
+    (t nil)))
+
+(defun refresh-output-vrr-policy (&optional (compositor *compositor*))
+  "Re-evaluate each configured output's VRR policy and program its adaptive sync.
+
+Only an output whose configuration named :VRR (directly or through :ADAPTIVE-SYNC) is
+touched; an output nobody configured keeps whatever the backend or output management
+set.  Called when the configuration is applied, when a window maps or leaves a group,
+when fullscreen starts or ends, and when a group switch changes what is showing, which
+are the moments a fullscreen window can enter or leave an output's groups.  Returns
+COMPOSITOR."
+  (when (typep compositor 'rattoon-compositor)
+    (dolist (output (compositor-outputs compositor))
+      (let ((framework (output-framework output))
+            (options (configured-output-options compositor output)))
+        (when (and framework (member :vrr options))
+          (let ((wanted (and (output-vrr-enabled-p compositor framework
+                                                    (getf options :vrr))
+                             t)))
+            (unless (eq wanted (and (cf:output-adaptive-sync-p framework) t))
+              (cf:set-output-adaptive-sync framework wanted)))))))
+  compositor)
+
 (defmethod cf:effective-layer ((compositor rattoon-compositor)
                                (layer-surface srv:zwlr-layer-surface-v1))
   "The layer a configured rule puts this surface's namespace in, else the client's.
@@ -2355,7 +2407,7 @@ output with no connector or no advertised modes keeps its current mode and answe
     (t (format nil "~S" spec))))
 
 (defun apply-output-settings-to (compositor output options)
-  "Give OUTPUT the mode, scale, position, enabled and adaptive-sync OPTIONS name.
+  "Give OUTPUT the mode, scale, position, enabled and display-feature OPTIONS name.
 
 Returns true when something changed.  A mode is the size in layout coordinates and the
 scale how many device pixels each of them is, so a 4K panel at scale 2 asks for the
@@ -2364,19 +2416,17 @@ name `:highest-refresh` / `:highest-resolution` when the connector advertises mo
 mode the card does not offer is logged and the screen keeps the one it has.  `:position`
 is an `(X Y)` pair in logical coordinates and wins over the automatic left-to-right
 placement; `:enabled` toggles whether the output is drawn while keeping its regions and
-windows; `:focus-at-startup` is read once when the session starts.  ADAPTIVE-SYNC turns
-variable refresh on or off through the framework output's backend hook; a card that
-cannot program it leaves the screen alone and says so.  Mode, scale and position go
-through SET-OUTPUT-GEOMETRY, so a configured output and a screen that just came back from
-a cable share the one geometry path (D292)."
+windows; `:focus-at-startup` is read once when the session starts.  `:vrr` chooses the
+output's variable refresh policy and programs adaptive sync through the framework
+output's backend hook; `:tearing` and `:direct-scanout` set the framework output's
+per-frame gates, defaulting to true so a configuration that does not mention them keeps
+rattoon's behaviour.  Mode, scale and position go through SET-OUTPUT-GEOMETRY, so a
+configured output and a screen that just came back from a cable share the one geometry
+path (D292)."
   (let ((changed nil)
         (scale (getf options :scale))
         (mode (getf options :mode))
-        (position (and (member :position options) (getf options :position)))
-        (adaptive (if (member :adaptive-sync options) (getf options :adaptive-sync)
-                      (if (member :adaptive-sync-p options)
-                          (getf options :adaptive-sync-p)
-                          :unset))))
+        (position (and (member :position options) (getf options :position))))
     (when (member :enabled options)
       (let ((wanted (and (getf options :enabled) t)))
         (unless (eq wanted (output-enabled-p output))
@@ -2414,19 +2464,33 @@ a cable share the one geometry path (D292)."
                         (= new-y (output-y output)))
              (set-output-geometry output :x new-x :y new-y)
              (setf changed t))))))
-    (when (and (not (eq adaptive :unset))
-               (not (eq (and adaptive t)
-                        (and (output-framework output)
-                             (cf:output-adaptive-sync-p (output-framework output))))))
-      (when (output-framework output)
-        (cf:set-output-adaptive-sync (output-framework output) (and adaptive t)))
-      (setf changed t))
+    (let ((framework (output-framework output)))
+      (when framework
+        (let ((tearing (if (member :tearing options)
+                           (and (getf options :tearing) t)
+                           t)))
+          (unless (eq tearing (cf:output-tearing-allowed-p framework))
+            (setf (cf:output-tearing-allowed-p framework) tearing)
+            (setf changed t)))
+        (let ((scanout (if (member :direct-scanout options)
+                           (and (getf options :direct-scanout) t)
+                           t)))
+          (unless (eq scanout (cf:output-direct-scanout-allowed-p framework))
+            (setf (cf:output-direct-scanout-allowed-p framework) scanout)
+            (setf changed t)))
+        (when (member :vrr options)
+          (let ((wanted (and (output-vrr-enabled-p compositor framework
+                                                    (getf options :vrr))
+                             t)))
+            (unless (eq wanted (and (cf:output-adaptive-sync-p framework) t))
+              (cf:set-output-adaptive-sync framework wanted)
+              (setf changed t))))))
     (when changed
       (relayout-outputs compositor))
     changed))
 
 (defun configure-output (name &rest options)
-  "Set the screen called NAME's options, such as its mode, scale, position and enabled state.
+  "Set the screen called NAME's options: geometry, enabled state and display features.
 
     (configure-output \"eDP-1\" :mode \"1920x1200\" :scale 1)
     (configure-output \"HDMI-A-1\" :scale 3/2)
@@ -2440,23 +2504,38 @@ either), which is how a 4K panel gets a 2560x1440 layout: :mode is then the layo
 and the card's mode is what that multiplies out to.  :POSITION is an (X Y) pair in
 logical coordinates; an output without one is placed left to right.  :ENABLED NIL stops
 drawing the output while keeping its regions and windows.  :FOCUS-AT-STARTUP t moves the
-pointer to that output's centre when the session starts.  :ADAPTIVE-SYNC t turns variable
-refresh on for that screen and NIL turns it off.  :TRANSFORM is not accepted yet: the
-framework records a transform but does not rotate rendered pixels.  Regions for this
-output pass :output NAME to DEFINE-REGION.  The settings are remembered for a screen with
-that name that appears later."
+pointer to that output's centre when the session starts.  :VRR is one of :disabled (the
+default), :always, :fullscreen (the groups the output shows) or :fullscreen-any (any
+group on the output, shown or not); :ADAPTIVE-SYNC t and NIL are kept as aliases for
+:always and :disabled, and :VRR wins when both are given.  :TEARING and :DIRECT-SCANOUT
+are booleans, both true by default: :TEARING gates the client's wp_tearing_control
+request for this output, and :DIRECT-SCANOUT NIL makes the VT backend composite instead
+of scanning a fullscreen client's buffer straight to the plane.  :TRANSFORM is not
+accepted yet: the framework records a transform but does not rotate rendered pixels.
+Regions for this output pass :output NAME to DEFINE-REGION.  The settings are
+remembered for a screen with that name that appears later."
   (let* ((compositor (config-compositor))
          (name (config-name-string name :downcase t))
          (options (copy-list options))
          (mode (getf options :mode))
          (scale (getf options :scale)))
-    (when (or (member :adaptive-sync options)
-              (member :adaptive-sync-p options))
-      (let ((value (if (member :adaptive-sync options)
-                       (getf options :adaptive-sync)
-                       (getf options :adaptive-sync-p))))
-        (remf options :adaptive-sync-p)
-        (setf (getf options :adaptive-sync) (and value t))))
+    (let ((vrr-given (member :vrr options))
+          (alias-given (or (member :adaptive-sync options)
+                           (member :adaptive-sync-p options))))
+      (when alias-given
+        (let ((value (if (member :adaptive-sync options)
+                         (getf options :adaptive-sync)
+                         (getf options :adaptive-sync-p))))
+          (remf options :adaptive-sync-p)
+          (remf options :adaptive-sync)
+          (unless vrr-given
+            (setf (getf options :vrr) (if value :always :disabled)))))
+      (when vrr-given
+        (let ((parsed (parse-vrr-policy-value (getf options :vrr))))
+          (unless parsed
+            (error "~S is not a VRR policy; write :disabled, :always, :fullscreen or :fullscreen-any"
+                   (getf options :vrr)))
+          (setf (getf options :vrr) parsed))))
     (when mode
       (let ((parsed (parse-output-mode-value mode)))
         (unless parsed
@@ -2481,6 +2560,11 @@ that name that appears later."
     (when (member :focus-at-startup options)
       (setf (getf options :focus-at-startup)
             (and (getf options :focus-at-startup) t)))
+    (when (member :tearing options)
+      (setf (getf options :tearing) (and (getf options :tearing) t)))
+    (when (member :direct-scanout options)
+      (setf (getf options :direct-scanout)
+            (and (getf options :direct-scanout) t)))
     (when (member :transform options)
       (error ":transform is not supported yet: the framework records a transform but does not rotate rendered pixels"))
     (let ((previous (cdr (assoc name (compositor-configured-outputs compositor)

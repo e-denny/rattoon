@@ -563,14 +563,15 @@ not read as a valid empty configuration."
 ;; the one place a group forgets a window.
 
 (defun install-event-advice ()
-  "Advise the four event points the hooks listen on, once.
+  "Advise the event points the hooks and display-feature policy listen on, once.
 
 The triples are kept on *CORE-ADVICE* so that a configuration or plugin which advises the
 same position can be unloaded without leaving the event wiring unwrapped."
   (setf *core-advice*
         (list (list 'cf:on-new-toplevel :after
                     (lambda (compositor surface)
-                      (run-hooks *window-mapped-hook* surface compositor)))
+                      (run-hooks *window-mapped-hook* surface compositor)
+                      (rattoon::refresh-output-vrr-policy compositor)))
               (list 'cf:focus-surface :after
                     (lambda (compositor surface)
                       (run-hooks *focus-changed-hook* surface compositor)))
@@ -580,6 +581,9 @@ same position can be unloaded without leaving the event wiring unwrapped."
                         (run-hooks *workspace-switched-hook* group
                                    (and (boundp 'rattoon:*compositor*)
                                         rattoon:*compositor*))
+                        (rattoon::refresh-output-vrr-policy
+                         (and (boundp 'rattoon:*compositor*)
+                              rattoon:*compositor*))
                         group)))
               (list 'rattoon::workspace-remove-window :before
                     (lambda (workspace window)
@@ -591,18 +595,21 @@ same position can be unloaded without leaving the event wiring unwrapped."
               (list 'rattoon::workspace-remove-window :after
                     (lambda (workspace window)
                       (declare (ignore workspace window))
-                      (rattoon:overview-refresh)))
+                      (rattoon:overview-refresh)
+                      (rattoon::refresh-output-vrr-policy)))
               ;; A fullscreen window changes what a smart-hide bar should do and how
               ;; much space it may reserve; one arrangement keeps the two answers
               ;; together.
               (list 'wayland.server:toplevel-fullscreen-requested :after
                     (lambda (surface toplevel output)
                       (declare (ignore surface toplevel output))
-                      (rattoon:refresh-layer-layout)))
+                      (rattoon:refresh-layer-layout)
+                      (rattoon::refresh-output-vrr-policy)))
               (list 'wayland.server:toplevel-fullscreen-ended :after
                     (lambda (surface toplevel)
                       (declare (ignore surface toplevel))
-                      (rattoon:refresh-layer-layout)))))
+                      (rattoon:refresh-layer-layout)
+                      (rattoon::refresh-output-vrr-policy)))))
   (reinstall-core-advice))
 
 (install-event-advice)

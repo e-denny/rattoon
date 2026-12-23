@@ -223,7 +223,8 @@ config in `RATTOON-USER`, the setters that change the running compositor, hooks,
 the plugin loader and `plugin-unload`, `reload-config` with SIGHUP and a file-watch
 trigger, and `:reapply t`-style reapplying through `ADD-WINDOW-RULE`.  What is not done is
 listed in §5.5.  The gap analysis against Umbriel's configuration options and the staged
-plan to close it are in `docs/umbriel-config-plan.md` (Phase 1.1 landed in D296).
+plan to close it are in `docs/umbriel-config-plan.md` (Phase 1.1 landed in D296, Phase
+1.2 in D297).
 
 ### 5.1 The file is Lisp, and loading it is the configuration
 
@@ -240,7 +241,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | a region | `(define-region NAME &rest OPTIONS)` |
 | a split | `(define-split DIRECTION RATIO FIRST SECOND &key OUTPUT)`; nest `(split ...)` |
 | a group's own layout | `(set-group-layout REGION NAME &rest OPTIONS)` |
-| an output's enabled state, position, mode and refresh, scale, startup focus and adaptive sync (scale may be fractional) | `(configure-output NAME &rest OPTIONS)` |
+| an output's enabled state, position, mode and refresh, scale, startup focus, VRR policy, tearing and direct-scanout gates (scale may be fractional) | `(configure-output NAME &rest OPTIONS)` |
 | a virtual output | `(add-virtual-output &rest OPTIONS)`, `(remove-virtual-output NAME)` |
 | the session's chrome | `(set-decoration &rest OPTIONS)` |
 | motion: curve names, effect names, defaults and per-event tables | `(set-animations &rest OPTIONS)`, `(define-curve NAME SPEC)`, `(define-effect NAME &rest OPTIONS)` |
@@ -608,8 +609,15 @@ survives later relayouts.  `:enabled NIL` stops drawing the output and gives it 
 while keeping its regions, groups and windows; re-enabling starts drawing it again, and a
 reload that omits the option re-enables it.  `:focus-at-startup t` moves the pointer to
 that output's centre once, when the session starts; a reload does not repeat the move.
-`:adaptive-sync t` asks the card for variable refresh on that connector (`NIL` turns it off);
-a card without the `VRR_ENABLED` property keeps its screen and logs why.
+`:vrr` chooses variable refresh: `:disabled` (the default), `:always`, `:fullscreen` (while
+the groups the output shows hold a fullscreen window) or `:fullscreen-any` (while any group
+on that output does); `:adaptive-sync t` and `NIL` remain aliases for `:always` and
+`:disabled`, and `:vrr` wins if both are given.  A card without the `VRR_ENABLED` property
+keeps its screen and logs why.  `:tearing` (default true) gates clients' `wp_tearing_control_v1`
+request for this output, and `:direct-scanout` (default true) allows the VT backend to scan a
+fullscreen client's buffer straight to the plane; `:direct-scanout NIL` makes it composite
+and logs the scanout refusal as `:disabled`.  A reload that omits these options restores
+the defaults.
 A call with settings and no regions names only that, which is how one file can set a laptop
 panel's mode without also writing its tree.  The mode is programmed when the file is
 applied, which for a panel means one more modeset after the session's first; a mode the
@@ -631,13 +639,19 @@ tone-maps a differing surface description into the output's description; `rattoo
 yet expose a setter for the HDR encodings, and the DRM backend does not yet program the
 connector's HDR metadata blob.
 
-**VRR and tearing control** (D260): `:adaptive-sync t` on `CONFIGURE-OUTPUT` asks for
-variable refresh on that screen; the output records `cf:output-adaptive-sync-p` and the VT
-backend programs the connector's `VRR_ENABLED` property, remembering the request across a
-VT switch. Clients using `wp_tearing_control_v1` mark a surface as suitable for asynchronous
-presentation; a frame is flipped asynchronously when every surface drawn on the output asks
-for it and the card advertises the async-flip capability, with a refused async flip falling
-back to a normal one.
+**VRR and tearing control** (D260, D297): `:vrr` on `CONFIGURE-OUTPUT` chooses the display
+feature policy, and `:adaptive-sync t|nil` is still accepted as the `:always`/`:disabled`
+alias; the output records `cf:output-adaptive-sync-p` and the VT backend programs the
+connector's `VRR_ENABLED` property, remembering the request across a VT switch.  `:fullscreen`
+evaluates against the groups the output is showing and `:fullscreen-any` against every group
+on it, updated on config apply, window map/close, fullscreen entry/exit and workspace
+switches.  Clients using `wp_tearing_control_v1` mark a surface as suitable for asynchronous
+presentation; a frame is flipped asynchronously when the output's `:tearing` gate (default
+true) allows it, every surface drawn on the output asks for it, and the card advertises the
+async-flip capability, with a refused async flip falling back to a normal one.  `:direct-scanout`
+NIL turns off VT direct scanout for that output through the framework's
+`cf:output-direct-scanout-allowed-p` gate; the `:tearing` gate is
+`cf:output-tearing-allowed-p`.
 
 **`SET-CURSOR` names the pointer's picture.**  `:size` is the picture's side in
 layout pixels and `:theme` an X cursor theme -- a directory under `$XCURSOR_PATH`,

@@ -32,8 +32,11 @@
 ;; connector advertises modes.  :enabled nil keeps the output's windows and groups but
 ;; draws nothing; :focus-at-startup t moves the pointer there when the session starts.
 ;; (configure-output "eDP-1" :mode "1920x1200@60" :focus-at-startup t)
-;; :adaptive-sync t asks that screen for variable refresh (VRR) when the card supports it.
-;; (configure-output "eDP-1" :adaptive-sync t)
+;; :vrr is :disabled (default), :always, :fullscreen (the groups the output shows) or
+;; :fullscreen-any (any group on it); :adaptive-sync t/nil still works as an alias.
+;; :tearing gates a client's async presentation request (default t); :direct-scanout nil
+;; makes the VT backend composite fullscreen clients instead of scanning them directly.
+;; (configure-output "eDP-1" :vrr :fullscreen :tearing nil)
 ;; (set-keyboard :layout "us" :variant "colemak" :repeat-rate 25 :repeat-delay 600)
 
 ;;; The pointer's picture.  The built-in shapes are 16 pixels; a bigger size is crisper on

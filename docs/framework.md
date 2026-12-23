@@ -54,7 +54,7 @@ decomposition is the part worth copying.
 | `cf.types.drm-lease` / `cf.drm-lease` | `wlr_drm_lease_v1` | 7 | `wp_drm_lease_device_v1` and its connector, request and lease state machine in `cl-wayland-server/src/drm-lease.lisp`; libdrm `drmModeCreateLease`/`drmModeRevokeLease` in `cf.backend.drm`, the card's connector offers and backend calls in `src/drm-lease.lisp`, and VT-session advertisement with revoke on disable and hotplug sync, one device per card (D274, D275) |
 | `cf.types.security-context` | `wlr_security_context_v1` | 7 | `wp_security_context_manager_v1` and `wp_security_context_v1` state machines in `cl-wayland-server/src/security-context.lisp`; display-owned committed listeners, accepted clients tagged with sandbox metadata, and the manager global hidden from sandboxed clients (D276); the compositor core advertises the manager global |
 | `cf.diagnostics` | (none) | 7 | `cf:dump-state` in `src/diagnostics.lisp`: a readable snapshot of the server's clients/resources/globals, outputs and surface count for a bug report or crash report (D277) |
-| `cf.types.tearing` | `wlr_tearing_control` / output VRR | 7 | `wp_tearing_control_manager_v1` state machine in `cl-wayland-server/src/tearing-control.lisp`, output `adaptive-sync-p` metadata and its backend hook in `src/tearing.lisp`, and asynchronous flips through `drm-scanout-present`'s `:async-p` (D260) |
+| `cf.types.tearing` | `wlr_tearing_control` / output VRR | 7 | `wp_tearing_control_manager_v1` state machine in `cl-wayland-server/src/tearing-control.lisp`, output `adaptive-sync-p` metadata and its backend hook in `src/tearing.lisp`, asynchronous flips through `drm-scanout-present`'s `:async-p` (D260), and per-output tearing/direct-scanout gates in `src/compositor.lisp`/`src/vt.lisp` (D297) |
 | `cf.types.syncobj` | `wlr_linux_drm_syncobj_v1` | 7 | `wp_linux_drm_syncobj_manager_v1` state machine in `cl-wayland-server/src/sync-drm.lisp`, DRM timeline calls in `cf.backend.drm` and the backend/advertise gate in `src/syncobj.lisp` (D261) |
 | `cf.types.pointer-constraints` | `wlr_pointer_constraints_v1` | 7 | `zwp_pointer_constraints_v1` state machine in `cl-wayland-server/src/pointer-constraints.lisp` (lock/confine activation over pointer focus, motion and commit); the framework's `cf.compositor` (`src/compositor.lisp`) freezes the scene cursor under a lock and clamps it into a confine region (D266) |
 | `cf.types.relative-pointer` | `wlr_relative_pointer_v1` | 7 | `zwp_relative_pointer_manager_v1` state machine in `cl-wayland-server/src/relative-pointer.lisp`, `send-relative-motion` as the backend seam, and libinput's unaccelerated deltas in `src/libinput.lisp` (D267) |
@@ -477,6 +477,7 @@ better than magic, so the default is a flag, and autocreate is a convenience wra
    (mode …) (scale 1 :accessor scale)   ; device px per layout px, any positive ratio
    (transform :normal :accessor transform)
    (enabled-p t) (adaptive-sync-p nil)
+   (tearing-allowed-p t) (direct-scanout-allowed-p t)
    (damage :initform (make-region) :reader damage)
    (frame-clock …)                 ; vblank or timer driven
    (pending-state …) (current-state …)))   ; phase 5: atomic commit
@@ -506,15 +507,19 @@ better than magic, so the default is a flag, and autocreate is a convenience wra
   `:color-description`, and `set-output-color-description` changes a live output. A change
   tells every colour-output object and surface feedback on that output and invalidates the
   frame so the renderer recomputes its tone mapping.
-- **VRR and tearing** (D260). An output carries `adaptive-sync-p` (default NIL), set by
-  `cf:set-output-adaptive-sync` or `(configure-output ... :adaptive-sync t)`. The framework
-  calls the output's backend hook, which on a VT screen programs the connector's
-  `VRR_ENABLED` property and remembers the request across a VT switch. A surface's
-  tearing-control hint is double-buffered by `wp_tearing_control_v1`; `render-output-frame`
-  records `output-frame-tearing-p` when the frame is not blank and every surface it drew
-  asked for `:async`. A VT presenter reads that flag and passes `:async-p` to the DRM flip,
-  which adds the driver's asynchronous-flip flag on both the atomic and legacy paths. The
-  presentation feedback's `vsync` flag follows the same answer on a real retrace.
+- **VRR and tearing** (D260, D297). An output carries `adaptive-sync-p` (default NIL), set
+  by `cf:set-output-adaptive-sync` or `(configure-output ... :vrr :always|:disabled|:fullscreen|:fullscreen-any)`
+  (`:adaptive-sync t|nil` remains an alias). The framework calls the output's backend hook,
+  which on a VT screen programs the connector's `VRR_ENABLED` property and remembers the
+  request across a VT switch. A surface's tearing-control hint is double-buffered by
+  `wp_tearing_control_v1`; `render-output-frame` records `output-frame-tearing-p` only when
+  the output's `output-tearing-allowed-p` gate is true (default T), the frame is not blank
+  and every surface it drew asked for `:async`. A VT presenter reads that flag and passes
+  `:async-p` to the DRM flip, which adds the driver's asynchronous-flip flag on both the
+  atomic and legacy paths. The presentation feedback's `vsync` flag follows the same
+  answer on a real retrace. `output-direct-scanout-allowed-p` (default T) is the matching
+  gate for `vt-direct-scanout-decision`: when NIL the decision refuses with `:disabled`
+  and the frame composites.
 - **Explicit sync** (D261). `wp_linux_drm_syncobj_manager_v1` is offered only when the
   session has both a `zwp_linux_dmabuf_v1` path and a card whose driver advertises
   `DRM_CAP_SYNCOBJ_TIMELINE`. Each surface may have one `wp_linux_drm_syncobj_surface_v1`;
@@ -1148,8 +1153,10 @@ sets a `presentation_hint` of `vsync` (0) or `async` (1).  The state machine is
 (`tearing_control_exists`), a double-buffered hint applied at `wl_surface.commit`, and a
 destroy that queues a revert to `vsync` for the next commit rather than changing the
 current hint.  A destroyed surface leaves the object inert and destroyable.  The framework
-reads `surface-presentation-hint` when deciding `output-frame-tearing-p`, and a VT backend
-passes that decision to the DRM flip as `:async-p`.  Whether the card accepts an
+reads `surface-presentation-hint` and `output-tearing-allowed-p` when deciding
+`output-frame-tearing-p`, and a VT backend passes that decision to the DRM flip as
+`:async-p`.  `output-direct-scanout-allowed-p` gates `vt-direct-scanout-decision` with the
+`:disabled` refusal reason (D297).  Whether the card accepts an
 asynchronous flip is queried from `DRM_CAP_ASYNC_PAGE_FLIP` (legacy) or
 `DRM_CAP_ATOMIC_ASYNC_PAGE_FLIP` (atomic); a refused async flip falls back to a normal
 flip and stops being asked for on that scanout.

@@ -1,11 +1,13 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
 **Status (last updated 2026-12-22).** Phase 1.1 (output geometry, position,
-enabled state, startup focus and mode refresh/keywords) is implemented and verified; see
-D296 and `docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`. The rest of the
-phases below are not started. Phase 0's remaining decisions (rule merge semantics,
-workspace model mapping, `Mod` alias, and the scope of later phases) are still open; each
-slice needs explicit selection and design confirmation before implementation.
+enabled state, startup focus and mode refresh/keywords) is implemented and verified in
+D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
+VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
+(`docs/adr/0297-display-features-are-output-policy.md`). The rest of the phases below are
+not started. Phase 0's remaining decisions (rule merge semantics, workspace model
+mapping, `Mod` alias, and the scope of later phases) are still open; each slice needs
+explicit selection and design confirmation before implementation.
 
 Sources read:
 
@@ -29,11 +31,11 @@ exist in rattoon are flagged as feature work, not as a missing keyword.
 
 Rat-toon's current config surface (for reference):
 
-- `configure-output` `:mode :scale :adaptive-sync :position :enabled
-  :focus-at-startup` (D296; mode accepts `WxH[@HZ]`, `(W H)` or
-  `:highest-refresh`/`:highest-resolution`); `add-virtual-output` /
-  `remove-virtual-output`; `set-output-geometry` (`:x :y :width :height :scale
-  :refresh`).
+- `configure-output` `:mode :scale :position :enabled :focus-at-startup :vrr :tearing
+  :direct-scanout` (D296, D297; mode accepts `WxH[@HZ]`, `(W H)` or
+  `:highest-refresh`/`:highest-resolution`; `:adaptive-sync t|nil` remains an alias for
+  `:vrr :always`/`:disabled`); `add-virtual-output` / `remove-virtual-output`;
+  `set-output-geometry` (`:x :y :width :height :scale :refresh`).
 - `set-keyboard` `:rules :model :layout :variant :options :repeat-rate :repeat-delay`.
 - `set-pointer` `:accel-speed :accel-profile :natural-scroll :focus-follows-mouse
   :focus-delay`; `set-drag-modifier`.
@@ -103,9 +105,9 @@ rattoon does not have yet.
 | `position [x,y]` | `:position '(x y)` (D296; explicit wins over auto left-to-right) | yes |
 | `scale` | `:scale` (integer, rational, float, string) | yes |
 | `transform` (normal/90/180/270/flipped-*) | refused by `configure-output` (D296); framework records/reports but does not rotate pixels (D282) | deferred until rotation rendering/input mapping |
-| `vrr` (disabled/always/fullscreen/fullscreen_any) | `:adaptive-sync` boolean | partial; policy modes missing |
-| `tearing` | framework tearing module exists | no config |
-| `direct_scanout` | framework scanout decision exists | no config |
+| `vrr` (disabled/always/fullscreen/fullscreen_any) | `:vrr :disabled/:always/:fullscreen/:fullscreen-any` (D297; `:adaptive-sync` bool alias; `:fullscreen` = shown groups, `:fullscreen-any` = any group on the output) | yes |
+| `tearing` | `:tearing` bool (D297; default true preserving rattoon behaviour; gates the client's async request) | yes |
+| `direct_scanout` | `:direct-scanout` bool (D297; default true; VT scanout gate refuses with `:disabled`) | yes |
 | `hdr`, `sdr_white`, `sdr_transfer`, `color_profile`, `sdr_gamut`, `bit_depth` | — | no; colour/HDR pipeline feature |
 | `workspaces` (dynamic / int / string array / global) | region lifecycle `:fixed`/`:dynamic`, `:minimum`, `:groups` | partial, different model: rattoon groups are per region, not per-output workspace inventory |
 | `min_workspaces` | region `:minimum` | partial |
@@ -261,10 +263,11 @@ Conventions:
 
 Decisions:
 
-1. **Gap classes.** Phase 1.1 was taken as the first implementation slice; the user chose
-   that slice alone on 2026-12-22. For later slices, (a) config-only over existing
-   behaviour and (b) small new policy are recommended; (c) large subsystems (HDR/colour,
-   effects, screenshots, global shortcuts) need their own explicit approval.
+1. **Gap classes.** Phase 1.1 was taken as the first implementation slice on 2026-12-22
+   and Phase 1.2 as the second; both were chosen alone by the user. For later slices, (a)
+   config-only over existing behaviour and (b) small new policy are recommended; (c) large
+   subsystems (HDR/colour, effects, screenshots, global shortcuts) need their own explicit
+   approval.
 2. **Rule combination semantics.** Open. Recommendation: keep first-match-wins (rattoon
    today) and document the difference; add selectors without changing merge semantics.
 3. **Workspace model mapping.** Open. Recommendation: map named workspaces onto group
@@ -302,17 +305,41 @@ Decisions:
      `rattoon/src/config.lisp`, `rattoon/src/session.lisp`,
      `cl-compositor-framework/src/vt.lisp`; docs updated in `docs/config-and-control.md`,
      `docs/GLOSSARY.md`, `docs/rattoon-architecture.html`, `rattoon/config/init.lisp`.
-2. **Display features — NOT STARTED.**
-   - `:vrr` policy `:disabled/:always/:fullscreen/:fullscreen-any` over the existing
-     adaptive-sync hook; keep `:adaptive-sync` bool as a compatible alias. Needs policy
-     evaluation on fullscreen/workspace changes (rattoon has
-     `output-fullscreen-window-p`; `fullscreen` vs `fullscreen_any` differs by active vs
-     any workspace).
-   - `:tearing` and `:direct-scanout` booleans; framework already has tearing and
-     scanout arbitration seams (`tearing.lisp`, `vt-direct-scanout-decision`), but the
-     output-level opt-in/gate must be added to the framework.
-   - Tests for policy transitions and defaults; hardware gate only where a card supports
-     adaptive sync (mark skip).
+2. **Display features — DONE (D297, verified; ADR 0297).**
+   - `:vrr` accepts `:disabled` (default), `:always`, `:fullscreen` and
+     `:fullscreen-any` (plus the string/underscore spelling); `:adaptive-sync t|nil`
+     normalizes into `:vrr :always|:disabled` and `:vrr` wins when both are given.  The
+     policy is evaluated through `output-vrr-enabled-p`: `:fullscreen` asks the groups the
+     output shows (same basis as `output-fullscreen-window-p`), `:fullscreen-any` asks
+     every group of every region on that output through `output-any-fullscreen-window-p`.
+     `refresh-output-vrr-policy` re-evaluates configured outputs from config apply and the
+     event advice for window map, workspace switch, fullscreen start/end and window
+     removal; an output without `:vrr` keeps whatever the backend or output management
+     set.
+   - `:tearing` and `:direct-scanout` booleans default to T (rattoon's existing behaviour,
+     deliberately unlike Umbriel's `tearing = false` default).  The framework gains
+     `cf:output-tearing-allowed-p` and `cf:output-direct-scanout-allowed-p`: the former
+     gates `output-frame-tearing-p` on top of D260's every-drawn-surface-asks rule, the
+     latter makes `vt-direct-scanout-decision` refuse with `:disabled`.  `:tearing NIL`
+     therefore turns client async requests into synchronous frames, and `:direct-scanout
+     NIL` composites on the VT path.  No fullscreen eligibility or window-rule override
+     is added here (Phase 4); `:transform` remains refused.
+   - `begin-configuration` restores the tearing/direct-scanout gates to T and turns adaptive
+     sync off for outputs whose previous file named `:vrr`, so a reload omitting the keys
+     returns to defaults before reapplying the new file.
+   - Tests added: 3 in `wayland.test.rattoon`, 1 in `wayland.test.drm-modeset`, and gate
+     assertions in `wayland.test.tearing-control` (still 8 tests).  Targeted run: 3
+     suites, 536 tests, 0 failed, 0 skipped; config + output-management: 2 suites, 41
+     tests, 0 failed, 0 skipped.  Full suite and load/purity checks recorded in ADR 0297.
+     No hardware/VT gate was run for adaptive sync (skipped; metadata/fake-card tested
+     only).
+   - Implementation files: `rattoon/src/config-support.lisp`,
+     `rattoon/src/compositor.lisp`, `rattoon/src/config.lisp`, `rattoon/src/init.lisp`,
+     `cl-compositor-framework/src/compositor.lisp`,
+     `cl-compositor-framework/src/vt.lisp`, `cl-compositor-framework/src/package.lisp`;
+     docs updated in `docs/config-and-control.md`, `docs/framework.md`,
+     `docs/memory-and-rendering.md`, `docs/GLOSSARY.md`, `docs/rattoon-architecture.html`,
+     `rattoon/config/init.lisp`.
 3. **Per-output layout defaults — NOT STARTED; depends on the open Phase 0 workspace
    decision.**
    - Output-wide default layout mode and scrolling default extent; rattoon regions/groups
@@ -539,15 +566,17 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and `docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`
-   (the completed output slice), then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296 and this plan document are committed;
-   at the time of writing the D296 working-tree changes and this plan are uncommitted.
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0297-display-features-are-output-policy.md`
+   for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1), then
+   this file's status and open decisions.
+2. Check `git status`/`git log` for whether D296, D297 and this plan document are
+   committed; at the time of writing D296 and the plan are committed at `65549e4` and
+   D297 is the working slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D296 is the latest existing number), and docs
+   numbered by scanning `docs/adr/` (D297 is the latest existing number), and docs
    updates (`docs/config-and-control.md` §5.1 setter table, `GLOSSARY.md`,
    `rattoon-architecture.html` when the configuration description changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -555,14 +584,12 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 1.2 display features: `:vrr` policy, `:tearing`, `:direct-scanout`
-   (framework seams exist; larger than 1.1 because policy/framework gates are needed).
-2. Phase 2.1 appearance window chrome over existing drawing (outer border, corner shape,
+1. Phase 2.1 appearance window chrome over existing drawing (outer border, corner shape,
    drag opacity, opaque fullscreen, prefer-no-csd) — split render-dependent items.
-3. Phase 3.1 layout options that only need arithmetic (dwindle preserve-split/
+2. Phase 3.1 layout options that only need arithmetic (dwindle preserve-split/
    new-toward-cursor, master position/new-on-top/new-becomes-master, scrolling centering
    options).
-4. Phase 4.1–4.2 window rule matching selectors and placement keys.
+3. Phase 4.1–4.2 window rule matching selectors and placement keys.
 
 Verification per slice:
 

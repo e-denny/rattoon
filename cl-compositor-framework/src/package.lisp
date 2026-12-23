@@ -1802,6 +1802,8 @@ have reported.")
    #:output-adaptive-sync-p
    #:set-output-adaptive-sync
    #:output-adaptive-sync-hook
+   #:output-tearing-allowed-p
+   #:output-direct-scanout-allowed-p
    #:output-frame-tearing-p
    #:output-vertical-retrace-p
    #:output-x
@@ -2341,6 +2343,8 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:output-adaptive-sync-p
                 #:set-output-adaptive-sync
                 #:output-adaptive-sync-hook
+                #:output-tearing-allowed-p
+                #:output-direct-scanout-allowed-p
                 #:output-frame-tearing-p
                 #:output-vertical-retrace-p
                 #:output-x
@@ -2691,6 +2695,8 @@ defines it.")
    #:output-adaptive-sync-p
    #:set-output-adaptive-sync
    #:output-adaptive-sync-hook
+   #:output-tearing-allowed-p
+   #:output-direct-scanout-allowed-p
    #:output-frame-tearing-p
    #:output-vertical-retrace-p
    #:output-x
