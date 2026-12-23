@@ -514,21 +514,23 @@ have changed.  Returns a DECORATION."
         (decoration-over base overrides)
         base)))
 
-(defun tab-at (compositor x y)
+(defun tab-at (compositor x y &key frames)
   "The frame and client whose tab in COMPOSITOR contains X, Y; two values or NIL.
 
-Only the groups a region is showing are tested, because a hidden group's bar is hidden
-and a press there is a press on whatever is actually drawn.  The tab rectangles are the
-ones the bar was drawn with, so a tab cannot look one width and be clicked at another."
-  (dolist (output (compositor-outputs compositor))
-    (dolist (region (region-leaves (first (output-regions output))))
-      (let ((selection (region-selection region)))
-        (when selection
-          (dolist (frame (append (container-frames (workspace-frames selection))
-                                 (workspace-floating-frames selection)))
-            (let ((client (frame-tab-at frame x y)))
-              (when client
-                (return-from tab-at (values frame client))))))))))
+Only the Shown frames are tested, because a hidden group's bar is hidden and a press
+there is a press on whatever is actually drawn.  FRAMES, when given, is the list
+SHOWN-FRAMES returned for the caller's event so one press computes it once.  The tab
+rectangles are the ones the bar was drawn with, so a tab cannot look one width and be
+clicked at another; when frames overlap the topmost frame's tab wins (D249)."
+  (let* ((frames (or frames (shown-frames compositor)))
+         (record (topmost-shown-frame
+                  compositor frames
+                  (lambda (record)
+                    (frame-tab-at (getf record :frame) x y)))))
+    (when record
+      (let* ((frame (getf record :frame))
+             (client (frame-tab-at frame x y)))
+        (values frame client)))))
 
 (defun select-tab (frame client &optional (compositor *compositor*))
   "Show CLIENT's tab in FRAME, give it the keyboard and return CLIENT.

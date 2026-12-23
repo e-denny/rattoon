@@ -1278,6 +1278,83 @@ to go out."
       (ok (not (rattoon::tiled-window-p unplaced compositor))
           "and is not tiled until the arrangement claims it"))))
 
+(deftest shown-frames-answer-selected-groups-and-maximize-visibility
+  ;; The Shown-frame query is the one answer to what is on screen: only selected groups,
+  ;; every frame with its Layout rectangle, and a visible flag that follows maximize.
+  (with-rattoon (compositor :width 1000 :height 600 :workspace-count 2)
+    (apply-rule-config compositor
+                       "(add-window-rule :app-id \"hidden\" :workspace \"2\")
+(add-window-rule :app-id \"dialog\" :float t)")
+    (let* ((hidden-surface (fake-window compositor :app-id "hidden"))
+           (hidden-frame (rattoon:window-frame hidden-surface compositor)))
+      (rattoon:switch-workspace "1" :compositor compositor)
+      (let* ((region (rattoon:current-region compositor))
+             (group (rattoon:current-workspace compositor))
+             (tiled-surface (fake-window compositor :app-id "tiled"))
+             (tiled-frame (rattoon:window-frame tiled-surface compositor))
+             (floating-surface (fake-window compositor :app-id "dialog"))
+             (floating-frame (first (rattoon:workspace-floating-frames group))))
+        (rattoon:apply-layout compositor)
+        (let* ((records (rattoon::shown-frames compositor))
+               (frames (mapcar (lambda (record) (getf record :frame)) records))
+               (rects (rattoon:workspace-frame-rects
+                       group (rattoon:region-x region) (rattoon:region-y region)
+                       (rattoon:region-width region) (rattoon:region-height region))))
+          (ok (= 2 (length records))
+              "the selected group's tiled and floating frames are both Shown frames")
+          (ok (equal (list tiled-frame floating-frame) frames)
+              "they come in layout order, tiled before floating")
+          (ok (every (lambda (record)
+                       (and (eq group (getf record :group))
+                            (eq region (getf record :region))
+                            (eq t (getf record :visible))))
+                     records)
+              "each record names the selected group, its region and is visible")
+          (ok (not (member hidden-frame frames :test #'eq))
+              "a frame of an unselected group is not a Shown frame")
+          (ok (= (length frames) (length (remove-duplicates frames :test #'eq)))
+              "each frame appears once")
+          (dolist (record records)
+            (ok (equal (getf record :rect)
+                       (rest (find (getf record :frame) rects
+                                   :key #'first :test #'eq)))
+                "each record carries the Layout rectangle WORKSPACE-FRAME-RECTS reports"))
+          (ok (rattoon::movable-floating-frame-p group floating-frame)
+              "the floating frame is movable floating")
+          (ok (not (rattoon::movable-floating-frame-p group tiled-frame))
+              "a tiled frame is not"))
+        (rattoon::set-frame-maximized tiled-frame t compositor)
+        (let* ((records (rattoon::shown-frames compositor))
+               (tiled-record (find tiled-frame records
+                                   :key (lambda (record) (getf record :frame))))
+               (floating-record (find floating-frame records
+                                      :key (lambda (record) (getf record :frame)))))
+          (ok (eq t (getf tiled-record :visible)) "the maximized frame is visible")
+          (ok (null (getf floating-record :visible))
+              "its sibling is still a Shown frame, with VISIBLE NIL"))
+        (rattoon::set-frame-maximized tiled-frame nil compositor)
+        (let* ((tree (rattoon:split-region :region region :compositor compositor
+                                           :direction :row :ratio 1/2))
+               (right (second (rattoon:region-leaves tree)))
+               (right-group (rattoon:region-selection right)))
+          (rattoon:move-client floating-surface right right-group :compositor compositor)
+          (rattoon:apply-layout compositor)
+          (let* ((records (rattoon::shown-frames compositor))
+                 (moved-frame (rattoon:window-frame floating-surface compositor))
+                 (tiled-record (find tiled-frame records
+                                     :key (lambda (record) (getf record :frame))))
+                 (floating-record (find moved-frame records
+                                        :key (lambda (record) (getf record :frame)))))
+            (ok (eq region (getf tiled-record :region))
+                "after a split the tiled frame still belongs to the left region")
+            (ok (eq right (getf floating-record :region))
+                "and the moved frame belongs to the right region")
+            (ok (eq right-group (getf floating-record :group))
+                "in the selected group of that region")
+            (ok (equal (mapcar (lambda (record) (getf record :region)) records)
+                       (list region right))
+                "records follow screen order across the split")))))))
+
 (deftest a-client-belongs-to-one-region-only
   (with-rattoon (compositor :width 1200 :height 600)
     (multiple-value-bind (surface) (fake-window compositor)
@@ -4970,6 +5047,114 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
               "and the group focuses that client")
           (ok (eq client (first (cf:compositor-focus-stack compositor)))
               "and the keyboard is on it"))))))
+
+(deftest shown-frames-match-the-settle-arrangement-and-hit-tests
+  ;; The settle pass and the pointer hit tests read one Shown-frame answer: the same
+  ;; frames, rectangles and visibility, and the hit tests take it as an optional list so
+  ;; one press or motion computes it once.
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 2 :bar :always :bar-height 26
+  :tab-max-width 100 :tab-gap 4)
+(add-window-rule :app-id \"dialog\" :float t)")
+    (let ((frame (two-tabs-in-one-frame compositor)))
+      (multiple-value-bind (floating-surface floating-frame)
+          (launch-a-floating-window compositor)
+        (declare (ignore floating-surface))
+        (multiple-value-bind (result arrangement)
+            (rattoon:apply-layout compositor)
+          (declare (ignore result))
+          (let* ((records (rattoon::shown-frames compositor))
+                 (frames (mapcar (lambda (record) (getf record :frame)) records)))
+            (ok (equal frames
+                       (mapcar (lambda (entry) (getf entry :frame)) arrangement))
+                "the query and the settle arrangement name the same frames in order")
+            (dolist (record records)
+              (let ((entry (find (getf record :frame) arrangement
+                                 :key (lambda (item) (getf item :frame)))))
+                (ok (equal (getf record :rect) (getf entry :rect))
+                    "each record carries the rectangle the settle pass placed")
+                (ok (eq (getf record :visible) (getf entry :visible))
+                    "and the visibility the settle pass decided")))
+            (let* ((record (find floating-frame records
+                                 :key (lambda (item) (getf item :frame))))
+                   (rect (getf record :rect))
+                   (cx (+ (first rect) (floor (third rect) 2)))
+                   (cy (+ (second rect) (floor (fourth rect) 2)))
+                   (hit (rattoon::floating-frame-at compositor cx cy :frames records)))
+              (ok (eq floating-frame (getf hit :frame))
+                  "the floating hit test reads the Shown frame list")
+              (ok (equal rect (getf hit :rect))
+                  "and keeps its Layout rectangle")
+              (ok (eq floating-frame
+                      (getf (rattoon::floating-frame-at compositor cx cy) :frame))
+                  "and also answers when it computes the list itself")
+              (let* ((decoration (rattoon:frame-drawing-decoration floating-frame))
+                     (bar (rattoon::frame-bar-rect decoration
+                                                  (first rect) (second rect)
+                                                  (third rect) (fourth rect)))
+                     (chrome (rattoon::frame-chrome-hit
+                              compositor
+                              (+ (first bar) (floor (third bar) 2))
+                              (+ (second bar) (floor (fourth bar) 2))
+                              :frames records)))
+                (ok (eq floating-frame (getf chrome :frame))
+                    "the chrome hit test answers the floating frame")
+                (ok (eq :move (getf chrome :mode))
+                    "over its bar the floating frame moves")))
+            (let* ((entry (find frame arrangement
+                                :key (lambda (item) (getf item :frame))))
+                   (rect (getf entry :rect))
+                   (tabs (rattoon:frame-tab-layout
+                          frame (rattoon:frame-decoration frame)
+                          (first rect) (second rect) (third rect) (fourth rect)))
+                   (tab (first tabs)))
+              (multiple-value-bind (hit-frame hit-client)
+                  (rattoon:tab-at compositor
+                                  (+ (second tab) 5) (+ (third tab) 5)
+                                  :frames records)
+                (ok (eq frame hit-frame) "the tab hit test reads the Shown frames")
+                (ok (eq (first tab) hit-client) "and answers the tab's client")))))))))
+
+(deftest tab-hit-prefers-the-topmost-shown-frame
+  ;; Overlapping frames with the same tabs must let the topmost frame's tab take the
+  ;; press; the first frame in group order is not what the person sees.
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 20
+  :tab-max-width 100 :tab-gap 4)")
+    (let* ((region (rattoon:current-region compositor))
+           (group (rattoon:current-workspace compositor)))
+      (labels ((make-floating-frame ()
+                 (let* ((first (fake-window compositor :title "alpha"))
+                        (frame (rattoon::workspace-float-window group first))
+                        (second (fake-window compositor :title "beta")))
+                   (rattoon:assign-client :client second :region region :group group
+                                          :frame frame :focus nil :compositor compositor)
+                   frame)))
+        (let ((frame1 (make-floating-frame))
+              (frame2 (make-floating-frame)))
+          (setf (rattoon:frame-rect frame1) '(200 150 300 200)
+                (rattoon:frame-rect frame2) '(200 150 300 200))
+          (rattoon:apply-layout compositor)
+          (cf:raise-window-with-popups
+           compositor (cf:surface-scene-node (rattoon:frame-shown-client frame2)))
+          (ok (> (rattoon::frame-stack-index compositor frame2)
+                 (rattoon::frame-stack-index compositor frame1))
+              "the raised frame is above the other")
+          (let* ((rect (getf (find frame2 (rattoon::shown-frames compositor)
+                                  :key (lambda (record) (getf record :frame)))
+                             :rect))
+                 (tabs (rattoon:frame-tab-layout
+                        frame2 (rattoon:frame-decoration frame2)
+                        (first rect) (second rect) (third rect) (fourth rect)))
+                 (tab (first tabs)))
+            (multiple-value-bind (hit-frame hit-client)
+                (rattoon:tab-at compositor (+ (second tab) 5) (+ (third tab) 5))
+              (ok (eq frame2 hit-frame)
+                  "the topmost frame's tab wins over an overlapping frame's")
+              (ok (eq (first tab) hit-client)
+                  "and its client is the one returned"))))))))
 
 (deftest tabs-narrow-so-that-all-of-them-fit
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)

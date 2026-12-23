@@ -355,7 +355,7 @@ A transition that makes a **Window**'s **Group** focus, the focused **Output**, 
 _Avoid_: focus sync, focus refresh
 
 **Screen settle**:
-The pass that makes every visible **Frame**'s **Layout** rectangle, resolved **Decoration**, content rectangle and **Scene** nodes agree, places its clients and configures them, and hides the chrome of **Group**s not shown. It is the one place a change of geometry or chrome is applied to the screen.
+The pass that makes every **Shown frame**'s **Layout** rectangle, resolved **Decoration**, content rectangle and **Scene** nodes agree, places its clients and configures them, and hides the chrome of **Group**s not shown. It is the one place a change of geometry or chrome is applied to the screen.
 _Avoid_: layout sync, decoration sync
 
 **Session**:
@@ -413,6 +413,10 @@ _Avoid_: empty workspace
 **Floating frame**:
 A **Frame** that keeps its own rectangle outside the tiled frame tree or under a floating **Layout**; the **Window** shown in it is a floating window.
 _Avoid_: floating window (for the frame)
+
+**Shown frame**:
+A **Frame** of the **Group** a **Region** is showing, with its **Layout** rectangle and whether another maximized **Frame** in the same **Group** hides it.
+_Avoid_: visible frame, on-screen window
 
 **Single-display rule**:
 The invariant that a **Window** has memberships in **Group**s of exactly one **Region**, and a region shows one group, so no window is displayed on two outputs at once.

@@ -249,26 +249,21 @@ can actually be seen."
 ;;; ---------------------------------------------------------------------------
 
 (defun capture-visible-frame-rects (compositor)
-  "Every frame of each selected group with the rectangle it is drawn at."
+  "Every Shown frame with the rectangle it is drawn at, as (FRAME . RECT).
+
+The frames come from SHOWN-FRAMES.  A frame whose decoration has already been drawn
+carries the rectangle the last drawing used, because that is where it is now; the
+Layout rectangle the query reports is where the model will put it, which is the target
+of this layout pass, not its starting point."
   (let ((captured '()))
-    (dolist (output (compositor-outputs compositor))
-      (dolist (region (region-leaves (first (output-regions output))))
-        (let ((group (region-selection region)))
-          (when group
-            (dolist (entry (workspace-frame-rects group
-                                                  (region-x region) (region-y region)
-                                                  (region-width region)
-                                                  (region-height region)))
-              (let* ((frame (first entry))
-                     (nodes (frame-decoration-nodes frame))
-                     (drawn (and nodes (frame-decoration-nodes-rect nodes))))
-                ;; The drawn rectangle is where the frame is *now*; the
-                ;; recomputed one is where the model will put it, which is the
-                ;; target of this layout pass, not its starting point.
-                (push (cons frame (or (and drawn (copy-list drawn))
-                                      (rest entry)))
-                      captured)))))))
-    captured))
+    (dolist (record (shown-frames compositor))
+      (let* ((frame (getf record :frame))
+             (nodes (frame-decoration-nodes frame))
+             (drawn (and nodes (frame-decoration-nodes-rect nodes))))
+        (push (cons frame (or (and drawn (copy-list drawn))
+                              (copy-list (getf record :rect))))
+              captured)))
+    (nreverse captured)))
 
 (defun cancel-layout-animations (compositor)
   "Finish every in-flight frame move/resize animation on COMPOSITOR."

@@ -42,6 +42,44 @@
   (append (container-frames (workspace-frames group))
           (workspace-floating-frames group)))
 
+(defun group-maximized-frame (group)
+  "The Frame of GROUP that is maximized, or NIL when none is."
+  (find-if #'frame-maximized-p (group-frames group)))
+
+;;; ---------------------------------------------------------------------------
+;;; Shown frames
+;;; ---------------------------------------------------------------------------
+
+(defun shown-frames (&optional (compositor *compositor*))
+  "Every Shown frame of COMPOSITOR with its Layout rectangle, in screen order.
+
+Each entry is a plist (:FRAME FRAME :RECT (X Y WIDTH HEIGHT) :GROUP GROUP :REGION
+REGION :VISIBLE BOOLEAN).  The list covers every Frame of each leaf Region's selected
+Group, in output, region and frame order: groups that are not selected are not Shown
+frames, and a group with no Frame contributes nothing.  RECT is the Layout rectangle
+WORKSPACE-FRAME-RECTS reports, the one placement and hit testing share.  VISIBLE is
+NIL when another maximized Frame in the same Group hides this one; the Frame is still
+listed because the Screen settle places and configures it."
+  (let ((frames '()))
+    (when compositor
+      (dolist (region (screens compositor))
+        (let ((group (region-selection region)))
+          (when group
+            (let ((maximized (group-maximized-frame group)))
+              (dolist (rect (workspace-frame-rects group
+                                                   (region-x region)
+                                                   (region-y region)
+                                                   (region-width region)
+                                                   (region-height region)))
+                (destructuring-bind (frame x y width height) rect
+                  (push (list :frame frame
+                              :rect (list x y width height)
+                              :group group
+                              :region region
+                              :visible (or (null maximized) (eq frame maximized)))
+                        frames))))))))
+    (nreverse frames)))
+
 ;;; ---------------------------------------------------------------------------
 ;;; One window's memberships
 ;;; ---------------------------------------------------------------------------
@@ -154,6 +192,17 @@ floating list, and a maximized floating frame is still this slot because its rec
 remains the state a size rule writes."
   (nth-value 1 (window-membership window compositor)))
 
+(defun movable-floating-frame-p (group frame)
+  "True when FRAME is a movable floating Frame of GROUP.
+
+A Frame is movable floating when WORKSPACE-FLOATING-FRAME-P says it floats and it is
+not maximized: a maximized Frame is drawn at its Group's area rather than at its own
+rectangle, so its rectangle is not where its pixels are.  MOVABLE-FLOATING-SLOT-P and
+the pointer hit tests share this one rule."
+  (and group frame
+       (workspace-floating-frame-p group frame)
+       (not (frame-maximized-p frame))))
+
 (defun movable-floating-slot-p (slot)
   "True when SLOT holds a floating frame a drag or nudge may move.
 
@@ -161,8 +210,7 @@ A maximized frame is drawn at its Group's area rather than at its own rectangle,
 is a floating membership for a size rule but has nowhere to be dragged."
   (destructuring-bind (region group frame) slot
     (declare (ignore region))
-    (and (workspace-floating-frame-p group frame)
-         (not (frame-maximized-p frame)))))
+    (movable-floating-frame-p group frame)))
 
 (defun window-movable-floating-slot (window &optional (compositor *compositor*))
   "The (REGION GROUP FRAME) slot of WINDOW's first movable floating frame, or NIL.

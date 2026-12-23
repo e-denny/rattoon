@@ -97,10 +97,6 @@ FRAME."
               base)))
   frame)
 
-(defun group-maximized-frame (group)
-  "The Frame of GROUP that is maximized, or NIL when none is."
-  (find-if #'frame-maximized-p (group-frames group)))
-
 ;;; ---------------------------------------------------------------------------
 ;;; Chrome
 ;;; ---------------------------------------------------------------------------
@@ -137,25 +133,22 @@ transition is started from the drawing state the nodes held before this sync."
 ;;; Settling one group
 ;;; ---------------------------------------------------------------------------
 
-(defun settle-group (compositor scene focused base region group)
-  "Place and paint the selected GROUP of REGION; return its arrangement entries.
+(defun settle-group (compositor scene focused base group records)
+  "Place and paint GROUP from its Shown-frame RECORDS; return its arrangement entries.
 
-The Group's Decorations are resolved first, then the frame rectangles are computed
-once and used for both placement and chrome.  Returns an ordered list of plists, one
-per Frame, as SETTLE-SCREEN documents."
-  (let* ((frames (group-frames group))
-         (maximized (group-maximized-frame group))
-         (entries '()))
-    (dolist (frame frames)
-      (resolve-frame-decoration frame compositor base))
-    (let ((rects (workspace-frame-rects group
-                                        (region-x region)
-                                        (region-y region)
-                                        (region-width region)
-                                        (region-height region)))
-          (visible-clients (workspace-visible-clients group)))
-      (dolist (rect rects)
-        (destructuring-bind (frame frame-x frame-y frame-width frame-height) rect
+RECORDS are the group's SHOWN-FRAMES plists, which already carry each Frame, its Layout
+rectangle and whether a maximized sibling hides it.  The Frames' Decorations are
+resolved first, then those rectangles are used for both placement and chrome.  Returns
+an ordered list of plists, one per Frame, as SETTLE-SCREEN documents."
+  (let ((entries '())
+        (visible-clients (workspace-visible-clients group)))
+    (dolist (record records)
+      (resolve-frame-decoration (getf record :frame) compositor base))
+    (dolist (record records)
+      (let ((frame (getf record :frame))
+            (rect (getf record :rect))
+            (visible (getf record :visible)))
+        (destructuring-bind (frame-x frame-y frame-width frame-height) rect
           (let* ((client (frame-shown-client frame))
                  (drawing (frame-drawing-decoration frame))
                  (content (multiple-value-list
@@ -163,8 +156,7 @@ per Frame, as SETTLE-SCREEN documents."
                                                frame-width frame-height)))
                  (bar (frame-bar-rect drawing frame-x frame-y
                                       frame-width frame-height))
-                 (active (and client (eq client focused)))
-                 (visible (or (null maximized) (eq frame maximized))))
+                 (active (and client (eq client focused))))
             (destructuring-bind (content-x content-y content-width content-height)
                 content
               (setf (frame-content-origin frame)
@@ -238,16 +230,20 @@ frame.  Returns the arrangement."
   (let ((scene (cf:compositor-scene compositor))
         (focused (first (cf:compositor-focus-stack compositor)))
         (base (or (compositor-decoration compositor) +plain-decoration+))
+        (shown-by-region (make-hash-table :test #'eq))
         (arrangement '()))
+    (dolist (record (shown-frames compositor))
+      (push record (gethash (getf record :region) shown-by-region)))
     (dolist (output (compositor-outputs compositor))
       (dolist (region (region-leaves (first (output-regions output))))
-        (let ((selection (region-selection region)))
+        (let ((selection (region-selection region))
+              (records (reverse (gethash region shown-by-region))))
           (dolist (group (coerce (region-groups region) 'list))
             (if (and selection (eq group selection))
                 (setf arrangement
                       (nconc arrangement
                              (settle-group compositor scene focused base
-                                           region group)))
+                                           group records)))
                 (unless (member group (compositor-transition-groups compositor)
                                 :test #'eq)
                   (hide-group-chrome group)))))))
