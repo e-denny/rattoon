@@ -1097,6 +1097,9 @@ is missing, the seat is refused, or the screen cannot be programmed."
         (error (condition)
           (ignore-errors (stop session))
           (error condition)))
+      ;; A file's :FOCUS-AT-STARTUP is a startup act, not a reload act: a reload edits
+      ;; bindings and windows without jumping the pointer to another monitor.
+      (apply-startup-focus (session-compositor session))
       ;; Loading the configuration is the one unbounded step between the guard's start
       ;; and the loop: a file that compiles for a while is progress, not a hang.
       (note-cycle session)

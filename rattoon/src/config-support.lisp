@@ -110,6 +110,74 @@ number answer NIL, which the setter reports rather than storing."
                       (t nil))))
     (and scale (plusp scale) scale)))
 
+(defun parse-refresh-value (value)
+  "VALUE as a positive refresh rate in hertz, or NIL when it is not one.
+
+A refresh is written in hertz, as a number or a string holding one.  A float is turned
+into the simplest exact ratio it names, as a scale is, so \"60\" and 60 mean the same
+request whatever spelling the file uses."
+  (let ((raw (cond
+               ((numberp value) value)
+               ((stringp value)
+                (let ((text (string-trim " " value)))
+                  (when (plusp (length text))
+                    (multiple-value-bind (number consumed)
+                        (ignore-errors (read-from-string text))
+                      (when (and (or (rationalp number) (floatp number))
+                                 (= consumed (length text)))
+                        number)))))
+               (t nil))))
+    (let ((refresh (cond ((rationalp raw) raw)
+                         ((floatp raw) (rationalize raw))
+                         (t nil))))
+      (and refresh (plusp refresh) refresh))))
+
+(defun output-mode-keyword (value)
+  "VALUE as an output mode keyword, or NIL when it is not one.
+
+Accepts `:highest-refresh` and `:highest-resolution`, and the underscore spelling
+\"highest_refresh\" / \"highest_resolution\" a TOML-shaped configuration might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "highest-refresh") :highest-refresh)
+        ((string= name "highest-resolution") :highest-resolution)
+        (t nil)))))
+
+(defun parse-output-mode-value (value)
+  "VALUE as an output mode spec, or NIL when it is not one.
+
+A spec is a plist: `(:kind :size :width W :height H [:refresh R])` for a size, or
+`(:kind :highest-refresh)` / `(:kind :highest-resolution)` for a mode keyword.  VALUE
+may be `\"WIDTHxHEIGHT\"`, `\"WIDTHxHEIGHT@REFRESH\"`, a two-element list
+`(WIDTH HEIGHT)`, or one of the mode keywords; a refresh must be a positive number of
+hertz."
+  (let ((keyword (output-mode-keyword value)))
+    (cond
+      (keyword
+       (if (eq keyword :highest-refresh)
+           (list :kind :highest-refresh)
+           (list :kind :highest-resolution)))
+      ((stringp value)
+       (let* ((text (string-trim " " value))
+              (at (position #\@ text)))
+         (if at
+             (let ((size (parse-size-value (subseq text 0 at)))
+                   (refresh (parse-refresh-value (subseq text (1+ at)))))
+               (when (and size refresh)
+                 (list :kind :size
+                       :width (first size) :height (second size)
+                       :refresh refresh)))
+             (let ((size (parse-size-value text)))
+               (when size
+                 (list :kind :size
+                       :width (first size) :height (second size)))))))
+      (t
+       (let ((size (parse-size-value value)))
+         (when size
+           (list :kind :size
+                 :width (first size) :height (second size))))))))
+
 (defun config-layout-spec (type options)
   "The layout spec TYPE and OPTIONS describe, or NIL when neither is given.
 

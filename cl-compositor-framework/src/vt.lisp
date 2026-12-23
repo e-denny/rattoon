@@ -618,24 +618,53 @@ apply and are forgotten with it."
             (vt-output-crtc-id output) nil
             (vt-output-mode output) nil))))
 
-(defun set-vt-output-mode (output width height)
+(defun vt-mode-for (modes width height &key refresh)
+  "The mode in MODES of WIDTH x HEIGHT, optionally of REFRESH hertz, or NIL.
+
+REFRESH, when given, selects the offered mode whose refresh rate is nearest the
+requested rate in hertz, within one hertz, so 60 can choose a 59.94 Hz mode when that is
+what the monitor advertises.  Without REFRESH the first offered mode of that size wins,
+which is the behaviour older configurations rely on."
+  (let ((sized (remove-if-not (lambda (mode)
+                                (and (= width (drm:drm-mode-hdisplay mode))
+                                     (= height (drm:drm-mode-vdisplay mode))))
+                              modes)))
+    (if (null refresh)
+        (first sized)
+        (let ((wanted (round (* refresh 1000)))
+              (best nil)
+              (best-diff nil))
+          (dolist (mode sized best)
+            (let ((actual (drm:drm-mode-refresh-milli-hz mode)))
+              (when (plusp actual)
+                (let ((diff (abs (- actual wanted))))
+                  (when (and (<= diff 1000)
+                             (or (null best)
+                                 (< diff best-diff)
+                                 (and (= diff best-diff)
+                                      (string< (drm:drm-mode-name mode)
+                                               (drm:drm-mode-name best)))))
+                    (setf best mode best-diff diff))))))))))
+
+(defun set-vt-output-mode (output width height &key refresh)
   "Program OUTPUT's connector at exactly WIDTH x HEIGHT, and return true when it did.
 
-The mode is one the connector offers, matched by its size; a size the monitor does not
-have leaves the screen as it is and answers NIL, because a configuration that names a
-mode this monitor does not offer is a mistake to report rather than a reason to refuse the
-session.  The screen is given back and programmed again -- the path a different monitor
-takes -- so the CRTC, the buffers and the frame history all follow the new mode, and the
-descriptor stays open.  An output with no card answers NIL."
+The mode is one the connector offers, matched by its size and, when REFRESH is given, by
+its refresh rate in hertz (within one hertz); a size or refresh the monitor does not have
+leaves the screen as it is and answers NIL, because a configuration that names a mode this
+monitor does not offer is a mistake to report rather than a reason to refuse the session.
+The screen is given back and programmed again -- the path a different monitor takes --
+so the CRTC, the buffers and the frame history all follow the new mode, and the descriptor
+stays open.  An output with no card answers NIL."
+  (when (and refresh (not (and (realp refresh) (plusp refresh))))
+    (error "REFRESH must be a positive number of hertz, not ~S" refresh))
   (let* ((device (vt-output-device output))
          (name (vt-output-connector-name output))
          (inventory (and device (drm:drm-inventory device)))
          (connector (and inventory name (drm:drm-inventory-connector inventory name)))
          (mode (and connector
-                     (find-if (lambda (mode)
-                                (and (= width (drm:drm-mode-hdisplay mode))
-                                     (= height (drm:drm-mode-vdisplay mode))))
-                              (drm:drm-connector-modes connector)))))
+                     (vt-mode-for (drm:drm-connector-modes connector)
+                                  width height :refresh refresh))))
     (cond
       ((null mode) nil)
       ((and (vt-output-mode output)

@@ -435,6 +435,24 @@
                  "and so does its frame decoration"))
         (rattoon:stop session)))))
 
+(deftest a-session-moves-the-pointer-to-its-startup-focus-output
+  (with-directory (directory)
+    (let* ((path (write-config directory
+                               "(configure-output \"output-1\" :focus-at-startup t)"))
+           (srv:*log-level* :warn)
+           (session (rattoon:start :mode :headless
+                                   :width 400 :height 300
+                                   :display-name "rattoon-config-focus"
+                                   :runtime-dir directory
+                                   :state-file nil
+                                   :config-path path)))
+      (unwind-protect
+           (let ((compositor (rattoon:session-compositor session)))
+             (ok (= 200 (cf:compositor-cursor-x compositor))
+                 "the session start moved the pointer to the output centre")
+             (ok (= 150 (cf:compositor-cursor-y compositor))))
+        (rattoon:stop session)))))
+
 (deftest a-bad-config-does-not-start-a-session
   (with-directory (directory)
     (let ((path (write-config directory "(set-default-layout)"))

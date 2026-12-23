@@ -34,6 +34,9 @@ that is running rather than naming it on every call.")
   ((name :initarg :name :initform "output-1" :accessor %output-name)
    (x :initarg :x :initform 0 :accessor %output-x)
    (y :initarg :y :initform 0 :accessor %output-y)
+   ;; Whether the output is drawn, when there is no framework output to hold the
+   ;; answer (D282).  A disabled output keeps its regions, groups and windows.
+   (enabled :initarg :enabled :initform t :accessor %output-enabled)
    (width :initarg :width :initform 1280 :accessor %output-width)
    (height :initarg :height :initform 800 :accessor %output-height)
    ;; Device pixels per layout coordinate, as the framework output draws it.  Kept here
@@ -148,6 +151,23 @@ output behind it, or NIL for one only this model knows."))
     (if framework
         (setf (cf:output-scale framework) value)
         (setf (%output-scale output) value)))
+  value)
+
+(defun output-enabled-p (output)
+  "Whether OUTPUT is drawn: the framework output's when it has one, else the fallback.
+
+A disabled output keeps its regions, groups and windows and is still part of the
+layout; it merely draws no frames and takes no pointer, as the framework's
+output-management seam already does (D282)."
+  (let ((framework (output-framework output)))
+    (if framework (cf:output-enabled-p framework) (%output-enabled output))))
+
+(defun (setf output-enabled-p) (value output)
+  "Set OUTPUT's enabled state on its owner and return VALUE."
+  (let ((framework (output-framework output)))
+    (if framework
+        (setf (cf:output-enabled-p framework) value)
+        (setf (%output-enabled output) value)))
   value)
 
 (defun output-usable-area (output)
@@ -1379,23 +1399,29 @@ that holds it directly."
                 (apply-layout compositor))))
           output))))
 
-(defun set-output-geometry (output &key x y width height scale)
+(defun set-output-geometry (output &key x y width height scale refresh)
   "Give OUTPUT a new geometry and fit its screen; return OUTPUT, or NIL when refused.
 
 X and Y place OUTPUT in layout space, WIDTH and HEIGHT are its layout size and SCALE is
-device pixels per layout coordinate, a positive number that may be fractional.  Any key
-may be omitted, and SCALE applies before the size so a caller naming both gets the mode
-it asked for.  A VT output asks its connector for the mode WIDTH by HEIGHT times SCALE
-in device pixels whenever a size is named, unless the connector's current mode already
-lays out at that rectangle (the replug path, which has just programmed it); a mode the
-monitor does not offer leaves the size as it was and answers NIL, because naming a mode
-that cannot be shown is a mistake to report rather than a reason to refuse the session.
-A scale applied before the refused mode stays.  A memory or nested output has no
-connector, so the size is simply the output's.  The owner write, region fit and layout
+device pixels per layout coordinate, a positive number that may be fractional.  REFRESH,
+when given, is a positive refresh rate in hertz and chooses the card connector's mode of
+that refresh (within one hertz) rather than the first mode of the size.  Any key may be
+omitted, and SCALE applies before the size so a caller naming both gets the mode it asked
+for.  A VT output asks its connector for the mode WIDTH by HEIGHT times SCALE in device
+pixels whenever a size or refresh is named, unless the connector's current mode already
+lays out at that rectangle (the replug path, which has just programmed it) and no refresh
+was requested; a mode the monitor does not offer leaves the size as it was and answers
+NIL, because naming a mode that cannot be shown is a mistake to report rather than a
+reason to refuse the session.  A scale applied before the refused mode stays.  A memory or
+nested output has no connector, so the size is simply the output's and a named refresh is
+recorded on the framework output as metadata.  The owner write, region fit and layout
 happen once through WRITE-OUTPUT-GEOMETRY and the framework hook (D292)."
   (when scale
     (unless (and (realp scale) (plusp scale))
       (error "SCALE must be a positive number, not ~S" scale)))
+  (when refresh
+    (unless (and (realp refresh) (plusp refresh))
+      (error "REFRESH must be a positive number of hertz, not ~S" refresh)))
   (when width
     (unless (and (integerp width) (plusp width))
       (error "WIDTH must be a positive integer, not ~S" width)))
@@ -1403,6 +1429,7 @@ happen once through WRITE-OUTPUT-GEOMETRY and the framework hook (D292)."
     (unless (and (integerp height) (plusp height))
       (error "HEIGHT must be a positive integer, not ~S" height)))
   (let* ((screen (output-screen output))
+         (framework (output-framework output))
          (old-width (output-width output))
          (old-height (output-height output))
          (old-scale (output-scale output))
@@ -1422,28 +1449,40 @@ happen once through WRITE-OUTPUT-GEOMETRY and the framework hook (D292)."
               base-height layout-height)))
     (let* ((target-width (or width base-width))
            (target-height (or height base-height)))
-      (when (and screen (or width height))
+      (when (and screen (or width height refresh))
         ;; A connector whose current mode already gives this layout rectangle does not
         ;; need programming again: the cable-change path has just set the mode, and
         ;; rounding a fractional scale back to device pixels can miss the mode by one
-        ;; pixel.  Every other request asks the card for exactly WIDTH x SCALE by
-        ;; HEIGHT x SCALE device pixels.
+        ;; pixel.  A refresh request is the exception: only asking the connector for it
+        ;; can tell whether the mode of that refresh is already the one programmed.  Every
+        ;; other request asks the card for exactly WIDTH x SCALE by HEIGHT x SCALE device
+        ;; pixels.
         (multiple-value-bind (current-width current-height)
             (layout-size-for-mode (vt:vt-output-width screen)
                                   (vt:vt-output-height screen)
                                   new-scale)
-          (unless (and (= target-width current-width)
+          (unless (and (null refresh)
+                       (= target-width current-width)
                        (= target-height current-height))
             (unless (vt:set-vt-output-mode
                      screen
                      (round (* target-width new-scale))
-                     (round (* target-height new-scale)))
+                     (round (* target-height new-scale))
+                     :refresh refresh)
               (when scale-changed
                 (write-output-geometry output
                                        :scale new-scale
                                        :width base-width
                                        :height base-height))
               (return-from set-output-geometry nil)))))
+      (when framework
+        (let ((mode (and screen (vt:vt-output-mode screen))))
+          (cond
+            ((and mode (plusp (drm:drm-mode-refresh-milli-hz mode)))
+             (setf (cf:output-refresh framework)
+                   (drm:drm-mode-refresh-milli-hz mode)))
+            (refresh
+             (setf (cf:output-refresh framework) (round (* refresh 1000)))))))
       (write-output-geometry output
                              :x x :y y
                              :width target-width
@@ -1451,18 +1490,37 @@ happen once through WRITE-OUTPUT-GEOMETRY and the framework hook (D292)."
                              :scale new-scale)
       output)))
 
-(defun relayout-outputs (&optional (compositor *compositor*))
-  "Place COMPOSITOR's outputs left to right in draw order, and re-fit them; return it.
+(defun configured-output-options (compositor output)
+  "The configuration options remembered for OUTPUT's name, or NIL."
+  (let ((name (and output (output-name output))))
+    (and name
+         (cdr (assoc name (compositor-configured-outputs compositor)
+                     :test #'string-equal)))))
 
-The first output starts at the origin and each next one begins where the previous ends,
-which is where a screen plugged in beside another goes.  The model's position and the
+(defun configured-output-position (compositor output)
+  "The (X Y) position configured for OUTPUT, or NIL when none was named."
+  (let ((options (configured-output-options compositor output)))
+    (when (member :position options)
+      (getf options :position))))
+
+(defun relayout-outputs (&optional (compositor *compositor*))
+  "Place COMPOSITOR's outputs in draw order, and re-fit them; return it.
+
+An output with a configured `:position` stays at that place in logical coordinates;
+every other output starts where the previous one ends, beginning at the origin, which
+is where a screen plugged in beside another goes.  The model's position and the
 framework output's position are the same number, so a window placed on the second output
 is at its own coordinates instead of over the first.  Positions are written through the
 owner, then the output events go out and one region fit and layout follow (D292)."
   (let ((x 0))
     (dolist (output (compositor-outputs compositor))
-      (setf (output-x output) x)
-      (incf x (output-width output)))
+      (let ((position (configured-output-position compositor output)))
+        (if position
+            (setf (output-x output) (first position)
+                  (output-y output) (second position))
+            (setf (output-x output) x
+                  (output-y output) 0)))
+      (setf x (+ (output-x output) (output-width output))))
     (when (compositor-outputs compositor)
       (cf:update-output-events compositor))
     (sync-usable-area compositor)
@@ -2218,34 +2276,144 @@ wears the active colours and, in a scrolling strip, the columns are laid out aro
 ;; layer rule are values on the compositor or the output; installing a region tree
 ;; replaces the tree and moves the clients that were in the old one by group name.
 
-(defun apply-output-settings-to (compositor output options)
-  "Give OUTPUT the mode, scale and adaptive-sync OPTIONS name; return true when changed.
+(defun output-connector-modes (output)
+  "The modes OUTPUT's connector advertises, or NIL when it has no card connector."
+  (let* ((screen (output-screen output))
+         (device (and screen (vt:vt-output-device screen)))
+         (name (and screen (vt:vt-output-connector-name screen)))
+         (inventory (and device (ignore-errors (drm:drm-inventory device))))
+         (connector (and inventory name (drm:drm-inventory-connector inventory name))))
+    (and connector (copy-list (drm:drm-connector-modes connector)))))
 
-A mode is the size in layout coordinates and the scale how many device pixels each of
-them is, so a 4K panel at scale 2 asks for the 1920x1080 layout on its own 3840x2160
-mode.  A mode the card does not offer is logged and the screen keeps the one it has.
-ADAPTIVE-SYNC turns variable refresh on or off through the framework output's
-backend hook; a card that cannot program it leaves the screen alone and says so.  The
-mode and scale go through SET-OUTPUT-GEOMETRY, so a configured output and a screen
-that just came back from a cable share the one geometry path (D292)."
+(defun output-mode-choice (modes kind)
+  "The advertised mode of MODES KIND asks for, or NIL.
+
+`:highest-refresh` picks the highest refresh rate, then the most pixels, then the name;
+`:highest-resolution` picks the most pixels, then the highest refresh, then the name."
+  (let ((best nil))
+    (dolist (mode modes best)
+      (when (or (null best)
+                (let ((area-a (* (drm:drm-mode-hdisplay mode)
+                                 (drm:drm-mode-vdisplay mode)))
+                      (area-b (* (drm:drm-mode-hdisplay best)
+                                 (drm:drm-mode-vdisplay best)))
+                      (refresh-a (drm:drm-mode-refresh-milli-hz mode))
+                      (refresh-b (drm:drm-mode-refresh-milli-hz best)))
+                  (cond
+                    ((eq kind :highest-refresh)
+                     (cond ((/= refresh-a refresh-b) (> refresh-a refresh-b))
+                           ((/= area-a area-b) (> area-a area-b))
+                           (t (string< (drm:drm-mode-name mode)
+                                       (drm:drm-mode-name best)))))
+                    (t
+                     (cond ((/= area-a area-b) (> area-a area-b))
+                           ((/= refresh-a refresh-b) (> refresh-a refresh-b))
+                           (t (string< (drm:drm-mode-name mode)
+                                       (drm:drm-mode-name best))))))))
+        (setf best mode)))))
+
+(defun output-refresh-in-hz (mode)
+  "MODE's refresh rate in hertz as an exact rational, or NIL when unknown."
+  (let ((milli (drm:drm-mode-refresh-milli-hz mode)))
+    (and (plusp milli) (/ milli 1000))))
+
+(defun resolve-output-mode-spec (output spec scale)
+  "Resolve output mode SPEC for OUTPUT at SCALE to a plist, or NIL.
+
+A `:size` spec is already in layout coordinates and keeps its optional refresh.  A
+`:highest-refresh` or `:highest-resolution` spec asks OUTPUT's card connector for its
+advertised modes and turns the chosen physical mode into a layout size at SCALE; an
+output with no connector or no advertised modes keeps its current mode and answers NIL."
+  (case (getf spec :kind)
+    (:size
+     (list :width (getf spec :width) :height (getf spec :height)
+           :refresh (getf spec :refresh)))
+    ((:highest-refresh :highest-resolution)
+     (let ((modes (output-connector-modes output))
+           (kind (getf spec :kind)))
+       (when modes
+         (let ((mode (output-mode-choice modes kind)))
+           (when mode
+             (multiple-value-bind (width height)
+                 (layout-size-for-mode (drm:drm-mode-hdisplay mode)
+                                       (drm:drm-mode-vdisplay mode)
+                                       scale)
+               (list :width width :height height
+                     :refresh (output-refresh-in-hz mode))))))))))
+
+(defun output-mode-spec-text (spec)
+  "SPEC as a short human-readable description for a log line."
+  (case (getf spec :kind)
+    (:size
+     (let ((refresh (getf spec :refresh)))
+       (if refresh
+           (format nil "~Dx~D@~A" (getf spec :width) (getf spec :height)
+                   (if (integerp refresh) refresh (float refresh 1d0)))
+           (format nil "~Dx~D" (getf spec :width) (getf spec :height)))))
+    (:highest-refresh ":highest-refresh")
+    (:highest-resolution ":highest-resolution")
+    (t (format nil "~S" spec))))
+
+(defun apply-output-settings-to (compositor output options)
+  "Give OUTPUT the mode, scale, position, enabled and adaptive-sync OPTIONS name.
+
+Returns true when something changed.  A mode is the size in layout coordinates and the
+scale how many device pixels each of them is, so a 4K panel at scale 2 asks for the
+1920x1080 layout on its own 3840x2160 mode.  `:mode` may also carry a refresh rate or
+name `:highest-refresh` / `:highest-resolution` when the connector advertises modes.  A
+mode the card does not offer is logged and the screen keeps the one it has.  `:position`
+is an `(X Y)` pair in logical coordinates and wins over the automatic left-to-right
+placement; `:enabled` toggles whether the output is drawn while keeping its regions and
+windows; `:focus-at-startup` is read once when the session starts.  ADAPTIVE-SYNC turns
+variable refresh on or off through the framework output's backend hook; a card that
+cannot program it leaves the screen alone and says so.  Mode, scale and position go
+through SET-OUTPUT-GEOMETRY, so a configured output and a screen that just came back from
+a cable share the one geometry path (D292)."
   (let ((changed nil)
         (scale (getf options :scale))
         (mode (getf options :mode))
+        (position (and (member :position options) (getf options :position)))
         (adaptive (if (member :adaptive-sync options) (getf options :adaptive-sync)
                       (if (member :adaptive-sync-p options)
                           (getf options :adaptive-sync-p)
                           :unset))))
-    (when (or (and scale (/= scale (output-scale output))) mode)
-      (if (set-output-geometry output
-                               :scale scale
-                               :width (and mode (getf mode :width))
-                               :height (and mode (getf mode :height)))
+    (when (member :enabled options)
+      (let ((wanted (and (getf options :enabled) t)))
+        (unless (eq wanted (output-enabled-p output))
+          (setf (output-enabled-p output) wanted)
           (setf changed t)
-          (progn
-            (srv:log-message
-             :warn "config: ~A offers no ~Dx~D mode; the screen keeps the one it has"
-             (output-name output) (getf mode :width) (getf mode :height))
-            (setf changed t))))
+          (when (output-framework output)
+            (cf:request-frame compositor)))))
+    (let* ((current-scale (output-scale output))
+           (scale-changed (and scale (/= scale current-scale)))
+           (target-scale (or scale current-scale))
+           (resolved (when mode
+                       (resolve-output-mode-spec output mode target-scale)))
+           (wants-geometry (or resolved scale-changed)))
+      (when (and mode (null resolved))
+        (srv:log-message
+         :info "config: ~A has no advertised mode for ~A; the screen keeps its mode"
+         (output-name output) (output-mode-spec-text mode)))
+      (cond
+        (wants-geometry
+         (unless (set-output-geometry output
+                                      :x (first position)
+                                      :y (second position)
+                                      :scale scale
+                                      :width (and resolved (getf resolved :width))
+                                      :height (and resolved (getf resolved :height))
+                                      :refresh (and resolved (getf resolved :refresh)))
+           (srv:log-message
+            :warn "config: ~A offers no ~A mode; the screen keeps the one it has"
+            (output-name output) (output-mode-spec-text mode)))
+         (setf changed t))
+        (position
+         (let ((new-x (first position))
+               (new-y (second position)))
+           (unless (and (= new-x (output-x output))
+                        (= new-y (output-y output)))
+             (set-output-geometry output :x new-x :y new-y)
+             (setf changed t))))))
     (when (and (not (eq adaptive :unset))
                (not (eq (and adaptive t)
                         (and (output-framework output)
@@ -2258,17 +2426,25 @@ that just came back from a cable share the one geometry path (D292)."
     changed))
 
 (defun configure-output (name &rest options)
-  "Set the screen called NAME's options, such as its mode and scale.
+  "Set the screen called NAME's options, such as its mode, scale, position and enabled state.
 
     (configure-output \"eDP-1\" :mode \"1920x1200\" :scale 1)
     (configure-output \"HDMI-A-1\" :scale 3/2)
+    (configure-output \"HDMI-A-1\" :mode \"1920x1080@144\" :position '(0 0))
+    (configure-output \"eDP-1\" :mode :highest-refresh :enabled nil)
 
-MODE may be a string such as \"1920x1200\" or a list such as (1920 1200).  SCALE may be
-fractional (3/2, 1.5, or a string of either), which is how a 4K panel gets a 2560x1440
-layout: :mode is then the layout size, and the card's mode is what that multiplies out
-to.  :ADAPTIVE-SYNC t turns variable refresh on for that screen and NIL turns it off.
-Regions for this output pass :output NAME to DEFINE-REGION.  The settings are
-remembered for a screen with that name that appears later."
+MODE may be a string such as \"1920x1200\" or \"1920x1200@60\", a list such as
+(1920 1200), or a mode keyword: :highest-refresh or :highest-resolution picks from the
+modes a card connector advertises.  SCALE may be fractional (3/2, 1.5, or a string of
+either), which is how a 4K panel gets a 2560x1440 layout: :mode is then the layout size,
+and the card's mode is what that multiplies out to.  :POSITION is an (X Y) pair in
+logical coordinates; an output without one is placed left to right.  :ENABLED NIL stops
+drawing the output while keeping its regions and windows.  :FOCUS-AT-STARTUP t moves the
+pointer to that output's centre when the session starts.  :ADAPTIVE-SYNC t turns variable
+refresh on for that screen and NIL turns it off.  :TRANSFORM is not accepted yet: the
+framework records a transform but does not rotate rendered pixels.  Regions for this
+output pass :output NAME to DEFINE-REGION.  The settings are remembered for a screen with
+that name that appears later."
   (let* ((compositor (config-compositor))
          (name (config-name-string name :downcase t))
          (options (copy-list options))
@@ -2282,17 +2458,31 @@ remembered for a screen with that name that appears later."
         (remf options :adaptive-sync-p)
         (setf (getf options :adaptive-sync) (and value t))))
     (when mode
-      (let ((size (parse-size-value mode)))
-        (unless size
-          (error "~S is not an output mode; write WIDTHxHEIGHT or (WIDTH HEIGHT)" mode))
-        (setf (getf options :mode)
-              (list :width (first size) :height (second size)))))
+      (let ((parsed (parse-output-mode-value mode)))
+        (unless parsed
+          (error "~S is not an output mode; write WIDTHxHEIGHT[@HZ], (WIDTH HEIGHT), :highest-refresh or :highest-resolution"
+                 mode))
+        (setf (getf options :mode) parsed)))
     (when scale
       (let ((parsed (parse-scale-value scale)))
         (unless parsed
           (error "~S is not a scale; write a positive number such as 2, 3/2 or 1.5"
                  scale))
         (setf (getf options :scale) parsed)))
+    (when (member :position options)
+      (let ((position (getf options :position)))
+        (unless (and (config-proper-list-p position)
+                     (= (length position) 2)
+                     (every #'integerp position))
+          (error ":position must be a list of two integers (X Y), not ~S" position))
+        (setf (getf options :position) (copy-list position))))
+    (when (member :enabled options)
+      (setf (getf options :enabled) (and (getf options :enabled) t)))
+    (when (member :focus-at-startup options)
+      (setf (getf options :focus-at-startup)
+            (and (getf options :focus-at-startup) t)))
+    (when (member :transform options)
+      (error ":transform is not supported yet: the framework records a transform but does not rotate rendered pixels"))
     (let ((previous (cdr (assoc name (compositor-configured-outputs compositor)
                                 :test #'string-equal))))
       (setf (compositor-configured-outputs compositor)
@@ -2302,10 +2492,31 @@ remembered for a screen with that name that appears later."
     (let ((output (output-named name compositor)))
       (when output
         (apply-output-settings-to compositor output
-                                  (cdr (assoc name (compositor-configured-outputs
-                                                    compositor)
-                                              :test #'string-equal)))))
+                                  (configured-output-options compositor output))))
     options))
+
+(defun apply-startup-focus (&optional (compositor *compositor*))
+  "Move the pointer to the output the configuration marked :FOCUS-AT-STARTUP, and return it.
+
+Called once when a session's configuration has loaded, so a reload does not move the
+pointer.  The first enabled output whose remembered options say :FOCUS-AT-STARTUP true
+wins, and the pointer goes to its centre; no output saying so leaves the pointer where it
+is.  COMPOSITOR defaults to *COMPOSITOR*."
+  (let ((target (and compositor
+                     (find-if (lambda (output)
+                                (let ((options (configured-output-options compositor
+                                                                           output)))
+                                  (and (member :focus-at-startup options)
+                                       (getf options :focus-at-startup)
+                                       (output-enabled-p output))))
+                              (compositor-outputs compositor)))))
+    (when target
+      (cf:inject-pointer-motion compositor
+                                (+ (output-x target)
+                                   (floor (output-width target) 2))
+                                (+ (output-y target)
+                                   (floor (output-height target) 2))))
+    compositor))
 
 (defun config-decoration-plist (plist)
   "PLIST with a colour written as a string converted to the renderer's value."

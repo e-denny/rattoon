@@ -3978,8 +3978,9 @@ the groups its region starts with."
             "both remaining screens are still on the session")))))
 
 (defclass fake-card ()
-  ((connectors :initarg :connectors :initform nil :accessor fake-card-connectors))
-  (:documentation "A card whose connector list a test decides."))
+  ((connectors :initarg :connectors :initform nil :accessor fake-card-connectors)
+   (modes :initarg :modes :initform nil :accessor fake-card-modes))
+  (:documentation "A card whose connector list and modes a test decides."))
 
 (defmethod cf.backend.drm:drm-inventory ((device fake-card) &key (probe t))
   (declare (ignore probe))
@@ -3987,7 +3988,19 @@ the groups its region starts with."
    :connectors (loop for name in (fake-card-connectors device)
                      collect (cf.backend.drm::%make-drm-connector
                               :name name :status :connected
-                              :encoder-id 5 :encoders '(5)))))
+                              :encoder-id 5 :encoders '(5)
+                              :modes (fake-card-modes device)))))
+
+(defun make-test-mode (name width height refresh)
+  "A DRM mode NAME of WIDTH x HEIGHT and REFRESH hertz for mode-selection tests."
+  (let* ((pixels (* width height))
+         (milli (round (* refresh 1000)))
+         (clock (max 1 (round (/ (* milli pixels) 1000000)))))
+    (cf.backend.drm::%make-drm-mode
+     :name name :clock clock
+     :hdisplay width :hsync-start width :hsync-end width :htotal width :hskew 0
+     :vdisplay height :vsync-start height :vsync-end height :vtotal height
+     :vscan 0 :vrefresh (round refresh) :flags 0 :type 0)))
 
 (deftest a-plugged-in-connector-is-found-by-its-name
   (let* ((vt-output (make-instance 'cf.backend.vt:vt-output :path "/dev/dri/card0"))
@@ -4214,6 +4227,200 @@ the groups its region starts with."
           (format nil "~A is not a scale" text)))
     (ok (= 1 (rattoon:output-scale (first (rattoon:compositor-outputs compositor))))
         "and the session keeps the scale it had")))
+
+(deftest configure-output-parses-modes-refreshes-and-keywords
+  (ok (equal '(:kind :size :width 640 :height 480)
+             (rattoon::parse-output-mode-value "640x480"))
+      "a plain size keeps its historical form")
+  (ok (equal '(:kind :size :width 640 :height 480 :refresh 60)
+             (rattoon::parse-output-mode-value "640x480@60"))
+      "an @rate adds a refresh request")
+  (ok (equal '(:kind :size :width 640 :height 480 :refresh 2997/50)
+             (rattoon::parse-output-mode-value "640x480@59.94"))
+      "a fractional refresh is stored as the exact ratio it names")
+  (ok (equal '(:kind :highest-refresh)
+             (rattoon::parse-output-mode-value :highest-refresh))
+      ":highest-refresh is a mode keyword")
+  (ok (equal '(:kind :highest-resolution)
+             (rattoon::parse-output-mode-value "highest_resolution"))
+      "the underscore spelling is accepted too")
+  (dolist (bad '("640x480@" "640x480@0" "640x480@fast" "highest" "640x480@-60"))
+    (ok (null (rattoon::parse-output-mode-value bad))
+        (format nil "~S is not an output mode" bad))))
+
+(deftest configure-output-records-a-refresh-and-a-request-only-mode
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (apply-rule-config compositor "(configure-output \"output-1\" :mode \"640x480@75\")")
+    (let ((output (first (rattoon:compositor-outputs compositor))))
+      (ok (and (= 640 (rattoon:output-width output))
+               (= 480 (rattoon:output-height output)))
+          "the size applied")
+      (ok (= 75000 (cf:output-refresh (rattoon:output-framework output)))
+          "and the refresh is recorded on the framework output")
+      (ok (equal '(:kind :size :width 640 :height 480 :refresh 75)
+                 (getf (rattoon::configured-output-options compositor output) :mode))
+          "the remembered spec keeps the refresh for a screen that appears later"))
+    (apply-rule-config compositor "(configure-output \"output-1\" :mode :highest-refresh)")
+    (ok (and (= 640 (rattoon:output-width (first (rattoon:compositor-outputs compositor))))
+             (= 480 (rattoon:output-height (first (rattoon:compositor-outputs compositor)))))
+        "a keyword on an output with no advertised modes keeps the mode it has")
+    (dolist (bad '("(configure-output \"output-1\" :mode \"640x480@0\")"
+                   "(configure-output \"output-1\" :mode \"640x480@fast\")"
+                   "(configure-output \"output-1\" :mode :fastest)"
+                   "(configure-output \"output-1\" :transform :90)"))
+      (ok (handler-case (progn (apply-rule-config compositor bad) nil)
+            (error () t))
+          (format nil "~A is refused" bad)))
+    (ok (= 640 (rattoon:output-width (first (rattoon:compositor-outputs compositor))))
+        "a refused mode leaves the screen as it was")))
+
+(deftest output-mode-keywords-and-refresh-choose-connector-modes
+  (let* ((m4k (make-test-mode "3840x2160@60" 3840 2160 60))
+         (m144 (make-test-mode "1920x1080@144" 1920 1080 144))
+         (m60 (make-test-mode "1920x1080@60" 1920 1080 60))
+         (m5994 (make-test-mode "1920x1080@59.94" 1920 1080 5994/100))
+         (modes (list m60 m5994 m144 m4k)))
+    (ok (eq m144 (rattoon::output-mode-choice modes :highest-refresh))
+        ":highest-refresh takes the highest refresh first")
+    (ok (eq m4k (rattoon::output-mode-choice modes :highest-resolution))
+        ":highest-resolution takes the most pixels first")
+    (ok (eq m60 (cf.backend.vt::vt-mode-for modes 1920 1080 :refresh 60))
+        "a refresh of 60 picks the 60 Hz mode over 59.94")
+    (ok (eq m5994 (cf.backend.vt::vt-mode-for (list m60 m5994) 1920 1080
+                                             :refresh 5994/100))
+        "and 59.94 picks the 59.94 Hz mode")
+    (ok (null (cf.backend.vt::vt-mode-for (list m60) 1920 1080 :refresh 120))
+        "a refresh the monitor does not offer is refused")
+    (ok (eq m60 (cf.backend.vt::vt-mode-for modes 1920 1080))
+        "without a refresh the first mode of that size is kept"))
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (let* ((output (first (rattoon:compositor-outputs compositor)))
+           (vt-output (make-instance 'cf.backend.vt:vt-output :path "/dev/dri/card0"))
+           (card (make-instance 'fake-card
+                                :connectors '("HDMI-A-1")
+                                :modes (list (make-test-mode "1920x1080@144" 1920 1080 144)
+                                             (make-test-mode "1280x720@60" 1280 720 60)))))
+      (setf (cf.backend.vt:vt-output-device vt-output) card
+            (cf.backend.vt:vt-output-connector-name vt-output) "HDMI-A-1"
+            (rattoon:output-screen output) vt-output)
+      (let ((resolved (rattoon::resolve-output-mode-spec
+                       output '(:kind :highest-refresh) 2)))
+        (ok (and (= 960 (getf resolved :width))
+                 (= 540 (getf resolved :height)))
+            "a keyword turns the chosen physical mode into a layout size at the scale")
+        (ok (= 144 (getf resolved :refresh))
+            "and carries the chosen mode's refresh"))
+      (let ((resolved (rattoon::resolve-output-mode-spec
+                       output '(:kind :highest-resolution) 1)))
+        (ok (and (= 1920 (getf resolved :width))
+                 (= 1080 (getf resolved :height))))
+        (ok (= 144 (getf resolved :refresh)))))))
+
+(deftest configure-output-position-wins-over-the-automatic-layout
+  (with-rattoon (compositor :width 400 :height 300)
+    (let ((second (rattoon:add-output :compositor compositor :name "SECOND-1"
+                                      :width 320 :height 240 :workspace-count 2)))
+      (apply-rule-config
+       compositor
+       "(configure-output \"SECOND-1\" :position '(430 20))
+(configure-output \"output-1\" :position '(0 0))")
+      (ok (and (= 430 (rattoon:output-x second))
+               (= 20 (rattoon:output-y second)))
+          "the configured position is the output's place in logical coordinates")
+      (ok (and (= 430 (cf:output-x (rattoon:output-framework second)))
+               (= 20 (cf:output-y (rattoon:output-framework second))))
+          "the framework output is the owner that moved")
+      (ok (and (= 430 (rattoon:region-x (rattoon:output-primary-region second)))
+               (= 20 (rattoon:region-y (rattoon:output-primary-region second))))
+          "and its region tree followed")
+      (rattoon:relayout-outputs compositor)
+      (ok (= 430 (rattoon:output-x second))
+          "a later relayout keeps the explicit position")
+      (ok (= 0 (rattoon:output-x (first (rattoon:compositor-outputs compositor))))
+          "while the other output keeps its own explicit position"))
+    (let ((second (rattoon:add-output :compositor compositor :name "AUTO-1"
+                                      :width 320 :height 240 :workspace-count 2)))
+      (rattoon:relayout-outputs compositor)
+      (ok (= 750 (rattoon:output-x second))
+          "an output with no position still goes after the previous one"))
+    (dolist (bad '("(configure-output \"output-1\" :position '(1))"
+                   "(configure-output \"output-1\" :position \"0,0\")"
+                   "(configure-output \"output-1\" :position '(1 2 3))"
+                   "(configure-output \"output-1\" :position '(1 a))"))
+      (ok (handler-case (progn (apply-rule-config compositor bad) nil)
+            (error () t))
+          (format nil "~A is refused" bad)))))
+
+(deftest configure-output-can-disable-and-re-enable-an-output
+  (with-rattoon (compositor :width 400 :height 300)
+    (let* ((output (first (rattoon:compositor-outputs compositor)))
+           (framework (rattoon:output-framework output)))
+      (apply-rule-config compositor "(configure-output \"output-1\" :enabled nil)")
+      (ok (not (rattoon::output-enabled-p output))
+          "the model records the output disabled")
+      (ok (not (cf:output-enabled-p framework))
+          "and the framework output is the owner that changed")
+      (ok (= 1 (length (rattoon:compositor-outputs compositor)))
+          "the output stays in the model with its regions")
+      (apply-rule-config compositor "(configure-output \"output-1\" :enabled t)")
+      (ok (cf:output-enabled-p framework) "it can be enabled again")
+      (apply-rule-config compositor "(configure-output \"output-1\" :enabled nil)")
+      (apply-rule-config compositor "(set-decoration :border-width 1)")
+      (ok (cf:output-enabled-p framework)
+          "a reload that no longer disables the output brings it back"))
+    (let ((second (add-second-output compositor :name "MODEL-1")))
+      (apply-rule-config compositor "(configure-output \"MODEL-1\" :enabled nil)")
+      (ok (not (rattoon::output-enabled-p second))
+          "a framework-less output keeps the enabled state in its fallback slot"))))
+
+(deftest configure-output-focus-at-startup-moves-the-pointer
+  (with-rattoon (compositor :width 400 :height 300)
+    (let ((second (rattoon:add-output :compositor compositor :name "SECOND-1"
+                                      :width 320 :height 240 :workspace-count 2)))
+      (apply-rule-config
+       compositor
+       "(configure-output \"SECOND-1\" :position '(400 10) :focus-at-startup t)")
+      (rattoon::apply-startup-focus compositor)
+      (ok (= 560 (cf:compositor-cursor-x compositor))
+          "the pointer moves to the output centre horizontally")
+      (ok (= 130 (cf:compositor-cursor-y compositor))
+          "and vertically")
+      (cf:inject-pointer-motion compositor 10 10)
+      (apply-rule-config
+       compositor
+       "(configure-output \"SECOND-1\" :position '(400 10) :focus-at-startup t)")
+      (ok (and (= 10 (cf:compositor-cursor-x compositor))
+               (= 10 (cf:compositor-cursor-y compositor)))
+          "a reload does not repeat the startup move"))
+    (apply-rule-config compositor "(configure-output \"output-1\" :enabled nil :focus-at-startup t)")
+    (rattoon::apply-startup-focus compositor)
+    (ok (and (= 10 (cf:compositor-cursor-x compositor))
+             (= 10 (cf:compositor-cursor-y compositor)))
+        "a disabled output is not chosen for startup focus")))
+
+(deftest set-output-geometry-takes-a-refresh-rate
+  (with-rattoon (compositor :width 400 :height 300)
+    (let* ((output (first (rattoon:compositor-outputs compositor)))
+           (framework (rattoon:output-framework output)))
+      (ok (eq output (rattoon:set-output-geometry output :refresh 59.94))
+          "a headless output accepts a refresh rate as metadata")
+      (ok (= 59940 (cf:output-refresh framework)))
+      (ok (signals (rattoon:set-output-geometry output :refresh 0) 'error)
+          "a non-positive refresh is refused")
+      (let* ((vt-output (make-instance 'cf.backend.vt:vt-output
+                                       :path "/dev/dri/card0"))
+             (card (make-instance 'fake-card
+                                  :connectors '("HDMI-A-1")
+                                  :modes (list (make-test-mode
+                                                "640x480@60" 640 480 60)))))
+        (setf (cf.backend.vt:vt-output-device vt-output) card
+              (cf.backend.vt:vt-output-connector-name vt-output) "HDMI-A-1"
+              (rattoon:output-screen output) vt-output)
+        (ok (null (rattoon:set-output-geometry output :width 640 :height 480
+                                                      :refresh 120))
+            "a refresh the connector does not advertise refuses the geometry")
+        (ok (= 400 (rattoon:output-width output))
+            "and leaves the size it had")))))
 
 (deftest applying-a-keyboard-section-installs-the-layout
   (with-rattoon (compositor :width 400 :height 300)

@@ -222,7 +222,8 @@ reason-only report before its emergency exit.  From a live REPL, `(cf:dump-state
 config in `RATTOON-USER`, the setters that change the running compositor, hooks, advice,
 the plugin loader and `plugin-unload`, `reload-config` with SIGHUP and a file-watch
 trigger, and `:reapply t`-style reapplying through `ADD-WINDOW-RULE`.  What is not done is
-listed in §5.5.
+listed in §5.5.  The gap analysis against Umbriel's configuration options and the staged
+plan to close it are in `docs/umbriel-config-plan.md` (Phase 1.1 landed in D296).
 
 ### 5.1 The file is Lisp, and loading it is the configuration
 
@@ -239,7 +240,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | a region | `(define-region NAME &rest OPTIONS)` |
 | a split | `(define-split DIRECTION RATIO FIRST SECOND &key OUTPUT)`; nest `(split ...)` |
 | a group's own layout | `(set-group-layout REGION NAME &rest OPTIONS)` |
-| an output's mode, scale and adaptive sync (scale may be fractional) | `(configure-output NAME &rest OPTIONS)` |
+| an output's enabled state, position, mode and refresh, scale, startup focus and adaptive sync (scale may be fractional) | `(configure-output NAME &rest OPTIONS)` |
 | a virtual output | `(add-virtual-output &rest OPTIONS)`, `(remove-virtual-output NAME)` |
 | the session's chrome | `(set-decoration &rest OPTIONS)` |
 | motion: curve names, effect names, defaults and per-event tables | `(set-animations &rest OPTIONS)`, `(define-curve NAME SPEC)`, `(define-effect NAME &rest OPTIONS)` |
@@ -271,7 +272,7 @@ Nothing evaluates a value at a different time from ordinary Lisp: `(set-default-
 ;; ~/.config/rattoon/init.lisp
 
 (configure-output "eDP-1" :mode "1920x1200" :scale 1)
-(configure-output "HDMI-A-1" :mode (list 1920 1080) :scale 1)
+(configure-output "HDMI-A-1" :mode (list 1920 1080) :scale 1 :position '(1920 0))
 
 (set-default-layout :master :master-count 1 :master-ratio 0.6)
 (set-workspace-layout "3" :scrolling
@@ -597,12 +598,24 @@ coordinates and `:scale` is how many device pixels each of them is, so `:mode "1
 scale may be fractional -- `3/2`, `1.5` or `"1.5"`, all stored as 3/2 -- and that is the
 useful setting for a 4K panel that wants 2560x1440 rather than 1920x1080: the card still
 gets its 3840x2160 mode, and naming only `:scale` keeps whatever mode the card prefers.
+`:mode` may also carry a refresh rate, `"1920x1080@144"`, or name `:highest-refresh` or
+`:highest-resolution`; a keyword asks the connector for its advertised modes and turns the
+chosen physical mode into a layout size at the scale, while a connector without advertised
+modes keeps the mode it has.  The refresh selects the offered mode nearest the requested
+rate within one hertz.  `:position` is an `(X Y)` pair in logical coordinates; an output
+without one is placed left to right after the previous output, and a configured position
+survives later relayouts.  `:enabled NIL` stops drawing the output and gives it no pointer
+while keeping its regions, groups and windows; re-enabling starts drawing it again, and a
+reload that omits the option re-enables it.  `:focus-at-startup t` moves the pointer to
+that output's centre once, when the session starts; a reload does not repeat the move.
 `:adaptive-sync t` asks the card for variable refresh on that connector (`NIL` turns it off);
 a card without the `VRR_ENABLED` property keeps its screen and logs why.
 A call with settings and no regions names only that, which is how one file can set a laptop
 panel's mode without also writing its tree.  The mode is programmed when the file is
 applied, which for a panel means one more modeset after the session's first; a mode the
-monitor does not offer is logged and the screen keeps the one it has.
+monitor does not offer is logged and the screen keeps the one it has.  `:transform` is not
+accepted yet: the framework records a transform and reports it but does not rotate rendered
+pixels, so a configuration that named one would mislead clients.
 
 A fractional scale is one number for the compositor and two answers for clients: `wl_output`
 carries its ceiling (2 for 3/2), so a client that cannot draw fractionally renders at that

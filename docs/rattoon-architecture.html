@@ -2496,8 +2496,9 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <code>compositor-config-bindings</code> for reload removal;
       <code>add-window-rule</code>/<code>add-layer-rule</code> append plists in file order;
       <code>set-decoration</code> sets <code>compositor-decoration</code> and resolves
-      client-side policy; <code>configure-output</code> records options and applies mode/
-      scale/adaptive-sync to matching outputs.</li>
+      client-side policy; <code>configure-output</code> records options and applies
+      enabled/position/mode-refresh/scale/adaptive-sync to matching outputs, and the
+      session applies <code>:focus-at-startup</code> once at startup.</li>
     <li><strong>Hooks and advice:</strong> <code>init.lisp</code> defines
       <code>*startup-hook*</code> and other hook variables, <code>add-hook</code>/
       <code>remove-hook</code>/<code>run-hooks</code>, and <code>advise</code>, which wraps

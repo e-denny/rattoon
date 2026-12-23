@@ -111,6 +111,17 @@ and the session keeps running."
         (compositor-scratchpad-dim compositor) nil
         (compositor-dialog-shades compositor) nil)
   (clrhash *defined-regions*)
+  ;; Enabled is a configuration policy like the pointer picture: a reload that no longer
+  ;; disables an output brings it back, and one that still does disables it again when
+  ;; its CONFIGURE-OUTPUT form runs.
+  (let ((enabled-changed nil))
+    (dolist (output (compositor-outputs compositor))
+      (when (not (output-enabled-p output))
+        (setf (output-enabled-p output) t)
+        (setf enabled-changed t)))
+    (when enabled-changed
+      (cf:update-output-events compositor)
+      (cf:request-frame compositor)))
   (cf:set-idle-policy compositor :timeout nil :blank nil)
   (cf:set-pointer-settings compositor nil)
   (set-focus-follows-mouse compositor nil)

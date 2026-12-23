@@ -189,7 +189,7 @@ A screen the compositor presents to: one mode, **Scale** and transform, a **Rend
 _Avoid_: monitor, display, screen (when the object is meant)
 
 **Output geometry**:
-An **Output**'s rectangle in **Layout space**, its **Scale** and its name; one owner holds those values and every reader and setter goes through it.
+An **Output**'s rectangle in **Layout space** -- its configured position or automatic place -- its **Scale** and its name; one owner holds those values and every reader and setter goes through it.  A disabled **Output** keeps its regions and windows but draws no frames and takes no pointer.
 _Avoid_: screen rect, output state
 
 **Card**:

@@ -27,7 +27,11 @@
 ;;; still gets its 3840x2160 mode.  Naming only :scale keeps the mode the card prefers.
 ;;
 ;; (configure-output "eDP-1" :mode "1920x1200" :scale 1)
-;; (configure-output "HDMI-A-1" :scale 3/2)
+;; (configure-output "HDMI-A-1" :scale 3/2 :position '(1920 0))
+;; A mode may name a refresh rate, or :highest-refresh / :highest-resolution when the
+;; connector advertises modes.  :enabled nil keeps the output's windows and groups but
+;; draws nothing; :focus-at-startup t moves the pointer there when the session starts.
+;; (configure-output "eDP-1" :mode "1920x1200@60" :focus-at-startup t)
 ;; :adaptive-sync t asks that screen for variable refresh (VRR) when the card supports it.
 ;; (configure-output "eDP-1" :adaptive-sync t)
 ;; (set-keyboard :layout "us" :variant "colemak" :repeat-rate 25 :repeat-delay 600)
