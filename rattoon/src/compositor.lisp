@@ -2614,27 +2614,45 @@ is.  COMPOSITOR defaults to *COMPOSITOR*."
 (defun config-decoration-plist (plist)
   "PLIST with a colour written as a string converted to the renderer's value.
 
-A :DRAG-OPACITY value is checked here, so SET-DECORATION and a window rule's
-:DECORATION plist both refuse a value outside 0..1 before the frame draws with it.
-A :BLUR value is a non-negative radius in layout pixels, or NIL to inherit SET-BLUR."
-  (loop for (key value) on plist by #'cddr
-        append (list key
-                     (case key
-                       (:drag-opacity
-                        (or (parse-opacity-value value)
-                            (error ":drag-opacity must be a number between 0 and 1, not ~S"
-                                   value)))
-                       (:blur
-                        (cond ((null value) nil)
-                              ((and (realp value) (not (minusp value))) value)
-                              (t
-                               (error ":blur must be a non-negative number of layout pixels, not ~S"
-                                      value))))
-                       (t
-                        (if (and (stringp value) (plusp (length value))
-                                 (char= (char value 0) #\#))
-                            (or (parse-colour value) value)
-                            value))))))
+The decoration aliases -- :SHADOW-SOFTNESS for :SHADOW-BLUR and Umbriel's :ON, :FORCED
+and :OFF title bar modes -- are normalized first.  A :DRAG-OPACITY value is checked
+here, so SET-DECORATION and a window rule's :DECORATION plist both refuse a value
+outside 0..1 before the frame draws with it.  A :BLUR value is a non-negative radius in
+layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative softness;
+:BAR must be a known mode and :TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT."
+  (let ((plist (canonical-decoration-plist plist)))
+    (loop for (key value) on plist by #'cddr
+          append (list key
+                       (case key
+                         (:drag-opacity
+                          (or (parse-opacity-value value)
+                              (error ":drag-opacity must be a number between 0 and 1, not ~S"
+                                     value)))
+                         (:blur
+                          (cond ((null value) nil)
+                                ((and (realp value) (not (minusp value))) value)
+                                (t
+                                 (error ":blur must be a non-negative number of layout pixels, not ~S"
+                                        value))))
+                         (:shadow-enabled (and value t))
+                         (:shadow-blur
+                          (if (and (realp value) (not (minusp value)))
+                              value
+                              (error ":shadow-blur (:shadow-softness alias) must be a non-negative number of layout pixels, not ~S"
+                                     value)))
+                         (:bar
+                          (or (parse-title-bar-mode-value value)
+                              (error ":bar must be one of :auto (:on), :negotiated, :always (:forced) or :never (:off), not ~S"
+                                     value)))
+                         (:title-align
+                          (or (parse-title-align-value value)
+                              (error ":title-align must be :left, :center or :right, not ~S"
+                                     value)))
+                         (t
+                          (if (and (stringp value) (plusp (length value))
+                                   (char= (char value 0) #\#))
+                              (or (parse-colour value) value)
+                              value)))))))
 
 (defun add-window-rule (&rest options)
   "Add a rule for the windows it names, and return the rule.

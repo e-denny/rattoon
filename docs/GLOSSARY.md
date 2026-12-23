@@ -454,6 +454,14 @@ _Avoid_: move opacity, drag alpha
 The session-wide blur settings `SET-BLUR` owns — the `:enabled` master switch and the `:radius` a **Frame** draws its backdrop blur with when its **Decoration** does not name `:blur`; the decoration's own value overrides the radius, zero included.
 _Avoid_: blur config, blur table
 
+**Title bar mode**:
+The `:bar` setting that decides when a **Frame** draws a title bar: `:auto` (`:on`) follows the client's decoration preference and draws when none is known, `:negotiated` draws only after server-side decoration negotiation, `:always` (`:forced`) draws regardless of the client, and `:never` (`:off`) hides it.
+_Avoid_: bar policy, title mode
+
+**Shadow**:
+The soft falloff a **Decoration** draws beneath a **Frame** with a shown client, following the frame's rectangle and corner radius; `:shadow-enabled` gates it, `:shadow-blur` (or `:shadow-softness`) sets the falloff, and `:shadow-colour`, `:shadow-x` and `:shadow-y` place it.
+_Avoid_: drop shadow config, frame glow
+
 **Overview**:
 The modal view that tiles every **Group** of every **Region**, draws each arrangement scaled with **Snapshot**s, and lets a user select, drag or close windows; while up it owns keyboard and pointer except for configured bindings.
 _Avoid_: expose, activities

@@ -1307,15 +1307,17 @@ windows show each window's own chrome and border (D249).
             :background-inactive "#181818e6"
             :blur 12                        ; per-frame override of SET-BLUR's radius
             :drag-opacity 0.75              ; opacity while a move grab drags it
-            :shadow-blur 20                 ; 0 turns the shadow off
+            :shadow-enabled t               ; NIL hides the shadow
+            :shadow-blur 20                 ; 0 turns the shadow off; :shadow-softness is an alias
             :shadow-colour "#00000080"
             :shadow-x 0
             :shadow-y 4
-            :bar :auto                      ; :auto, :always, :never
+            :bar :auto                      ; :auto (:on), :negotiated, :always (:forced), :never (:off)
             :bar-height 26
             :bar-font "Inter 10"            ; a Pango description
             :title-colour-active "#ffffff"
             :title-colour-inactive "#a0a0a0"
+            :title-align :left              ; :left, :center or :right
             :tab-max-width 220
             :tab-gap 2)
 
@@ -1330,12 +1332,21 @@ windows show each window's own chrome and border (D249).
   the rest use the inactive ones.  A focus change damages two borders and two bars, not the
   screen.  The colours are resolved after the keyboard moves, so a group switch colours the
   frame it returns to rather than the one it left (D226).
-- **`:bar :auto`** draws a bar for a client that asks for server-side decoration and none
-  for one that draws its own; `:always` and `:never` override that.  A client that never
-  binds the manager has no preference and gets the bar.  The compositor agrees with the
-  mode a client requests rather than overriding it, because decorating a client that has
-  drawn its own header bar draws two.  The border is independent: a client-side decoration
+- **Title bar modes.**  `:bar :auto` (Umbriel's `:on`) follows the client's decoration
+  preference: it hides the bar for a client whose preference is client-side, draws one
+  for a client that asks for server-side decoration, and draws one for a client that
+  never binds the manager and so has no preference.  `:bar :negotiated` is stricter: it
+  draws a bar only when the client actually negotiated server-side decorations, so a
+  window that never created a decoration object, or was answered client-side, gets none.
+  `:bar :always` (Umbriel's `:forced`) draws a bar regardless of client preference, and
+  `:bar :never` (Umbriel's `:off`) hides it.  The compositor agrees with the mode a
+  client requests rather than overriding it, because decorating a client that has drawn
+  its own header bar draws two.  The border is independent: a client-side decoration
   still gets the frame's border unless its width is 0.
+- **`:title-align`** places a bar's title -- or each tab's title -- within its slot:
+  `:left` (the default, preserving rattoon's previous drawing), `:center` or `:right`.
+  Umbriel's tab bar defaults to center alignment; rattoon keeps `:left` when the key is
+  omitted and the docs call out the difference.
 - **Per-rule overrides.**  Every key above may also appear in a rule's `:decoration` plist, and the first matching
   rule wins (D157).  A rule with `:border-width 0` and `:radius 0` is a borderless window.
 - **Rounded corners** apply to the frame's background, its border and the client inside it:
@@ -1388,10 +1399,15 @@ windows show each window's own chrome and border (D249).
   `:brightness`, `:contrast` and `:saturation` — are refused with an error naming the
   key until the renderer and client blur protocol grow support; they are not accepted
   and ignored.
-- **`:shadow-blur`, `:shadow-colour`, `:shadow-x`, `:shadow-y`** draw a soft shadow
-  under a frame that has a shown client, following the frame's rectangle and corner
-  radius (D251).  A zero `:shadow-blur` (the default) draws none; an empty frame slot
-  never draws a shadow, because there is no window to lift off the desktop.
+- **`:shadow-enabled`, `:shadow-blur` (`:shadow-softness`), `:shadow-colour`,
+  `:shadow-x`, `:shadow-y`** draw a soft shadow under a frame that has a shown client,
+  following the frame's rectangle and corner radius (D251).  `:shadow-enabled` defaults
+  to true and NIL hides the shadow even when its blur is positive; `:shadow-softness` is
+  an accepted alias for `:shadow-blur` and `:shadow-blur` wins when both are written.  A
+  zero `:shadow-blur` (the default) draws none; an empty frame slot never draws a shadow,
+  because there is no window to lift off the desktop.  Both keys work on
+  `SET-DECORATION` and in a window rule's `:decoration` plist, and a negative softness is
+  refused with a message naming the option.
 
 What is not in the slice: window buttons and their hit regions, side or bottom bars, dragging
 a tab out of a frame, and rich text in a title.

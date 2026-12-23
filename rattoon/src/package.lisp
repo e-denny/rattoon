@@ -468,6 +468,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:decoration-radius
    #:decoration-drag-opacity
    #:decoration-blur
+   #:decoration-shadow-enabled
    #:decoration-shadow-blur
    #:decoration-shadow-colour
    #:decoration-shadow-x
@@ -479,6 +480,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:decoration-bar-font
    #:decoration-title-colour-active
    #:decoration-title-colour-inactive
+   #:decoration-title-align
    #:decoration-tab-max-width
    #:decoration-tab-gap
    #:decoration-bar-position

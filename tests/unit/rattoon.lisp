@@ -5814,6 +5814,102 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
       (ok (not (= #xFFFFFFFF near)) "and it fades rather than being a hard white edge")
       (ok (= #xFFFF0000 inside) "the frame's own background covers the shadow inside it"))))
 
+(deftest shadow-enabled-gates-the-shadow-and-softness-is-an-alias
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(add-window-rule :app-id \"dialog\" :float t)
+(set-decoration :border-width 0 :bar :never
+  :background-active \"#00000000\" :background-inactive \"#00000000\"
+  :shadow-enabled t :shadow-softness 12 :shadow-colour \"#ffffffff\"
+  :shadow-x 0 :shadow-y 0)")
+    (launch-a-floating-window compositor)
+    (rattoon:apply-layout compositor)
+    (cf:inject-pointer-motion compositor 750 550)
+    (cf:render-frame compositor)
+    (ok (not (= #xFF000000 (cf:frame-pixel compositor 297 300)))
+        "the softness alias configures a shadow that is drawn")
+    (apply-rule-config compositor
+                       "(add-window-rule :app-id \"dialog\" :float t)
+(set-decoration :border-width 0 :bar :never
+  :background-active \"#00000000\" :background-inactive \"#00000000\"
+  :shadow-enabled nil :shadow-blur 12 :shadow-colour \"#ffffffff\"
+  :shadow-x 0 :shadow-y 0)")
+    (rattoon:apply-layout compositor)
+    (cf:render-frame compositor)
+    (ok (= #xFF000000 (cf:frame-pixel compositor 297 300))
+        ":shadow-enabled nil hides the shadow the blur would draw")))
+
+(deftest title-bar-modes-follow-negotiation-and-force-a-bar
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :negotiated :bar-height 20)")
+    (multiple-value-bind (surface node toplevel)
+        (fake-window compositor :title "demo")
+      (declare (ignore node))
+      (rattoon:apply-layout compositor)
+      (ok (equal '(0 0) (node-position surface))
+          ":negotiated draws no bar for a window that never negotiated")
+      (setf (srv:xdg-toplevel-decoration-mode-in-force toplevel) :server-side)
+      (rattoon:apply-layout compositor)
+      (ok (equal '(0 20) (node-position surface))
+          "and draws one once negotiation selected server-side decorations")
+      (apply-rule-config compositor
+                         "(set-decoration :border-width 0 :bar :forced :bar-height 20)")
+      (rattoon:apply-layout compositor)
+      (setf (srv:xdg-toplevel-decoration-mode-in-force toplevel) :client-side)
+      (rattoon:apply-layout compositor)
+      (ok (equal '(0 20) (node-position surface))
+          ":forced keeps the bar even when the client asked for client-side")
+      (apply-rule-config compositor
+                         "(set-decoration :border-width 0 :bar :on :bar-height 20)")
+      (rattoon:apply-layout compositor)
+      (ok (equal '(0 0) (node-position surface))
+          ":on follows the client's client-side request")
+      (setf (srv:xdg-toplevel-decoration-mode-in-force toplevel) nil)
+      (rattoon:apply-layout compositor)
+      (ok (equal '(0 20) (node-position surface))
+          "and draws the bar when the client has no known preference"))))
+
+(deftest title-align-places-the-bar-title-and-tab-text
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 20 :title-align :left)")
+    (multiple-value-bind (surface) (fake-window compositor :title "abc")
+      (rattoon:apply-layout compositor)
+      (let* ((frame (rattoon:window-frame surface compositor))
+             (title (find-title-node frame))
+             (left (scene:node-x title))
+             (width (scene:node-width title)))
+        (ok (= left 4) "a left-aligned title starts at the bar's padding")
+        (apply-rule-config compositor
+                           "(set-decoration :border-width 0 :bar :always :bar-height 20 :title-align :center)")
+        (rattoon:apply-layout compositor)
+        (let ((center (scene:node-x title)))
+          (ok (> center left) "centering moves the title right")
+          (apply-rule-config compositor
+                             "(set-decoration :border-width 0 :bar :always :bar-height 20 :title-align :right)")
+          (rattoon:apply-layout compositor)
+          (ok (> (scene:node-x title) center)
+              "right alignment is further right than center")
+          (ok (= (+ (scene:node-x title) width) (- 400 4))
+              "and ends the title at the bar's right padding")))))
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 20
+  :title-align :right :tab-max-width 100 :tab-gap 4)")
+    (let* ((frame (two-tabs-in-one-frame compositor)))
+      (rattoon:apply-layout compositor)
+      (let* ((tab (first (rattoon:frame-tab-layout
+                          frame (rattoon:frame-decoration frame) 0 0 400 300)))
+             (nodes (rattoon::frame-decoration-nodes frame))
+             (node (cdr (assoc (first tab)
+                               (rattoon::frame-decoration-nodes-tabs nodes)))))
+        (destructuring-bind (client tab-x tab-y tab-width tab-height text) tab
+          (declare (ignore client tab-y tab-height text))
+          (ok (= (+ (scene:node-x node) (scene:node-width node))
+                 (- (+ tab-x tab-width) 4))
+              "a right-aligned tab title ends at the tab's right padding"))))))
+
 (deftest a-floating-frame-blurs-the-backdrop-under-a-configured-blur
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
     (apply-rule-config compositor

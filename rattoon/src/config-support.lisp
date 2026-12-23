@@ -139,6 +139,35 @@ request whatever spelling the file uses."
                          (t nil))))
       (and refresh (plusp refresh) refresh))))
 
+(defun parse-title-bar-mode-value (value)
+  "VALUE as a canonical title bar mode keyword, or NIL when it is not one.
+
+Rattoon's own modes are :AUTO, :ALWAYS and :NEVER; Umbriel's title_bar.mode
+names :ON, :FORCED and :OFF are accepted as aliases, and :NEGOTIATED names the
+mode that draws a bar only when decoration negotiation selected server-side
+decorations.  String spellings are accepted too."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((member name '("auto" "on") :test #'string=) :auto)
+        ((member name '("always" "forced") :test #'string=) :always)
+        ((member name '("never" "off") :test #'string=) :never)
+        ((string= name "negotiated") :negotiated)
+        (t nil)))))
+
+(defun parse-title-align-value (value)
+  "VALUE as :LEFT, :CENTER or :RIGHT, or NIL when it is not one.
+
+Accepts the keywords and the lowercase string spellings a TOML-shaped
+configuration might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "left") :left)
+        ((string= name "center") :center)
+        ((string= name "right") :right)
+        (t nil)))))
+
 (defun output-mode-keyword (value)
   "VALUE as an output mode keyword, or NIL when it is not one.
 

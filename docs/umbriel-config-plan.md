@@ -11,7 +11,12 @@ implemented and verified in D298
 parts remain deferred for renderer/fullscreen work. Phase 2.2 is partially implemented
 and verified in D299 (`docs/adr/0299-blur-is-a-session-policy-with-a-master-switch.md`)
 for the global blur policy's `:enabled` and `:radius`; the other Umbriel blur keys remain
-deferred until the renderer and client blur protocol support them. The rest of the
+deferred until the renderer and client blur protocol support them. Phase 2.3 is partially
+implemented and verified in D301
+(`docs/adr/0301-shadow-switch-title-bar-modes-and-alignment.md`) for the shadow
+`:enabled` switch and `:shadow-softness` alias, the `:bar` `:negotiated` mode with
+Umbriel's `:on`/`:forced`/`:off` names, and `:title-align`; title-bar buttons and their
+colour set remain deferred until the decoration node model supports them. The rest of the
 phases below are not started. Phase 0's remaining decisions (rule merge semantics,
 workspace model mapping, `Mod` alias, and the scope of later phases) are still open;
 each slice needs explicit selection and design confirmation before implementation.
@@ -169,10 +174,11 @@ rattoon does not have yet.
 | `appearance.drag_opacity` | `:drag-opacity` on move grabs (D298; default 1.0, resize drags not faded) | yes |
 | `appearance.opaque_fullscreen` | — | no; deferred until fullscreen layout/backdrop policy |
 | `appearance.blur.*` (`enabled`, `client_requests`, `optimized`, `passes`, `radius`, `noise`, `brightness`, `contrast`, `saturation`) | `set-blur :enabled :radius` owns the session blur policy and fallback radius; `set-decoration :blur` remains the per-frame override (D299) | partial; `:enabled` and `:radius` are implemented; `:client-requests`, `:optimized`, `:passes`, `:noise`, `:brightness`, `:contrast` and `:saturation` are refused until renderer/protocol support |
-| `appearance.shadow.*` (`enabled`, `softness`, `offset_x`, `offset_y`) | `:shadow-blur :shadow-colour :shadow-x :shadow-y` | partial; no enabled toggle, different name for softness |
-| `appearance.title_bar.mode` (`off`/`negotiated`/`on`/`forced`) | `:bar` `:auto`/`:always`/`:never` | partial; no `forced`, naming differs |
+| `appearance.shadow.*` (`enabled`, `softness`, `offset_x`, `offset_y`) | `:shadow-enabled :shadow-blur` (`:shadow-softness`) `:shadow-colour :shadow-x :shadow-y` | yes (D301; defaults preserve rattoon's no-shadow-until-blur) |
+| `appearance.title_bar.mode` (`off`/`negotiated`/`on`/`forced`) | `:bar` `:auto` (`:on`), `:negotiated`, `:always` (`:forced`), `:never` (`:off`) | yes (D301) |
 | `appearance.title_bar.height/font` | `:bar-height :bar-font` | yes |
-| `appearance.title_bar.title_align`, `button_position`, `buttons`, `button_size`, `button_gap`, `button_padding`, `button_corner_radius`, `button_glyph`, `button_glyph_size`, `button_glyph_stroke`, `button_background` | — | **no**: rattoon draws no title-bar buttons |
+| `appearance.title_bar.title_align` | `:title-align` (`:left`/`:center`/`:right`, also applied to tab titles) | yes (D301; default `:left`, unlike Umbriel's tab-bar center) |
+| `appearance.title_bar.button_position`, `buttons`, `button_size`, `button_gap`, `button_padding`, `button_corner_radius`, `button_glyph`, `button_glyph_size`, `button_glyph_stroke`, `button_background` | — | **no**: rattoon draws no title-bar buttons |
 | `colors.title_bar.*` (background/text/close/maximize/minimize + glyph/hover) | active/inactive background + title colours only | partial; button/glyph colours missing |
 | `appearance.tab_bar.*` (`position`, `attach`, `height`, `font`, `padding`, `tab_gap`, `gap`, `corner_radius`, `title_format`, `title_align`, `visible`, `hide_when_single`, `max_tabs`, `overflow`) | `:bar-position` (top/bottom), `:tab-max-width`, `:tab-gap`, colours | partial; most tab-bar options missing |
 | `colors.tab_bar.*` | active/inactive title colours only | partial |
@@ -400,17 +406,34 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
    - [ ] `:client-requests`, `:optimized`, `:passes`, `:noise`, `:brightness`, `:contrast`
      and `:saturation` once renderer support exists (fixed kernel passes/noise and
      colour adjustments; `ext-background-effect-v1` for client requests).
-3. [ ] **Shadow and title bar**
-   - [ ] Shadow `:enabled` toggle and softness alias (`:shadow-blur` stays accepted).
-   - [ ] Title bar `:mode` with `:forced` added, `:title-align`; buttons/params
-     (`:button-position`, `:buttons`, `:button-size`, `:button-gap`,
-     `:button-padding`, `:button-corner-radius`, `:button-glyph`,
+3. [ ] **Shadow and title bar — PARTIAL (D301 for the shadow switch/softness alias and title-bar modes/alignment).**
+   - [x] **Shadow `:enabled` toggle and softness alias — DONE (D301, verified; ADR 0301).**
+     `:shadow-enabled` (default true; NIL hides a shadow whose blur is positive) and
+     `:shadow-softness` as an alias for `:shadow-blur` (canonical `:shadow-blur` wins
+     when both are given; a negative softness is refused). Both are accepted by
+     `set-decoration` and a rule's `:decoration` plist, and the switch is part of
+     `decoration-plist` so a rule can override it.
+   - [x] **Title bar `:mode` with `:forced` added, `:title-align` — DONE (D301, verified; ADR 0301).**
+     `:bar` accepts `:auto` (`:on`), the new `:negotiated` (draws only when decoration
+     negotiation selected server-side), `:always` (`:forced`) and `:never` (`:off`),
+     with the string spellings accepted too. `:title-align` accepts `:left` (default,
+     preserving the previous drawing), `:center` and `:right`, and places both a
+     single-client bar title and each tab's title within its slot.
+   - [ ] Buttons/params (`:button-position`, `:buttons`, `:button-size`,
+     `:button-gap`, `:button-padding`, `:button-corner-radius`, `:button-glyph`,
      `:button-glyph-size`, `:button-glyph-stroke`, `:button-background`) after the
-     decoration node model supports buttons; full title-bar colour set.
+     decoration node model supports buttons; full title-bar colour set (focused and
+     unfocused background and title colours already exist as `:background-*` and
+     `:title-colour-*`; button/glyph/hover colours wait on buttons).
+   - [x] Tests added by D301: 1 in `wayland.test.config` and 3 in
+     `wayland.test.rattoon`; targeted run 2 suites, 386 tests, 0 failed, 0 skipped. Full
+     suite and load/purity/check-config evidence are in ADR 0301.
 4. [ ] **Tab bar**
+   - [x] **`:title-align` — DONE (D301, verified; ADR 0301).** Shared with the bar title:
+     `:left` (default), `:center` or `:right`, applied per tab slot.
    - [ ] Tab options: `:attach`, `:gap`, `:title-format` (`{title}`, `{app_id}`,
-     `{index}`), `:title-align`, `:visible`, `:hide-when-single`, `:max-tabs`,
-     `:overflow`; tab-bar colour table. Some are config-only (title format/align,
+     `{index}`), `:visible`, `:hide-when-single`, `:max-tabs`,
+     `:overflow`; tab-bar colour table. Some are config-only (title format,
      visible/hide-when-single); overflow scrolling needs rendering work.
 5. [ ] **Colour setter**
    - [ ] Add one setter (or extend `set-decoration`) for the shared palette: background,
@@ -603,27 +626,31 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0299-blur-is-a-session-policy-with-a-master-switch.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0301-shadow-switch-title-bar-modes-and-alignment.md`
+   for the Phase 2.3 shadow/title-bar subset; `0299-blur-is-a-session-policy-with-a-master-switch.md`
    for the Phase 2.2 blur subset; `0298-window-drag-opacity-and-server-side-decoration-preference.md`
    for Phase 2.1; `0297-display-features-are-output-policy.md` for Phase 1.2;
    `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1), then this file's
    status and open decisions.
-2. Check `git status`/`git log` for whether D296–D299 and this plan document are
-   committed; at the time of writing D299 is the working slice.
+2. Check `git status`/`git log` for whether D296–D301 and this plan document are
+   committed; at the time of writing D301 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D299 is the latest existing number), and docs
-   updates (`docs/config-and-control.md` §5.1 setter table, `GLOSSARY.md`,
-   `rattoon-architecture.html` when the configuration description changes).
+   numbered by scanning `docs/adr/` (D301 is the latest existing number; the next is
+   D302), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
+   changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
    unless the user asks to commit/push.
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 2.1 remainder: outer border, corner shape (GLES2+pixman) and opaque fullscreen,
-   each as its own render/fullscreen slice; or Phase 2.3 shadow/title-bar config subset.
+1. Phase 2.4 tab-bar config (title format, visible/hide-when-single, max-tabs and the
+   tab-bar colour table; overflow scrolling needs rendering work) or Phase 2.5 colour
+   setter; or the Phase 2.1 remainder (outer border, corner shape and opaque fullscreen)
+   as its own render/fullscreen slices.
 2. Phase 3.1 layout options that only need arithmetic (dwindle preserve-split/
    new-toward-cursor, master position/new-on-top/new-becomes-master, scrolling centering
    options).

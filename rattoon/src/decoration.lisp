@@ -80,10 +80,13 @@ BORDER-WIDTH is the thickness in layout pixels, all four sides alike, and RADIUS
 corner rounding of the background and the border -- a value the rectangle drawing does
 not consume, and that a rounded-rectangle renderer reads.  BORDER-ACTIVE, BORDER-INACTIVE,
 BACKGROUND-ACTIVE and BACKGROUND-INACTIVE are premultiplied 0xAARRGGBB, chosen by
-whether the frame holds the keyboard.  BAR says whether a bar is drawn -- :AUTO,
-:ALWAYS or :NEVER -- and BAR-HEIGHT its height in layout pixels; BAR-FONT is the font
-description a shaped-text renderer reads, and the bitmap font draws the bar until one
-is present.  TITLE-COLOUR-ACTIVE and TITLE-COLOUR-INACTIVE colour the text.
+whether the frame holds the keyboard.  BAR says whether a bar is drawn -- :AUTO
+follows the client's decoration preference and draws when it has none, :NEGOTIATED
+draws only when negotiation selected server-side, :ALWAYS draws regardless and :NEVER
+hides it -- and BAR-HEIGHT its height in layout pixels; BAR-FONT is the font description
+a shaped-text renderer reads, and the bitmap font draws the bar until one is present.
+TITLE-COLOUR-ACTIVE and TITLE-COLOUR-INACTIVE colour the text, and TITLE-ALIGN places
+it in its bar or tab slot, from :LEFT (the default), :CENTER or :RIGHT.
 TAB-MAX-WIDTH and TAB-GAP are the widths a tab strip uses, and BAR-POSITION is :TOP or
 :BOTTOM.  DRAG-OPACITY is the opacity a frame's nodes are multiplied by while a move grab
 carries it; one leaves the window at its normal opacity."
@@ -97,8 +100,11 @@ carries it; one leaves the window at its normal opacity."
   ;; inherits the session blur policy's radius from SET-BLUR; zero leaves the backdrop
   ;; sharp and is how a window or a rule turns blur off.
   (blur nil)
-  ;; A soft shadow under the frame: its blur radius (zero hides it), colour, and
-  ;; offset from the frame rectangle.  The shadow follows the frame's corner radius.
+  ;; A soft shadow under the frame: its master switch, blur radius (zero hides it),
+  ;; colour, and offset from the frame rectangle.  The shadow follows the frame's
+  ;; corner radius.  ENABLED defaults true so a blur of zero still keeps the picture
+  ;; the session had before the switch existed.
+  (shadow-enabled t)
   (shadow-blur 0)
   (shadow-colour #x80000000)
   (shadow-x 0)
@@ -110,6 +116,7 @@ carries it; one leaves the window at its normal opacity."
   (bar-font "Inter 10")
   (title-colour-active #xFFFFFFFF)
   (title-colour-inactive #xFFA0A0A0)
+  (title-align :left)
   (tab-max-width 220)
   (tab-gap 2)
   (bar-position :top))
@@ -129,6 +136,8 @@ carries it; one leaves the window at its normal opacity."
       "Opacity applied to a frame's window and chrome while a move grab drags it; 1 leaves it unchanged."
       (documentation 'decoration-blur 'function)
       "Backdrop blur radius for the frame background in layout pixels; NIL inherits SET-BLUR, 0 leaves it sharp."
+      (documentation 'decoration-shadow-enabled 'function)
+      "Whether the frame draws its shadow; NIL hides it even when SHADOW-BLUR is positive."
       (documentation 'decoration-shadow-blur 'function)
       "Soft shadow falloff in layout pixels; 0 draws no shadow."
       (documentation 'decoration-shadow-colour 'function)
@@ -142,7 +151,7 @@ carries it; one leaves the window at its normal opacity."
       (documentation 'decoration-background-inactive 'function)
       "The background of a frame without the keyboard."
       (documentation 'decoration-bar 'function)
-      "Whether a frame draws a title bar: :AUTO obeys the client's answer, :ALWAYS and :NEVER decide."
+      "When a frame draws a title bar: :AUTO follows the client, :NEGOTIATED needs server-side negotiation, :ALWAYS forces one, :NEVER hides it."
       (documentation 'decoration-bar-height 'function)
       "The title bar's height in layout pixels."
       (documentation 'decoration-bar-font 'function)
@@ -151,6 +160,8 @@ carries it; one leaves the window at its normal opacity."
       "The title text colour of the frame holding the keyboard."
       (documentation 'decoration-title-colour-inactive 'function)
       "The title text colour of a frame without the keyboard."
+      (documentation 'decoration-title-align 'function)
+      "How the bar title sits in its slot: :LEFT, :CENTER or :RIGHT."
       (documentation 'decoration-tab-max-width 'function)
       "The widest a tab grows, in layout pixels, before its title is shortened with an ellipsis."
       (documentation 'decoration-tab-gap 'function)
@@ -158,13 +169,33 @@ carries it; one leaves the window at its normal opacity."
       (documentation 'decoration-bar-position 'function)
       "Where the bar sits: :TOP above the content or :BOTTOM below it.")
 
+(defun canonical-decoration-plist (plist)
+  "PLIST with SET-DECORATION's aliases spelled as DECORATION's own keys.
+
+:SHADOW-SOFTNESS is another name for :SHADOW-BLUR, and :BAR accepts Umbriel's :ON,
+:FORCED and :OFF spellings for :AUTO, :ALWAYS and :NEVER.  When both a canonical key
+and its alias are given the canonical key wins, as CONFIGURE-OUTPUT's :VRR does over
+:ADAPTIVE-SYNC.  A malformed value is left as it was for CONFIG-DECORATION-PLIST to
+refuse with a message naming the option."
+  (let* ((softness-alias (member :shadow-softness plist))
+         (canonical-blur (member :shadow-blur plist))
+         (plist (if (and softness-alias canonical-blur)
+                    (plist-without-keys plist '(:shadow-softness))
+                    plist)))
+    (loop for (key value) on plist by #'cddr
+          append (list (if (eq key :shadow-softness) :shadow-blur key)
+                       (if (eq key :bar)
+                           (or (parse-title-bar-mode-value value) value)
+                           value)))))
+
 (defun make-decoration (&rest plist)
   "A DECORATION with every value, those in PLIST replacing the defaults.
 
-PLIST is keyword/value pairs, the same keys SET-DECORATION takes; the
-configuration has already checked them, so this only fills in what it was not told.
-Returns the decoration."
-  (apply #'%make-decoration plist))
+PLIST is keyword/value pairs, the same keys SET-DECORATION takes -- including the
+:SHADOW-SOFTNESS and :BAR aliases -- with the configuration having already checked the
+values, so this only fills in what it was not told and normalizes the aliases.  Returns
+the decoration."
+  (apply #'%make-decoration (canonical-decoration-plist plist)))
 
 (defun decoration-plist (decoration)
   "DECORATION as a property list of the values a configuration may set.
@@ -178,6 +209,7 @@ into a base without a second vocabulary.  Returns the list."
         :radius (decoration-radius decoration)
         :drag-opacity (decoration-drag-opacity decoration)
         :blur (decoration-blur decoration)
+        :shadow-enabled (decoration-shadow-enabled decoration)
         :shadow-blur (decoration-shadow-blur decoration)
         :shadow-colour (decoration-shadow-colour decoration)
         :shadow-x (decoration-shadow-x decoration)
@@ -189,6 +221,7 @@ into a base without a second vocabulary.  Returns the list."
         :bar-font (decoration-bar-font decoration)
         :title-colour-active (decoration-title-colour-active decoration)
         :title-colour-inactive (decoration-title-colour-inactive decoration)
+        :title-align (decoration-title-align decoration)
         :tab-max-width (decoration-tab-max-width decoration)
         :tab-gap (decoration-tab-gap decoration)
         :bar-position (decoration-bar-position decoration)))
@@ -199,9 +232,12 @@ into a base without a second vocabulary.  Returns the list."
 OVERRIDES is a property list as a rule's :decoration writes it, so a rule that names
 one key changes that key and leaves the rest of the frame's chrome as the (decoration
 ...) section or the built-in default said.  Returns a new DECORATION."
-  (apply #'make-decoration
-         (loop for (key value) on (decoration-plist base) by #'cddr
-               append (list key (if (member key overrides) (getf overrides key) value)))))
+  (let ((overrides (canonical-decoration-plist overrides)))
+    (apply #'make-decoration
+           (loop for (key value) on (decoration-plist base) by #'cddr
+                 append (list key (if (member key overrides)
+                                      (getf overrides key)
+                                      value))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Blur policy
@@ -278,11 +314,13 @@ is still present, so a section that sets one key keeps the rest.")
   "Space between a bar's edge and its text, in layout pixels.")
 
 (defun decoration-bar-drawn-p (decoration)
-  "True when DECORATION draws a bar for a frame.
+  "True when DECORATION's mode allows a bar for a frame.
 
-:AUTO and :ALWAYS draw one and :NEVER does not.  A client that has not asked for
-server-side decoration is a client with no preference, so :AUTO draws the bar for it: a
-frame with no title at all is worse than a frame whose title is doubled."
+:AUTO, :NEGOTIATED and :ALWAYS draw one and :NEVER does not; FRAME-DRAWING-DECORATION
+resolves whether :AUTO or :NEGOTIATED actually shows it for the frame's client.  A
+client that has not asked for server-side decoration is a client with no preference, so
+:AUTO draws the bar for it: a frame with no title at all is worse than a frame whose
+title is doubled."
   (and (plusp (decoration-bar-height decoration))
        (not (eq (decoration-bar decoration) :never))))
 
@@ -317,20 +355,39 @@ default applies."
                  (srv:xdg-toplevel-decoration-mode toplevel))
              :client-side))))
 
+(defun client-negotiated-server-side-decoration-p (client)
+  "True when CLIENT's decoration negotiation selected server-side decorations.
+
+A client that never created an xdg-decoration object never negotiated and answers NIL,
+which is what :NEGOTIATED needs: the mode draws for a window whose decoration was
+answered :SERVER-SIDE, and not merely for one that has no preference."
+  (let* ((shell (and client (srv:surface-shell-surface client)))
+         (toplevel (and shell (srv:xdg-surface-role shell))))
+    (and (typep toplevel 'srv:xdg-toplevel)
+         (eq (srv:xdg-toplevel-decoration-mode-in-force toplevel) :server-side))))
+
 (defun frame-drawing-decoration (frame)
   "The decoration FRAME draws with: its own, unless its shown client draws its own chrome.
 
-A frame whose bar mode is :AUTO consults the client's decoration negotiation: a client
+A frame whose bar mode is :AUTO consults the client's decoration preference: a client
 that asked for client-side decorations draws its own title bar, so the frame draws the
 border and no bar, and the client gets the whole frame content.  A client that never
-asked has no preference, and a bar with a title is the better default.  :ALWAYS and
-:NEVER do not consult the client at all.  The answer changes the content inset as well as
-the drawing, which is why the layout asks this and not only the bar."
+asked has no preference, and a bar with a title is the better default.  :NEGOTIATED is
+stricter: it draws a bar only when the client's negotiation actually selected
+server-side decorations, so a client that never negotiated, or was answered
+client-side, gets no bar.  :ALWAYS and :NEVER do not consult the client at all.  The
+answer changes the content inset as well as the drawing, which is why the layout asks
+this and not only the bar."
   (let ((decoration (or (frame-decoration frame) +plain-decoration+)))
-    (if (and (eq (decoration-bar decoration) :auto)
-             (client-prefers-client-side-decoration-p (frame-shown-client frame)))
-        (decoration-over decoration (list :bar :never))
-        decoration)))
+    (cond
+      ((and (eq (decoration-bar decoration) :auto)
+            (client-prefers-client-side-decoration-p (frame-shown-client frame)))
+       (decoration-over decoration (list :bar :never)))
+      ((and (eq (decoration-bar decoration) :negotiated)
+            (not (client-negotiated-server-side-decoration-p
+                  (frame-shown-client frame))))
+       (decoration-over decoration (list :bar :never)))
+      (t decoration))))
 
 (defun frame-tab-clients (frame)
   "The clients FRAME shows as tabs: its stack when it holds more than one, else NIL.
@@ -347,6 +404,18 @@ NIL means the built-in 5x7 bitmap font: an empty or missing font is not a shaped
 font, and CF.TEXT falls back to the bitmap anyway when Pango is unavailable."
   (let ((font (decoration-bar-font decoration)))
     (and font (plusp (length (string-trim " " font))) font)))
+
+(defun aligned-title-offset (align room text-width)
+  "The horizontal offset of TITLE text in ROOM for ALIGN.
+
+ROOM is the space between the slot's paddings and TEXT-WIDTH the measured title.
+:LEFT starts at zero, :CENTER centres the text in the room and :RIGHT pins it to the
+room's right edge; text wider than the room stays at zero because the node's own maximum
+width has already ellipsised it to fit."
+  (case align
+    (:center (max 0 (floor (- room text-width) 2)))
+    (:right (max 0 (- room text-width)))
+    (t 0)))
 
 (defun frame-tab-layout (frame decoration x y width height)
   "The tabs FRAME's bar shows, as a list of (CLIENT X Y WIDTH HEIGHT TEXT).
@@ -620,7 +689,9 @@ FRAME."
               (scene:shadow-node-blur shadow-node) shadow-blur
               (scene:shadow-node-colour shadow-node) shadow-colour
               (scene:node-visible-p shadow-node)
-              (and on-screen-p shown (plusp shadow-blur)
+              (and on-screen-p shown
+                   (decoration-shadow-enabled decoration)
+                   (plusp shadow-blur)
                    (plusp (ldb (byte 8 24) shadow-colour))))))
     (set-decoration-rect background x y width height background-colour on-screen-p
                          :radius radius
@@ -654,18 +725,22 @@ FRAME."
       (destructuring-bind (client tab-x tab-y tab-width tab-height text) tab
         (multiple-value-bind (node made) (ensure-tab-node nodes client)
           (declare (ignore made))
-          (setf (scene:text-node-text node) text
-                (scene:text-node-font node) (decoration-text-font decoration)
-                (scene:text-node-max-width node)
-                (max 0 (- tab-width (* 2 +bar-text-padding+)))
-                (scene:text-node-colour node)
-                (if (and active (eq client shown))
-                    (decoration-title-colour-active decoration)
-                    (decoration-title-colour-inactive decoration)))
-          (scene:set-node-position node (+ tab-x +bar-text-padding+)
-                                   (+ tab-y (max 0 (floor (- tab-height
-                                                             (scene:node-height node))
-                                                          2))))
+          (let ((room (max 0 (- tab-width (* 2 +bar-text-padding+)))))
+            (setf (scene:text-node-text node) text
+                  (scene:text-node-font node) (decoration-text-font decoration)
+                  (scene:text-node-max-width node) room
+                  (scene:text-node-colour node)
+                  (if (and active (eq client shown))
+                      (decoration-title-colour-active decoration)
+                      (decoration-title-colour-inactive decoration)))
+            (scene:set-node-position
+             node
+             (+ tab-x +bar-text-padding+
+                (aligned-title-offset (decoration-title-align decoration)
+                                      room (scene:node-width node)))
+             (+ tab-y (max 0 (floor (- tab-height
+                                       (scene:node-height node))
+                                    2)))))
           (setf (scene:node-visible-p node) (and on-screen-p (plusp (length text)))))))
     (let ((shown-tab (find shown tabs :key #'first :test #'eq)))
       (if (and on-screen-p bar shown-tab)
@@ -691,7 +766,9 @@ FRAME."
                     (scene:text-node-colour title) colour)
               (scene:set-node-position
                title
-               (+ (first bar) padding)
+               (+ (first bar) padding
+                  (aligned-title-offset (decoration-title-align decoration)
+                                        room (scene:node-width title)))
                (+ (second bar) (max 0 (floor (- (fourth bar)
                                                 (scene:node-height title))
                                              2))))
@@ -811,10 +888,13 @@ been drawn.  Returns FRAME."
   "Set the chrome every frame starts from and return the plist it used.
 
 OPTIONS are the keys MAKE-DECORATION takes -- :border-width, :radius, colours such as
-\"#4c7899\", :bar, :bar-height and the rest -- plus :client-side, which asks the session to
-expect its clients to draw their own decorations, and :prefer-no-csd, which asks every
-window to leave its decorations to the compositor.  :client-side wins when a file sets
-both.  A colour string is converted to the renderer's premultiplied value here."
+\"#4c7899\", :shadow-enabled, :shadow-blur (:shadow-softness), :bar, :title-align,
+:bar-height and the rest -- plus :client-side, which asks the session to expect its
+clients to draw their own decorations, and :prefer-no-csd, which asks every window to
+leave its decorations to the compositor.  :client-side wins when a file sets both.  :BAR
+accepts :auto, :negotiated, :always and :never, with Umbriel's :on, :forced and :off as
+aliases, and :TITLE-ALIGN is :left, :center or :right.  A colour string is converted to
+the renderer's premultiplied value here."
   (let* ((compositor (config-compositor))
          (client-side (getf options :client-side))
          (prefer-no-csd (getf options :prefer-no-csd))

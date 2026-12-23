@@ -317,6 +317,72 @@
                 (rattoon:compositor-decoration compositor)))
         "and :drag-opacity defaults to one")))
 
+(deftest shadow-title-bar-modes-and-title-align-are-validated-and-reset
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-decoration :shadow-enabled nil :shadow-softness 14
+                                :bar :forced :title-align :center)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (eq nil (rattoon:decoration-shadow-enabled decoration))
+          "the shadow switch is kept on the decoration")
+      (ok (= 14 (rattoon:decoration-shadow-blur decoration))
+          "and the softness alias sets the shadow blur")
+      (ok (eq :always (rattoon:decoration-bar decoration))
+          "Umbriel's forced title bar mode is rattoon's always")
+      (ok (eq :center (rattoon:decoration-title-align decoration))
+          "and the title alignment is kept"))
+    (load-text compositor "(set-decoration :bar :negotiated :shadow-enabled t)")
+    (ok (eq :negotiated
+            (rattoon:decoration-bar (rattoon:compositor-decoration compositor)))
+        "negotiated is a title bar mode of its own")
+    (load-text compositor "(set-decoration :bar :on :title-align \"right\")")
+    (ok (eq :auto (rattoon:decoration-bar (rattoon:compositor-decoration compositor)))
+        ":on is the auto mode")
+    (ok (eq :right (rattoon:decoration-title-align
+                    (rattoon:compositor-decoration compositor)))
+        "and a string title alignment is accepted")
+    (load-text compositor
+               "(set-decoration :bar :off :shadow-softness 6 :shadow-blur 9)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (eq :never (rattoon:decoration-bar decoration))
+          ":off is the never mode")
+      (ok (= 9 (rattoon:decoration-shadow-blur decoration))
+          ":shadow-blur wins when both it and the softness alias are given"))
+    (let ((condition (load-fails compositor "(set-decoration :bar :beside)")))
+      (ok (search "bar" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "an unknown title bar mode is refused with a message naming it"))
+    (let ((condition
+            (load-fails compositor "(set-decoration :title-align :justified)")))
+      (ok (search "title-align" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "an unknown title alignment is refused naming the option"))
+    (let ((condition
+            (load-fails compositor "(set-decoration :shadow-softness -1)")))
+      (ok (search "shadow-softness" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a negative shadow softness is refused naming the alias"))
+    (load-text compositor
+               "(add-window-rule :app-id \"demo\"
+                  :decoration '(:shadow-enabled nil :bar :forced :title-align :right))")
+    (let ((decoration (getf (first (rattoon:compositor-rules compositor)) :decoration)))
+      (ok (eq nil (getf decoration :shadow-enabled))
+          "a window rule can turn the shadow off")
+      (ok (eq :always (getf decoration :bar))
+          "and carries a canonical bar mode")
+      (ok (eq :right (getf decoration :title-align))
+          "and a title alignment"))
+    (load-text compositor "(set-decoration :border-width 1)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (eq t (rattoon:decoration-shadow-enabled decoration))
+          "a reload restores the shadow switch")
+      (ok (zerop (rattoon:decoration-shadow-blur decoration))
+          "and the shadow softness default")
+      (ok (eq :auto (rattoon:decoration-bar decoration))
+          "and the auto bar mode")
+      (ok (eq :left (rattoon:decoration-title-align decoration))
+          "and left title alignment"))))
+
 (deftest blur-policy-is-validated-and-reset
   (with-compositor (compositor)
     (load-text compositor "(set-blur :enabled t :radius 8)")
