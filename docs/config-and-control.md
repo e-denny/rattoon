@@ -1263,7 +1263,7 @@ with an optional `:group` and both no-ops where there is nothing to merge or spl
 scrolling column is not animated; workspace switches crossfade and the overview animates,
 which is `SET-ANIMATIONS` (D251).
 
-### 5.8 Decorations: borders, titles and tabs (D163, D164)
+### 5.8 Decorations: borders, titles and tabs (D163, D164, D298)
 
 **Status:** design accepted and implemented.  `SET-DECORATION` and `ADD-WINDOW-RULE`'s
 `:decoration` plist are the chrome and its per-window overrides; the content inset, the rounded
@@ -1297,6 +1297,7 @@ windows show each window's own chrome and border (D249).
             :background-active "#1e1e1ee6"  ; translucent, so the blur has a backdrop
             :background-inactive "#181818e6"
             :blur 12                        ; backdrop blur radius, layout pixels
+            :drag-opacity 0.75              ; opacity while a move grab drags it
             :shadow-blur 20                 ; 0 turns the shadow off
             :shadow-colour "#00000080"
             :shadow-x 0
@@ -1334,14 +1335,26 @@ windows show each window's own chrome and border (D249).
   rounded, a bottom bar leaves the top ones, and a barless frame rounds all four (D257).  A
   radius of zero takes the rectangle path, so little or no rounding costs no more than before.
 - **Server-side decoration** is negotiated with `zxdg_decoration_manager_v1`; a client that
-  never binds it is treated as "no preference" and gets the bar in `:auto`.
+  never binds it is treated as "no preference" and gets the bar in `:auto`.  With no
+  option the compositor agrees with the client's request.
+- **`:prefer-no-csd t`** answers `server-side` to every decoration negotiation, asking
+  clients that support it to leave their decorations to the compositor instead of
+  drawing their own header bars.  It is a `SET-DECORATION` key and not a rule key; a
+  reload that changes it answers the windows already on screen again (D298).
 - **`:client-side t`** says the session expects its clients to draw their own decorations:
   every negotiation is answered `client-side`, whatever the client asked for, and the frame
   follows that answer, so with `:bar :auto` no window gets a title bar.  It is a
   `SET-DECORATION` key and not a rule key, because it is about the protocol answer every client receives
   rather than one window's chrome; `:bar :always` still draws a bar, and a client that
-  cannot negotiate decorations keeps one, since only the compositor can give it a title.  A
+  cannot negotiate decorations keeps one, since only the compositor can give it a title.
+  It keeps precedence when a file sets both `:client-side t` and `:prefer-no-csd t`, and a
   reload that changes it answers the windows already on screen again.
+- **`:drag-opacity`** multiplies a frame's opacity while a move grab carries it: dragging
+  a floating window by its bar, with the drag modifier, or through a client-requested
+  move.  The window and its chrome nodes fade together; a resize drag keeps the resting
+  opacity.  The value is between 0 and 1 and defaults to 1, so omitting it preserves the
+  previous behaviour (D298).  A window rule's `:opacity` is the resting value the fade
+  multiplies, and release restores that resting value.
 - **Text** is laid out by Pango and drawn from a cached image (`cf.text`, D164), at the
   output's scale, with an ellipsis at the space the bar or tab gives it; the 5x7 bitmap
   font remains the fallback when Pango is absent.  A client with no title shows its

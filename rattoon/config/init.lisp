@@ -277,10 +277,12 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 (set-workspace-layout "5" :monocle)
 
 ;;; Chrome: two-pixel rounded borders, a title bar that asks the client whether it draws
-;;; its own, and the colours the active and inactive frames use.  :client-side t would say
-;;; the opposite for the whole session -- every window is told to draw its own decorations
+;;; its own, and the colours the active and inactive frames use.  :prefer-no-csd t asks
+;;; clients to leave decorations to the compositor instead; :client-side t would say the
+;;; opposite for the whole session -- every window is told to draw its own decorations
 ;;; and none gets a bar -- which is what a desktop built from toolkits with header bars
-;;; wants.
+;;; wants.  :drag-opacity is the opacity while a move grab drags a floating window (one,
+;;; the default, leaves it unchanged).
 (set-decoration :border-width 2
             :radius 6
             :border-active "#4c7899"

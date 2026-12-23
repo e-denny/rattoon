@@ -297,6 +297,26 @@
         "a colour string becomes the renderer's premultiplied value")
     (ok (eq t (rattoon:compositor-client-side-decorations compositor)))))
 
+(deftest decoration-drag-opacity-is-checked-and-prefer-no-csd-is-stored
+  (with-compositor (compositor)
+    (load-text compositor "(set-decoration :drag-opacity 0.75 :prefer-no-csd t)")
+    (ok (= 0.75d0 (rattoon:decoration-drag-opacity
+                   (rattoon:compositor-decoration compositor)))
+        "the drag opacity is kept on the decoration")
+    (ok (eq t (rattoon:compositor-prefer-no-csd compositor))
+        "prefer-no-csd is stored on the session")
+    (let ((condition (load-fails compositor
+                                 "(set-decoration :drag-opacity 1.5)")))
+      (ok (search "drag-opacity" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a drag opacity outside 0 to 1 is refused with a message naming it"))
+    (load-text compositor "(set-decoration :border-width 1)")
+    (ok (eq nil (rattoon:compositor-prefer-no-csd compositor))
+        "a reload that omits :prefer-no-csd goes back to agreeing with clients")
+    (ok (= 1d0 (rattoon:decoration-drag-opacity
+                (rattoon:compositor-decoration compositor)))
+        "and :drag-opacity defaults to one")))
+
 (deftest the-session-setters-are-kept
   (with-compositor (compositor)
     (load-text compositor

@@ -264,6 +264,9 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    ;; negotiation is told and therefore which frames draw a bar (DECORATION.lisp).
    (client-side-decorations :initform nil
                             :accessor compositor-client-side-decorations)
+   ;; Whether SET-DECORATION's :PREFER-NO-CSD asks every client to leave its decorations
+   ;; to the compositor.  :CLIENT-SIDE wins when both are set (DECORATION.lisp).
+   (prefer-no-csd :initform nil :accessor compositor-prefer-no-csd)
    ;; The session's spacing, from SET-GAPS: GAPS between neighbouring frames
    ;; and MARGIN between the outer frames and the region's edge, both in layout pixels.
    ;; A layout whose spec names neither inherits these (LAYOUT-FROM-SPEC), so the file
@@ -2219,13 +2222,15 @@ A session whose decoration section says :CLIENT-SIDE expects its clients to draw
 chrome, so every window is told :CLIENT-SIDE whatever it asked for -- the protocol allows
 the compositor to answer something else, and a client that asked for server-side
 decorations and was answered client-side draws them, because every toolkit that asks also
-knows how.  Otherwise the default applies: agree with the client.  Returns the mode to
-configure."
+knows how.  A session that says :PREFER-NO-CSD asks every window for server-side
+decorations instead unless :CLIENT-SIDE was also set, which keeps precedence.  Otherwise
+the default applies: agree with the client.  Returns the mode to configure."
   (declare (ignore toplevel))
   (let ((compositor (cf:surface-compositor surface)))
-    (if (and compositor (compositor-client-side-decorations compositor))
-        :client-side
-        (call-next-method))))
+    (cond
+      ((and compositor (compositor-client-side-decorations compositor)) :client-side)
+      ((and compositor (compositor-prefer-no-csd compositor)) :server-side)
+      (t (call-next-method)))))
 
 (defun answer-decoration-modes (compositor)
   "Configure every negotiated decoration again from COMPOSITOR's current policy.
@@ -2603,13 +2608,22 @@ is.  COMPOSITOR defaults to *COMPOSITOR*."
     compositor))
 
 (defun config-decoration-plist (plist)
-  "PLIST with a colour written as a string converted to the renderer's value."
+  "PLIST with a colour written as a string converted to the renderer's value.
+
+A :DRAG-OPACITY value is checked here, so SET-DECORATION and a window rule's
+:DECORATION plist both refuse a value outside 0..1 before the frame draws with it."
   (loop for (key value) on plist by #'cddr
         append (list key
-                     (if (and (stringp value) (plusp (length value))
-                              (char= (char value 0) #\#))
-                         (or (parse-colour value) value)
-                         value))))
+                     (case key
+                       (:drag-opacity
+                        (or (parse-opacity-value value)
+                            (error ":drag-opacity must be a number between 0 and 1, not ~S"
+                                   value)))
+                       (t
+                        (if (and (stringp value) (plusp (length value))
+                                 (char= (char value 0) #\#))
+                            (or (parse-colour value) value)
+                            value))))))
 
 (defun add-window-rule (&rest options)
   "Add a rule for the windows it names, and return the rule.

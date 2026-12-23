@@ -324,6 +324,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:compositor-drag-modifier
    #:compositor-environment
    #:compositor-client-side-decorations
+   #:compositor-prefer-no-csd
    #:compositor-gaps
    #:compositor-margin
    #:set-focus-follows-mouse
@@ -461,6 +462,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:decoration-border-active
    #:decoration-border-inactive
    #:decoration-radius
+   #:decoration-drag-opacity
    #:decoration-blur
    #:decoration-shadow-blur
    #:decoration-shadow-colour

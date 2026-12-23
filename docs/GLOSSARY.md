@@ -443,8 +443,12 @@ A first-match rule keyed by a **Layer surface**'s namespace that overrides its *
 _Avoid_: rule (unqualified)
 
 **Decoration**:
-The chrome rattoon draws for a **Frame** — border, background, bar or tab strip, shadow and blur — configured per session and overridable by a **Window rule**.
+The chrome rattoon draws for a **Frame** — border, background, bar or tab strip, shadow and blur — configured per session and overridable by a **Window rule**; the **Drag opacity** fades the frame's window and chrome while a move grab carries it.
 _Avoid_: chrome, frame (for the drawn border)
+
+**Drag opacity**:
+The `:drag-opacity` factor between 0 and 1 that multiplies a **Window**'s resting opacity, rule opacity included, while a move grab drags it; one leaves it at full opacity.
+_Avoid_: move opacity, drag alpha
 
 **Overview**:
 The modal view that tiles every **Group** of every **Region**, draws each arrangement scaled with **Snapshot**s, and lets a user select, drag or close windows; while up it owns keyboard and pointer except for configured bindings.

@@ -456,6 +456,49 @@ stops that side at the limit and lets the other axis keep following."
       (when (and physics (eq (floating-grab-mode grab) :move))
         (physics-pointer-move physics x y moved)))))
 
+(defun begin-frame-drag-opacity (compositor frame)
+  "Fade FRAME's window and chrome while a move grab carries it, and return FRAME.
+
+The factor is the frame's resolved :DRAG-OPACITY (default 1D0, which changes nothing),
+multiplied into the resting rule opacity that FOCUS and the opacity animation leave
+on the nodes.  A focus opacity animation in flight for FRAME is cancelled first so it
+cannot write the unfaded value back during the drag; the nodes it touches are the
+same ones FRAME-VISUAL-NODES lists apart from the unfocused shade, which is separate
+dimming.  Nothing is saved when there is no fade or one is already applied."
+  (let* ((nodes (and frame (frame-decoration-nodes frame)))
+         (decoration (and frame (frame-drawing-decoration frame)))
+         (factor (if decoration
+                     (max 0d0 (min 1d0
+                                    (float (decoration-drag-opacity decoration) 1d0)))
+                     1d0)))
+    (when (and nodes (< factor 1d0)
+               (null (frame-decoration-nodes-drag-opacity-nodes nodes)))
+      (cancel-animation compositor (list :opacity frame))
+      (let* ((shade (frame-decoration-nodes-shade nodes))
+             (visual (remove shade (frame-visual-nodes frame) :test #'eq))
+             (base (max 0d0 (min 1d0
+                                  (float (frame-decoration-nodes-opacity-target nodes) 1d0))))
+             (faded (max 0d0 (min 1d0 (* base factor)))))
+        (dolist (node visual)
+          (setf (scene:node-opacity node) faded))
+        (setf (frame-decoration-nodes-drag-opacity-nodes nodes) visual))))
+  frame)
+
+(defun end-frame-drag-opacity (frame)
+  "Put back the nodes BEGIN-FRAME-DRAG-OPACITY faded for FRAME, and return FRAME.
+
+The resting value is the frame's opacity target, so a rule-opacity fade that had
+started before the grab still ends at the value the rule names."
+  (let* ((nodes (and frame (frame-decoration-nodes frame)))
+         (faded (and nodes (frame-decoration-nodes-drag-opacity-nodes nodes))))
+    (when faded
+      (let ((base (max 0d0 (min 1d0
+                                (float (frame-decoration-nodes-opacity-target nodes) 1d0)))))
+        (dolist (node faded)
+          (setf (scene:node-opacity node) base)))
+      (setf (frame-decoration-nodes-drag-opacity-nodes nodes) nil)))
+  frame)
+
 (defun begin-floating-grab (compositor floating x y &key mode (edges nil edges-supplied-p))
   "Start moving or resizing the window FLOATING describes, with the pointer at (X, Y).
 
@@ -483,7 +526,11 @@ call an edge, and a corner of the bar still resizes from its corner.  Returns th
                                 (getf floating :group)
                                 (getf floating :region)
                                 rect x y)))
-    (cf:start-grab compositor grab)))
+    (prog1 (cf:start-grab compositor grab)
+      ;; The bar or modifier drag fades the floating window while it moves; the
+      ;; grab's end puts the nodes back to their resting opacity (D298).
+      (when (eq mode :move)
+        (begin-frame-drag-opacity compositor (getf floating :frame))))))
 
 (defun frame-chrome-hit (compositor x y &key frames)
   "The topmost Frame under (X, Y) and what a bare press on its chrome would do, or NIL.
@@ -571,6 +618,26 @@ for a compositor whose windows are rattoon's regions and frames."
   "The surface drawn by scene NODE, or NIL when NODE is not a client's buffer."
   (and (typep node 'scene:buffer-node) (scene:buffer-node-surface node)))
 
+(defmethod srv:toplevel-move-requested :after ((surface cf:cf-surface)
+                                               toplevel serial seat)
+  "Fade the frame a client-requested move carries to its :DRAG-OPACITY, if allowed.
+
+The framework starts the move grab for the client's own title bar; the draw order
+and end of that grab are the same as a compositor bar drag, so the frame's opacity
+follows the grab here.  A tiled window was refused by the :AROUND method above and
+never reaches this method; a request with no button down starts no grab."
+  (declare (ignore toplevel serial seat))
+  (let* ((compositor (cf:surface-compositor surface))
+         (grab (and compositor (cf:compositor-grab compositor)))
+         (node (and grab (cf.grab:grab-node grab)))
+         (client (and node (client-of-node node))))
+    (when (and (typep compositor 'rattoon-compositor)
+               (typep grab 'cf.grab:move-grab)
+               client)
+      (let ((frame (window-frame client compositor)))
+        (when frame
+          (begin-frame-drag-opacity compositor frame))))))
+
 (defun commit-floating-rect (slot rect)
   "Set the floating frame in SLOT to RECT, clamped inside its region, or do nothing.
 
@@ -605,6 +672,8 @@ what it had done rather than losing it, so REASON is not consulted."
     (when compositor
       (let ((client (client-of-node node)))
         (when client
+          (let ((frame (window-frame client compositor)))
+            (when frame (end-frame-drag-opacity frame)))
           (let ((slot (window-movable-floating-slot client compositor)))
             (when slot
               (let ((frame (third slot)))
@@ -993,6 +1062,7 @@ the arrow, or the shape the pointer would have without a drag, comes back."
 (defmethod cf.grab:grab-ended :after ((grab floating-grab) reason)
   "A floating drag's release settles a physics sheet and asks the pointer what it is over."
   (declare (ignore reason))
+  (end-frame-drag-opacity (floating-grab-frame grab))
   (physics-release (floating-grab-physics grab))
   (update-cursor-shape (floating-grab-compositor grab)))
 

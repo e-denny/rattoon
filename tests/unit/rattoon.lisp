@@ -2662,6 +2662,62 @@ WIDTH and HEIGHT are the size the client asks for."
       (cf:inject-pointer-button compositor :left :released)
       (ok (null (cf:compositor-grab compositor)) "the release ends the drag"))))
 
+(deftest drag-opacity-fades-a-floating-window-while-it-moves
+  (with-rattoon (compositor :width 800 :height 600)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 2 :bar :always :bar-height 26
+                                        :drag-opacity 0.75)
+(add-window-rule :app-id \"dialog\" :float t)")
+    (multiple-value-bind (surface frame) (launch-a-floating-window compositor)
+      (let* ((client-node (cf:surface-scene-node surface))
+             (nodes (rattoon::frame-decoration-nodes frame))
+             (border (rattoon::frame-decoration-nodes-border nodes)))
+        (ok (= 1.0d0 (scene:node-opacity client-node))
+            "a floating window starts at full opacity")
+        ;; The frame is (300 225 200 150); its bar is (302 227 196 26).
+        (cf:inject-pointer-motion compositor 400 240)
+        (ok (eq t (cf:inject-pointer-button compositor :left :pressed))
+            "a press on the bar starts a move grab")
+        (ok (= 0.75d0 (scene:node-opacity client-node))
+            "the move grab fades the client")
+        (ok (= 0.75d0 (scene:node-opacity border))
+            "and the frame's border with it")
+        (cf:inject-pointer-motion compositor 450 265)
+        (ok (= 0.75d0 (scene:node-opacity client-node))
+            "the fade stays while the pointer moves")
+        (cf:inject-pointer-button compositor :left :released)
+        (ok (= 1.0d0 (scene:node-opacity client-node))
+            "the release restores full opacity")
+        (ok (= 1.0d0 (scene:node-opacity border)))
+        ;; The frame moved to (350 250 200 150); its left border is at x=350.
+        (cf:inject-pointer-motion compositor 350 300)
+        (cf:inject-pointer-button compositor :left :pressed)
+        (ok (= 1.0d0 (scene:node-opacity client-node))
+            "a resize drag keeps the window at full opacity")
+        (cf:inject-pointer-button compositor :left :released)))))
+
+(deftest drag-opacity-multiplies-the-rule-opacity-and-restores-after-a-client-move
+  (with-rattoon (compositor :width 800 :height 600)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 2 :drag-opacity 0.5)
+(add-window-rule :app-id \"dialog\" :float t :opacity 0.8)")
+    (multiple-value-bind (surface frame toplevel) (launch-a-floating-window compositor)
+      (declare (ignore frame))
+      (rattoon:apply-layout compositor)
+      (let ((node (cf:surface-scene-node surface)))
+        (ok (< (abs (- (scene:node-opacity node) 0.8d0)) 1d-5)
+            "the window rule sets the resting opacity")
+        (cf:inject-pointer-motion compositor 400 300)
+        (cf:inject-pointer-button compositor :left :pressed)
+        (ok (srv:toplevel-move-requested surface toplevel 1
+                                         (cf:compositor-seat compositor))
+            "the client's own title bar starts a move grab")
+        (ok (< (abs (- (scene:node-opacity node) 0.4d0)) 1d-5)
+            "the drag opacity multiplies the rule opacity")
+        (cf:inject-pointer-button compositor :left :released)
+        (ok (< (abs (- (scene:node-opacity node) 0.8d0)) 1d-5)
+            "the release restores the rule opacity, not full opacity")))))
+
 (deftest a-floating-window-resizes-from-its-border-without-the-modifier
   (with-rattoon (compositor :width 800 :height 600)
     (apply-rule-config compositor "(set-decoration :border-width 2 :bar :always :bar-height 26)
@@ -4739,6 +4795,29 @@ Returns the node."
       (ok (eq :server-side
               (srv:toplevel-decoration-mode-answer surface toplevel :server-side))
           "and takes the policy back when the section stops asking"))))
+
+(deftest prefer-no-csd-asks-clients-for-server-side-decorations
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (multiple-value-bind (surface node toplevel shell)
+        (fake-window compositor :title "its own bar")
+      (declare (ignore node shell))
+      (ok (eq :client-side
+              (srv:toplevel-decoration-mode-answer surface toplevel :client-side))
+          "with no section the compositor agrees with the client")
+      (apply-rule-config compositor
+                         "(set-decoration :bar :auto :bar-height 20 :prefer-no-csd t)")
+      (ok (eq :server-side
+              (srv:toplevel-decoration-mode-answer surface toplevel :client-side))
+          "a session that asks clients to leave decorations to it answers server-side")
+      (apply-rule-config compositor
+                         "(set-decoration :bar :auto :bar-height 20 :prefer-no-csd t :client-side t)")
+      (ok (eq :client-side
+              (srv:toplevel-decoration-mode-answer surface toplevel :server-side))
+          ":client-side keeps precedence when a file sets both")
+      (apply-rule-config compositor "(set-decoration :bar :auto :bar-height 20)")
+      (ok (eq :client-side
+              (srv:toplevel-decoration-mode-answer surface toplevel :client-side))
+          "a reload that omits both returns to agreeing with the client"))))
 
 (deftest the-mode-in-force-decides-the-bar
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)

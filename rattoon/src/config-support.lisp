@@ -110,6 +110,13 @@ number answer NIL, which the setter reports rather than storing."
                       (t nil))))
     (and scale (plusp scale) scale)))
 
+(defun parse-opacity-value (value)
+  "VALUE as an opacity from 0 to 1, or NIL when it is not one.
+
+An opacity is a real number in that range; anything else answers NIL so the setter
+that asked can name the option it refused."
+  (and (realp value) (<= 0 value 1) (float value 1d0)))
+
 (defun parse-refresh-value (value)
   "VALUE as a positive refresh rate in hertz, or NIL when it is not one.
 

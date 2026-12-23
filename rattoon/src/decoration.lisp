@@ -85,11 +85,14 @@ whether the frame holds the keyboard.  BAR says whether a bar is drawn -- :AUTO,
 description a shaped-text renderer reads, and the bitmap font draws the bar until one
 is present.  TITLE-COLOUR-ACTIVE and TITLE-COLOUR-INACTIVE colour the text.
 TAB-MAX-WIDTH and TAB-GAP are the widths a tab strip uses, and BAR-POSITION is :TOP or
-:BOTTOM."
+:BOTTOM.  DRAG-OPACITY is the opacity a frame's nodes are multiplied by while a move grab
+carries it; one leaves the window at its normal opacity."
   (border-width 2)
   (border-active #xFF4A90D9)
   (border-inactive #xFF2A2A2A)
   (radius 0)
+  ;; Opacity while a move grab drags the frame; one means no fade.
+  (drag-opacity 1d0)
   ;; Backdrop blur radius in layout pixels, for a frosted frame background.  Zero
   ;; leaves the backdrop sharp, which is the built-in default.
   (blur 0)
@@ -121,6 +124,8 @@ TAB-MAX-WIDTH and TAB-GAP are the widths a tab strip uses, and BAR-POSITION is :
       "The border colour of a frame without the keyboard."
       (documentation 'decoration-radius 'function)
       "Corner rounding of the border and background, in layout pixels; 0 is a plain rectangle."
+      (documentation 'decoration-drag-opacity 'function)
+      "Opacity applied to a frame's window and chrome while a move grab drags it; 1 leaves it unchanged."
       (documentation 'decoration-blur 'function)
       "Backdrop blur radius for the frame background, in layout pixels; 0 leaves it sharp."
       (documentation 'decoration-shadow-blur 'function)
@@ -170,6 +175,7 @@ into a base without a second vocabulary.  Returns the list."
         :border-active (decoration-border-active decoration)
         :border-inactive (decoration-border-inactive decoration)
         :radius (decoration-radius decoration)
+        :drag-opacity (decoration-drag-opacity decoration)
         :blur (decoration-blur decoration)
         :shadow-blur (decoration-shadow-blur decoration)
         :shadow-colour (decoration-shadow-colour decoration)
@@ -339,6 +345,8 @@ belong to."
   (shade nil)
   (shade-target 0d0)
   (opacity-target 1d0)
+  ;; The visual nodes a move grab faded, or NIL when no move grab is dimming the frame.
+  (drag-opacity-nodes nil)
   (anchor nil)
   (rect nil)
   (active nil)
@@ -740,15 +748,18 @@ been drawn.  Returns FRAME."
   "Set the chrome every frame starts from and return the plist it used.
 
 OPTIONS are the keys MAKE-DECORATION takes -- :border-width, :radius, colours such as
-\"#4c7899\", :bar, :bar-height and the rest -- and :client-side asks the session to
-expect its clients to draw their own decorations.  A colour string is converted to the
-renderer's premultiplied value here."
+\"#4c7899\", :bar, :bar-height and the rest -- plus :client-side, which asks the session to
+expect its clients to draw their own decorations, and :prefer-no-csd, which asks every
+window to leave its decorations to the compositor.  :client-side wins when a file sets
+both.  A colour string is converted to the renderer's premultiplied value here."
   (let* ((compositor (config-compositor))
          (client-side (getf options :client-side))
+         (prefer-no-csd (getf options :prefer-no-csd))
          (plist (config-decoration-plist
-                 (plist-without-keys options '(:client-side)))))
+                 (plist-without-keys options '(:client-side :prefer-no-csd)))))
     (setf (compositor-decoration compositor) (apply #'make-decoration plist)
-          (compositor-client-side-decorations compositor) (and client-side t))
+          (compositor-client-side-decorations compositor) (and client-side t)
+          (compositor-prefer-no-csd compositor) (and prefer-no-csd t))
     (answer-decoration-modes compositor)
     (apply-layout compositor)
     plist))

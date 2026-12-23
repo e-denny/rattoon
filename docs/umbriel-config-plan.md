@@ -4,10 +4,14 @@
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
-(`docs/adr/0297-display-features-are-output-policy.md`). The rest of the phases below are
-not started. Phase 0's remaining decisions (rule merge semantics, workspace model
-mapping, `Mod` alias, and the scope of later phases) are still open; each slice needs
-explicit selection and design confirmation before implementation.
+(`docs/adr/0297-display-features-are-output-policy.md`); Phase 2.1 is partially
+implemented and verified in D298
+(`docs/adr/0298-window-drag-opacity-and-server-side-decoration-preference.md`) for
+`:drag-opacity` and `:prefer-no-csd`; its outer-border, corner-shape and opaque-fullscreen
+parts remain deferred for renderer/fullscreen work. The rest of the phases below are not
+started. Phase 0's remaining decisions (rule merge semantics, workspace model mapping,
+`Mod` alias, and the scope of later phases) are still open; each slice needs explicit
+selection and design confirmation before implementation.
 
 Sources read:
 
@@ -41,9 +45,10 @@ Rat-toon's current config surface (for reference):
   :focus-delay`; `set-drag-modifier`.
 - `set-cursor` `:size :theme`.
 - `set-decoration` `:border-width :radius :border-active :border-inactive :blur
-  :shadow-blur :shadow-colour :shadow-x :shadow-y :background-active
+  :drag-opacity :shadow-blur :shadow-colour :shadow-x :shadow-y :background-active
   :background-inactive :bar :bar-height :bar-font :title-colour-active
-  :title-colour-inactive :tab-max-width :tab-gap :bar-position :client-side`.
+  :title-colour-inactive :tab-max-width :tab-gap :bar-position :client-side
+  :prefer-no-csd` (D298 adds `:drag-opacity` and `:prefer-no-csd`).
 - `set-default-layout`, `set-workspace-layout`, `set-group-layout`, `define-region`
   (`:output :grouping :lifecycle :minimum :groups :workspace-count :layout`),
   `define-split`, `set-gaps` (`:width :margin`); layout options:
@@ -153,13 +158,13 @@ rattoon does not have yet.
 
 | Umbriel option | rattoon | Gap |
 |---|---|---|
-| `appearance.prefer_no_csd` | `set-decoration :client-side` selects the opposite global mode | partial/different |
+| `appearance.prefer_no_csd` | `set-decoration :prefer-no-csd t` answers server-side; `:client-side t` keeps precedence (D298; default agrees with client, unlike Umbriel's true) | yes |
 | `appearance.border_width` | `:border-width` | yes |
-| `appearance.outer_border_width` | — | no |
+| `appearance.outer_border_width` | — | no; deferred render/layout slice |
 | `appearance.corner_radius` | `:radius` | yes |
-| `appearance.corner_shape` (`smooth`/`circular`) | — | no |
-| `appearance.drag_opacity` | — | no |
-| `appearance.opaque_fullscreen` | — | no |
+| `appearance.corner_shape` (`smooth`/`circular`) | — | no; deferred renderer slice |
+| `appearance.drag_opacity` | `:drag-opacity` on move grabs (D298; default 1.0, resize drags not faded) | yes |
+| `appearance.opaque_fullscreen` | — | no; deferred until fullscreen layout/backdrop policy |
 | `appearance.blur.*` (`enabled`, `client_requests`, `optimized`, `passes`, `radius`, `noise`, `brightness`, `contrast`, `saturation`) | `set-decoration :blur` is a single radius for frame backdrop | partial; no global blur section, no client-requests/opt/noise/adjustments |
 | `appearance.shadow.*` (`enabled`, `softness`, `offset_x`, `offset_y`) | `:shadow-blur :shadow-colour :shadow-x :shadow-y` | partial; no enabled toggle, different name for softness |
 | `appearance.title_bar.mode` (`off`/`negotiated`/`on`/`forced`) | `:bar` `:auto`/`:always`/`:never` | partial; no `forced`, naming differs |
@@ -350,12 +355,28 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
 
 ### Phase 2 — Appearance and colours (extend `set-decoration`, add colour setter)
 
-1. **Window chrome**
-   - `:outer-border-width`, `:corner-shape` (`:smooth`/`:circular`), `:drag-opacity`,
-     `:opaque-fullscreen`, `:prefer-no-csd` mapped onto the existing client-side
-     decoration decision (name the precedence explicitly in the ADR).
-   - Rendering changes required for outer border/corner shape/drag opacity/opaque
-     fullscreen; split each into its own slice if render work is not already present.
+1. **Window chrome — PARTIAL (D298 for `:drag-opacity` and `:prefer-no-csd`).**
+   - **`:drag-opacity` — DONE (D298, verified; ADR 0298).** A decoration value in
+     `0..1` defaulting to 1 (preserving rattoon behaviour, unlike Umbriel's 0.75).
+     Move grabs fade the frame's visual nodes to resting opacity times the factor:
+     floating bar/modifier drags and client-requested `xdg_toplevel.move` grabs both;
+     resize drags do not fade.  Release or cancellation restores the resting target;
+     a focus opacity animation in flight is cancelled first.  Value is validated by
+     `config-decoration-plist` for `set-decoration` and window-rule decoration plists.
+   - **`:prefer-no-csd` — DONE (D298, verified; ADR 0298).**
+     `(set-decoration :prefer-no-csd t)` answers `server-side` to every decoration
+     negotiation; default
+     NIL keeps agreeing with each client's request.  `:client-side t` wins when both are
+     set.  It is a session key, not a rule key, and `set-decoration` re-answers windows
+     already on screen.  Reload clears it beside the existing `:client-side` reset.
+   - **`:outer-border-width`, `:corner-shape` (`:smooth`/`:circular`),
+     `:opaque-fullscreen` — NOT STARTED.** Outer border needs a second ring and layout
+     spacing/colour work; smooth corners need GLES2 and pixman corner-distance changes;
+     opaque fullscreen needs rattoon fullscreen-layout/backdrop semantics.  Keep as
+     separate slices.
+   - Tests added by D298: 3 in `wayland.test.rattoon` and 1 in `wayland.test.config`;
+     targeted run 2 suites, 377 tests, 0 failed, 0 skipped.  Full suite and load/purity
+     evidence are in ADR 0298.
 2. **Blur settings**
    - Extend the decoration/chrome configuration with a global blur table (as a plist or
      a `set-blur` setter): `:enabled`, `:client-requests`, `:optimized`, `:passes`,
@@ -566,17 +587,17 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0297-display-features-are-output-policy.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0298-window-drag-opacity-and-server-side-decoration-preference.md`
+   for the Phase 2.1 config/behaviour subset; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1), then
    this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296, D297 and this plan document are
-   committed; at the time of writing D296 and the plan are committed at `65549e4` and
-   D297 is the working slice.
+2. Check `git status`/`git log` for whether D296–D298 and this plan document are
+   committed; at the time of writing D298 is the working slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D297 is the latest existing number), and docs
+   numbered by scanning `docs/adr/` (D298 is the latest existing number), and docs
    updates (`docs/config-and-control.md` §5.1 setter table, `GLOSSARY.md`,
    `rattoon-architecture.html` when the configuration description changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -584,12 +605,13 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 2.1 appearance window chrome over existing drawing (outer border, corner shape,
-   drag opacity, opaque fullscreen, prefer-no-csd) — split render-dependent items.
+1. Phase 2.1 remainder: outer border, corner shape (GLES2+pixman) and opaque fullscreen,
+   each as its own render/fullscreen slice; or Phase 2.2 blur settings over existing blur.
 2. Phase 3.1 layout options that only need arithmetic (dwindle preserve-split/
    new-toward-cursor, master position/new-on-top/new-becomes-master, scrolling centering
    options).
-3. Phase 4.1–4.2 window rule matching selectors and placement keys.
+3. Phase 4.1–4.2 window rule matching and placement keys (settle rule merge semantics
+   first).
 
 Verification per slice:
 
