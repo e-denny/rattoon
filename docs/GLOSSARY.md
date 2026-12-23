@@ -450,6 +450,10 @@ _Avoid_: chrome, frame (for the drawn border)
 The `:drag-opacity` factor between 0 and 1 that multiplies a **Window**'s resting opacity, rule opacity included, while a move grab drags it; one leaves it at full opacity.
 _Avoid_: move opacity, drag alpha
 
+**Blur policy**:
+The session-wide blur settings `SET-BLUR` owns — the `:enabled` master switch and the `:radius` a **Frame** draws its backdrop blur with when its **Decoration** does not name `:blur`; the decoration's own value overrides the radius, zero included.
+_Avoid_: blur config, blur table
+
 **Overview**:
 The modal view that tiles every **Group** of every **Region**, draws each arrangement scaled with **Snapshot**s, and lets a user select, drag or close windows; while up it owns keyboard and pointer except for configured bindings.
 _Avoid_: expose, activities

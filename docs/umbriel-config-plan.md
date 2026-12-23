@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-22).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-23).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -8,10 +8,13 @@ VRR policy, tearing gate and direct-scanout gate) is implemented and verified in
 implemented and verified in D298
 (`docs/adr/0298-window-drag-opacity-and-server-side-decoration-preference.md`) for
 `:drag-opacity` and `:prefer-no-csd`; its outer-border, corner-shape and opaque-fullscreen
-parts remain deferred for renderer/fullscreen work. The rest of the phases below are not
-started. Phase 0's remaining decisions (rule merge semantics, workspace model mapping,
-`Mod` alias, and the scope of later phases) are still open; each slice needs explicit
-selection and design confirmation before implementation.
+parts remain deferred for renderer/fullscreen work. Phase 2.2 is partially implemented
+and verified in D299 (`docs/adr/0299-blur-is-a-session-policy-with-a-master-switch.md`)
+for the global blur policy's `:enabled` and `:radius`; the other Umbriel blur keys remain
+deferred until the renderer and client blur protocol support them. The rest of the
+phases below are not started. Phase 0's remaining decisions (rule merge semantics,
+workspace model mapping, `Mod` alias, and the scope of later phases) are still open;
+each slice needs explicit selection and design confirmation before implementation.
 
 Sources read:
 
@@ -165,7 +168,7 @@ rattoon does not have yet.
 | `appearance.corner_shape` (`smooth`/`circular`) | — | no; deferred renderer slice |
 | `appearance.drag_opacity` | `:drag-opacity` on move grabs (D298; default 1.0, resize drags not faded) | yes |
 | `appearance.opaque_fullscreen` | — | no; deferred until fullscreen layout/backdrop policy |
-| `appearance.blur.*` (`enabled`, `client_requests`, `optimized`, `passes`, `radius`, `noise`, `brightness`, `contrast`, `saturation`) | `set-decoration :blur` is a single radius for frame backdrop | partial; no global blur section, no client-requests/opt/noise/adjustments |
+| `appearance.blur.*` (`enabled`, `client_requests`, `optimized`, `passes`, `radius`, `noise`, `brightness`, `contrast`, `saturation`) | `set-blur :enabled :radius` owns the session blur policy and fallback radius; `set-decoration :blur` remains the per-frame override (D299) | partial; `:enabled` and `:radius` are implemented; `:client-requests`, `:optimized`, `:passes`, `:noise`, `:brightness`, `:contrast` and `:saturation` are refused until renderer/protocol support |
 | `appearance.shadow.*` (`enabled`, `softness`, `offset_x`, `offset_y`) | `:shadow-blur :shadow-colour :shadow-x :shadow-y` | partial; no enabled toggle, different name for softness |
 | `appearance.title_bar.mode` (`off`/`negotiated`/`on`/`forced`) | `:bar` `:auto`/`:always`/`:never` | partial; no `forced`, naming differs |
 | `appearance.title_bar.height/font` | `:bar-height :bar-font` | yes |
@@ -251,6 +254,10 @@ matching docs update (`docs/config-and-control.md` §5.1 setter table, `GLOSSARY
 preserve current rattoon behaviour when an option is omitted, even where Umbriel's
 default differs; the docs should call out intentional differences.
 
+Checkboxes below mark what is implemented and verified: a completed slice is checked,
+and a partial slice leaves its own box unchecked while checking the sub-items that have
+landed.
+
 Conventions:
 
 - Extend the setter that owns the area; do not add a configuration schema, TOML reader,
@@ -268,30 +275,30 @@ Conventions:
 
 Decisions:
 
-1. **Gap classes.** Phase 1.1 was taken as the first implementation slice on 2026-12-22
+1. [ ] **Gap classes.** Phase 1.1 was taken as the first implementation slice on 2026-12-22
    and Phase 1.2 as the second; both were chosen alone by the user. For later slices, (a)
    config-only over existing behaviour and (b) small new policy are recommended; (c) large
    subsystems (HDR/colour, effects, screenshots, global shortcuts) need their own explicit
    approval.
-2. **Rule combination semantics.** Open. Recommendation: keep first-match-wins (rattoon
+2. [ ] **Rule combination semantics.** Open. Recommendation: keep first-match-wins (rattoon
    today) and document the difference; add selectors without changing merge semantics.
-3. **Workspace model mapping.** Open. Recommendation: map named workspaces onto group
+3. [ ] **Workspace model mapping.** Open. Recommendation: map named workspaces onto group
    metadata and per-region settings rather than rewriting the region/group model.
-4. **`Mod` alias.** Open; chords remain explicit unless someone asks for an alias.
+4. [ ] **`Mod` alias.** Open; chords remain explicit unless someone asks for an alias.
 
 ### Phase 1 — Output options (extend `configure-output`)
 
-1. **Output geometry and mode — DONE (D296, verified; ADR 0296).**
-   - `:enabled` toggles rendering only (framework `cf:output-enabled-p`, with a
+1. [x] **Output geometry and mode — DONE (D296, verified; ADR 0296).**
+   - [x] `:enabled` toggles rendering only (framework `cf:output-enabled-p`, with a
      `rattoon-output` fallback slot). Disabled outputs keep regions, groups and windows;
      `begin-configuration` re-enables them before a reload, so omitting `:enabled`
      restores the screen. Chosen over relocating windows like an unplug.
-   - `:position '(x y)` in logical coordinates. `relayout-outputs` honours configured
+   - [x] `:position '(x y)` in logical coordinates. `relayout-outputs` honours configured
      positions and still places unpositioned outputs left to right.
-   - `:focus-at-startup t` moves the pointer to the first enabled matching output's
+   - [x] `:focus-at-startup t` moves the pointer to the first enabled matching output's
      centre once after the initial config load (`apply-startup-focus` in `session.lisp`);
      reload never calls it.
-   - `:mode` accepts `"WxH"`, `"WxH@HZ"`, `(W H)`, `:highest-refresh` and
+   - [x] `:mode` accepts `"WxH"`, `"WxH@HZ"`, `(W H)`, `:highest-refresh` and
      `:highest-resolution`. Keywords read advertised modes from the VT connector, choose
      by refresh-first or area-first, and turn the chosen physical mode into a layout size
      at the output's scale. Headless/nested/model outputs with no advertised modes keep
@@ -299,19 +306,19 @@ Decisions:
      and matches within one hertz; `set-output-geometry` gained `:refresh`; a successful
      VT mode records its millihertz on `cf:output-refresh`, and headless/nested records a
      requested refresh as metadata. `wl_output.mode` still reports 60 Hz.
-   - `:transform` is **refused** with an error rather than accepted and ignored: the
+   - [x] `:transform` is **refused** with an error rather than accepted and ignored: the
      framework records and reports a transform but does not rotate rendered pixels (D282).
      Rotation/input mapping is deferred to its own slice. Mapping for a future transform
      option: `:normal :90 :180 :270 :flipped :flipped-90 :flipped-180 :flipped-270`.
-   - Tests added: 7 in `wayland.test.rattoon` and 1 in `wayland.test.config`. Full suite
+   - [x] Tests added: 7 in `wayland.test.rattoon` and 1 in `wayland.test.config`. Full suite
      at completion: 58 suites, 1668 tests, 0 failed, 0 skipped; rattoon: 342 tests;
      `check-loads` and `purity-check` green. No hardware/VT live walk.
-   - Implementation files: `rattoon/src/config-support.lisp`, `rattoon/src/compositor.lisp`,
+   - [x] Implementation files: `rattoon/src/config-support.lisp`, `rattoon/src/compositor.lisp`,
      `rattoon/src/config.lisp`, `rattoon/src/session.lisp`,
      `cl-compositor-framework/src/vt.lisp`; docs updated in `docs/config-and-control.md`,
      `docs/GLOSSARY.md`, `docs/rattoon-architecture.html`, `rattoon/config/init.lisp`.
-2. **Display features — DONE (D297, verified; ADR 0297).**
-   - `:vrr` accepts `:disabled` (default), `:always`, `:fullscreen` and
+2. [x] **Display features — DONE (D297, verified; ADR 0297).**
+   - [x] `:vrr` accepts `:disabled` (default), `:always`, `:fullscreen` and
      `:fullscreen-any` (plus the string/underscore spelling); `:adaptive-sync t|nil`
      normalizes into `:vrr :always|:disabled` and `:vrr` wins when both are given.  The
      policy is evaluated through `output-vrr-enabled-p`: `:fullscreen` asks the groups the
@@ -321,7 +328,7 @@ Decisions:
      event advice for window map, workspace switch, fullscreen start/end and window
      removal; an output without `:vrr` keeps whatever the backend or output management
      set.
-   - `:tearing` and `:direct-scanout` booleans default to T (rattoon's existing behaviour,
+   - [x] `:tearing` and `:direct-scanout` booleans default to T (rattoon's existing behaviour,
      deliberately unlike Umbriel's `tearing = false` default).  The framework gains
      `cf:output-tearing-allowed-p` and `cf:output-direct-scanout-allowed-p`: the former
      gates `output-frame-tearing-p` on top of D260's every-drawn-surface-asks rule, the
@@ -329,245 +336,254 @@ Decisions:
      therefore turns client async requests into synchronous frames, and `:direct-scanout
      NIL` composites on the VT path.  No fullscreen eligibility or window-rule override
      is added here (Phase 4); `:transform` remains refused.
-   - `begin-configuration` restores the tearing/direct-scanout gates to T and turns adaptive
+   - [x] `begin-configuration` restores the tearing/direct-scanout gates to T and turns adaptive
      sync off for outputs whose previous file named `:vrr`, so a reload omitting the keys
      returns to defaults before reapplying the new file.
-   - Tests added: 3 in `wayland.test.rattoon`, 1 in `wayland.test.drm-modeset`, and gate
+   - [x] Tests added: 3 in `wayland.test.rattoon`, 1 in `wayland.test.drm-modeset`, and gate
      assertions in `wayland.test.tearing-control` (still 8 tests).  Targeted run: 3
      suites, 536 tests, 0 failed, 0 skipped; config + output-management: 2 suites, 41
      tests, 0 failed, 0 skipped.  Full suite and load/purity checks recorded in ADR 0297.
      No hardware/VT gate was run for adaptive sync (skipped; metadata/fake-card tested
      only).
-   - Implementation files: `rattoon/src/config-support.lisp`,
+   - [x] Implementation files: `rattoon/src/config-support.lisp`,
      `rattoon/src/compositor.lisp`, `rattoon/src/config.lisp`, `rattoon/src/init.lisp`,
      `cl-compositor-framework/src/compositor.lisp`,
      `cl-compositor-framework/src/vt.lisp`, `cl-compositor-framework/src/package.lisp`;
      docs updated in `docs/config-and-control.md`, `docs/framework.md`,
      `docs/memory-and-rendering.md`, `docs/GLOSSARY.md`, `docs/rattoon-architecture.html`,
      `rattoon/config/init.lisp`.
-3. **Per-output layout defaults — NOT STARTED; depends on the open Phase 0 workspace
+3. [ ] **Per-output layout defaults — NOT STARTED; depends on the open Phase 0 workspace
    decision.**
-   - Output-wide default layout mode and scrolling default extent; rattoon regions/groups
+   - [ ] Output-wide default layout mode and scrolling default extent; rattoon regions/groups
      currently own layout specs.
-   - Tests for precedence: group > workspace > region > output > session default.
+   - [ ] Tests for precedence: group > workspace > region > output > session default.
 
 Deferred to Phase 8/9: HDR/colour keys, screen effects.
 
 ### Phase 2 — Appearance and colours (extend `set-decoration`, add colour setter)
 
-1. **Window chrome — PARTIAL (D298 for `:drag-opacity` and `:prefer-no-csd`).**
-   - **`:drag-opacity` — DONE (D298, verified; ADR 0298).** A decoration value in
+1. [ ] **Window chrome — PARTIAL (D298 for `:drag-opacity` and `:prefer-no-csd`).**
+   - [x] **`:drag-opacity` — DONE (D298, verified; ADR 0298).** A decoration value in
      `0..1` defaulting to 1 (preserving rattoon behaviour, unlike Umbriel's 0.75).
      Move grabs fade the frame's visual nodes to resting opacity times the factor:
      floating bar/modifier drags and client-requested `xdg_toplevel.move` grabs both;
      resize drags do not fade.  Release or cancellation restores the resting target;
      a focus opacity animation in flight is cancelled first.  Value is validated by
      `config-decoration-plist` for `set-decoration` and window-rule decoration plists.
-   - **`:prefer-no-csd` — DONE (D298, verified; ADR 0298).**
+   - [x] **`:prefer-no-csd` — DONE (D298, verified; ADR 0298).**
      `(set-decoration :prefer-no-csd t)` answers `server-side` to every decoration
      negotiation; default
      NIL keeps agreeing with each client's request.  `:client-side t` wins when both are
      set.  It is a session key, not a rule key, and `set-decoration` re-answers windows
      already on screen.  Reload clears it beside the existing `:client-side` reset.
-   - **`:outer-border-width`, `:corner-shape` (`:smooth`/`:circular`),
+   - [ ] **`:outer-border-width`, `:corner-shape` (`:smooth`/`:circular`),
      `:opaque-fullscreen` — NOT STARTED.** Outer border needs a second ring and layout
      spacing/colour work; smooth corners need GLES2 and pixman corner-distance changes;
      opaque fullscreen needs rattoon fullscreen-layout/backdrop semantics.  Keep as
      separate slices.
-   - Tests added by D298: 3 in `wayland.test.rattoon` and 1 in `wayland.test.config`;
+   - [x] Tests added by D298: 3 in `wayland.test.rattoon` and 1 in `wayland.test.config`;
      targeted run 2 suites, 377 tests, 0 failed, 0 skipped.  Full suite and load/purity
      evidence are in ADR 0298.
-2. **Blur settings**
-   - Extend the decoration/chrome configuration with a global blur table (as a plist or
-     a `set-blur` setter): `:enabled`, `:client-requests`, `:optimized`, `:passes`,
-     `:radius`, `:noise`, `:brightness`, `:contrast`, `:saturation`.
-   - Keep `set-decoration :blur N` working as the frame-backdrop shortcut.
-   - Radius/enabled can land first; passes/noise/colour adjustments depend on renderer
-     support and should be separate slices if the renderer lacks them.
-3. **Shadow and title bar**
-   - Shadow `:enabled` toggle and softness alias (`:shadow-blur` stays accepted).
-   - Title bar `:mode` with `:forced` added, `:title-align`; buttons/params
+2. [ ] **Blur settings — PARTIAL (D299 for `:enabled` and `:radius`).**
+   - [x] Extend the decoration/chrome configuration with a session blur policy setter
+     `(set-blur :enabled BOOL :radius N)`; `:enabled` defaults true as a master switch
+     and `:radius` defaults 0 as the fallback frame-backdrop radius.  A reload that omits
+     it restores the defaults.  Umbriel's other keys (`:client-requests`, `:optimized`,
+     `:passes`, `:noise`, `:brightness`, `:contrast`, `:saturation`) are **refused by
+     name**, not accepted and ignored, until the renderer and client blur protocol
+     support them.
+   - [x] Keep `set-decoration :blur N` and a rule's `:decoration '(:blur N)` working as
+     per-frame overrides; a decoration with no `:blur` inherits the policy radius, and
+     `:blur 0` turns blur off for that frame.
+   - [x] The policy also gates the scratchpad backdrop blur; tests added in
+     `wayland.test.config` (1) and `wayland.test.rattoon` (2) by D299 (ADR 0299).
+   - [ ] `:client-requests`, `:optimized`, `:passes`, `:noise`, `:brightness`, `:contrast`
+     and `:saturation` once renderer support exists (fixed kernel passes/noise and
+     colour adjustments; `ext-background-effect-v1` for client requests).
+3. [ ] **Shadow and title bar**
+   - [ ] Shadow `:enabled` toggle and softness alias (`:shadow-blur` stays accepted).
+   - [ ] Title bar `:mode` with `:forced` added, `:title-align`; buttons/params
      (`:button-position`, `:buttons`, `:button-size`, `:button-gap`,
      `:button-padding`, `:button-corner-radius`, `:button-glyph`,
      `:button-glyph-size`, `:button-glyph-stroke`, `:button-background`) after the
      decoration node model supports buttons; full title-bar colour set.
-4. **Tab bar**
-   - Tab options: `:attach`, `:gap`, `:title-format` (`{title}`, `{app_id}`,
+4. [ ] **Tab bar**
+   - [ ] Tab options: `:attach`, `:gap`, `:title-format` (`{title}`, `{app_id}`,
      `{index}`), `:title-align`, `:visible`, `:hide-when-single`, `:max-tabs`,
      `:overflow`; tab-bar colour table. Some are config-only (title format/align,
      visible/hide-when-single); overflow scrolling needs rendering work.
-5. **Colour setter**
-   - Add one setter (or extend `set-decoration`) for the shared palette: background,
+5. [ ] **Colour setter**
+   - [ ] Add one setter (or extend `set-decoration`) for the shared palette: background,
      text_primary, text_muted, accents, warning, error, insert_hint, backdrop, shadow,
      border.outer, overview colours, title-bar/tab-bar colours; wire the existing
      hard-coded overview constants and decoration defaults to it.
-   - Tests: colour parsing, per-rule decoration override precedence, reset on reload.
+   - [ ] Tests: colour parsing, per-rule decoration override precedence, reset on reload.
 
 ### Phase 3 — Layouts, tabs and workspaces
 
-1. **Layout option extensions**
-   - Global/every layout: `:new-exits-fullscreen`, `:client-maximize`
+1. [ ] **Layout option extensions**
+   - [ ] Global/every layout: `:new-exits-fullscreen`, `:client-maximize`
      (`:column`/`:edges`), per-edge `:struts` (needs layout usable-area integration).
-   - Scrolling: `:default-extent-fraction` alias/range, `:center-underfull-strip`,
+   - [ ] Scrolling: `:default-extent-fraction` alias/range, `:center-underfull-strip`,
      `:center-focused` (`:never/:always/:on-overflow`), `:center-on-overview-select`,
      `:scroll-step` (plus scroll actions if absent).
-   - Dwindle: `:preserve-split`, `:new-toward-cursor`.
-   - Master: `:position` (`:left/:right/:center`), `:new-on-top`, `:new-becomes-master`.
+   - [ ] Dwindle: `:preserve-split`, `:new-toward-cursor`.
+   - [ ] Master: `:position` (`:left/:right/:center`), `:new-on-top`, `:new-becomes-master`.
      (Rendering/arithmetic changes in `master-stack`; `:center` needs two stacks.)
-   - Stacking: `:drop-zones`, `:drop-zone-actions` only if rattoon's stacking gains
+   - [ ] Stacking: `:drop-zones`, `:drop-zone-actions` only if rattoon's stacking gains
      region placement; otherwise record as a feature gap, not an option.
-2. **Tabs options**
-   - `:default-display` (`:normal`/`:tabbed`), `:new-tab-position` (`:end`/
+2. [ ] **Tabs options**
+   - [ ] `:default-display` (`:normal`/`:tabbed`), `:new-tab-position` (`:end`/
      `:after-active`), `:wrap-focus`, `:scroll-switches-tabs`, `:middle-click-closes`.
-3. **Workspaces**
-   - Global settings setter (`set-workspaces`): `:back-and-forth`, `:empty-above`,
+3. [ ] **Workspaces**
+   - [ ] Global settings setter (`set-workspaces`): `:back-and-forth`, `:empty-above`,
      `:skip-empty`, `:cross-output-switch` (`:focus`/`:pull`).
-   - Per-output: `:cyclic-workspaces`, `:workspace-axis`, `:min-workspaces` mapped to
+   - [ ] Per-output: `:cyclic-workspaces`, `:workspace-axis`, `:min-workspaces` mapped to
      region lifecycle/minimum where the model allows.
-   - Named workspace declarations: extend `define-region`/new `define-workspace` with
+   - [ ] Named workspace declarations: extend `define-region`/new `define-workspace` with
      `:home-output`, `:persistent`, `:order`, and per-index rule support; document how
      this maps to rattoon's region/group model (decision from Phase 0).
-   - Per-workspace layout overrides reuse the layout option list.
-   - Tests: precedence, reload without recreating workspaces, unplug/restore behaviour.
+   - [ ] Per-workspace layout overrides reuse the layout option list.
+   - [ ] Tests: precedence, reload without recreating workspaces, unplug/restore behaviour.
 
 ### Phase 4 — Window and layer rules
 
-1. **Matching**
-   - Add regex/array matching for `:app-id`/`:title` (or a `:pattern` form) and new
+1. [ ] **Matching**
+   - [ ] Add regex/array matching for `:app-id`/`:title` (or a `:pattern` form) and new
      selectors: `:xdg-tag`, `:content-type`, `:is-dialog`, `:at-startup`, `:output`,
      `:workspace`, `:layout`, and state selectors (`:is-focused`, `:is-floating`,
      `:is-fullscreen`, `:is-maximized`, `:is-maximized-to-edges`, `:is-pinned`,
      `:is-scratchpad`, `:is-alone`, `:is-only-window`, `:is-cast-target`).
-   - State selectors require rules to be re-evaluated when state changes, not only at
+   - [ ] State selectors require rules to be re-evaluated when state changes, not only at
      open; decide which subset is placement-time and which is live.
-   - Keep first-match-wins unless Phase 0 says otherwise; document the difference from
+   - [ ] Keep first-match-wins unless Phase 0 says otherwise; document the difference from
      Umbriel's accumulate/later-wins.
-2. **Placement keys**
-   - Fraction/px floating sizes, anchor positions, scrolling extent/column/order,
+2. [ ] **Placement keys**
+   - [ ] Fraction/px floating sizes, anchor positions, scrolling extent/column/order,
      column display, fullscreen/maximize/maximize-to-edges, focused, pinned, and
      `attach-to-parent`; map each to the existing assignment/placement path and add
      tests for open-once semantics and `:reapply`.
-3. **Appearance keys**
-   - Extend the rule `:decoration` plist with outer border, shadow, corner radius,
+3. [ ] **Appearance keys**
+   - [ ] Extend the rule `:decoration` plist with outer border, shadow, corner radius,
      blur options; add `:dim-behind`, title-bar rule overrides, and effect selectors
      once effects exist.
-4. **Behaviour keys**
-   - Add each only with its behaviour implementation: `:confine-pointer`,
+4. [ ] **Behaviour keys**
+   - [ ] Add each only with its behaviour implementation: `:confine-pointer`,
      `:allow-shortcuts-inhibit`, `:background-render`, `:block-capture`,
      `:focus-on-activate`, `:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr`,
      `:tearing`, `:hdr`. Split into small slices; output VRR/tearing policy exists after
      Phase 1.
-5. **Layer rules**
-   - Regex/array namespace matching, `:at-startup`, `:dim-behind`, blur keys,
+5. [ ] **Layer rules**
+   - [ ] Regex/array namespace matching, `:at-startup`, `:dim-behind`, blur keys,
      `:block-capture`; preserve `:exclusive`/`:hide`/`:output`.
 
 ### Phase 5 — Input, pointer, focus and cursor
 
-1. **Keyboard**
-   - `:numlock-toggle` and `:track-layout` (`:global`/`:window`); localed fallback
+1. [ ] **Keyboard**
+   - [ ] `:numlock-toggle` and `:track-layout` (`:global`/`:window`); localed fallback
      stays a framework/keymap concern if added.
-2. **Device settings**
-   - First extend framework `set-pointer-settings`/libinput bindings for the properties
+2. [ ] **Device settings**
+   - [ ] First extend framework `set-pointer-settings`/libinput bindings for the properties
      rattoon needs; then extend `set-pointer` (or add `set-touchpad`, `set-mouse`,
      `set-tablet`, `set-touch`) with:
-     - touchpad: enabled, tap, tap-and-drag, drag-lock, natural-scroll, left-handed,
+     - [ ] touchpad: enabled, tap, tap-and-drag, drag-lock, natural-scroll, left-handed,
        accel-profile (including custom), sensitivity, scroll-factor (incl per-axis),
        disable-while-typing, disable-on-external-mouse, scroll-method, click-method,
        tap-button-map;
-     - mouse: natural-scroll, left-handed, accel-profile, sensitivity, scroll-factor,
+     - [ ] mouse: natural-scroll, left-handed, accel-profile, sensitivity, scroll-factor,
        scroll-button, scroll-button-lock;
-     - tablet: enabled, map-to-output/focused-output/focused-window, left-handed,
+     - [ ] tablet: enabled, map-to-output/focused-output/focused-window, left-handed,
        calibration-matrix;
-     - touch: enabled, map-to-output;
-     - per-device overrides keyed by libinput device name, merging over device-type
+     - [ ] touch: enabled, map-to-output;
+     - [ ] per-device overrides keyed by libinput device name, merging over device-type
        defaults.
-   - Split into: (a) libinput property setters and global mouse/touchpad settings,
+   - [ ] Split into: (a) libinput property setters and global mouse/touchpad settings,
      (b) tablet/touch mapping, (c) per-device rules.
-3. **Gestures and hot corners**
-   - Touchpad 3/4-finger swipe direction -> action (`:workspaces`, `:overview`,
+3. [ ] **Gestures and hot corners**
+   - [ ] Touchpad 3/4-finger swipe direction -> action (`:workspaces`, `:overview`,
      `:overview-spread`, `:none`); needs compositor gesture handling (today framework
      forwards gestures to clients).
-   - Hot corners: per-corner enabled, delay-ms, action; reuses key action dispatch and
+   - [ ] Hot corners: per-corner enabled, delay-ms, action; reuses key action dispatch and
      fullscreen/layer suppression rules.
-4. **Focus and cursor**
-   - Focus modes `:off/:sloppy/:always` replacing/extending the boolean while keeping
+4. [ ] **Focus and cursor**
+   - [ ] Focus modes `:off/:sloppy/:always` replacing/extending the boolean while keeping
      `:focus-follows-mouse` compatible; `:follows-mouse-max-scroll`,
      `:hover-raises`, `:hover-raise-delay-ms`, `:refocus-raises`.
-   - Cursor `:hardware-cursor`, `:follows-focus`, `:warp-on-open`, `:hide-when-typing`,
+   - [ ] Cursor `:hardware-cursor`, `:follows-focus`, `:warp-on-open`, `:hide-when-typing`,
      `:hide-timeout`, `:hide-on-touch`; framework cursor seams largely exist.
-5. **Pointer behaviours**
-   - `set-input`/`set-pointer` flags: `:middle-click-paste`, `:client-window-drag`,
+5. [ ] **Pointer behaviours**
+   - [ ] `set-input`/`set-pointer` flags: `:middle-click-paste`, `:client-window-drag`,
      `:window-drag-toggle`, `:mod-right-double-click`, `:tiled-edge-resize`,
      `:drag-edge-scroll` (enabled/trigger-zone/delay/max-speed), `:x11-input-allow`.
-   - Each is policy work; split per behaviour and add tests where the framework seam
+   - [ ] Each is policy work; split per behaviour and add tests where the framework seam
      permits.
 
 ### Phase 6 — Key binding model
 
-1. **Binding table form**
-   - Extend `define-key`/binding storage with: unbind (`:unbind`), `:repeat` flag,
+1. [ ] **Binding table form**
+   - [ ] Extend `define-key`/binding storage with: unbind (`:unbind`), `:repeat` flag,
      `:cooldown-ms`, `:allow-when-locked`, `:allow-when-inhibited`, and `:release`
      action (press + release pair).
-2. **Submaps and chord kinds**
-   - Named submaps with `submap[name],Chord` and `submap` transitions/reset; mouse and
+2. [ ] **Submaps and chord kinds**
+   - [ ] Named submaps with `submap[name],Chord` and `submap` transitions/reset; mouse and
      wheel chords with required modifier; modifier-only chords; layout-aware ASCII
      fallback.
-3. **Integration**
-   - Ensure shortcuts-inhibit (D280) and lock handling respect allowed/inhibited flags;
+3. [ ] **Integration**
+   - [ ] Ensure shortcuts-inhibit (D280) and lock handling respect allowed/inhibited flags;
      document semantics where rattoon differs (e.g., Lisp action bodies on release).
 
 ### Phase 7 — Scratchpads, overview, switcher
 
-1. **Named scratchpads**
-   - Extend the scratchpad from one implicit pad to named pads: `name`,
+1. [ ] **Named scratchpads**
+   - [ ] Extend the scratchpad from one implicit pad to named pads: `name`,
      `spawn-when-empty`, `hide-when-empty`, `proportional-size`, `modal`, `sticky`;
      per-output visibility rules and restore metadata.
-   - Model change: `compositor-scratchpad` becomes a collection keyed by name; keep the
+   - [ ] Model change: `compositor-scratchpad` becomes a collection keyed by name; keep the
      implicit `default` pad and current commands compatible.
-2. **Overview and switcher config**
-   - `set-overview`: zoom, scroll-factor-horizontal/vertical, background-blur,
+2. [ ] **Overview and switcher config**
+   - [ ] `set-overview`: zoom, scroll-factor-horizontal/vertical, background-blur,
      workspace-wallpaper, shortcuts, titles, close-buttons, shortcut-keys,
      right-button-pan; wire the existing overview constants where the behaviour exists
      and split off missing behaviours.
-   - Spread overview options and mode are a separate feature.
-   - Switcher options: style, mru, show-caption/count/app-icon, colorize-icons,
+   - [ ] Spread overview options and mode are a separate feature.
+   - [ ] Switcher options: style, mru, show-caption/count/app-icon, colorize-icons,
      show-all-outputs, current-workspace-only.
 
 ### Phase 8 — General, session, animation extras
 
-1. **Xwayland and DRM**
-   - Extend `set-xwayland` with `:native-resolution`, `:xsettings`,
+1. [ ] **Xwayland and DRM**
+   - [ ] Extend `set-xwayland` with `:native-resolution`, `:xsettings`,
      `:primary-output`; decide whether rattoon keeps xwayland-satellite only or adds
      built-in Xwayland semantics (current config is satellite-based).
-   - `:nvidia-sync-workaround` if the renderer/DRM path supports it.
-   - DRM exclusions (`ignored-devices`, `ignored-pci-addresses`) in the session/backend
+   - [ ] `:nvidia-sync-workaround` if the renderer/DRM path supports it.
+   - [ ] DRM exclusions (`ignored-devices`, `ignored-pci-addresses`) in the session/backend
      card-selection seam (D231 currently picks a card with a connected connector).
-2. **Policy toggles**
-   - `:focus-on-activate` and `:attach-modal-dialogs` in general/session settings;
+2. [ ] **Policy toggles**
+   - [ ] `:focus-on-activate` and `:attach-modal-dialogs` in general/session settings;
      attach/detach and shading hooks already exist for dialogs.
-   - Idle policy additions if needed: lock blank colour from the palette.
-3. **Events and security**
-   - Lid close/open commands via logind (hook/event seam), tested with a fake event.
-   - Security-context grant rules: `define-security-rule` / `add-security-rule`
+   - [ ] Idle policy additions if needed: lock blank colour from the palette.
+3. [ ] **Events and security**
+   - [ ] Lid close/open commands via logind (hook/event seam), tested with a fake event.
+   - [ ] Security-context grant rules: `define-security-rule` / `add-security-rule`
      (`:sandbox-engine`, `:app-id`, `:allow-globals`) applied to restricted
      connections; framework already registers the security-context manager.
-4. **Animation extras**
-   - `scratchpad :blur-strength`, optional `duration_ms` acceptance if a millisecond
+4. [ ] **Animation extras**
+   - [ ] `scratchpad :blur-strength`, optional `duration_ms` acceptance if a millisecond
      spelling is wanted (keep seconds as the native unit and document it).
 
 ### Phase 9 — Large feature sets (explicit decision each)
 
 Do not start these as part of a configuration-only push; each is a subsystem:
 
-- Effects: border/window/backdrop/screen/cursor effects, preset/pool registry,
+- [ ] Effects: border/window/backdrop/screen/cursor effects, preset/pool registry,
   `in-capture`, `max-fps`, border-unfocused, effect actions.
-- HDR/SDR/colour management: `hdr`, `sdr_white`, `sdr_transfer`, `color_profile`,
+- [ ] HDR/SDR/colour management: `hdr`, `sdr_white`, `sdr_transfer`, `color_profile`,
   `sdr_gamut`, `bit_depth`, output colour descriptions and ICC handling.
-- Screenshot/screencast actions and their configuration.
-- Global shortcut overrides and approval/manager features.
-- Cheatsheet overlay.
-- Touchpad gesture overview/spread modes and spread overview itself.
-- Title-bar button interaction and tab-bar overflow scrolling if not covered above.
+- [ ] Screenshot/screencast actions and their configuration.
+- [ ] Global shortcut overrides and approval/manager features.
+- [ ] Cheatsheet overlay.
+- [ ] Touchpad gesture overview/spread modes and spread overview itself.
+- [ ] Title-bar button interaction and tab-bar overflow scrolling if not covered above.
 
 ### Deliberate non-goals
 
@@ -587,17 +603,18 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0298-window-drag-opacity-and-server-side-decoration-preference.md`
-   for the Phase 2.1 config/behaviour subset; `0297-display-features-are-output-policy.md`
-   for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1), then
-   this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D298 and this plan document are
-   committed; at the time of writing D298 is the working slice.
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0299-blur-is-a-session-policy-with-a-master-switch.md`
+   for the Phase 2.2 blur subset; `0298-window-drag-opacity-and-server-side-decoration-preference.md`
+   for Phase 2.1; `0297-display-features-are-output-policy.md` for Phase 1.2;
+   `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1), then this file's
+   status and open decisions.
+2. Check `git status`/`git log` for whether D296–D299 and this plan document are
+   committed; at the time of writing D299 is the working slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D298 is the latest existing number), and docs
+   numbered by scanning `docs/adr/` (D299 is the latest existing number), and docs
    updates (`docs/config-and-control.md` §5.1 setter table, `GLOSSARY.md`,
    `rattoon-architecture.html` when the configuration description changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -606,12 +623,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 Suggested next slices (small, testable, high value):
 
 1. Phase 2.1 remainder: outer border, corner shape (GLES2+pixman) and opaque fullscreen,
-   each as its own render/fullscreen slice; or Phase 2.2 blur settings over existing blur.
+   each as its own render/fullscreen slice; or Phase 2.3 shadow/title-bar config subset.
 2. Phase 3.1 layout options that only need arithmetic (dwindle preserve-split/
    new-toward-cursor, master position/new-on-top/new-becomes-master, scrolling centering
    options).
 3. Phase 4.1–4.2 window rule matching and placement keys (settle rule merge semantics
    first).
+4. Phase 2.2 remaining renderer work: blur passes/noise/colour adjustments and
+   `ext-background-effect-v1` client requests, only after the renderer seams are chosen.
 
 Verification per slice:
 

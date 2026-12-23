@@ -289,13 +289,18 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
             :border-inactive "#2f343f"
             :background-active "#1e1e1ee6"   ; a little translucent so the backdrop shows
             :background-inactive "#181818e6"
-            :blur 12                          ; frost what is behind the frame
             :shadow-blur 20                   ; soft shadow under a frame with a client
             :shadow-colour "#00000080"
             :shadow-x 0
             :shadow-y 4
             :bar :auto
             :bar-height 26)
+
+;;; Blur is a session policy: ENABLED is a master switch for every backdrop blur, and
+;;; RADIUS is the radius a frame uses when its decoration does not name :blur (so
+;;; SET-DECORATION :blur is still the per-frame override).  The other Umbriel blur keys
+;;; -- passes, noise and colour adjustments -- are not supported yet (D299).
+(set-blur :enabled t :radius 12)
 
 ;;; Motion: every event has its own table, inheriting :duration and :curve from the
 ;;; top level.  Curves are a built-in name, a cubic Bézier (four numbers), a spring

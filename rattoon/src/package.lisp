@@ -140,6 +140,10 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:add-virtual-output
    #:remove-virtual-output
    #:set-decoration
+   #:set-blur
+   #:compositor-blur-settings
+   #:blur-settings-enabled
+   #:blur-settings-radius
    #:set-animations
    #:define-curve
    #:define-effect
@@ -587,6 +591,7 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:add-virtual-output
                 #:remove-virtual-output
                 #:set-decoration
+                #:set-blur
                 #:set-animations
                 #:define-curve
                 #:define-effect
@@ -612,6 +617,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:add-virtual-output
    #:remove-virtual-output
    #:set-decoration
+   #:set-blur
    #:set-animations
    #:define-curve
    #:define-effect

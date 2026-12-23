@@ -93,9 +93,10 @@ carries it; one leaves the window at its normal opacity."
   (radius 0)
   ;; Opacity while a move grab drags the frame; one means no fade.
   (drag-opacity 1d0)
-  ;; Backdrop blur radius in layout pixels, for a frosted frame background.  Zero
-  ;; leaves the backdrop sharp, which is the built-in default.
-  (blur 0)
+  ;; Backdrop blur radius in layout pixels, for a frosted frame background.  NIL
+  ;; inherits the session blur policy's radius from SET-BLUR; zero leaves the backdrop
+  ;; sharp and is how a window or a rule turns blur off.
+  (blur nil)
   ;; A soft shadow under the frame: its blur radius (zero hides it), colour, and
   ;; offset from the frame rectangle.  The shadow follows the frame's corner radius.
   (shadow-blur 0)
@@ -127,7 +128,7 @@ carries it; one leaves the window at its normal opacity."
       (documentation 'decoration-drag-opacity 'function)
       "Opacity applied to a frame's window and chrome while a move grab drags it; 1 leaves it unchanged."
       (documentation 'decoration-blur 'function)
-      "Backdrop blur radius for the frame background, in layout pixels; 0 leaves it sharp."
+      "Backdrop blur radius for the frame background in layout pixels; NIL inherits SET-BLUR, 0 leaves it sharp."
       (documentation 'decoration-shadow-blur 'function)
       "Soft shadow falloff in layout pixels; 0 draws no shadow."
       (documentation 'decoration-shadow-colour 'function)
@@ -201,6 +202,66 @@ one key changes that key and leaves the rest of the frame's chrome as the (decor
   (apply #'make-decoration
          (loop for (key value) on (decoration-plist base) by #'cddr
                append (list key (if (member key overrides) (getf overrides key) value)))))
+
+;;; ---------------------------------------------------------------------------
+;;; Blur policy
+;;; ---------------------------------------------------------------------------
+
+(defstruct (blur-settings (:constructor %make-blur-settings))
+  "The session's blur policy: its master switch and the fallback radius.
+
+ENABLED is the master switch: NIL turns every backdrop blur off, including one a
+decoration names explicitly.  RADIUS is the radius in layout pixels a frame draws its
+backdrop blur with when its decoration does not set :blur; zero leaves the backdrop
+sharp.  The remaining Umbriel blur controls -- passes, noise, colour adjustments and
+client-requested blur -- need renderer or protocol work and are refused by SET-BLUR
+until those seams exist."
+  (enabled t)
+  (radius 0))
+
+(setf (documentation 'blur-settings-enabled 'function)
+      "Whether the session's blur policy lets backdrop blur draw."
+      (documentation 'blur-settings-radius 'function)
+      "The radius in layout pixels a frame draws its backdrop blur with when its decoration names none.")
+
+(defun blur-settings-of (compositor)
+  "COMPOSITOR's BLUR-SETTINGS, creating the defaults on first use.
+
+A compositor with no blur policy yet still has one: enabled, with radius zero, which
+is the behaviour a session that never calls SET-BLUR has always had."
+  (or (and compositor (compositor-blur-settings compositor))
+      (and compositor
+           (setf (compositor-blur-settings compositor)
+                 (%make-blur-settings)))))
+
+(defun blur-enabled-p (compositor)
+  "True when COMPOSITOR's blur policy lets backdrop blur draw.
+
+A COMPOSITOR of NIL, as a test helper may pass when it draws a frame by hand, leaves
+the policy enabled; only an explicit :ENABLED NIL turns it off."
+  (let ((settings (blur-settings-of compositor)))
+    (if settings (blur-settings-enabled settings) t)))
+
+(defun check-blur-radius (value option)
+  "VALUE as a non-negative blur radius in layout pixels, or an error naming OPTION."
+  (unless (and (realp value) (not (minusp value)))
+    (error "~A must be a non-negative number of layout pixels, not ~S" option value))
+  value)
+
+(defun effective-blur-radius (compositor decoration)
+  "The backdrop blur radius COMPOSITOR draws DECORATION's frame background with.
+
+The session switch wins: :ENABLED NIL makes every frame's radius zero.  Otherwise an
+explicit DECORATION blur -- from SET-DECORATION :BLUR or a window rule's :DECORATION
+plist -- overrides the policy's RADIUS, including zero when it disables blur for that
+frame; NIL inherits the policy.  Returns a non-negative number in layout pixels."
+  (if (not (blur-enabled-p compositor))
+      0
+      (let* ((settings (blur-settings-of compositor))
+             (explicit (decoration-blur decoration)))
+        (max 0 (if explicit
+                   explicit
+                   (if settings (blur-settings-radius settings) 0))))))
 
 (defparameter +plain-decoration+
   (%make-decoration :border-width 0 :bar :never
@@ -476,7 +537,8 @@ Returns true when one was removed, which means the block has to be placed again.
                                    content-rect
                                    (active nil)
                                    (visible t)
-                                   (dim 0.0d0))
+                                   (dim 0.0d0)
+                                   (compositor *compositor*))
   "Draw FRAME's decoration in SCENE for the rectangle X, Y, WIDTH, HEIGHT.
 
 DECORATION is the frame's values, ACTIVE says whether the frame holds the keyboard and
@@ -562,7 +624,7 @@ FRAME."
                    (plusp (ldb (byte 8 24) shadow-colour))))))
     (set-decoration-rect background x y width height background-colour on-screen-p
                          :radius radius
-                         :blur (if shown (max 0 (decoration-blur decoration)) 0))
+                         :blur (if shown (effective-blur-radius compositor decoration) 0))
     (set-decoration-rect border-node x y width height border-colour
                          (and on-screen-p (plusp border))
                          :radius radius :thickness border)
@@ -714,7 +776,7 @@ that closes and reopens windows would collect them.  Idempotent.  Returns FRAME.
       (setf (frame-decoration-nodes frame) nil)))
   frame)
 
-(defun resync-frame-decoration (frame)
+(defun resync-frame-decoration (frame &optional (compositor *compositor*))
   "Draw FRAME's decoration again with the values the last drawing used.
 
 A frame whose block is hidden stays hidden: HIDE-FRAME-DECORATION records that in the
@@ -737,7 +799,8 @@ been drawn.  Returns FRAME."
                                                 (frame-content-rect decoration
                                                                      x y width height))
                                  :active (frame-decoration-nodes-active nodes)
-                                 :visible (frame-decoration-nodes-visible nodes)))))
+                                 :visible (frame-decoration-nodes-visible nodes)
+                                 :compositor compositor))))
     frame))
 
 ;;; ---------------------------------------------------------------------------
@@ -763,3 +826,36 @@ both.  A colour string is converted to the renderer's premultiplied value here."
     (answer-decoration-modes compositor)
     (apply-layout compositor)
     plist))
+
+(defun set-blur (&rest options)
+  "Set the session's blur policy and return the plist now in force.
+
+OPTIONS are :ENABLED, a master switch that NIL turns every backdrop blur off (default
+true), and :RADIUS, the non-negative radius in layout pixels a frame draws its
+backdrop blur with when its decoration does not name :BLUR (default zero, no blur).
+SET-DECORATION :BLUR and a window rule's :DECORATION :BLUR remain the per-frame
+override and :BLUR 0 turns blur off for that frame.  An omitted key keeps its previous
+value; BEGIN-CONFIGURATION resets both before a reload.
+
+Umbriel's other blur keys -- :CLIENT-REQUESTS, :OPTIMIZED, :PASSES, :NOISE,
+:BRIGHTNESS, :CONTRAST and :SATURATION -- need renderer or protocol support rattoon
+does not have yet, so they are refused rather than accepted and ignored.
+
+    (set-blur :enabled t :radius 12)"
+  (let* ((compositor (config-compositor))
+         (settings (blur-settings-of compositor))
+         (enabled (blur-settings-enabled settings))
+         (radius (blur-settings-radius settings))
+         (unknown '()))
+    (loop for (key value) on options by #'cddr
+          do (case key
+               (:enabled (setf enabled (and value t)))
+               (:radius (setf radius (check-blur-radius value ":radius")))
+               (otherwise (push key unknown))))
+    (when unknown
+      (error "unknown or unsupported blur option~P ~S; SET-BLUR takes :enabled and :radius"
+             (length unknown) (nreverse unknown)))
+    (setf (blur-settings-enabled settings) enabled
+          (blur-settings-radius settings) radius)
+    (apply-layout compositor)
+    (list :enabled enabled :radius radius)))

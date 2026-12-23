@@ -267,6 +267,10 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    ;; Whether SET-DECORATION's :PREFER-NO-CSD asks every client to leave its decorations
    ;; to the compositor.  :CLIENT-SIDE wins when both are set (DECORATION.lisp).
    (prefer-no-csd :initform nil :accessor compositor-prefer-no-csd)
+   ;; The session blur policy from SET-BLUR: the enabled master switch and the radius
+   ;; a frame draws its backdrop blur with when its decoration does not name :BLUR
+   ;; (DECORATION.lisp).  NIL means the defaults: enabled, radius zero.
+   (blur-settings :initform nil :accessor compositor-blur-settings)
    ;; The session's spacing, from SET-GAPS: GAPS between neighbouring frames
    ;; and MARGIN between the outer frames and the region's edge, both in layout pixels.
    ;; A layout whose spec names neither inherits these (LAYOUT-FROM-SPEC), so the file
@@ -2306,7 +2310,7 @@ wears the active colours and, in a scrolling strip, the columns are laid out aro
                    (compositor-animations compositor))
           (sync-window-geometry-clip surface frame)
           (progn
-            (resync-frame-decoration frame)
+            (resync-frame-decoration frame compositor)
             (resync-window-position surface frame compositor)))
       ;; The commit is the client's answer to the last configure, and it is the only
       ;; moment the two sizes can be compared.  A client that has not taken the size
@@ -2611,7 +2615,8 @@ is.  COMPOSITOR defaults to *COMPOSITOR*."
   "PLIST with a colour written as a string converted to the renderer's value.
 
 A :DRAG-OPACITY value is checked here, so SET-DECORATION and a window rule's
-:DECORATION plist both refuse a value outside 0..1 before the frame draws with it."
+:DECORATION plist both refuse a value outside 0..1 before the frame draws with it.
+A :BLUR value is a non-negative radius in layout pixels, or NIL to inherit SET-BLUR."
   (loop for (key value) on plist by #'cddr
         append (list key
                      (case key
@@ -2619,6 +2624,12 @@ A :DRAG-OPACITY value is checked here, so SET-DECORATION and a window rule's
                         (or (parse-opacity-value value)
                             (error ":drag-opacity must be a number between 0 and 1, not ~S"
                                    value)))
+                       (:blur
+                        (cond ((null value) nil)
+                              ((and (realp value) (not (minusp value))) value)
+                              (t
+                               (error ":blur must be a non-negative number of layout pixels, not ~S"
+                                      value))))
                        (t
                         (if (and (stringp value) (plusp (length value))
                                  (char= (char value 0) #\#))

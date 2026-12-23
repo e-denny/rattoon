@@ -5838,6 +5838,76 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
       (ok (not (= #xFF000000 inside)) "and so is the black side")
       (ok (< 40 (ldb (byte 8 16) inside) 220) "leaving a mid-grey transition"))))
 
+(deftest a-global-blur-radius-frosts-a-frame-that-names-none
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(add-window-rule :app-id \"dialog\" :float t)
+(set-blur :enabled t :radius 8)
+(set-decoration :border-width 0 :bar :never
+  :background-active \"#00000000\" :background-inactive \"#00000000\")")
+    (let ((scene (cf:compositor-scene compositor)))
+      (scene:scene-place-node-below scene (scene:make-rect-node 400 600 #xFFFFFFFF))
+      (scene:scene-place-node-below scene (scene:make-rect-node 400 600 #xFF000000)
+                                    :x 400 :y 0))
+    (launch-a-floating-window compositor)
+    (rattoon:apply-layout compositor)
+    (cf:inject-pointer-motion compositor 750 550)
+    (cf:render-frame compositor)
+    (let ((inside (cf:frame-pixel compositor 400 300))
+          (outside (cf:frame-pixel compositor 400 100)))
+      (ok (= #xFF000000 outside) "outside the frame the backdrop edge is still sharp")
+      (ok (not (= #xFFFFFFFF inside)) "inside the frame the white side is blurred")
+      (ok (not (= #xFF000000 inside)) "and so is the black side")
+      (ok (< 40 (ldb (byte 8 16) inside) 220)
+          "because SET-BLUR supplied the radius the decoration did not name"))))
+
+(deftest blur-policy-gates-and-decoration-overrides-the-global-radius
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-blur :radius 8)
+(set-decoration :border-width 0 :bar :never)")
+    (fake-window compositor :app-id "one")
+    (rattoon:apply-layout compositor)
+    (let ((nodes (rattoon::frame-decoration-nodes
+                  (rattoon:window-frame
+                   (first (rattoon:workspace-windows (rattoon:current-workspace
+                                                     compositor)))
+                   compositor))))
+      (ok (= 8 (scene:rect-node-blur
+                (rattoon::frame-decoration-nodes-background nodes)))
+          "the policy radius reaches a frame whose decoration names none"))
+    (apply-rule-config compositor
+                       "(set-blur :radius 8)
+(add-window-rule :app-id \"sharp\" :decoration '(:blur 0))
+(set-decoration :border-width 0 :bar :never)")
+    (multiple-value-bind (surface) (fake-window compositor :app-id "sharp")
+      (rattoon:apply-layout compositor)
+      (let ((nodes (rattoon::frame-decoration-nodes
+                    (rattoon:window-frame surface compositor))))
+        (ok (zerop (scene:rect-node-blur
+                    (rattoon::frame-decoration-nodes-background nodes)))
+            "an explicit :blur 0 on a rule turns the global radius off")))
+    (apply-rule-config compositor
+                       "(set-blur :enabled nil :radius 8)
+(set-decoration :border-width 0 :bar :never :blur 6)")
+    (multiple-value-bind (surface) (fake-window compositor :app-id "off")
+      (rattoon:apply-layout compositor)
+      (let ((nodes (rattoon::frame-decoration-nodes
+                    (rattoon:window-frame surface compositor))))
+        (ok (zerop (scene:rect-node-blur
+                    (rattoon::frame-decoration-nodes-background nodes)))
+            ":enabled nil turns off even a decoration's explicit :blur")))
+    (apply-rule-config compositor
+                       "(set-animations :scratchpad '(:dim 0.5 :blur t))
+(set-blur :enabled t :radius 8)")
+    (ok (= 8 (rattoon::scratchpad-backdrop-blur compositor))
+        "the scratchpad backdrop uses the policy radius")
+    (apply-rule-config compositor
+                       "(set-animations :scratchpad '(:dim 0.5 :blur t))
+(set-blur :enabled nil :radius 8)")
+    (ok (zerop (rattoon::scratchpad-backdrop-blur compositor))
+        "and the master switch gates it too")))
+
 (deftest a-workspace-switch-crossfades-when-animations-are-configured
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
     (let ((now 0d0))

@@ -488,11 +488,16 @@ at once, which is what keeps dim and blur visible without a fade."
     (ash (max 0 (min 255 alpha)) 24)))
 
 (defun scratchpad-backdrop-blur (compositor)
-  "The blur radius for the scratchpad backdrop, or 0 when blur is off."
-  (if (event-blur compositor :scratchpad)
-      (max 1 (or (decoration-blur (or (compositor-decoration compositor)
-                                      +plain-decoration+))
-                 12))
+  "The blur radius for the scratchpad backdrop, or 0 when blur is off.
+
+The session blur policy's master switch gates it like any other backdrop, and the
+radius follows the session decoration's :BLUR or the SET-BLUR fallback.  A positive
+minimum keeps an event that asked for :BLUR t visible when no radius was configured."
+  (if (and (event-blur compositor :scratchpad)
+           (blur-enabled-p compositor))
+      (max 1 (effective-blur-radius compositor
+                                    (or (compositor-decoration compositor)
+                                        +plain-decoration+)))
       0))
 
 (defun show-scratchpad-backdrop (compositor window region)

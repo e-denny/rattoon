@@ -317,6 +317,40 @@
                 (rattoon:compositor-decoration compositor)))
         "and :drag-opacity defaults to one")))
 
+(deftest blur-policy-is-validated-and-reset
+  (with-compositor (compositor)
+    (load-text compositor "(set-blur :enabled t :radius 8)")
+    (ok (eq t (rattoon:blur-settings-enabled
+               (rattoon:compositor-blur-settings compositor)))
+        "the enabled switch is stored on the session")
+    (ok (= 8 (rattoon:blur-settings-radius
+              (rattoon:compositor-blur-settings compositor)))
+        "and so is the fallback radius")
+    (load-text compositor "(set-blur :radius 6)(set-blur :enabled nil)")
+    (let ((settings (rattoon:compositor-blur-settings compositor)))
+      (ok (eq nil (rattoon:blur-settings-enabled settings))
+          "a later SET-BLUR can turn the switch off")
+      (ok (= 6 (rattoon:blur-settings-radius settings))
+          "without losing the radius an earlier call set"))
+    (let ((condition (load-fails compositor "(set-blur :radius -1)")))
+      (ok (search "radius" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a negative radius is refused with a message naming the option"))
+    (let ((condition (load-fails compositor "(set-blur :passes 3)")))
+      (ok (search "passes" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "an unsupported Umbriel blur key is refused by name"))
+    (let ((condition (load-fails compositor "(set-decoration :blur -2)")))
+      (ok (search "blur" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a negative decoration blur is refused too"))
+    (load-text compositor "(set-decoration :border-width 1)")
+    (let ((settings (rattoon::blur-settings-of compositor)))
+      (ok (eq t (rattoon:blur-settings-enabled settings))
+          "a reload that omits SET-BLUR restores the master switch")
+      (ok (zerop (rattoon:blur-settings-radius settings))
+          "and the zero radius default"))))
+
 (deftest the-session-setters-are-kept
   (with-compositor (compositor)
     (load-text compositor

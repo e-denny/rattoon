@@ -244,6 +244,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | an output's enabled state, position, mode and refresh, scale, startup focus, VRR policy, tearing and direct-scanout gates (scale may be fractional) | `(configure-output NAME &rest OPTIONS)` |
 | a virtual output | `(add-virtual-output &rest OPTIONS)`, `(remove-virtual-output NAME)` |
 | the session's chrome | `(set-decoration &rest OPTIONS)` |
+| the session's blur policy | `(set-blur &rest OPTIONS)` |
 | motion: curve names, effect names, defaults and per-event tables | `(set-animations &rest OPTIONS)`, `(define-curve NAME SPEC)`, `(define-effect NAME &rest OPTIONS)` |
 | the session's spacing | `(set-gaps &rest OPTIONS)` |
 | the idle policy | `(set-idle-policy &rest OPTIONS)` |
@@ -443,7 +444,7 @@ its setters and the layout protocol.  A plugin's package uses `CL`, `RATTOON.CON
 
 | To | Call | Package |
 |---|---|---|
-| set the session | `set-default-layout`, `set-workspace-layout`, `define-region`, `split`, `define-split`, `set-group-layout`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
+| set the session | `set-default-layout`, `set-workspace-layout`, `define-region`, `split`, `define-split`, `set-group-layout`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
 | react to an event | `add-hook`, `remove-hook`, `run-hooks`, and the six `*...-hook*` variables | `rattoon.init` |
 | change a function you do not own | `advise`, `unadvise`, `advised-p` | `rattoon.init` |
 | load another file | `load-plugin`, `plugin-unload`, `*plugin-path*` | `rattoon.init` |
@@ -1263,7 +1264,7 @@ with an optional `:group` and both no-ops where there is nothing to merge or spl
 scrolling column is not animated; workspace switches crossfade and the overview animates,
 which is `SET-ANIMATIONS` (D251).
 
-### 5.8 Decorations: borders, titles and tabs (D163, D164, D298)
+### 5.8 Decorations: borders, titles and tabs (D163, D164, D298, D299)
 
 **Status:** design accepted and implemented.  `SET-DECORATION` and `ADD-WINDOW-RULE`'s
 `:decoration` plist are the chrome and its per-window overrides; the content inset, the rounded
@@ -1296,7 +1297,7 @@ windows show each window's own chrome and border (D249).
             :radius 8
             :background-active "#1e1e1ee6"  ; translucent, so the blur has a backdrop
             :background-inactive "#181818e6"
-            :blur 12                        ; backdrop blur radius, layout pixels
+            :blur 12                        ; per-frame override of SET-BLUR's radius
             :drag-opacity 0.75              ; opacity while a move grab drags it
             :shadow-blur 20                 ; 0 turns the shadow off
             :shadow-colour "#00000080"
@@ -1310,6 +1311,7 @@ windows show each window's own chrome and border (D249).
             :tab-max-width 220
             :tab-gap 2)
 
+(set-blur :enabled t :radius 12)        ; master switch and fallback frame radius
 (add-window-rule :app-id "firefox" :decoration '(:bar :never :radius 0))
 ```
 
@@ -1362,10 +1364,22 @@ windows show each window's own chrome and border (D249).
   visible before it is filled.
 - **`:blur`** frosts what is already on the screen under the frame's rounded background
   before the translucent `:background-*` colour is painted over it (D251).  It is a
-  radius in layout pixels and defaults to 0 (off); the frame needs a translucent
-  background for the blur to be visible.  The GLES2 renderer blurs in two offscreen
-  passes and the reference renderer uses the same nine-tap kernel on the CPU, so a
-  blur is defined in pixels rather than per renderer.
+  radius in layout pixels; NIL (the default) inherits `SET-BLUR`'s radius, while zero
+  turns blur off for that frame.  A window rule's `:decoration` plist overrides it like
+  any other chrome key.  The frame needs a translucent background for the blur to be
+  visible.  The GLES2 renderer blurs in two offscreen passes and the reference renderer
+  uses the same nine-tap kernel on the CPU, so a blur is defined in pixels rather than
+  per renderer.
+- **Blur policy.** `SET-BLUR` owns the session-wide switch and fallback radius:
+  `:enabled` (default true) is a master switch that NIL turns every backdrop blur off,
+  including one a frame's decoration names and the scratchpad backdrop, and `:radius`
+  (default 0, off) is the layout-pixel radius a frame uses when its decoration does not
+  name `:blur` (D299).  An explicit `:blur` on `SET-DECORATION` or a rule overrides the
+  radius, including zero.  A reload that omits `SET-BLUR` restores the defaults.
+  Umbriel's other blur keys — `:client-requests`, `:optimized`, `:passes`, `:noise`,
+  `:brightness`, `:contrast` and `:saturation` — are refused with an error naming the
+  key until the renderer and client blur protocol grow support; they are not accepted
+  and ignored.
 - **`:shadow-blur`, `:shadow-colour`, `:shadow-x`, `:shadow-y`** draw a soft shadow
   under a frame that has a shown client, following the frame's rectangle and corner
   radius (D251).  A zero `:shadow-blur` (the default) draws none; an empty frame slot
