@@ -285,6 +285,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; the default, leaves it unchanged).
 (set-decoration :border-width 2
             :radius 6
+            ;; :corner-shape :smooth        ; smooth corners; :circular is the default
             :border-active "#4c7899"
             :border-inactive "#2f343f"
             :background-active "#1e1e1ee6"   ; a little translucent so the backdrop shows

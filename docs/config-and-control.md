@@ -1272,7 +1272,7 @@ with an optional `:group` and both no-ops where there is nothing to merge or spl
 scrolling column is not animated; workspace switches crossfade and the overview animates,
 which is `SET-ANIMATIONS` (D251).
 
-### 5.8 Decorations: borders, titles and tabs (D163, D164, D298, D299, D302)
+### 5.8 Decorations: borders, titles and tabs (D163, D164, D298, D299, D302, D303)
 
 **Status:** design accepted and implemented.  `SET-DECORATION` and `ADD-WINDOW-RULE`'s
 `:decoration` plist are the chrome and its per-window overrides; the content inset, the rounded
@@ -1305,6 +1305,7 @@ windows show each window's own chrome and border (D249).
             :border-active "#4a90d9"        ; CSS order: #RRGGBB or #RRGGBBAA
             :border-inactive "#2a2a2a"
             :radius 8
+            :corner-shape :circular         ; or :smooth for continuous-curvature corners
             :background-active "#1e1e1ee6"  ; translucent, so the blur has a backdrop
             :background-inactive "#181818e6"
             :blur 12                        ; per-frame override of SET-BLUR's radius
@@ -1365,6 +1366,16 @@ windows show each window's own chrome and border (D249).
   its content rectangle shares with the frame.  A top bar leaves the bottom client corners
   rounded, a bottom bar leaves the top ones, and a barless frame rounds all four (D257).  A
   radius of zero takes the rectangle path, so little or no rounding costs no more than before.
+- **`:corner-shape`** selects how the corner meets the straight edges: `:circular` uses plain
+  circular arcs and `:smooth` uses a gradient-normalised Lp superellipse that eases out of
+  the edges and blends to a circle as the radius reaches half the shorter side, so
+  full-radius corners and pills stay circles either way (D303).  The shape applies to the
+  frame's background, both border rings, its shadow, the backdrop blur mask and the client's
+  rounded clip, and a window rule's `:decoration` plist can override it.  It defaults to
+  `:circular`, preserving rattoon's previous corners when the key is omitted; Umbriel
+  defaults to `smooth`.  An unknown value is refused with a message naming the option.
+  Both renderers share the signed-distance geometry in `cf.render:rounded-rect-distance`
+  and `cf.render:corner-shape-extent`, so the CPU masks and GLES2 shaders agree.
 - **Server-side decoration** is negotiated with `zxdg_decoration_manager_v1`; a client that
   never binds it is treated as "no preference" and gets the bar in `:auto`.  With no
   option the compositor agrees with the client's request.

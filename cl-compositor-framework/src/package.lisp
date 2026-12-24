@@ -130,6 +130,8 @@ a difference between two frames of one scene is a renderer's own bug.")
    #:mat3-multiply
    #:mat3-inverse
    ;; Geometry both renderers must agree about
+   #:corner-shape-extent
+   #:rounded-rect-distance
    #:buffer-display-size
    #:transform-matrix
    #:surface-rect-to-buffer-rect
@@ -235,6 +237,8 @@ a difference between two frames of one scene is a renderer's own bug.")
                 #:buffer-pixel-height
                 #:dmabuf-buffer
                 #:dmabuf-buffer-fourcc
+                #:corner-shape-extent
+                #:rounded-rect-distance
                 #:region
                 #:make-region
                 #:destroy-region
@@ -737,6 +741,7 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:draw-item-height
    #:draw-item-radius
    #:draw-item-thickness
+   #:draw-item-corner-shape
    #:draw-item-blur
    #:draw-item-opacity
    #:draw-item-buffer
@@ -775,16 +780,19 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:buffer-node-surface
    #:buffer-node-clip
    #:buffer-node-clip-radii
+   #:buffer-node-clip-corner-shape
    #:rect-node
    #:make-rect-node
    #:rect-node-color
    #:rect-node-radius
+   #:rect-node-corner-shape
    #:rect-node-thickness
    #:rect-node-blur
    #:shadow-node
    #:make-shadow-node
    #:shadow-node-colour
    #:shadow-node-radius
+   #:shadow-node-corner-shape
    #:shadow-node-blur
    #:image-node
    #:make-image-node

@@ -2619,8 +2619,8 @@ and :OFF title bar modes -- are normalized first.  A :DRAG-OPACITY value is chec
 here, so SET-DECORATION and a window rule's :DECORATION plist both refuse a value
 outside 0..1 before the frame draws with it.  A :BLUR value is a non-negative radius in
 layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative softness; an
-:OUTER-BORDER-WIDTH is a non-negative integer; :BAR must be a known mode and
-:TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT."
+:OUTER-BORDER-WIDTH is a non-negative integer; :BAR must be a known mode,
+:TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT, and :CORNER-SHAPE :SMOOTH or :CIRCULAR."
   (let ((plist (canonical-decoration-plist plist)))
     (loop for (key value) on plist by #'cddr
           append (list key
@@ -2653,6 +2653,10 @@ layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative soft
                          (:title-align
                           (or (parse-title-align-value value)
                               (error ":title-align must be :left, :center or :right, not ~S"
+                                     value)))
+                         (:corner-shape
+                          (or (parse-corner-shape-value value)
+                              (error ":corner-shape must be :smooth or :circular, not ~S"
                                      value)))
                          (t
                           (if (and (stringp value) (plusp (length value))

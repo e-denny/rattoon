@@ -248,9 +248,9 @@ WIDTH and HEIGHT are the picture's size in pixels.  Returns COLOUR."
 
 (defmethod cf.render:composite-buffer ((target picture-target) buffer
                                        &key x y width height transform filter opacity
-                                         clip-rounded color-transform)
+                                         clip-rounded clip-corner-shape color-transform)
   (declare (ignore buffer x y width height transform filter opacity clip-rounded
-                   color-transform))
+                   clip-corner-shape color-transform))
   target)
 
 (defmethod cf.render:target-set-clip ((target picture-target) region)

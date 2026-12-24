@@ -197,10 +197,11 @@ rather than a frame, so that is what landed:
 ;; drawing, generic on the target
 (defgeneric fill-target (target argb))
 (defgeneric fill-rect (target x y width height argb))
-(defgeneric fill-rounded-rect (target x y width height radius argb))
-(defgeneric stroke-rounded-rect (target x y width height radius thickness argb))
+(defgeneric fill-rounded-rect (target x y width height radius argb &key corner-shape))
+(defgeneric stroke-rounded-rect (target x y width height radius thickness argb &key corner-shape))
 (defgeneric composite-buffer (target buffer &key x y width height transform filter opacity
-                                                          clip-rounded color-transform))
+                                                          clip-rounded clip-corner-shape
+                                                          color-transform))
 (defgeneric composite-bitmap (target octets width height &key x y dest-width dest-height))
 (defgeneric blur-backdrop (target x y width height radius blur))
 (defgeneric fill-shadow-rect (target x y width height radius blur argb &key opacity))
@@ -237,10 +238,15 @@ mask -- and it builds that mask band by band rather than pixel by pixel: the cov
 a pixel is a function of its distance to the outline, that distance is zero for every
 pixel between the corners, so a whole row or column of a side has one coverage and only
 the four corner squares are asked one pixel at a time (D228).  The GPU renderer computes
-the same shape's signed distance per fragment.
+the same shape's signed distance per fragment.  `corner-shape` is `:circular` (plain
+arcs, the default) or `:smooth` (a gradient-normalised Lp superellipse that eases out of
+the edges and blends to a circle as the radius reaches half the shorter side, D303);
+`cf.render:rounded-rect-distance` and `cf.render:corner-shape-extent` are the shared
+geometry both renderers use, and the mask and shadow caches key on the shape as well.
 
 `composite-buffer`'s `clip-rounded` is a device-space rounded clip `(X Y WIDTH HEIGHT TL
-TR BR BL)` with per-corner device-pixel radii; the buffer is drawn only inside it.  Pixman
+TR BR BL)` with per-corner device-pixel radii, and `clip-corner-shape` selects circular or
+smooth corner arcs for it; the buffer is drawn only inside it.  Pixman
 composites the buffer through a cached per-corner coverage mask in the draw's coordinates,
 so a moving window reuses its mask; GLES2 draws through the clipped-texture program, which
 carries the destination-local position as a varying and evaluates the same per-corner

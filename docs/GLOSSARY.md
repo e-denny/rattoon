@@ -450,6 +450,10 @@ _Avoid_: chrome, frame (for the drawn border)
 The optional second ring outside a **Frame**'s inner border, configured by `:outer-border-width` and `:outer-border-colour`; both rings are part of the client's inset, and a **Window rule** can override them.
 _Avoid_: second border, frame outline
 
+**Corner shape**:
+How a rounded corner meets the straight edges: `:circular` (the default, plain arcs) or `:smooth` (a curvature-continuous superellipse easing out of the edges and blending to a circle at full radius). It applies to the frame's background, border rings, shadow, blur mask and client clip, and a **Window rule** can override it.
+_Avoid_: squircle config, corner style
+
 **Drag opacity**:
 The `:drag-opacity` factor between 0 and 1 that multiplies a **Window**'s resting opacity, rule opacity included, while a move grab drags it; one leaves it at full opacity.
 _Avoid_: move opacity, drag alpha

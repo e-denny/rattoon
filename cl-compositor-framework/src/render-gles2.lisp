@@ -592,6 +592,63 @@ void main() {
 }
 ")
 
+(defparameter *corner-shape-glsl*
+  "
+uniform int corner_shape;
+
+// Smooth corners transition from an L4 superellipse to a circular arc as the radius
+// grows from a quarter to half the shorter side, preserving curvature continuity while
+// keeping full-radius corners and pills circles (D303).  corner_shape 0 is smooth, 1
+// circular; the reference renderer in CF.RENDER implements the same call.
+float corner_circle_weight(float r, float half_min) {
+    return corner_shape == 1 || half_min <= 0.0 ? 1.0
+        : smoothstep(0.5, 1.0, (r + 0.5) / half_min);
+}
+
+float corner_exponent(float circle) {
+    return mix(4.0, 2.0, circle);
+}
+
+float smooth_corner_extent(float r, float half_min, float circle) {
+    if (circle <= 0.0) {
+        return min(r * 1.8409, half_min);
+    }
+    float p = corner_exponent(circle);
+    float factor = 0.29289322 / (1.0 - pow(2.0, -1.0 / p));
+    return min(r * factor, half_min);
+}
+
+float rounded_shape_distance(vec2 p, vec2 half_size, float r) {
+    float half_min = min(half_size.x, half_size.y);
+    float circle = corner_circle_weight(r, half_min);
+    if (circle >= 1.0) {
+        vec2 q = abs(p) - half_size + r;
+        return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    }
+    float extent = smooth_corner_extent(r, half_min, circle);
+    vec2 qs = abs(p) - half_size + extent;
+    vec2 m = max(qs, 0.0);
+    float scale = max(m.x, m.y);
+    if (scale <= 0.0) {
+        return min(max(qs.x, qs.y), 0.0) - extent;
+    }
+    vec2 u = m / scale;
+    if (circle <= 0.0) {
+        vec2 u2 = u * u;
+        vec2 u4 = u2 * u2;
+        float s2 = sqrt(u4.x + u4.y);
+        float s4 = sqrt(s2);
+        return (scale * s4 - extent) * (s2 * s4) / sqrt(u4.x * u2.x + u4.y * u2.y);
+    }
+    float exp_p = corner_exponent(circle);
+    float gx = u.x > 0.0 ? pow(u.x, exp_p - 1.0) : 0.0;
+    float gy = u.y > 0.0 ? pow(u.y, exp_p - 1.0) : 0.0;
+    float sp = gx * u.x + gy * u.y;
+    float s = pow(sp, 1.0 / exp_p);
+    return (scale * s - extent) * (sp / s) / sqrt(gx * gx + gy * gy);
+}
+")
+
 (defparameter *texture-fragment-shader* "
 precision mediump float;
 varying vec2 v_texcoord;
@@ -620,12 +677,14 @@ void main() {
 }
 ")
 
-(defparameter *clipped-texture-fragment-shader* "
+(defparameter *clipped-texture-fragment-shader*
+  (concatenate 'string "
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
+" *corner-shape-glsl* "
 varying vec2 v_texcoord;
 varying vec2 v_pixel_position;
 uniform sampler2D texture_sampler;
@@ -639,34 +698,39 @@ float rounded_clip_coverage(vec2 p) {
     }
     float limit = floor(min(clip_size.x, clip_size.y) * 0.5);
     vec4 r = min(clip_radii, vec4(limit));
-    if (p.x < r.x && p.y < r.x) {
-        return clamp(0.5 + r.x - distance(p, vec2(r.x, r.x)), 0.0, 1.0);
+    vec2 half_size = clip_size * 0.5;
+    vec2 centered = p - half_size;
+    float corner_radius;
+    if (centered.x < 0.0) {
+        corner_radius = centered.y < 0.0 ? r.x : r.w;
+    } else {
+        corner_radius = centered.y < 0.0 ? r.y : r.z;
     }
-    if (p.x > clip_size.x - r.y && p.y < r.y) {
-        return clamp(0.5 + r.y - distance(p, vec2(clip_size.x - r.y, r.y)), 0.0, 1.0);
+    float half_min = min(half_size.x, half_size.y);
+    float circle = corner_circle_weight(corner_radius, half_min);
+    float extent = smooth_corner_extent(corner_radius, half_min, circle);
+    if (!((p.x < extent || p.x > clip_size.x - extent)
+          && (p.y < extent || p.y > clip_size.y - extent))) {
+        return 1.0;
     }
-    if (p.x > clip_size.x - r.z && p.y > clip_size.y - r.z) {
-        return clamp(0.5 + r.z
-                     - distance(p, vec2(clip_size.x - r.z, clip_size.y - r.z)), 0.0, 1.0);
-    }
-    if (p.x < r.w && p.y > clip_size.y - r.w) {
-        return clamp(0.5 + r.w - distance(p, vec2(r.w, clip_size.y - r.w)), 0.0, 1.0);
-    }
-    return 1.0;
+    float d = rounded_shape_distance(centered, half_size, corner_radius);
+    return clamp(0.5 - d, 0.0, 1.0);
 }
 void main() {
     vec4 colour = texture2D(texture_sampler, v_texcoord);
     float coverage = rounded_clip_coverage(v_pixel_position);
     gl_FragColor = (opaque_source == 1 ? vec4(colour.rgb, 1.0) : colour) * coverage * opacity;
 }
-")
+"))
 
-(defparameter *color-texture-fragment-shader* "
+(defparameter *color-texture-fragment-shader*
+  (concatenate 'string "
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
+" *corner-shape-glsl* "
 varying vec2 v_texcoord;
 varying vec2 v_pixel_position;
 uniform sampler2D texture_sampler;
@@ -690,20 +754,23 @@ float rounded_clip_coverage(vec2 p) {
     }
     float limit = floor(min(clip_size.x, clip_size.y) * 0.5);
     vec4 r = min(clip_radii, vec4(limit));
-    if (p.x < r.x && p.y < r.x) {
-        return clamp(0.5 + r.x - distance(p, vec2(r.x, r.x)), 0.0, 1.0);
+    vec2 half_size = clip_size * 0.5;
+    vec2 centered = p - half_size;
+    float corner_radius;
+    if (centered.x < 0.0) {
+        corner_radius = centered.y < 0.0 ? r.x : r.w;
+    } else {
+        corner_radius = centered.y < 0.0 ? r.y : r.z;
     }
-    if (p.x > clip_size.x - r.y && p.y < r.y) {
-        return clamp(0.5 + r.y - distance(p, vec2(clip_size.x - r.y, r.y)), 0.0, 1.0);
+    float half_min = min(half_size.x, half_size.y);
+    float circle = corner_circle_weight(corner_radius, half_min);
+    float extent = smooth_corner_extent(corner_radius, half_min, circle);
+    if (!((p.x < extent || p.x > clip_size.x - extent)
+          && (p.y < extent || p.y > clip_size.y - extent))) {
+        return 1.0;
     }
-    if (p.x > clip_size.x - r.z && p.y > clip_size.y - r.z) {
-        return clamp(0.5 + r.z
-                     - distance(p, vec2(clip_size.x - r.z, clip_size.y - r.z)), 0.0, 1.0);
-    }
-    if (p.x < r.w && p.y > clip_size.y - r.w) {
-        return clamp(0.5 + r.w - distance(p, vec2(r.w, clip_size.y - r.w)), 0.0, 1.0);
-    }
-    return 1.0;
+    float d = rounded_shape_distance(centered, half_size, corner_radius);
+    return clamp(0.5 - d, 0.0, 1.0);
 }
 
 float pq_eotf(float value) {
@@ -804,7 +871,7 @@ void main() {
     float coverage = rounded_clip_coverage(v_pixel_position);
     gl_FragColor = colour * coverage * opacity;
 }
-")
+"))
 
 (defparameter *solid-fragment-shader* "
 precision mediump float;
@@ -815,27 +882,24 @@ void main() {
 }
 ")
 
-(defparameter *rounded-fragment-shader* "
+(defparameter *rounded-fragment-shader*
+  (concatenate 'string "
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
+" *corner-shape-glsl* "
 varying vec2 v_texcoord;
 uniform vec4 colour;
 uniform vec2 size;
 uniform float radius;
 uniform float thickness;
 uniform float opacity;
-// The signed distance to a rounded rectangle, negative inside.  v_texcoord is the
-// fragment's position in device pixels from the rectangle's top-left corner.
-float rounded_distance(vec2 p, vec2 half_size, float r) {
-    vec2 q = abs(p - half_size) - (half_size - vec2(r));
-    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
-}
 void main() {
     float r = min(max(radius, 0.0), min(size.x, size.y) * 0.5);
-    float distance_inside = -rounded_distance(v_texcoord, size * 0.5, r);
+    float distance_inside = -rounded_shape_distance(v_texcoord - size * 0.5,
+                                                    size * 0.5, r);
     // Half a pixel of ramp either side of a boundary, and a band of THICKNESS for a
     // border: the same coverage the reference renderer's mask carries.
     float coverage = thickness > 0.0
@@ -843,14 +907,16 @@ void main() {
         : clamp(0.5 + distance_inside, 0.0, 1.0);
     gl_FragColor = colour * coverage * opacity;
 }
-")
+"))
 
-(defparameter *textured-rounded-fragment-shader* "
+(defparameter *textured-rounded-fragment-shader*
+  (concatenate 'string "
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
+" *corner-shape-glsl* "
 varying vec2 v_texcoord;
 uniform sampler2D texture_sampler;
 uniform vec2 size;
@@ -858,19 +924,16 @@ uniform float radius;
 uniform float opacity;
 uniform vec2 uv_origin;
 uniform vec2 uv_scale;
-float rounded_distance(vec2 p, vec2 half_size, float r) {
-    vec2 q = abs(p - half_size) - (half_size - vec2(r));
-    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
-}
 void main() {
     vec2 uv = uv_origin + v_texcoord * uv_scale;
     vec4 colour = texture2D(texture_sampler, uv);
     float r = min(max(radius, 0.0), min(size.x, size.y) * 0.5);
-    float distance_inside = -rounded_distance(v_texcoord, size * 0.5, r);
+    float distance_inside = -rounded_shape_distance(v_texcoord - size * 0.5,
+                                                    size * 0.5, r);
     float coverage = clamp(0.5 + distance_inside, 0.0, 1.0);
     gl_FragColor = colour * coverage * opacity;
 }
-")
+"))
 
 (defparameter *blur-fragment-shader* "
 precision mediump float;
@@ -895,22 +958,20 @@ void main() {
 }
 ")
 
-(defparameter *shadow-fragment-shader* "
+(defparameter *shadow-fragment-shader*
+  (concatenate 'string "
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
 #else
 precision mediump float;
 #endif
+" *corner-shape-glsl* "
 varying vec2 v_texcoord;
 uniform vec4 colour;
 uniform vec2 size;
 uniform float radius;
 uniform float blur;
 uniform float opacity;
-float rounded_distance(vec2 p, vec2 half_size, float r) {
-    vec2 q = abs(p - half_size) - (half_size - vec2(r));
-    return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
-}
 void main() {
     float inset = max(blur, 0.0);
     vec2 shape_size = size - vec2(inset * 2.0);
@@ -920,13 +981,13 @@ void main() {
     }
     vec2 p = v_texcoord - vec2(inset);
     float r = min(max(radius, 0.0), min(shape_size.x, shape_size.y) * 0.5);
-    float d = rounded_distance(p, shape_size * 0.5, r);
+    float d = rounded_shape_distance(p - shape_size * 0.5, shape_size * 0.5, r);
     float coverage = blur > 0.0
         ? clamp(0.5 - d / (2.0 * blur), 0.0, 1.0)
         : clamp(0.5 - d, 0.0, 1.0);
     gl_FragColor = colour * coverage * opacity;
 }
-")
+"))
 
 (defstruct (program (:constructor %make-program))
   (id 0 :type (unsigned-byte 32))
@@ -940,6 +1001,9 @@ void main() {
   (size -1 :type fixnum)
   (radius -1 :type fixnum)
   (thickness -1 :type fixnum)
+  ;; 0 for smooth corners, 1 for plain circular arcs; the corner-shape shaders all
+  ;; declare it and the rest read the -1 that means "not in this program".
+  (corner-shape -1 :type fixnum)
   ;; The effect programs' uniforms: per-node opacity, the directional blur's texel
   ;; step, and the textured rounded shader's source-coordinate mapping and shape.
   (opacity -1 :type fixnum)
@@ -1050,6 +1114,8 @@ signals GLES2-ERROR."
                    (program-radius result) (%gl-get-uniform-location program "radius")
                    (program-thickness result)
                    (%gl-get-uniform-location program "thickness")
+                   (program-corner-shape result)
+                   (%gl-get-uniform-location program "corner_shape")
                    (program-opacity result) (%gl-get-uniform-location program "opacity")
                    (program-texel-size result)
                    (%gl-get-uniform-location program "texel_size")
@@ -1713,8 +1779,15 @@ blending and gives it back off."
                     nil)
       (%gl-disable +gl-blend+))))
 
+(defun corner-shape-integer (corner-shape)
+  "The shader's integer for CORNER-SHAPE: 0 smooth corners, 1 plain circular arcs.
+
+The shaders and the reference renderer share the same convention; :CIRCULAR is the
+default the shaders assume when the uniform is absent."
+  (if (eq corner-shape :smooth) 0 1))
+
 (defun draw-rounded-rect (renderer target x y width height radius thickness argb
-                          &optional (opacity 1.0))
+                          &optional (opacity 1.0) &key (corner-shape :circular))
   "A premultiplied rounded rectangle or its border band, blended OVER what is beneath.
 
 X, Y, WIDTH and HEIGHT are device pixels, RADIUS the corner radius, THICKNESS 0 for a
@@ -1731,6 +1804,9 @@ inside it."
                     (coerce height 'single-float))
     (%gl-uniform-1f (program-radius program) (coerce radius 'single-float))
     (%gl-uniform-1f (program-thickness program) (coerce thickness 'single-float))
+    (when (>= (program-corner-shape program) 0)
+      (%gl-uniform-1i (program-corner-shape program)
+                      (corner-shape-integer corner-shape)))
     (when (>= (program-opacity program) 0)
       (%gl-uniform-1f (program-opacity program) (coerce opacity 'single-float)))
     (%gl-enable +gl-blend+)
@@ -1792,7 +1868,8 @@ inside it."
 
 (defun draw-texture (renderer target texture x y width height
                      buffer-width buffer-height transform filter opaque
-                     &optional (opacity 1.0) clip-rounded color-transform)
+                     &optional (opacity 1.0) clip-rounded color-transform
+                     &key (clip-corner-shape :circular))
   "Draw TEXTURE into a device rectangle through the seam's transform matrix.
 
 X, Y, WIDTH and HEIGHT are the destination rectangle in device pixels, BUFFER-WIDTH and
@@ -1822,6 +1899,9 @@ applies the same transfer and gamut conversion the CPU reference does."
       (%gl-uniform-1f (program-opacity program) (coerce opacity 'single-float)))
     (when color-transform
       (set-color-transform-uniforms program color-transform))
+    (when (>= (program-corner-shape program) 0)
+      (%gl-uniform-1i (program-corner-shape program)
+                      (corner-shape-integer clip-corner-shape)))
     (let ((positions (quad-positions x y width height
                                      (target-width target) (target-height target)
                                      :flip-y (target-flip-y target)))
@@ -2275,7 +2355,8 @@ modifier this driver cannot import has not done anything wrong."
 
 (defmethod composite-buffer ((target gles2-target) (buffer dmabuf-buffer)
                              &key (x 0) (y 0) width height (transform 0) (filter :nearest)
-                               (opacity 1.0) clip-rounded color-transform)
+                               (opacity 1.0) clip-rounded (clip-corner-shape :circular)
+                               color-transform)
   "Draw a client's linux-dmabuf buffer, through the texture its import made.
 
 X and Y default to 0, WIDTH and HEIGHT to the buffer's own pixel size, TRANSFORM to 0
@@ -2307,7 +2388,8 @@ differs from the wl_shm upload, where the byte order is this file's to get wrong
                                              (gles2-dmabuf-import-texture import)
                                              x y display-width display-height
                                              buffer-width buffer-height transform filter
-                                             opaque opacity clip-rounded color-transform)))
+                                             opaque opacity clip-rounded color-transform
+                                             :clip-corner-shape clip-corner-shape)))
           (%gl-disable +gl-blend+)))
       t)))
 
@@ -2418,7 +2500,7 @@ the contract is the seam's and two renderers must answer it the same way."
   target)
 
 (defmethod fill-rounded-rect ((target gles2-target) x y width height radius argb
-                              &key (opacity 1.0))
+                              &key (opacity 1.0) (corner-shape :circular))
   "Fill the X, Y, WIDTH x HEIGHT rectangle of TARGET with corners of RADIUS.
 
 RADIUS 0 takes FILL-RECT's path, so a frame without rounding is the same pixels it
@@ -2433,11 +2515,11 @@ inside it.  OPACITY fades the shape.  Returns TARGET."
                         (lambda ()
                           (draw-rounded-rect (target-renderer target) target
                                              x y width height radius 0 argb
-                                             opacity)))))
+                                             opacity :corner-shape corner-shape)))))
   target)
 
 (defmethod stroke-rounded-rect ((target gles2-target) x y width height radius thickness
-                                argb &key (opacity 1.0))
+                                argb &key (opacity 1.0) (corner-shape :circular))
   "Stroke the X, Y, WIDTH x HEIGHT rectangle of TARGET inside a band of THICKNESS.
 
 The band follows the rounded outline and lies inside it -- a frame's border as one
@@ -2449,12 +2531,13 @@ the border.  Returns TARGET."
                     (lambda ()
                       (draw-rounded-rect (target-renderer target) target
                                          x y width height radius thickness argb
-                                         opacity))))
+                                         opacity :corner-shape corner-shape))))
   target)
 
 (defmethod composite-buffer ((target gles2-target) buffer
                              &key (x 0) (y 0) width height (transform 0) (filter :nearest)
-                               (opacity 1.0) clip-rounded color-transform)
+                               (opacity 1.0) clip-rounded (clip-corner-shape :circular)
+                               color-transform)
   "Draw a client's wl_shm buffer from its own texture, in the rectangle the scene asks for.
 
 X and Y default to 0, WIDTH and HEIGHT to the buffer's own pixel size, TRANSFORM to 0 (the
@@ -2488,7 +2571,8 @@ draw uploads only what the client said it changed since the last one."
                                            texture
                                            x y display-width display-height
                                            buffer-width buffer-height transform filter
-                                           opaque opacity clip-rounded color-transform)))
+                                           opaque opacity clip-rounded color-transform
+                                           :clip-corner-shape clip-corner-shape)))
         (%gl-disable +gl-blend+))))
   t)
 
@@ -2581,7 +2665,7 @@ same uniforms COMPOSITE-BITMAP sets."
 
 (defmethod fill-rounded-rect-mesh ((target gles2-target) columns rows points
                                    width height radius thickness argb
-                                   &key (opacity 1.0))
+                                   &key (opacity 1.0) (corner-shape :circular))
   "Draw a rounded rectangle or border band through the mesh with the rounded shader.
 
 The shader evaluates its signed distance from the interpolated rest-space position,
@@ -2599,6 +2683,9 @@ deforming lattice exactly as the reference renderer's mask does."
                       (coerce height 'single-float))
       (%gl-uniform-1f (program-radius program) (coerce radius 'single-float))
       (%gl-uniform-1f (program-thickness program) (coerce thickness 'single-float))
+      (when (>= (program-corner-shape program) 0)
+        (%gl-uniform-1i (program-corner-shape program)
+                        (corner-shape-integer corner-shape)))
       (when (>= (program-opacity program) 0)
         (%gl-uniform-1f (program-opacity program) (coerce opacity 'single-float)))
       (%gl-enable +gl-blend+)
@@ -2614,7 +2701,8 @@ deforming lattice exactly as the reference renderer's mask does."
   target)
 
 (defmethod fill-shadow-mesh ((target gles2-target) columns rows points
-                             width height radius blur argb &key (opacity 1.0))
+                             width height radius blur argb
+                             &key (opacity 1.0) (corner-shape :circular))
   "Draw a soft shadow through the mesh with the shadow program's SDF.
 
 WIDTH and HEIGHT are the undeformed footprint in device pixels; each point's UV
@@ -2638,6 +2726,9 @@ The mesh bends the footprint while the falloff keeps following the same shape."
       (when (>= (program-blur program) 0)
         (%gl-uniform-1f (program-blur program)
                         (coerce (or blur 0) 'single-float)))
+      (when (>= (program-corner-shape program) 0)
+        (%gl-uniform-1i (program-corner-shape program)
+                        (corner-shape-integer corner-shape)))
       (when (>= (program-opacity program) 0)
         (%gl-uniform-1f (program-opacity program) (coerce opacity 'single-float)))
       (%gl-enable +gl-blend+)
@@ -2764,7 +2855,7 @@ so the source rectangle and destination rectangle usually share coordinates."
     dest))
 
 (defun draw-blurred-backdrop (renderer target source left top width height
-                              dx dy radius)
+                              dx dy radius &key (corner-shape :circular))
   "Composite SOURCE's rectangle into TARGET through a rounded mask.
 
 LEFT, TOP, WIDTH and HEIGHT are in SOURCE's device space, DX, DY the destination's
@@ -2791,6 +2882,9 @@ blended OVER so the antialiased edge keeps the pixels outside the shape."
                       (coerce width 'single-float) (coerce height 'single-float)))
     (when (>= (program-radius program) 0)
       (%gl-uniform-1f (program-radius program) (coerce (or radius 0) 'single-float)))
+    (when (>= (program-corner-shape program) 0)
+      (%gl-uniform-1i (program-corner-shape program)
+                      (corner-shape-integer corner-shape)))
     (when (>= (program-uv-origin program) 0)
       (%gl-uniform-2f (program-uv-origin program)
                       (/ left tw)
@@ -2815,7 +2909,8 @@ blended OVER so the antialiased edge keeps the pixels outside the shape."
       (%gl-disable +gl-blend+))
     target))
 
-(defmethod blur-backdrop ((target gles2-target) x y width height radius blur)
+(defmethod blur-backdrop ((target gles2-target) x y width height radius blur
+                          &key (corner-shape :circular))
   "Blur TARGET's pixels under the rounded shape X, Y, WIDTH, HEIGHT with BLUR.
 
 The backdrop is copied into an offscreen target, blurred horizontally and vertically
@@ -2856,11 +2951,12 @@ it drew."
                 (draw-blurred-backdrop renderer target a out-x out-y
                                        (- out-x2 out-x) (- out-y2 out-y)
                                        (+ left out-x) (+ top out-y)
-                                       (or radius 0))
+                                       (or radius 0)
+                                       :corner-shape corner-shape)
                 t))))))))
 
 (defmethod fill-shadow-rect ((target gles2-target) x y width height radius blur argb
-                             &key (opacity 1.0))
+                             &key (opacity 1.0) (corner-shape :circular))
   "Draw a soft shadow around the rounded rectangle inset by BLUR in TARGET.
 
 X, Y, WIDTH and HEIGHT are the footprint including the falloff, RADIUS the shape's
@@ -2882,6 +2978,9 @@ the shadow is soft at any size without an offscreen target.  Returns TARGET."
         (%gl-uniform-1f (program-radius program) (coerce (or radius 0) 'single-float)))
       (when (>= (program-blur program) 0)
         (%gl-uniform-1f (program-blur program) (coerce (or blur 0) 'single-float)))
+      (when (>= (program-corner-shape program) 0)
+        (%gl-uniform-1i (program-corner-shape program)
+                        (corner-shape-integer corner-shape)))
       (when (>= (program-opacity program) 0)
         (%gl-uniform-1f (program-opacity program) (coerce opacity 'single-float)))
       (%gl-enable +gl-blend+)

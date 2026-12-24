@@ -558,10 +558,13 @@ Calling this without placing the node keeps the visible window clipped to the ri
 rectangle during a resize animation (D254).  When FRAME is given its decoration decides
 the rounded corner radii tagged on the buffer node, so the client's corners follow the
 frame's inner border radius (D257).  A window with no node yet is left alone."
-  (let ((node (cf:surface-scene-node window)))
+  (let ((node (cf:surface-scene-node window))
+        (decoration (and frame (frame-drawing-decoration frame))))
     (when node
       (setf (scene:buffer-node-clip node) (window-geometry-clip window)
-            (scene:buffer-node-clip-radii node) (and frame (window-clip-radii frame)))))
+            (scene:buffer-node-clip-radii node) (and frame (window-clip-radii frame))
+            (scene:buffer-node-clip-corner-shape node)
+            (if decoration (decoration-corner-shape decoration) :circular))))
   window)
 
 (defun place-client-node (window x y &optional frame)

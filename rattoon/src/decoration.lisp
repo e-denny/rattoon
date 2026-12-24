@@ -79,8 +79,8 @@ lets the configuration checker report it with the line it came from."
 BORDER-WIDTH is the thickness in layout pixels, all four sides alike, and
 OUTER-BORDER-WIDTH the optional second ring outside it, in OUTER-BORDER-COLOUR; both
 rings are part of the client's inset.  RADIUS is the corner rounding of the background,
-the border and the outer ring -- a value the rectangle drawing does not consume, and
-that a rounded-rectangle renderer reads.  BORDER-ACTIVE, BORDER-INACTIVE,
+the border and the outer ring, and CORNER-SHAPE is :CIRCULAR (the default) or :SMOOTH
+for how those corners meet the straight edges.  BORDER-ACTIVE, BORDER-INACTIVE,
 BACKGROUND-ACTIVE and BACKGROUND-INACTIVE are premultiplied 0xAARRGGBB, chosen by
 whether the frame holds the keyboard.  BAR says whether a bar is drawn -- :AUTO
 follows the client's decoration preference and draws when it has none, :NEGOTIATED
@@ -100,6 +100,10 @@ carries it; one leaves the window at its normal opacity."
   (border-inactive #xFF2A2A2A)
   (outer-border-colour #xFF2A2A2A)
   (radius 0)
+  ;; :CIRCULAR (the default) or :SMOOTH for the corners of the radius; smooth eases
+  ;; out of the straight edges instead of meeting them as a plain arc, and the default
+  ;; keeps rattoon's previous circular corners (D303).
+  (corner-shape :circular)
   ;; Opacity while a move grab drags the frame; one means no fade.
   (drag-opacity 1d0)
   ;; Backdrop blur radius in layout pixels, for a frosted frame background.  NIL
@@ -142,6 +146,8 @@ carries it; one leaves the window at its normal opacity."
       "The border colour of a frame without the keyboard."
       (documentation 'decoration-radius 'function)
       "Corner rounding of the border and background, in layout pixels; 0 is a plain rectangle."
+      (documentation 'decoration-corner-shape 'function)
+      "How the corners leave the straight edges: :CIRCULAR (the default) or :SMOOTH."
       (documentation 'decoration-drag-opacity 'function)
       "Opacity applied to a frame's window and chrome while a move grab drags it; 1 leaves it unchanged."
       (documentation 'decoration-blur 'function)
@@ -219,6 +225,7 @@ into a base without a second vocabulary.  Returns the list."
         :border-active (decoration-border-active decoration)
         :border-inactive (decoration-border-inactive decoration)
         :radius (decoration-radius decoration)
+        :corner-shape (decoration-corner-shape decoration)
         :drag-opacity (decoration-drag-opacity decoration)
         :blur (decoration-blur decoration)
         :shadow-enabled (decoration-shadow-enabled decoration)
@@ -584,17 +591,20 @@ what the person sees.  Returns NODES."
 
 (defun set-decoration-rect (node x y width height colour visible &key (radius 0)
                                                                       (thickness 0)
-                                                                      (blur 0))
+                                                                      (blur 0)
+                                                                      (corner-shape :circular))
   "Draw NODE as a shape at X, Y, WIDTH, HEIGHT in COLOUR, or hide it.
 
-RADIUS rounds the corners, THICKNESS strokes the outline rather than filling it, and
-BLUR frosts the backdrop under the shape before it is filled.  The same function draws
-a frame's background and its border.  WIDTH and HEIGHT are at least one pixel, because
-a node with no size has nothing to draw.  Returns NODE."
+RADIUS rounds the corners, CORNER-SHAPE makes them :CIRCULAR or :SMOOTH, THICKNESS
+strokes the outline rather than filling it, and BLUR frosts the backdrop under the
+shape before it is filled.  The same function draws a frame's background and its
+border.  WIDTH and HEIGHT are at least one pixel, because a node with no size has
+nothing to draw.  Returns NODE."
   (scene:set-node-position node x y)
   (scene:set-node-size node (max 1 width) (max 1 height))
   (setf (scene:rect-node-color node) colour
         (scene:rect-node-radius node) radius
+        (scene:rect-node-corner-shape node) corner-shape
         (scene:rect-node-thickness node) thickness
         (scene:rect-node-blur node) blur
         (scene:node-visible-p node) (and visible t))
@@ -678,6 +688,7 @@ FRAME."
                                 (decoration-background-active decoration)
                                 (decoration-background-inactive decoration)))
          (radius (max 0 (decoration-radius decoration)))
+         (corner-shape (decoration-corner-shape decoration))
          (bar (frame-bar-rect decoration x y width height))
          (tabs (frame-tab-layout frame decoration x y width height))
          (shown (frame-shown-client frame)))
@@ -716,6 +727,7 @@ FRAME."
                                  (+ y (decoration-shadow-y decoration)))
         (scene:set-node-size shadow-node (max 1 width) (max 1 height))
         (setf (scene:shadow-node-radius shadow-node) radius
+              (scene:shadow-node-corner-shape shadow-node) corner-shape
               (scene:shadow-node-blur shadow-node) shadow-blur
               (scene:shadow-node-colour shadow-node) shadow-colour
               (scene:node-visible-p shadow-node)
@@ -725,10 +737,12 @@ FRAME."
                    (plusp (ldb (byte 8 24) shadow-colour))))))
     (set-decoration-rect background x y width height background-colour on-screen-p
                          :radius radius
+                         :corner-shape corner-shape
                          :blur (if shown (effective-blur-radius compositor decoration) 0))
     (set-decoration-rect outer-border-node x y width height outer-border-colour
                          (and on-screen-p (plusp outer-border))
-                         :radius radius :thickness outer-border)
+                         :radius radius :corner-shape corner-shape
+                         :thickness outer-border)
     (set-decoration-rect border-node
                          (+ x outer-border) (+ y outer-border)
                          (max 1 (- width (* 2 outer-border)))
@@ -736,6 +750,7 @@ FRAME."
                          border-colour
                          (and on-screen-p (plusp border))
                          :radius (max 0 (- radius outer-border))
+                         :corner-shape corner-shape
                          :thickness border)
     (let ((shade-node (frame-decoration-nodes-shade nodes)))
       (when shade-node
@@ -929,14 +944,16 @@ been drawn.  Returns FRAME."
   "Set the chrome every frame starts from and return the plist it used.
 
 OPTIONS are the keys MAKE-DECORATION takes -- :border-width, :outer-border-width,
-:outer-border-colour, :radius, colours such as \"#4c7899\", :shadow-enabled,
-:shadow-blur (:shadow-softness), :bar, :title-align, :bar-height and the rest -- plus
+:outer-border-colour, :radius, :corner-shape (:circular or :smooth), colours such as
+\"#4c7899\", :shadow-enabled, :shadow-blur (:shadow-softness), :bar, :title-align,
+:bar-height and the rest -- plus
 :client-side, which asks the session to expect its
 clients to draw their own decorations, and :prefer-no-csd, which asks every window to
 leave its decorations to the compositor.  :client-side wins when a file sets both.  :BAR
 accepts :auto, :negotiated, :always and :never, with Umbriel's :on, :forced and :off as
-aliases, and :TITLE-ALIGN is :left, :center or :right.  A colour string is converted to
-the renderer's premultiplied value here."
+aliases, :TITLE-ALIGN is :left, :center or :right, and :CORNER-SHAPE is :circular (the
+default) or :smooth.  A colour string is converted to the renderer's premultiplied
+value here."
   (let* ((compositor (config-compositor))
          (client-side (getf options :client-side))
          (prefer-no-csd (getf options :prefer-no-csd))

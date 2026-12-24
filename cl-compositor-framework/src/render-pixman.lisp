@@ -209,46 +209,43 @@ pixman image."
 ;; depends only on the geometry, so a window that is resized pays for the masks its
 ;; sizes need and a frame that merely repaints pays for none.
 
-(defun rounded-coverage (px py width height radius)
+(defun rounded-coverage (px py width height radius &optional (corner-shape :circular))
   "Coverage of the point PX, PY inside a rounded rectangle, from 0 to 255.
 
 PX and PY are pixel coordinates with the shape's corner at (0, 0), and the point is
 the centre of a pixel.  The shape is WIDTH x HEIGHT with corners of RADIUS, clamped to
-half the shorter side.  A point well inside is 255, one well outside is 0, and one on
-the boundary is a fraction: coverage is the signed distance to the outline with half a
-pixel of ramp, which is how a shape is drawn without a staircase.  RADIUS 0 is the
-square case, answered exactly."
+half the shorter side, and CORNER-SHAPE :CIRCULAR (the default) or :SMOOTH.  A point well
+inside is 255, one well outside is 0, and one on the boundary is a fraction: coverage is
+the signed distance to the outline with half a pixel of ramp, which is how a shape is
+drawn without a staircase.  RADIUS 0 is the square case, answered exactly."
   (when (and (plusp width) (plusp height))
     (let* ((limit (floor (min width height) 2))
            (radius (max 0 (min radius limit))))
       (if (zerop radius)
           (if (and (<= 0 px width) (<= 0 py height)) 255 0)
-          (let* ((centre-x (max radius (min px (- width radius))))
-                 (centre-y (max radius (min py (- height radius))))
-                 (dx (- px centre-x))
-                 (dy (- py centre-y))
-                 (distance-squared (+ (* dx dx) (* dy dy)))
-                 (inner (- radius 0.5))
-                 (outer (+ radius 0.5)))
-            (cond ((<= distance-squared (* inner inner)) 255)
-                  ((>= distance-squared (* outer outer)) 0)
-                  (t (round (* 255
-                               (+ 0.5 (- radius (sqrt distance-squared))))))))))))
+          (let ((distance (rounded-rect-distance
+                           px py width height radius corner-shape)))
+            (cond ((<= distance -0.5d0) 255)
+                  ((>= distance 0.5d0) 0)
+                  (t (round (* 255 (+ 0.5d0 (- distance)))))))))))
 
-(defun rounded-ring-coverage (px py width height radius thickness)
+(defun rounded-ring-coverage (px py width height radius thickness
+                              &optional (corner-shape :circular))
   "Coverage of the point PX, PY inside a border band of THICKNESS, from 0 to 255.
 
 The band is the area inside the rounded rectangle and outside the same shape inset by
 THICKNESS, so it is the shape's outline with width -- a frame's border.  Arguments are
-in the same coordinates and have the same meaning as ROUNDED-COVERAGE's.  A thickness
-that leaves no hole answers 255 everywhere inside."
+in the same coordinates and have the same meaning as ROUNDED-COVERAGE's; CORNER-SHAPE is
+carried to both the outer shape and the hole.  A thickness that leaves no hole answers
+255 everywhere inside."
   (let* ((inner-width (- width (* 2 thickness)))
          (inner-height (- height (* 2 thickness)))
-         (outer (rounded-coverage px py width height radius))
+         (outer (rounded-coverage px py width height radius corner-shape))
          (inner (if (and (plusp inner-width) (plusp inner-height))
                     (rounded-coverage (- px thickness) (- py thickness)
                                       inner-width inner-height
-                                      (max 0 (- radius thickness)))
+                                      (max 0 (- radius thickness))
+                                      corner-shape)
                     0)))
     (max 0 (- outer inner))))
 
@@ -260,18 +257,39 @@ width often is not -- 550 fails and 100 does not -- so the rows are padded rathe
 the shape being rejected."
   (logand (+ width 3) (lognot 3)))
 
-(defun coverage-at (x y width height radius thickness)
+(defun coverage-at (x y width height radius thickness
+                    &optional (corner-shape :circular))
   "The coverage of the pixel whose top-left corner is X, Y in a WIDTH x HEIGHT shape.
 
-THICKNESS 0 is a filled shape and a positive value the border band of that width, and
-RADIUS rounds the corners.  Answers 0 to 255.  One function so that a mask's every pixel
-is the same question asked of the same place, whether it is asked about one pixel or
-about a band of them, and so a mask can be checked against the coverage statement
-instead of against itself."
+THICKNESS 0 is a filled shape and a positive value the border band of that width,
+RADIUS rounds the corners, and CORNER-SHAPE is :CIRCULAR or :SMOOTH.  Answers 0 to 255.
+One function so that a mask's every pixel is the same question asked of the same place,
+whether it is asked about one pixel or about a band of them, and so a mask can be
+checked against the coverage statement instead of against itself."
   (or (if (plusp thickness)
-          (rounded-ring-coverage (+ x 0.5) (+ y 0.5) width height radius thickness)
-          (rounded-coverage (+ x 0.5) (+ y 0.5) width height radius))
+          (rounded-ring-coverage (+ x 0.5) (+ y 0.5) width height radius thickness
+                                 corner-shape)
+          (rounded-coverage (+ x 0.5) (+ y 0.5) width height radius corner-shape))
       0))
+
+(defun flat-span-for-corners (extent outer-extent inner-extent thickness)
+  "Two values: the pixels of EXTENT whose coverage does not depend on that axis.
+
+OUTER-EXTENT is how many pixels of each end the outer shape's corners may reach, in
+pixels; INNER-EXTENT is the same for the hole a THICKNESS-wide border leaves.  A pixel
+beside the straight edge has one coverage across the whole row (or column); a shape with
+THICKNESS also has a hole whose own corners end the flat region, and a band with no hole
+lets the outer shape decide alone.  Returns the start and end of a half-open range."
+  (let* ((outer-start (max 0 (min outer-extent (floor extent 2))))
+         (outer-end (- extent outer-start))
+         (inner-extent-size (- extent (* 2 thickness))))
+    (if (or (not (plusp thickness)) (not (plusp inner-extent-size)))
+        (values outer-start outer-end)
+        (let* ((inner-start (max 0 (min inner-extent
+                                        (floor inner-extent-size 2))))
+               (start (max outer-start (+ thickness inner-start)))
+               (end (min outer-end (- extent thickness inner-start))))
+          (values start (max start end))))))
 
 (defun flat-span (extent radius thickness)
   "Two values: the pixels of EXTENT whose coverage does not depend on that axis.
@@ -280,7 +298,8 @@ A pixel whose centre is at least RADIUS from both ends of a shape is beside the 
 straight edge: its distance to the outline has no component along this axis, so every
 pixel of that row (or column) inside this span has the coverage the others have.  RADIUS
 is clamped to half the extent, as ROUNDED-COVERAGE clamps it, and a shape thin enough to
-have no flat part answers an empty range.
+have no flat part answers an empty range.  This is the circular-corner case; a smooth
+corner reaches further and MAKE-ROUNDED-MASK passes its own extents instead.
 
 A shape with a THICKNESS is a band, and a band's hole ends the span before the outer
 shape's corner does: inside the hole the coverage is zero for a reason the outer shape
@@ -289,40 +308,59 @@ both flat -- and when the band is thick enough to have no hole, there is nothing
 inner shape stops and the outer one decides alone.  Returns the start and end of a
 half-open range."
   (let* ((outer-start (max 0 (min radius (floor extent 2))))
-         (outer-end (- extent outer-start))
-         (inner-extent (- extent (* 2 thickness))))
-    (if (or (not (plusp thickness)) (not (plusp inner-extent)))
-        (values outer-start outer-end)
-        (let* ((inner-start (max 0 (min (- radius thickness)
-                                        (floor inner-extent 2))))
-               (start (max outer-start (+ thickness inner-start)))
-               (end (min outer-end (- extent thickness inner-start))))
-          (values start (max start end))))))
+         (inner-extent (- extent (* 2 thickness)))
+         (inner-start (if (and (plusp thickness) (plusp inner-extent))
+                          (max 0 (min (- radius thickness)
+                                      (floor inner-extent 2)))
+                          0)))
+    (flat-span-for-corners extent outer-start inner-start thickness)))
 
-(defun make-rounded-mask (width height radius thickness)
+(defun make-rounded-mask (width height radius thickness
+                          &optional (corner-shape :circular))
   "The coverage mask of a WIDTH x HEIGHT shape: a row-major octet vector.
 
 THICKNESS 0 is a filled shape and a positive value is the border band of that width.
-The vector has one byte per pixel plus the padding MASK-STRIDE describes, and is what
-ROUNDED-MASK caches.
+CORNER-SHAPE is :CIRCULAR (the default) or :SMOOTH.  The vector has one byte per pixel
+plus the padding MASK-STRIDE describes, and is what ROUNDED-MASK caches.
 
 Built band by band, because the coverage of a pixel depends on the shape only through
 its distance to the outline, and that distance is zero for every pixel between the
-corners: FLAT-SPAN names the rows and the columns beside the straight edges, where a
-whole row or column has one coverage, and what is left of the shape after those bands is
-the four corner squares.  A frame's background at 1920x1080 is therefore six hundred
-coverage computations and a row fill per line rather than two million -- and it is built
-on the first frame at a new size, which is exactly the moment a person is waiting: the
-first maximize of a window was measurably slower than the second because the second
-found the shape's mask already cached (D228)."
-  (let* ((stride (mask-stride width))
+corners: FLAT-SPAN-FOR-CORNERS names the rows and the columns beside the straight
+edges, where a whole row or column has one coverage, and what is left of the shape
+after those bands is the four corner squares.  A frame's background at 1920x1080 is
+therefore six hundred coverage computations and a row fill per line rather than two
+million -- and it is built on the first frame at a new size, which is exactly the
+moment a person is waiting: the first maximize of a window was measurably slower than
+the second because the second found the shape's mask already cached (D228)."
+  (let* ((limit (floor (min width height) 2))
+         (r (max 0 (min radius limit)))
+         (inner-width (- width (* 2 thickness)))
+         (inner-height (- height (* 2 thickness)))
+         (inner-limit (if (and (plusp inner-width) (plusp inner-height))
+                          (floor (min inner-width inner-height) 2)
+                          0))
+         (outer-extent (ceiling (min (corner-shape-extent width height r
+                                                                  corner-shape)
+                                     limit)))
+         (inner-extent (if (and (plusp thickness) (plusp inner-width)
+                                (plusp inner-height))
+                           (ceiling (min (corner-shape-extent
+                                          inner-width inner-height
+                                          (max 0 (- r thickness))
+                                          corner-shape)
+                                         inner-limit))
+                           0))
+         (stride (mask-stride width))
          (octets (make-array (* stride height) :element-type '(unsigned-byte 8)
                                                  :initial-element 0)))
-    (multiple-value-bind (flat-left flat-right) (flat-span width radius thickness)
-      (multiple-value-bind (flat-top flat-bottom) (flat-span height radius thickness)
+    (multiple-value-bind (flat-left flat-right)
+        (flat-span-for-corners width outer-extent inner-extent thickness)
+      (multiple-value-bind (flat-top flat-bottom)
+          (flat-span-for-corners height outer-extent inner-extent thickness)
         ;; Between the two flat bands every pixel has the same coverage: a filled shape
         ;; is solid there and a border band is its hole there.
-        (let ((inside (coverage-at flat-left flat-top width height radius thickness)))
+        (let ((inside (coverage-at flat-left flat-top width height radius thickness
+                                   corner-shape)))
           (loop for y from flat-top below flat-bottom
                 do (fill octets inside
                          :start (+ (* y stride) flat-left)
@@ -331,7 +369,8 @@ found the shape's mask already cached (D228)."
         ;; depends on this axis alone, so one answer fills the column.
         (loop for x below width
               unless (<= flat-left x (1- flat-right))
-                do (let ((value (coverage-at x flat-top width height radius thickness)))
+                do (let ((value (coverage-at x flat-top width height radius thickness
+                                             corner-shape)))
                      (loop for y from flat-top below flat-bottom
                            do (setf (aref octets (+ (* y stride) x)) value))))
         ;; A row outside the flat band has one coverage between the flat columns and a
@@ -339,15 +378,18 @@ found the shape's mask already cached (D228)."
         (loop for y below height
               unless (<= flat-top y (1- flat-bottom))
                 do (let ((row (* y stride)))
-                     (fill octets (coverage-at flat-left y width height radius thickness)
+                     (fill octets (coverage-at flat-left y width height radius thickness
+                                              corner-shape)
                            :start (+ row flat-left)
                            :end (+ row flat-right))
                      (loop for x below flat-left
                            do (setf (aref octets (+ row x))
-                                    (coverage-at x y width height radius thickness)))
+                                    (coverage-at x y width height radius thickness
+                                                 corner-shape)))
                      (loop for x from flat-right below width
                            do (setf (aref octets (+ row x))
-                                    (coverage-at x y width height radius thickness)))))))
+                                    (coverage-at x y width height radius thickness
+                                                 corner-shape)))))))
     octets))
 
 (defparameter +rounded-mask-cache-size+ 256
@@ -358,43 +400,46 @@ A mask is a few bytes per pixel, so a bound is a bound in megabytes: 256 entries
 than grown.  A frame is drawn at one or two sizes at a time, so a clear costs the next
 frame its masks once and then settles.")
 
-(defun rounded-mask (renderer width height radius thickness)
+(defun rounded-mask (renderer width height radius thickness
+                     &optional (corner-shape :circular))
   "The cached coverage mask of WIDTH x HEIGHT with RADIUS and THICKNESS in RENDERER.
 
 Creates it on first use and answers the same vector afterwards, so a repaint of a frame
-that has not changed size allocates nothing."
+that has not changed size allocates nothing.  The key includes CORNER-SHAPE so the two
+shapes never share a mask."
   (let* ((table (renderer-rounded-masks renderer))
-         (key (list width height radius thickness))
+         (key (list width height radius thickness corner-shape))
          (mask (gethash key table)))
     (unless mask
       (when (>= (hash-table-count table) +rounded-mask-cache-size+)
         (clrhash table))
-      (setf mask (make-rounded-mask width height radius thickness)
+      (setf mask (make-rounded-mask width height radius thickness corner-shape)
             (gethash key table) mask))
     mask))
 
-(defun rounded-corner-coverage (px py centre-x centre-y radius)
-  "Coverage of point PX, PY inside a quarter circle of RADIUS around CENTRE.
+(defun clip-corner-coverage (px py clip-width clip-height radius corner-shape)
+  "Coverage of the clip-local point PX, PY inside a clip corner of RADIUS.
 
-PX and PY are pixel coordinates, and the result is 0 to 255 with the same half-pixel
-ramp ROUNDED-COVERAGE uses, so a clipped client corner blends against the frame's
-rounded background with the same edge as the border's own corner."
-  (let ((distance (sqrt (+ (expt (- px centre-x) 2)
-                           (expt (- py centre-y) 2)))))
-    (cond
-      ((<= distance (max 0d0 (- radius 0.5d0))) 255)
-      ((>= distance (+ radius 0.5d0)) 0)
-      (t (round (* 255 (+ 0.5 (- radius distance))))))))
+PX and PY are pixel-centre coordinates relative to the clip rectangle's top-left,
+and the result is 0 to 255 with the same half-pixel ramp ROUNDED-COVERAGE uses.  The
+corner's radius and CORNER-SHAPE decide the outline, so a clipped client corner
+blends against the frame's rounded background with the same edge as the border's own
+corner."
+  (let ((distance (rounded-rect-distance px py clip-width clip-height
+                                                radius corner-shape)))
+    (cond ((<= distance -0.5d0) 255)
+          ((>= distance 0.5d0) 0)
+          (t (round (* 255 (+ 0.5d0 (- distance))))))))
 
 (defun make-clip-rounded-mask (draw-width draw-height clip-x clip-y clip-width clip-height
-                               tl tr br bl)
+                               tl tr br bl &optional (corner-shape :circular))
   "The A8 coverage mask for a rounded clip inside a DRAW-WIDTH x DRAW-HEIGHT draw.
 
 CLIP-X, CLIP-Y, CLIP-WIDTH and CLIP-HEIGHT are the clip rectangle in the draw's
-coordinates; TL, TR, BR and BL its corner radii, in pixels.  The mask covers the whole
-draw, so the destination's source transform is left untouched, and only the clip
-rectangle's corner squares need per-pixel coverage: the rest of the rectangle is solid
-and outside it is transparent."
+coordinates; TL, TR, BR and BL its corner radii, in pixels, and CORNER-SHAPE is
+:CIRCULAR or :SMOOTH.  The mask covers the whole draw, so the destination's source
+transform is left untouched, and only the clip rectangle's corner squares need
+per-pixel coverage: the rest of the rectangle is solid and outside it is transparent."
   (let* ((stride (mask-stride draw-width))
          (octets (make-array (* stride draw-height)
                              :element-type '(unsigned-byte 8) :initial-element 0))
@@ -402,7 +447,11 @@ and outside it is transparent."
          (tl (max 0 (min tl limit)))
          (tr (max 0 (min tr limit)))
          (br (max 0 (min br limit)))
-         (bl (max 0 (min bl limit))))
+         (bl (max 0 (min bl limit)))
+         (extent (lambda (radius)
+                   (min limit
+                        (ceiling (corner-shape-extent
+                                  clip-width clip-height radius corner-shape))))))
     (let ((x1 (max 0 clip-x)) (y1 (max 0 clip-y))
           (x2 (min draw-width (+ clip-x clip-width)))
           (y2 (min draw-height (+ clip-y clip-height))))
@@ -411,58 +460,60 @@ and outside it is transparent."
     (flet ((write-pixel (x y coverage)
              (when (and (<= 0 x (1- draw-width)) (<= 0 y (1- draw-height)))
                (setf (aref octets (+ (* y stride) x)) coverage))))
-      (loop for dy below tl
-            do (loop for dx below tl
-                     do (write-pixel
-                         (+ clip-x dx) (+ clip-y dy)
-                         (rounded-corner-coverage (+ dx 0.5d0) (+ dy 0.5d0)
-                                                  (float tl 1d0) (float tl 1d0)
-                                                  (float tl 1d0)))))
-      (loop for dy below tr
-            do (loop for dx below tr
-                     for lx = (- clip-width 1 dx)
-                     do (write-pixel
-                         (+ clip-x lx) (+ clip-y dy)
-                         (rounded-corner-coverage (+ lx 0.5d0) (+ dy 0.5d0)
-                                                  (float (- clip-width tr) 1d0)
-                                                  (float tr 1d0) (float tr 1d0)))))
-      (loop for dy below br
-            for ly = (- clip-height 1 dy)
-            do (loop for dx below br
-                     for lx = (- clip-width 1 dx)
-                     do (write-pixel
-                         (+ clip-x lx) (+ clip-y ly)
-                         (rounded-corner-coverage (+ lx 0.5d0) (+ ly 0.5d0)
-                                                  (float (- clip-width br) 1d0)
-                                                  (float (- clip-height br) 1d0)
-                                                  (float br 1d0)))))
-      (loop for dy below bl
-            for ly = (- clip-height 1 dy)
-            do (loop for dx below bl
-                     for lx = dx
-                     do (write-pixel
-                         (+ clip-x lx) (+ clip-y ly)
-                         (rounded-corner-coverage (+ lx 0.5d0) (+ ly 0.5d0)
-                                                  (float bl 1d0)
-                                                  (float (- clip-height bl) 1d0)
-                                                  (float bl 1d0))))))
+      (let ((tl-extent (funcall extent tl))
+            (tr-extent (funcall extent tr))
+            (br-extent (funcall extent br))
+            (bl-extent (funcall extent bl)))
+        (loop for dy below tl-extent
+              do (loop for dx below tl-extent
+                       do (write-pixel
+                           (+ clip-x dx) (+ clip-y dy)
+                           (clip-corner-coverage (+ dx 0.5d0) (+ dy 0.5d0)
+                                                 clip-width clip-height tl corner-shape))))
+        (loop for dy below tr-extent
+              do (loop for dx below tr-extent
+                       for lx = (- clip-width 1 dx)
+                       do (write-pixel
+                           (+ clip-x lx) (+ clip-y dy)
+                           (clip-corner-coverage (+ lx 0.5d0) (+ dy 0.5d0)
+                                                 clip-width clip-height tr corner-shape))))
+        (loop for dy below br-extent
+              for ly = (- clip-height 1 dy)
+              do (loop for dx below br-extent
+                       for lx = (- clip-width 1 dx)
+                       do (write-pixel
+                           (+ clip-x lx) (+ clip-y ly)
+                           (clip-corner-coverage (+ lx 0.5d0) (+ ly 0.5d0)
+                                                 clip-width clip-height br corner-shape))))
+        (loop for dy below bl-extent
+              for ly = (- clip-height 1 dy)
+              do (loop for dx below bl-extent
+                       for lx = dx
+                       do (write-pixel
+                           (+ clip-x lx) (+ clip-y ly)
+                           (clip-corner-coverage (+ lx 0.5d0) (+ ly 0.5d0)
+                                                 clip-width clip-height bl corner-shape))))))
     octets))
 
 (defun clip-rounded-mask (renderer draw-width draw-height clip-x clip-y
-                          clip-width clip-height tl tr br bl)
+                          clip-width clip-height tl tr br bl
+                          &optional (corner-shape :circular))
   "The cached rounded clip mask of RENDERER for one draw's geometry.
 
 Creates the mask on first use; the coordinates are relative to the draw, so a window
-that moves keeps the same mask for as long as its size and corner shape are unchanged."
+that moves keeps the same mask for as long as its size and corner shape are unchanged.
+CORNER-SHAPE is part of the cache key because smooth and circular corners are
+different pixels."
   (let* ((table (renderer-clip-masks renderer))
          (key (list draw-width draw-height clip-x clip-y clip-width clip-height
-                    tl tr br bl))
+                    tl tr br bl corner-shape))
          (mask (gethash key table)))
     (unless mask
       (when (>= (hash-table-count table) +rounded-mask-cache-size+)
         (clrhash table))
       (setf mask (make-clip-rounded-mask draw-width draw-height clip-x clip-y
-                                         clip-width clip-height tl tr br bl)
+                                         clip-width clip-height tl tr br bl
+                                         corner-shape)
             (gethash key table) mask))
     mask))
 
@@ -844,6 +895,7 @@ differently across its opaque and translucent pixels."
 (defmethod composite-buffer ((target pixman-target) buffer &key (x 0) (y 0) width height
                                                              (transform 0) (filter :nearest)
                                                              (opacity 1.0) clip-rounded
+                                                             (clip-corner-shape :circular)
                                                              color-transform)
   "Draw BUFFER into the WIDTH x HEIGHT rectangle at X, Y of TARGET.
 
@@ -909,7 +961,8 @@ coordinates, so the corners stay round whatever the buffer scale or transform."
                                (target-renderer target)
                                display-width display-height
                                (- cx x) (- cy y) cw ch
-                               (round tl) (round tr) (round br) (round bl))))
+                               (round tl) (round tr) (round br) (round bl)
+                               clip-corner-shape)))
                     (composite-buffer-with-clip-mask
                      draw-image mask display-width display-height target
                      x y opacity))))
@@ -938,7 +991,8 @@ coordinates, so the corners stay round whatever the buffer scale or transform."
 
 (defmethod composite-buffer ((target pixman-target) (buffer dmabuf-buffer)
                            &key (x 0) (y 0) width height (transform 0) (filter :nearest)
-                             (opacity 1.0) clip-rounded color-transform)
+                             (opacity 1.0) clip-rounded (clip-corner-shape :circular)
+                             color-transform)
   "Signal an error: a client dma-buf never reaches the reference renderer.
 
 The protocol half advertises zwp_linux_dmabuf_v1 only when the renderer can
@@ -946,7 +1000,8 @@ import, so a pixman session offers no dmabuf global and no client can make such 
 buffer.  This method exists so that the impossible case names itself instead of
 failing inside a pixman call written for shared memory.  X, Y, WIDTH, HEIGHT,
 TRANSFORM, FILTER, OPACITY, CLIP-ROUNDED and COLOR-TRANSFORM are ignored."
-  (declare (ignore x y width height transform filter opacity clip-rounded color-transform))
+  (declare (ignore x y width height transform filter opacity clip-rounded
+                   clip-corner-shape color-transform))
   (error "cf.render.pixman cannot draw a client dma-buf (~Dx~D, fourcc #x~8,'0X); ~
 this session must not advertise zwp_linux_dmabuf_v1"
          (buffer-pixel-width buffer) (buffer-pixel-height buffer)
@@ -990,34 +1045,36 @@ Returns the value of FILL-BOXES-WITH: true when pixman reports a fill."
             (fill-boxes-with target box 1 argb)))))))
 
 (defmethod fill-rounded-rect ((target pixman-target) x y width height radius argb
-                              &key (opacity 1.0))
+                              &key (opacity 1.0) (corner-shape :circular))
   "Fill the X, Y, WIDTH x HEIGHT rectangle of TARGET with corners of RADIUS.
 
 RADIUS 0 is FILL-RECT, the exact square, which is why a frame without rounding keeps
 its pixels.  Otherwise the shape is composited through a cached coverage mask, so a
-repaint of the same frame costs one composite.  Returns true when it drew."
+repaint of the same frame costs one composite.  CORNER-SHAPE selects plain arcs or
+smooth corners.  Returns true when it drew."
   (if (<= radius 0)
       (fill-rect target x y width height argb :opacity opacity)
       (let ((argb (scale-colour-opacity argb opacity)))
         (when (and (plusp width) (plusp height))
           (composite-mask-colour target
                                  (rounded-mask (target-renderer target)
-                                               width height radius 0)
+                                               width height radius 0 corner-shape)
                                  width height x y argb)))))
 
 (defmethod stroke-rounded-rect ((target pixman-target) x y width height radius thickness
-                                argb &key (opacity 1.0))
+                                argb &key (opacity 1.0)
+                                      (corner-shape :circular))
   "Stroke the X, Y, WIDTH x HEIGHT rectangle of TARGET inside a band of THICKNESS.
 
 The band is the rounded rectangle's outline, drawn through a cached mask of the ring
 between the shape and the shape inset by THICKNESS -- a frame's border as one shape,
-which is what rounds its corners.  Returns true when it drew, and NIL for a thickness
-of zero."
+which is what rounds its corners.  CORNER-SHAPE selects plain arcs or smooth corners.
+Returns true when it drew, and NIL for a thickness of zero."
   (let ((argb (scale-colour-opacity argb opacity)))
     (when (and (plusp width) (plusp height) (plusp thickness))
       (composite-mask-colour target
                              (rounded-mask (target-renderer target)
-                                           width height radius thickness)
+                                           width height radius thickness corner-shape)
                              width height x y argb))))
 
 (defmethod composite-bitmap ((target pixman-target) octets width height &key (x 0) (y 0)
@@ -1250,7 +1307,7 @@ sampling and OPACITY scales each pixel before its OVER blend."
 
 (defmethod fill-rounded-rect-mesh ((target pixman-target) columns rows points
                                    width height radius thickness argb
-                                   &key (opacity 1.0))
+                                   &key (opacity 1.0) (corner-shape :circular))
   "Draw a rounded rectangle or border band through the mesh by sampling its coverage mask.
 
 WIDTH and HEIGHT are the shape's rest device size, RADIUS its corner radius and
@@ -1259,7 +1316,8 @@ device positions with rest-space U and V, so the cached mask is sampled in rest
 coordinates and its edge bends with the shape, matching the GLES2 rounded shader."
   (when (and (plusp width) (plusp height) (>= columns 2) (>= rows 2)
              (plusp (ldb (byte 8 24) (scale-colour-opacity argb opacity))))
-    (let* ((mask (rounded-mask (target-renderer target) width height radius thickness))
+    (let* ((mask (rounded-mask (target-renderer target) width height radius thickness
+                               corner-shape))
            (stride (mask-stride width))
            (opacity (float opacity 1d0)))
       (rasterize-mesh
@@ -1275,7 +1333,8 @@ coordinates and its edge bends with the shape, matching the GLES2 rounded shader
   target)
 
 (defmethod fill-shadow-mesh ((target pixman-target) columns rows points
-                             width height radius blur argb &key (opacity 1.0))
+                             width height radius blur argb
+                             &key (opacity 1.0) (corner-shape :circular))
   "Draw a soft shadow through the mesh, sampling its rest-space coverage mask.
 
 WIDTH and HEIGHT are the footprint in device pixels, RADIUS and BLUR its shape
@@ -1285,13 +1344,13 @@ unwarped shadow uses, so the soft edge and the mesh warp agree with the shader."
   (when (and (plusp width) (plusp height) (>= columns 2) (>= rows 2)
              (plusp (ldb (byte 8 24) (scale-colour-opacity argb opacity))))
     (let* ((renderer (target-renderer target))
-           (key (list width height radius blur))
+           (key (list width height radius blur corner-shape))
            (table (renderer-shadow-masks renderer))
            (mask (gethash key table)))
       (unless mask
         (when (>= (hash-table-count table) +rounded-mask-cache-size+)
           (clrhash table))
-        (setf mask (make-shadow-mask width height radius blur)
+        (setf mask (make-shadow-mask width height radius blur corner-shape)
               (gethash key table) mask))
       (let ((stride (mask-stride width))
             (opacity (float opacity 1d0)))
@@ -1318,14 +1377,14 @@ unwarped shadow uses, so the soft edge and the mesh warp agree with the shader."
 ;; composites the result back through the rounded shape's mask.  The target's clip is
 ;; the image's own, so a damaged or covered region is never written outside its clip.
 
-(defun make-shadow-mask (width height radius blur)
+(defun make-shadow-mask (width height radius blur &optional (corner-shape :circular))
   "Build the coverage mask FILL-SHADOW-RECT caches: WIDTH x HEIGHT, RADIUS, BLUR.
 
 The shape is the rectangle (BLUR, BLUR, WIDTH-2*BLUR, HEIGHT-2*BLUR) with corner
-RADIUS, and a pixel's coverage is CLAMP(0.5 - D / (2*BLUR), 0, 1) where D is the
-signed distance to that shape; BLUR zero is the hard rounded rectangle's boolean
-coverage.  The same arithmetic the GLES2 shadow shader computes per fragment, done
-once per geometry here and reused while the frame keeps its size."
+RADIUS and CORNER-SHAPE, and a pixel's coverage is CLAMP(0.5 - D / (2*BLUR), 0, 1)
+where D is the signed distance to that shape; BLUR zero is the hard rounded
+rectangle's boolean coverage.  The same arithmetic the GLES2 shadow shader computes
+per fragment, done once per geometry here and reused while the frame keeps its size."
   (let* ((stride (mask-stride width))
          (octets (make-array (* stride height)
                              :element-type '(unsigned-byte 8) :initial-element 0))
@@ -1334,46 +1393,36 @@ once per geometry here and reused while the frame keeps its size."
          (shape-height (max 0 (- height (* 2 inset))))
          (r (max 0 (min radius (floor (min shape-width shape-height) 2)))))
     (when (and (plusp shape-width) (plusp shape-height))
-      (let ((half-width (/ shape-width 2.0))
-            (half-height (/ shape-height 2.0))
-            (radius (float r 1.0)))
-        (dotimes (y height)
-          (let ((py (+ (- y inset) 0.5)))
-            (dotimes (x width)
-              (let* ((px (+ (- x inset) 0.5))
-                     (qx (- (abs (- px half-width))
-                            (- half-width radius)))
-                     (qy (- (abs (- py half-height))
-                            (- half-height radius)))
-                     (mx (max qx 0.0))
-                     (my (max qy 0.0))
-                     (distance (+ (sqrt (+ (* mx mx) (* my my)))
-                                  (min (max qx qy) 0.0)
-                                  (- radius)))
-                     (coverage (if (plusp blur)
-                                   (max 0.0 (min 1.0 (- 0.5 (/ distance
-                                                              (* 2.0 blur)))))
-                                   (max 0.0 (min 1.0 (- 0.5 distance))))))
-                (setf (aref octets (+ (* y stride) x))
-                      (round (* 255.0 coverage))))))))
-    octets)))
+      (dotimes (y height)
+        (let ((py (+ (- y inset) 0.5d0)))
+          (dotimes (x width)
+            (let* ((px (+ (- x inset) 0.5d0))
+                   (distance (rounded-rect-distance
+                              px py shape-width shape-height r corner-shape))
+                   (coverage (if (plusp blur)
+                                 (max 0d0 (min 1d0 (- 0.5d0 (/ distance
+                                                               (* 2.0d0 blur)))))
+                                 (max 0d0 (min 1d0 (- 0.5d0 distance))))))
+              (setf (aref octets (+ (* y stride) x))
+                    (round (* 255.0d0 coverage))))))))
+    octets))
 
 (defmethod fill-shadow-rect ((target pixman-target) x y width height radius blur argb
-                             &key (opacity 1.0))
+                             &key (opacity 1.0) (corner-shape :circular))
   "Draw a soft shadow into TARGET: the footprint at X, Y, WIDTH x HEIGHT.
 
-The shape is inset by BLUR, its corners RADIUS, and its alpha falls off over BLUR
-pixels outside the outline.  Returns true when it drew."
+The shape is inset by BLUR, its corners RADIUS with CORNER-SHAPE, and its alpha
+falls off over BLUR pixels outside the outline.  Returns true when it drew."
   (let ((argb (scale-colour-opacity argb opacity)))
     (when (and (plusp width) (plusp height) (plusp (ldb (byte 8 24) argb)))
       (let* ((renderer (target-renderer target))
-             (key (list width height radius blur))
+             (key (list width height radius blur corner-shape))
              (table (renderer-shadow-masks renderer))
              (mask (gethash key table)))
         (unless mask
           (when (>= (hash-table-count table) +rounded-mask-cache-size+)
             (clrhash table))
-          (setf mask (make-shadow-mask width height radius blur)
+          (setf mask (make-shadow-mask width height radius blur corner-shape)
                 (gethash key table) mask))
         (composite-mask-colour target mask width height x y argb)))))
 
@@ -1399,14 +1448,15 @@ pixels outside the outline.  Returns true when it drew."
                                 (ash (round green divisor) 8)
                                 (round blue divisor)))))
 
-(defmethod blur-backdrop ((target pixman-target) x y width height radius blur)
+(defmethod blur-backdrop ((target pixman-target) x y width height radius blur
+                          &key (corner-shape :circular))
   "Blur the pixels already in TARGET under the shape X, Y, WIDTH, HEIGHT.
 
-The shape's rounded corners follow RADIUS and the blur follows BLUR, both in device
-pixels.  The kernel is the seam's nine-tap separable one, so a frosted frame computes
-the same shadow and blur the GPU renderer does.  The result is composited through the
-shape's mask with OVER, which replaces opaque screen pixels exactly and keeps the
-target's clip.  Returns true when it drew."
+The shape's rounded corners follow RADIUS and CORNER-SHAPE and the blur follows BLUR,
+both in device pixels.  The kernel is the seam's nine-tap separable one, so a frosted
+frame computes the same shadow and blur the GPU renderer does.  The result is
+composited through the shape's mask with OVER, which replaces opaque screen pixels
+exactly and keeps the target's clip.  Returns true when it drew."
   (let ((step (blur-step blur)))
     (when (and (plusp step) (plusp width) (plusp height))
       (let* ((pad (* 4 step))
@@ -1458,7 +1508,8 @@ target's clip.  Returns true when it drew."
                      (cffi:with-pointer-to-vector-data (mask-octets
                                                         (rounded-mask
                                                          (target-renderer target)
-                                                         width height radius 0))
+                                                         width height radius 0
+                                                         corner-shape))
                        (let ((mask (%create-bits +format-a8+ width height mask-octets
                                                  (mask-stride width))))
                          (when (cffi:null-pointer-p mask)

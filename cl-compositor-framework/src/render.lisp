@@ -874,6 +874,118 @@ common path allocation-free and exact."
                   (ash (channel 8) 8)
                   (channel 0))))))
 
+;;; ---------------------------------------------------------------------------
+;;; Corner shape geometry
+;;; ---------------------------------------------------------------------------
+;;
+;; A rounded rectangle has two shapes with the same radius: plain circular arcs,
+;; and smooth corners that ease out of the straight edges with a continuous
+;; curvature (Umbriel's corner_shape, D303).  The smooth shape is a gradient-
+;; normalised Lp superellipse, p=4 near a small radius, blending to a circular arc
+;; as the radius reaches half the shorter side so full-radius corners and pills stay
+;; circles.  Both renderers implement the same call: the shader per fragment and
+;; the reference renderer through these functions, so the CPU mask and the GPU
+;; fragment cannot disagree about where the outline is.
+
+(defparameter +smooth-corner-extent-factor+ 1.8409d0
+  "How far a smooth L4 corner reaches along an edge, as a multiple of its radius.
+
+Set so the superellipse's 45-degree point lands on the circular arc's:
+(1 - 1/sqrt(2)) / (1 - 2^(-1/4)).")
+
+(defun corner-circle-weight (radius half-min corner-shape)
+  "How much of CORNER-SHAPE at RADIUS is a plain circular arc rather than L4.
+
+Answers 1 for :CIRCULAR (and a degenerate shape), 4->2 superellipse exponent is
+mixed by this; a :SMOOTH corner eases from L4 to a circle as RADIUS grows from a
+quarter to half of HALF-MIN."
+  (if (or (not (eq corner-shape :smooth)) (<= half-min 0d0))
+      1d0
+      (let ((v (max 0d0 (min 1d0 (/ (- (+ radius 0.5d0) (* 0.5d0 half-min))
+                                    (* 0.5d0 half-min))))))
+        (* v v (- 3d0 (* 2d0 v))))))
+
+(defun corner-exponent (circle)
+  "The superellipse exponent for CIRCLE weight: 4 at an L4 corner, 2 at a circle."
+  (- 4d0 (* 2d0 circle)))
+
+(defun smooth-corner-extent (radius half-min circle)
+  "How far a smooth corner of RADIUS reaches along each edge, clamped to HALF-MIN.
+
+CIRCLE is the circular weight from CORNER-CIRCLE-WEIGHT.  An L4 corner spans
++SMooth-CORNER-EXTENT-FACTOR+ times its radius; an intermediate exponent spans the
+factor that keeps its 45-degree point on the circle's, and a circular arc spans its
+own radius."
+  (if (<= circle 0d0)
+      (min (* radius +smooth-corner-extent-factor+) half-min)
+      (let* ((p (corner-exponent circle))
+             (factor (/ 0.29289322d0 (- 1d0 (expt 2d0 (- (/ 1d0 p)))))))
+        (min (* radius factor) half-min))))
+
+(defun corner-shape-extent (width height radius &optional (corner-shape :circular))
+  "The corner extent of a WIDTH x HEIGHT shape with RADIUS in CORNER-SHAPE.
+
+The answer is the distance from each edge at which the corner can be non-flat, in
+the same units as WIDTH, HEIGHT and RADIUS.  :CIRCULAR answers RADIUS clamped to half
+the shorter side; :SMOOTH answers up to +SMOOTH-CORNER-EXTENT-FACTOR+ times RADIUS,
+clamped as the shape's own distance does.  Returns a double float."
+  (let* ((half-min (/ (float (min width height) 1d0) 2d0))
+         (r (max 0d0 (min (float radius 1d0) half-min)))
+         (circle (corner-circle-weight r half-min corner-shape)))
+    (smooth-corner-extent r half-min circle)))
+
+(defun rounded-rect-distance (px py width height radius
+                              &optional (corner-shape :circular))
+  "Signed distance from PX, PY to a WIDTH x HEIGHT rounded rectangle of RADIUS.
+
+PX and PY are measured from the shape's top-left corner, in the same units as
+WIDTH, HEIGHT and RADIUS.  Answers negative inside and positive outside; the
+zero contour is the shape's outline.  CORNER-SHAPE is :CIRCULAR for plain arcs or
+:SMOOTH for the curvature-continuous corners D303 defines.  Both renderers use this
+same geometry (the shader repeats it) so a pixel on the edge is the same edge in
+each."
+  (let* ((half-width (/ (float width 1d0) 2d0))
+         (half-height (/ (float height 1d0) 2d0))
+         (half-min (min half-width half-height))
+         (r (max 0d0 (min (float radius 1d0) half-min)))
+         (center-x (- (float px 1d0) half-width))
+         (center-y (- (float py 1d0) half-height))
+         (circle (corner-circle-weight r half-min corner-shape)))
+    (if (>= circle 1d0)
+        (let* ((qx (- (abs center-x) (- half-width r)))
+               (qy (- (abs center-y) (- half-height r)))
+               (mx (max qx 0d0))
+               (my (max qy 0d0)))
+          (+ (sqrt (+ (* mx mx) (* my my)))
+             (min (max qx qy) 0d0)
+             (- r)))
+        (let* ((extent (smooth-corner-extent r half-min circle))
+               (qsx (- (abs center-x) (- half-width extent)))
+               (qsy (- (abs center-y) (- half-height extent)))
+               (mx (max qsx 0d0))
+               (my (max qsy 0d0))
+               (scale (max mx my)))
+          (if (<= scale 0d0)
+              (- (min (max qsx qsy) 0d0) extent)
+              (let ((ux (/ mx scale))
+                    (uy (/ my scale)))
+                (if (<= circle 0d0)
+                    (let* ((ux2 (* ux ux))
+                           (uy2 (* uy uy))
+                           (ux4 (* ux2 ux2))
+                           (uy4 (* uy2 uy2))
+                           (s2 (sqrt (+ ux4 uy4)))
+                           (s4 (sqrt s2)))
+                      (/ (* (- (* scale s4) extent) (* s2 s4))
+                         (sqrt (+ (* ux4 ux2) (* uy4 uy2)))))
+                    (let* ((p (- 4d0 (* 2d0 circle)))
+                           (gx (if (> ux 0d0) (expt ux (- p 1d0)) 0d0))
+                           (gy (if (> uy 0d0) (expt uy (- p 1d0)) 0d0))
+                           (sp (+ (* gx ux) (* gy uy)))
+                           (s (expt sp (/ 1d0 p))))
+                      (/ (* (- (* scale s) extent) (/ sp s))
+                         (sqrt (+ (* gx gx) (* gy gy))))))))))))
+
 (defgeneric fill-target (target argb)
   (:documentation
    "Fill TARGET with a premultiplied 0xAARRGGBB colour, through its clip.
@@ -891,7 +1003,8 @@ nothing.  Both are the seam's contract rather than one renderer's detail: a wind
 dragged past the edge goes through exactly this call.  OPACITY, defaulting to one,
 multiplies the colour and alpha together for a node whose animation fades it."))
 
-(defgeneric fill-rounded-rect (target x y width height radius argb &key opacity)
+(defgeneric fill-rounded-rect (target x y width height radius argb
+                               &key opacity corner-shape)
   (:documentation
    "Fill the WIDTH x HEIGHT rectangle at X, Y of TARGET with rounded corners of RADIUS.
 
@@ -900,15 +1013,18 @@ radius larger than the shape is a capsule rather than an error.  A radius of zer
 square rectangle FILL-RECT draws, and both renderers take that path, so a frame with no
 corner rounding is pixel-for-pixel what it was before rounding existed.  A rectangle
 hanging off the edge is drawn as much as fits.  OPACITY is as for FILL-RECT.
+CORNER-SHAPE is :CIRCULAR for plain arcs (the default) or :SMOOTH for the
+curvature-continuous corners of D303.
 
 The default method draws the square: a renderer that has no rounded primitive answers
 the seam's contract as closely as it can rather than refusing to draw.")
-  (:method (target x y width height radius argb &key (opacity 1.0))
-    (declare (ignore radius))
+  (:method (target x y width height radius argb &key (opacity 1.0)
+                                                    (corner-shape :circular))
+    (declare (ignore radius corner-shape))
     (fill-rect target x y width height argb :opacity opacity)))
 
 (defgeneric stroke-rounded-rect (target x y width height radius thickness argb
-                                &key opacity)
+                                &key opacity corner-shape)
   (:documentation
    "Stroke the WIDTH x HEIGHT rectangle at X, Y of TARGET inside a band of THICKNESS.
 
@@ -917,11 +1033,13 @@ it: the outer boundary is the rounded rectangle itself and the inner boundary is
 shape inset by THICKNESS.  A thickness of zero draws nothing and one at least half the
 shorter side fills the shape.  This is the border of a frame, drawn as one shape rather
 than four rectangles, because four rectangles cannot round a corner.  OPACITY is as for
-FILL-RECT.
+FILL-RECT, and CORNER-SHAPE as for FILL-ROUNDED-RECT.
 
 The default method draws four rectangles, which is the same border with square corners;
 a renderer without a rounded primitive keeps a visible border rather than none.")
-  (:method (target x y width height radius thickness argb &key (opacity 1.0))
+  (:method (target x y width height radius thickness argb
+            &key (opacity 1.0) (corner-shape :circular))
+    (declare (ignore corner-shape))
     (when (plusp thickness)
       (let* ((limit (floor (min width height) 2))
              (opacity opacity)
@@ -938,7 +1056,8 @@ a renderer without a rounded primitive keeps a visible border rather than none."
                          (- height (* 2 thickness)) argb :opacity opacity)))))))
 
 (defgeneric composite-buffer (target buffer &key x y width height transform filter opacity
-                                                   clip-rounded color-transform)
+                                                   clip-rounded clip-corner-shape
+                                                   color-transform)
   (:documentation
    "Draw a client's wl_shm BUFFER into the WIDTH x HEIGHT rectangle at X, Y.
 
@@ -949,7 +1068,8 @@ defaulting to one, multiplies the result for a node an animation is fading.
 CLIP-ROUNDED, when non-NIL, is a device-space rounded clip (X Y WIDTH HEIGHT TL TR BR BL)
 whose corner radii are in device pixels; the buffer is drawn only inside that shape, with
 the corners antialiased against the target, and parts outside its bounding rectangle are
-not drawn.  COLOR-TRANSFORM, when non-NIL, is a COLOR-TRANSFORM mapping the buffer's
+not drawn.  CLIP-CORNER-SHAPE is :CIRCULAR (the default) or :SMOOTH for those corner
+arcs.  COLOR-TRANSFORM, when non-NIL, is a COLOR-TRANSFORM mapping the buffer's
 image description to the output's; both renderers apply the same transfer and gamut
 conversion and tone-map into the output's luminance range.  Returns true when it drew,
 and NIL for a buffer format the renderer cannot draw."))
@@ -968,21 +1088,25 @@ font rastered at 2x and shown at 1.5x -- needs interpolation to stay even.  OPAC
 as for FILL-RECT.
 Returns true when it drew."))
 
-(defgeneric blur-backdrop (target x y width height radius blur)
+(defgeneric blur-backdrop (target x y width height radius blur
+                           &key corner-shape)
   (:documentation
    "Blur what is already drawn under the shape X, Y, WIDTH, HEIGHT of TARGET.
 
 RADIUS is the shape's rounded-corner radius and BLUR the blur radius, both in device
-pixels.  The pixels inside the rounded shape are replaced by a blurred copy of the
+pixels, and CORNER-SHAPE selects plain arcs or smooth corners as for
+FILL-ROUNDED-RECT.  The pixels inside the rounded shape are replaced by a blurred
+copy of the
 target as it stood before the call, and pixels outside it are left alone.  The caller
 has already set TARGET's clip, so a damaged or covered region is not written outside its
 clip.  A renderer without an offscreen pass does nothing, which leaves the backdrop sharp
 rather than refusing to draw the window on top of it.")
-  (:method (target x y width height radius blur)
-    (declare (ignore target x y width height radius blur))
+  (:method (target x y width height radius blur &key (corner-shape :circular))
+    (declare (ignore target x y width height radius blur corner-shape))
     nil))
 
-(defgeneric fill-shadow-rect (target x y width height radius blur argb &key opacity)
+(defgeneric fill-shadow-rect (target x y width height radius blur argb
+                              &key opacity corner-shape)
   (:documentation
    "Draw a soft shadow around the rounded rectangle inset by BLUR in X, Y, WIDTH, HEIGHT.
 
@@ -991,12 +1115,14 @@ that rectangle inset by BLUR on every side, with corner RADIUS, and its alpha fa
 over BLUR device pixels outside the outline.  ARGB is the premultiplied shadow colour and
 OPACITY scales it as for FILL-RECT.  A blur of zero is the plain rounded rectangle.  The
 default method draws the inner shape without the soft falloff, so a renderer with no
-shadow primitive still shows a shadow rather than nothing.")
-  (:method (target x y width height radius blur argb &key (opacity 1.0))
+shadow primitive still shows a shadow rather than nothing.  CORNER-SHAPE shapes the
+shadowed rectangle as for FILL-ROUNDED-RECT.")
+  (:method (target x y width height radius blur argb
+            &key (opacity 1.0) (corner-shape :circular))
     (let ((inset (max 0 blur)))
       (fill-rounded-rect target (+ x inset) (+ y inset)
                          (- width (* 2 inset)) (- height (* 2 inset))
-                         radius argb :opacity opacity))))
+                         radius argb :opacity opacity :corner-shape corner-shape))))
 
 (defun mesh-triangles (columns rows)
   "Return the triangle index triples of a COLUMNS x ROWS grid of points.
@@ -1058,7 +1184,8 @@ the best a renderer with no mesh path can do without refusing the picture.")
                              :filter filter :opacity opacity)))))
 
 (defgeneric fill-rounded-rect-mesh (target columns rows points width height
-                                   radius thickness argb &key opacity)
+                                   radius thickness argb
+                                   &key opacity corner-shape)
   (:documentation
    "Draw a rounded rectangle or its border band through the COLUMNS x ROWS mesh POINTS.
 
@@ -1072,17 +1199,17 @@ the draw.  The default method draws the unwarped bounding box through
 STROKE-ROUNDED-RECT or FILL-ROUNDED-RECT, the best a renderer with no mesh path can
 do without refusing the shape.")
   (:method (target columns rows points width height radius thickness argb
-            &key (opacity 1.0))
+            &key (opacity 1.0) (corner-shape :circular))
     (declare (ignore columns rows))
     (multiple-value-bind (x y box-width box-height) (mesh-bounds points)
       (if (plusp thickness)
           (stroke-rounded-rect target x y box-width box-height radius thickness argb
-                               :opacity opacity)
+                               :opacity opacity :corner-shape corner-shape)
           (fill-rounded-rect target x y box-width box-height radius argb
-                             :opacity opacity)))))
+                             :opacity opacity :corner-shape corner-shape)))))
 
 (defgeneric fill-shadow-mesh (target columns rows points width height radius blur argb
-                             &key opacity)
+                             &key opacity corner-shape)
   (:documentation
    "Draw a soft shadow through the COLUMNS x ROWS mesh POINTS.
 
@@ -1095,11 +1222,11 @@ the footprint, so the soft edge follows the lattice instead of staying rectangul
 
 The default method draws the unwarped bounding box through FILL-SHADOW-RECT.")
   (:method (target columns rows points width height radius blur argb
-            &key (opacity 1.0))
+            &key (opacity 1.0) (corner-shape :circular))
     (declare (ignore columns rows))
     (multiple-value-bind (x y box-width box-height) (mesh-bounds points)
       (fill-shadow-rect target x y box-width box-height radius blur argb
-                        :opacity opacity))))
+                        :opacity opacity :corner-shape corner-shape))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Named effects: a shader and a CPU reference behind one name

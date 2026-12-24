@@ -416,6 +416,36 @@
       (ok (= #xFF2A2A2A (rattoon:decoration-outer-border-colour decoration))
           "and the default outer border colour"))))
 
+(deftest corner-shape-is-validated-and-reset
+  (with-compositor (compositor)
+    (load-text compositor "(set-decoration :radius 10 :corner-shape :smooth)")
+    (ok (eq :smooth
+            (rattoon:decoration-corner-shape
+             (rattoon:compositor-decoration compositor)))
+        "the corner shape is kept on the decoration")
+    (load-text compositor "(set-decoration :corner-shape \"circular\")")
+    (ok (eq :circular
+            (rattoon:decoration-corner-shape
+             (rattoon:compositor-decoration compositor)))
+        "and its string spelling is accepted")
+    (let ((condition
+            (load-fails compositor "(set-decoration :corner-shape :sharp)")))
+      (ok (search "corner-shape" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "an unknown corner shape is refused naming the option"))
+    (load-text compositor
+               "(add-window-rule :app-id \"demo\"
+                  :decoration '(:corner-shape :smooth))")
+    (let ((decoration (getf (first (rattoon:compositor-rules compositor))
+                            :decoration)))
+      (ok (eq :smooth (getf decoration :corner-shape))
+          "a window rule can override the corner shape"))
+    (load-text compositor "(set-decoration :border-width 1)")
+    (ok (eq :circular
+            (rattoon:decoration-corner-shape
+             (rattoon:compositor-decoration compositor)))
+        "a reload restores the circular default")))
+
 (deftest blur-policy-is-validated-and-reset
   (with-compositor (compositor)
     (load-text compositor "(set-blur :enabled t :radius 8)")

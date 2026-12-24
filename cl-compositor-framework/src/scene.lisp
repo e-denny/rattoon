@@ -129,7 +129,11 @@ node."))
    ;; They apply to CLIP's rectangle when one is set, or to the whole surface
    ;; layout rectangle otherwise, so a client's pixels round off with its frame
    ;; without the renderer needing a second node (D257).
-   (clip-radii :initarg :clip-radii :initform nil :accessor buffer-node-clip-radii))
+   (clip-radii :initarg :clip-radii :initform nil :accessor buffer-node-clip-radii)
+   ;; :CIRCULAR (the default) or :SMOOTH for those corner arcs; the frame's
+   ;; decoration decides it so a clipped client corner matches its border (D303).
+   (clip-corner-shape :initarg :clip-corner-shape :initform :circular
+                      :accessor buffer-node-clip-corner-shape))
   (:documentation
    "A mapped wl_surface, drawn from whatever buffer it currently has.
 
@@ -149,6 +153,10 @@ around it belongs to the client's decoration and not to the window."))
    ;; radius is a square rectangle; a positive thickness strokes the outline instead
    ;; of filling the shape, which is how a frame's border rounds its corners.
    (radius :initarg :radius :initform 0 :accessor rect-node-radius)
+   ;; :CIRCULAR (the default) or :SMOOTH for the corner arcs; smooth eases out of
+   ;; the straight edges instead of meeting them as a plain arc (D303).
+   (corner-shape :initarg :corner-shape :initform :circular
+                 :accessor rect-node-corner-shape)
    (thickness :initarg :thickness :initform 0 :accessor rect-node-thickness)
    ;; A backdrop blur radius in layout pixels: before the rectangle is filled, the
    ;; pixels already drawn under its shape are blurred.  Zero leaves the backdrop
@@ -175,6 +183,8 @@ window; its UVs are the shape's rest-space coordinates."))
    (height :initarg :height :initform 0 :accessor node-height)
    (colour :initarg :colour :initform #x80000000 :accessor shadow-node-colour)
    (radius :initarg :radius :initform 0 :accessor shadow-node-radius)
+   (corner-shape :initarg :corner-shape :initform :circular
+                 :accessor shadow-node-corner-shape)
    (blur :initarg :blur :initform 0 :accessor shadow-node-blur)
    (mesh :initarg :mesh :initform nil :accessor node-mesh))
   (:documentation
@@ -310,25 +320,31 @@ Returns the node."
   (make-instance 'buffer-node :surface surface))
 
 (defun make-rect-node (width height color &key (radius 0) (thickness 0)
-                                                    (blur 0))
+                                                    (blur 0)
+                                                    (corner-shape :circular))
   "Return a RECT-NODE: a WIDTH x HEIGHT shape in COLOR.
 
 WIDTH and HEIGHT are layout pixels, and COLOR is premultiplied 0xAARRGGBB.  RADIUS
 rounds the corners, in layout pixels, and defaults to 0, the square rectangle.
+CORNER-SHAPE is :CIRCULAR (the default) or :SMOOTH for those corner arcs.
 THICKNESS, when positive, strokes the shape's outline at that width instead of filling
 it, which is a border.  BLUR, when positive, blurs the backdrop under the shape before
 filling it, in layout pixels.  Returns the node."
   (make-instance 'rect-node :width width :height height :color color
-                            :radius radius :thickness thickness :blur blur))
+                            :radius radius :thickness thickness :blur blur
+                            :corner-shape corner-shape))
 
-(defun make-shadow-node (width height color &key (radius 0) (blur 0))
+(defun make-shadow-node (width height color &key (radius 0) (blur 0)
+                                                    (corner-shape :circular))
   "Return a SHADOW-NODE for a WIDTH x HEIGHT rounded shape in COLOR.
 
-WIDTH and HEIGHT are the shadowed shape's layout size, RADIUS its corner radius and
-BLUR the soft falloff in layout pixels; the drawn footprint extends BLUR beyond the
-shape on every side.  COLOR is premultiplied 0xAARRGGBB.  Returns the node."
+WIDTH and HEIGHT are the shadowed shape's layout size, RADIUS its corner radius,
+CORNER-SHAPE :CIRCULAR or :SMOOTH for those corners, and BLUR the soft falloff in
+layout pixels; the drawn footprint extends BLUR beyond the shape on every side.  COLOR
+is premultiplied 0xAARRGGBB.  Returns the node."
   (make-instance 'shadow-node :width width :height height :colour color
-                              :radius radius :blur blur))
+                              :radius radius :blur blur
+                              :corner-shape corner-shape))
 
 (defun make-image-node (octets width height)
   "Return an IMAGE-NODE drawing OCTETS, WIDTH x HEIGHT premultiplied ARGB8888
@@ -970,6 +986,10 @@ treats it as \"no surface takes this input\" rather than as a window."
   ;; A rectangle's corner radius and border thickness, in device pixels; zero
   ;; radius is a square fill and a positive thickness strokes it.
   (radius 0) (thickness 0)
+  ;; :CIRCULAR or :SMOOTH for a rectangle's or shadow's corners, and for a
+  ;; buffer's rounded clip; carried from the node so both renderers draw the same
+  ;; outline (D303).
+  (corner-shape :circular)
   ;; A backdrop blur radius in device pixels, or a shadow's soft falloff.
   (blur 0)
   ;; The node's effective opacity for this frame, from 0 to 1.
@@ -1032,6 +1052,7 @@ bitmap, which colour."
         (draw-item-viewport-clip item)
         (draw-item-radius item)
         (draw-item-thickness item)
+        (draw-item-corner-shape item)
         (draw-item-blur item)
         (draw-item-opacity item)
         (draw-item-effect item)
@@ -1215,22 +1236,32 @@ pieces cover exactly the part of RECT outside CUT with no overlap."
                 (push (list x1 y2 (- x2 x1) (- (+ ry rh) y2)) pieces))
               (nreverse pieces)))))))
 
-(defun rounded-clip-opaque-rects (rects clip-rounded)
+(defun rounded-clip-opaque-rects (rects clip-rounded &optional (corner-shape :circular))
   "RECTS minus the corner squares of CLIP-ROUNDED that are rounded away.
 
 RECTS are opaque device rectangles already clipped to CLIP-ROUNDED's bounding box.
-Removing each rounded corner's square (not just the circular arc) is conservative: the
+Removing each rounded corner's square (not just the curved part) is conservative: the
 result never claims a pixel the rounded clip hides, which is what opaque culling needs
-to be exact about the background."
+to be exact about the background.  A smooth corner reaches further along the edge than
+its circular arc, so CORNER-SHAPE decides how large each cut square is."
   (destructuring-bind (cx cy cw ch tl tr br bl) clip-rounded
-    (let ((cuts (remove nil (list
-                             (when (plusp tl) (list cx cy tl tl))
-                             (when (plusp tr)
-                               (list (- (+ cx cw) tr) cy tr tr))
-                             (when (plusp br)
-                               (list (- (+ cx cw) br) (- (+ cy ch) br) br br))
-                             (when (plusp bl)
-                               (list cx (- (+ cy ch) bl) bl bl))))))
+    (let* ((limit (floor (min cw ch) 2))
+           (extent (lambda (radius)
+                     (min limit
+                          (ceiling (render:corner-shape-extent cw ch radius
+                                                               corner-shape)))))
+           (tl (funcall extent tl))
+           (tr (funcall extent tr))
+           (br (funcall extent br))
+           (bl (funcall extent bl))
+           (cuts (remove nil (list
+                              (when (plusp tl) (list cx cy tl tl))
+                              (when (plusp tr)
+                                (list (- (+ cx cw) tr) cy tr tr))
+                              (when (plusp br)
+                                (list (- (+ cx cw) br) (- (+ cy ch) br) br br))
+                              (when (plusp bl)
+                                (list cx (- (+ cy ch) bl) bl bl))))))
       (let ((current rects))
         (dolist (cut cuts current)
           (setf current
@@ -1240,7 +1271,8 @@ to be exact about the background."
 (defun make-buffer-item (node surface x y scale &optional (opacity 1.0)
                                                    (scale-x 1.0) (scale-y 1.0)
                                                    effect (effect-progress 1.0)
-                                                   color-transform)
+                                                   color-transform
+                                                   &key (corner-shape :circular))
   "Return a draw item for SURFACE drawn at X, Y, in device pixels.
 
 X and Y are NODE's *accumulated* position in layout coordinates -- its own and every
@@ -1335,6 +1367,7 @@ the destination's coordinates."
            :effect-progress effect-progress
            :viewport-clip viewport-clip
            :clip-rounded rounded-clip
+           :corner-shape corner-shape
            :color-transform color-transform
            :opaque (if (and (>= opacity 1) (= scale-x 1.0) (= scale-y 1.0))
                        (let ((rects (opaque-rects-from-surface surface origin-x origin-y scale)))
@@ -1346,7 +1379,7 @@ the destination's coordinates."
                                                  (plusp (fourth overlap)))
                                          collect overlap)))
                          (if rounded-clip
-                             (rounded-clip-opaque-rects rects rounded-clip)
+                             (rounded-clip-opaque-rects rects rounded-clip corner-shape)
                              rects))
                        nil)
            :damage (if (and (= scale-x 1.0) (= scale-y 1.0))
@@ -1630,12 +1663,14 @@ a window on another workspace is exactly what an overlay is for."
                                      node-sx node-sy effect effect-progress
                                      (render:color-transform-for
                                       (srv:surface-image-description surface)
-                                      output-color-description))
+                                      output-color-description)
+                                     :corner-shape (buffer-node-clip-corner-shape node))
                    items))))
         ((rect-node-p node)
          (let* ((colour (rect-node-color node))
                 (radius (scale-radius (rect-node-radius node) scale))
                 (thickness (scale-radius (rect-node-thickness node) scale))
+                (corner-shape (rect-node-corner-shape node))
                 (blur (scale-radius (rect-node-blur node) scale))
                 (x0 (scale-coordinate x scale))
                 (y0 (scale-coordinate y scale))
@@ -1655,6 +1690,7 @@ a window on another workspace is exactly what an overlay is for."
                           :x bx :y by :width bw :height bh
                           :source-width w :source-height h
                           :colour colour :radius radius :thickness thickness :blur blur
+                          :corner-shape corner-shape
                           :opacity effective-opacity
                           :mesh transformed
                           :cursor-p nil)
@@ -1664,6 +1700,7 @@ a window on another workspace is exactly what an overlay is for."
                       :kind :rect
                       :x x0 :y y0 :width w :height h
                       :colour colour :radius radius :thickness thickness :blur blur
+                      :corner-shape corner-shape
                       :opacity effective-opacity
                       ;; A rectangle with a translucent colour hides nothing; an
                       ;; opaque one hides everything under it.  A rounded one, a
@@ -1679,6 +1716,7 @@ a window on another workspace is exactly what an overlay is for."
         ((shadow-node-p node)
          (let* ((blur (scale-radius (shadow-node-blur node) scale))
                 (radius (scale-radius (shadow-node-radius node) scale))
+                (corner-shape (shadow-node-corner-shape node))
                 (x0 (scale-coordinate x scale))
                 (y0 (scale-coordinate y scale))
                 (w (max 1 (round (* (scale-length (node-width node) scale) node-sx))))
@@ -1696,6 +1734,7 @@ a window on another workspace is exactly what an overlay is for."
                           :x bx :y by :width bw :height bh
                           :colour (shadow-node-colour node)
                           :radius radius :blur blur
+                          :corner-shape corner-shape
                           :source-width footprint-w :source-height footprint-h
                           :opacity effective-opacity
                           :mesh transformed
@@ -1708,6 +1747,7 @@ a window on another workspace is exactly what an overlay is for."
                       :width (+ w (* 2 blur)) :height (+ h (* 2 blur))
                       :colour (shadow-node-colour node)
                       :radius radius :blur blur
+                      :corner-shape corner-shape
                       :opacity effective-opacity
                       :cursor-p nil)
                      items))))
@@ -2140,6 +2180,7 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
                                   :filter (draw-item-filter item)
                                   :opacity opacity
                                   :clip-rounded (draw-item-clip-rounded item)
+                                  :clip-corner-shape (draw-item-corner-shape item)
                                   :color-transform (draw-item-color-transform item)))
         (:rect
          (let ((mesh (draw-item-mesh item)))
@@ -2148,7 +2189,8 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
                                    (draw-item-x item) (draw-item-y item)
                                    (draw-item-width item) (draw-item-height item)
                                    (draw-item-radius item)
-                                   (draw-item-blur item)))
+                                   (draw-item-blur item)
+                                   :corner-shape (draw-item-corner-shape item)))
            (if mesh
                (render:fill-rounded-rect-mesh
                 target
@@ -2156,7 +2198,8 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
                 (draw-item-source-width item) (draw-item-source-height item)
                 (draw-item-radius item) (draw-item-thickness item)
                 (draw-item-colour item)
-                :opacity opacity)
+                :opacity opacity
+                :corner-shape (draw-item-corner-shape item))
                (cond
                  ((plusp (draw-item-thickness item))
                   (render:stroke-rounded-rect target
@@ -2165,14 +2208,16 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
                                               (draw-item-radius item)
                                               (draw-item-thickness item)
                                               (draw-item-colour item)
-                                              :opacity opacity))
+                                              :opacity opacity
+                                              :corner-shape (draw-item-corner-shape item)))
                  ((plusp (draw-item-radius item))
                   (render:fill-rounded-rect target
                                             (draw-item-x item) (draw-item-y item)
                                             (draw-item-width item) (draw-item-height item)
                                             (draw-item-radius item)
                                             (draw-item-colour item)
-                                            :opacity opacity))
+                                            :opacity opacity
+                                            :corner-shape (draw-item-corner-shape item)))
                  (t
                   (render:fill-rect target (draw-item-x item) (draw-item-y item)
                                     (draw-item-width item) (draw-item-height item)
@@ -2189,14 +2234,16 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
                                         (draw-item-radius item)
                                         (draw-item-blur item)
                                         (draw-item-colour item)
-                                        :opacity opacity)
+                                        :opacity opacity
+                                        :corner-shape (draw-item-corner-shape item))
                (render:fill-shadow-rect target
                                         (draw-item-x item) (draw-item-y item)
                                         (draw-item-width item) (draw-item-height item)
                                         (draw-item-radius item)
                                         (draw-item-blur item)
                                         (draw-item-colour item)
-                                        :opacity opacity))))
+                                        :opacity opacity
+                                        :corner-shape (draw-item-corner-shape item)))))
         (:image
          (let ((mesh (draw-item-mesh item)))
            (if mesh

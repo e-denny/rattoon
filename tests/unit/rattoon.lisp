@@ -5636,6 +5636,43 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
     (ok (= #xFF101010 (cf:frame-pixel compositor 200 100))
         "and the frame's background is inside")))
 
+(deftest a-smooth-corner-shape-changes-the-corner-and-follows-a-rule
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :radius 12 :corner-shape :circular
+  :bar :never :background-active \"#ff0000\" :background-inactive \"#ff0000\")")
+    (rattoon:apply-layout compositor)
+    (cf:inject-pointer-motion compositor 350 250)
+    (cf:render-frame compositor)
+    (let ((circular (ldb (byte 8 16) (cf:frame-pixel compositor 0 8))))
+      (apply-rule-config compositor
+                         "(set-decoration :border-width 0 :radius 12 :corner-shape :smooth
+  :bar :never :background-active \"#ff0000\" :background-inactive \"#ff0000\")")
+      (rattoon:apply-layout compositor)
+      (cf:inject-pointer-motion compositor 350 250)
+      (cf:render-frame compositor)
+      (let ((smooth (ldb (byte 8 16) (cf:frame-pixel compositor 0 8))))
+        (ok (plusp circular)
+            "the circular corner draws part of the pixel")
+        (ok (plusp smooth)
+            "the smooth corner draws its own edge there")
+        (ok (< smooth circular)
+            "while covering less of the corner pixel than the circular arc")))
+    (multiple-value-bind (surface) (fake-window compositor :app-id "demo")
+      (apply-rule-config compositor
+                         "(set-decoration :border-width 0 :radius 12 :corner-shape :circular
+  :bar :never :background-active \"#ff0000\" :background-inactive \"#ff0000\")
+(add-window-rule :app-id \"demo\" :decoration '(:corner-shape :smooth))")
+      (rattoon:apply-layout compositor)
+      (let ((frame (rattoon:window-frame surface compositor)))
+        (ok (eq :smooth
+                (rattoon:decoration-corner-shape (rattoon:frame-decoration frame)))
+            "a window rule overrides the corner shape")
+        (ok (eq :smooth
+                (scene:buffer-node-clip-corner-shape
+                 (cf:surface-scene-node surface)))
+            "and the client clip follows the smooth shape")))))
+
 (deftest a-configured-outer-border-is-a-second-ring
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
     (apply-rule-config compositor

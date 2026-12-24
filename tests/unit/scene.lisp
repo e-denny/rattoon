@@ -575,14 +575,29 @@ cursor image."
                        (fake-surface :width 20 :height 10 :mapped-p t))
                 :x 5 :y 6)))
     (setf (scene:buffer-node-clip node) '(0 0 20 10)
-          (scene:buffer-node-clip-radii node) '(2 2 2 2))
+          (scene:buffer-node-clip-radii node) '(2 2 2 2)
+          (scene:buffer-node-clip-corner-shape node) :smooth)
     (let ((item (find node (scene:scene-draw-list scene)
                       :key #'scene:draw-item-node)))
       (ok (equal '(10 12 40 20 4 4 4 4)
                  (scene:draw-item-clip-rounded item))
           "the clip and corner radii are converted to device pixels")
+      (ok (eq :smooth (scene:draw-item-corner-shape item))
+          "the clip's corner shape reaches the draw item")
       (ok (equal '(10 12 40 20) (scene::draw-item-viewport-clip item))
-          "and the clip's bounding rectangle bounds the draw"))))
+          "and the clip's bounding rectangle bounds the draw")))
+  (let* ((scene (scene:make-scene 100 100))
+         (rect (scene:scene-add-node
+                scene
+                (scene:make-rect-node 20 10 #xFF112233
+                                      :radius 4 :corner-shape :smooth)
+                :x 5 :y 6))
+         (item (find rect (scene:scene-draw-list scene)
+                     :key #'scene:draw-item-node)))
+    (ok (eq :smooth (scene:draw-item-corner-shape item))
+        "a rectangle's corner shape reaches its draw item")
+    (ok (eq :smooth (scene:rect-node-corner-shape rect))
+        "and is kept on the node")))
 
 (deftest a-meshed-chrome-node-carries-its-warp-into-the-draw-list
   (let* ((scene (scene:make-scene 100 100))

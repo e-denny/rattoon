@@ -69,10 +69,11 @@ still sees a real dmabuf-buffer."))
                                     (buffer sync-test-buffer)
                                     &key (x 0) (y 0) width height (transform 0)
                                       (filter :nearest) (opacity 1.0)
-                                      clip-rounded color-transform)
+                                      clip-rounded (clip-corner-shape :circular)
+                                      color-transform)
   "Draw nothing for a test dma-buf; the protocol state is what is under test."
   (declare (ignore target buffer x y width height transform filter opacity
-                   clip-rounded color-transform))
+                   clip-rounded clip-corner-shape color-transform))
   t)
 
 (defclass fake-syncobj-backend ()

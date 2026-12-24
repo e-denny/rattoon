@@ -877,6 +877,104 @@ GUARD-LENGTH): GUARD names the page in front of the target and GUARD-LENGTH its 
                  (format nil "a pixel on the arc is partly covered, got red ~D" red))))
       (render:destroy-target target))))
 
+(deftest a-smooth-corner-shape-rounds-differently-and-keeps-full-radius-circular
+  (let ((circular (render:make-target 40 40))
+        (smooth (render:make-target 40 40)))
+    (unwind-protect
+         (progn
+           (render:fill-target circular #xFF000000)
+           (render:fill-target smooth #xFF000000)
+           (render:fill-rounded-rect circular 4 4 32 32 8 #xFFFF0000
+                                     :corner-shape :circular)
+           (render:fill-rounded-rect smooth 4 4 32 32 8 #xFFFF0000
+                                     :corner-shape :smooth)
+           (let ((red-circular (ldb (byte 8 16) (pix::target-pixel circular 4 12)))
+                 (red-smooth (ldb (byte 8 16) (pix::target-pixel smooth 4 12))))
+             (ok (plusp red-circular) "the circular corner covers part of the pixel")
+             (ok (plusp red-smooth) "the smooth corner covers part of it too")
+             (ok (< red-smooth red-circular)
+                 (format nil "smooth covers less of the corner pixel (~D vs ~D)"
+                         red-smooth red-circular)))
+           (ok (= (pix::target-pixel circular 6 6) (pix::target-pixel smooth 6 6))
+               "the 45-degree point matches the circular arc")
+           ;; A radius of half the shorter side is a circle either way.
+           (render:fill-target circular #xFF000000)
+           (render:fill-target smooth #xFF000000)
+           (render:fill-rounded-rect circular 4 4 32 32 16 #xFF00FF00
+                                     :corner-shape :circular)
+           (render:fill-rounded-rect smooth 4 4 32 32 16 #xFF00FF00
+                                     :corner-shape :smooth)
+           (ok (loop for y below 40
+                     always (loop for x below 40
+                                  always (= (pix::target-pixel circular x y)
+                                            (pix::target-pixel smooth x y))))
+               "a full-radius smooth corner is the same circle pixel for pixel"))
+      (render:destroy-target circular)
+      (render:destroy-target smooth))))
+
+(deftest a-smooth-rounded-mask-is-the-coverage-of-every-pixel
+  (dolist (shape '((40 40 6 0) (40 40 6 3) (40 40 8 8) (31 13 6 2)
+                   (12 12 6 4) (9 7 4 2) (17 3 3 1)))
+    (destructuring-bind (width height radius thickness) shape
+      (let ((mask (pix::make-rounded-mask width height radius thickness :smooth))
+            (stride (pix::mask-stride width))
+            (wrong '()))
+        (dotimes (y height)
+          (dotimes (x width)
+            (let ((want (pix::coverage-at x y width height radius thickness :smooth)))
+              (unless (= want (aref mask (+ (* y stride) x)))
+                (push (list x y want (aref mask (+ (* y stride) x))) wrong)))))
+        (ok (null wrong)
+            (format nil "~S smooth: ~D pixel~:P differ from the scan, ~S"
+                    shape (length wrong)
+                    (subseq wrong 0 (min 4 (length wrong)))))))))
+
+(deftest a-smooth-clip-and-shadow-follow-their-corner-shape
+  (let ((target (render:make-target 64 64))
+        (surface (make-drawable-surface :width 32 :height 32)))
+    (let ((buffer (srv:surface-current-buffer surface)))
+      (fill-drawable-buffer buffer #xFFFFFFFF)
+      (unwind-protect
+           (progn
+             (render:fill-target target #xFF000000)
+             (render:composite-buffer target buffer
+                                      :x 8 :y 8 :width 32 :height 32
+                                      :clip-rounded (list 8 8 32 32 8 8 8 8)
+                                      :clip-corner-shape :circular)
+             (let ((circular (ldb (byte 8 16) (render:target-pixel target 8 16))))
+               (render:fill-target target #xFF000000)
+               (render:composite-buffer target buffer
+                                        :x 8 :y 8 :width 32 :height 32
+                                        :clip-rounded (list 8 8 32 32 8 8 8 8)
+                                        :clip-corner-shape :smooth)
+               (let ((smooth (ldb (byte 8 16) (render:target-pixel target 8 16))))
+                 (ok (plusp circular) "the circular clip covers part of its corner pixel")
+                 (ok (plusp smooth) "the smooth clip covers part of it too")
+                 (ok (< smooth circular)
+                     "and smooth clips less of the corner pixel than circular"))
+               (ok (= #xFFFFFFFF (render:target-pixel target 24 24))
+                   "the middle of the buffer is drawn")))
+        (render:destroy-target target))))
+  (let ((circular (render:make-target 80 80))
+        (smooth (render:make-target 80 80)))
+    (unwind-protect
+         (progn
+           (render:fill-target circular #xFF000000)
+           (render:fill-target smooth #xFF000000)
+           (render:fill-shadow-rect circular 16 16 48 48 8 8 #xFFFFFFFF
+                                    :corner-shape :circular)
+           (render:fill-shadow-rect smooth 16 16 48 48 8 8 #xFFFFFFFF
+                                    :corner-shape :smooth)
+           (ok (= #xFFFFFFFF (render:target-pixel smooth 40 40))
+               "the smooth shadow is opaque inside its shape")
+           (ok (loop for y below 80
+                     thereis (loop for x below 80
+                                   thereis (/= (render:target-pixel circular x y)
+                                               (render:target-pixel smooth x y))))
+               "and its soft edge differs from the circular one"))
+      (render:destroy-target circular)
+      (render:destroy-target smooth))))
+
 (deftest a-stroked-rounded-rectangle-paints-a-band-and-not-the-middle
   (let ((target (render:make-target 40 40)))
     (unwind-protect
@@ -1052,8 +1150,9 @@ GUARD-LENGTH): GUARD names the page in front of the target and GUARD-LENGTH its 
 
 (defmethod render:composite-buffer ((target recording-target) buffer
                                     &key x y width height transform filter opacity
-                                      clip-rounded color-transform)
-  (declare (ignore buffer transform filter opacity clip-rounded color-transform))
+                                      clip-rounded clip-corner-shape color-transform)
+  (declare (ignore buffer transform filter opacity clip-rounded clip-corner-shape
+                   color-transform))
   (push (list :composite-buffer x y width height) (recording-target-calls target))
   target)
 
