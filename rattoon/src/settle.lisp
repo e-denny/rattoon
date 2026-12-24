@@ -36,11 +36,11 @@ grab's own motion is the animation and a second one would fight it.")
 (defun frame-content-insets (decoration)
   "Four values: the space DECORATION takes on the left, top, right and bottom of a frame.
 
-The border is on every side and the bar on the top or the bottom, whichever
-BAR-POSITION says.  FRAME-CONTENT-RECT subtracts these to place a client, and a caller
+The inner and outer border rings are on every side and the bar on the top or the
+bottom, whichever BAR-POSITION says.  FRAME-CONTENT-RECT subtracts these to place a client, and a caller
 that has a content rectangle and wants the frame's own adds them back (a drag writing
 its result into the model)."
-  (let* ((border (max 0 (decoration-border-width decoration)))
+  (let* ((border (decoration-total-border-width decoration))
          (bar (if (decoration-bar-drawn-p decoration)
                   (max 0 (decoration-bar-height decoration))
                   0))
@@ -51,9 +51,9 @@ its result into the model)."
 (defun frame-content-rect (decoration x y width height)
   "Four values: the rectangle inside DECORATION's border and bar in X, Y, WIDTH, HEIGHT.
 
-X, Y, WIDTH and HEIGHT are a frame's outer rectangle, as its layout gives it.  The
-border is taken from all four sides and the bar from the top or the bottom, whichever
-BAR-POSITION says.  That inner rectangle is what the frame's shown client is configured
+X, Y, WIDTH and HEIGHT are a frame's outer rectangle, as its layout gives it.  Both
+border rings are taken from all four sides and the bar from the top or the bottom,
+whichever BAR-POSITION says.  That inner rectangle is what the frame's shown client is configured
 to, so dragging, hit testing and the client's own pixels all agree with the chrome.  A
 frame too small to hold its chrome still answers a rectangle at least one pixel wide and
 high, because a client is asked for a size and zero is not one."
@@ -66,11 +66,11 @@ high, because a client is asked for a size and zero is not one."
 (defun frame-bar-rect (decoration x y width height)
   "The bar's rectangle inside DECORATION in X, Y, WIDTH, HEIGHT, or NIL.
 
-Answers (X Y WIDTH HEIGHT) inside the frame's border, at the top or the bottom as
-BAR-POSITION says, or NIL when DECORATION draws no bar.  The bar spans the frame's inner
-width: the border is beside it, not over it."
+Answers (X Y WIDTH HEIGHT) inside the frame's border rings, at the top or the bottom
+as BAR-POSITION says, or NIL when DECORATION draws no bar.  The bar spans the frame's
+inner width: the border rings are beside it, not over it."
   (when (decoration-bar-drawn-p decoration)
-    (let* ((border (max 0 (decoration-border-width decoration)))
+    (let* ((border (decoration-total-border-width decoration))
            (bar-height (max 0 (decoration-bar-height decoration)))
            (inner-x (+ x border))
            (inner-width (max 1 (- width (* 2 border))))

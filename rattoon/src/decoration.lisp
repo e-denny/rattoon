@@ -76,9 +76,11 @@ lets the configuration checker report it with the line it came from."
 (defstruct (decoration (:constructor %make-decoration))
   "How a frame draws itself: its border, its background and its bar.
 
-BORDER-WIDTH is the thickness in layout pixels, all four sides alike, and RADIUS the
-corner rounding of the background and the border -- a value the rectangle drawing does
-not consume, and that a rounded-rectangle renderer reads.  BORDER-ACTIVE, BORDER-INACTIVE,
+BORDER-WIDTH is the thickness in layout pixels, all four sides alike, and
+OUTER-BORDER-WIDTH the optional second ring outside it, in OUTER-BORDER-COLOUR; both
+rings are part of the client's inset.  RADIUS is the corner rounding of the background,
+the border and the outer ring -- a value the rectangle drawing does not consume, and
+that a rounded-rectangle renderer reads.  BORDER-ACTIVE, BORDER-INACTIVE,
 BACKGROUND-ACTIVE and BACKGROUND-INACTIVE are premultiplied 0xAARRGGBB, chosen by
 whether the frame holds the keyboard.  BAR says whether a bar is drawn -- :AUTO
 follows the client's decoration preference and draws when it has none, :NEGOTIATED
@@ -91,8 +93,12 @@ TAB-MAX-WIDTH and TAB-GAP are the widths a tab strip uses, and BAR-POSITION is :
 :BOTTOM.  DRAG-OPACITY is the opacity a frame's nodes are multiplied by while a move grab
 carries it; one leaves the window at its normal opacity."
   (border-width 2)
+  ;; A second ring outside the inner border, in its own colour.  Zero draws none, so a
+  ;; session that never names it keeps the single-border picture it had before D302.
+  (outer-border-width 0)
   (border-active #xFF4A90D9)
   (border-inactive #xFF2A2A2A)
+  (outer-border-colour #xFF2A2A2A)
   (radius 0)
   ;; Opacity while a move grab drags the frame; one means no fade.
   (drag-opacity 1d0)
@@ -125,7 +131,11 @@ carries it; one leaves the window at its normal opacity."
 ;; the name -- so the accessors' docstrings are attached here, where a REPL asking
 ;; (documentation 'decoration-bar 'function) finds them.
 (setf (documentation 'decoration-border-width 'function)
-      "The border's thickness in layout pixels, all four sides alike."
+      "The inner border's thickness in layout pixels, all four sides alike."
+      (documentation 'decoration-outer-border-width 'function)
+      "The outer border ring's thickness in layout pixels; 0 draws no outer ring."
+      (documentation 'decoration-outer-border-colour 'function)
+      "The outer border ring's colour, premultiplied 0xAARRGGBB."
       (documentation 'decoration-border-active 'function)
       "The border colour of the frame holding the keyboard, premultiplied 0xAARRGGBB."
       (documentation 'decoration-border-inactive 'function)
@@ -204,6 +214,8 @@ The keys are the configuration's own, so a decoration and SET-DECORATION
 say the same things in the same order; that is what lets a rule's overrides be merged
 into a base without a second vocabulary.  Returns the list."
   (list :border-width (decoration-border-width decoration)
+        :outer-border-width (decoration-outer-border-width decoration)
+        :outer-border-colour (decoration-outer-border-colour decoration)
         :border-active (decoration-border-active decoration)
         :border-inactive (decoration-border-inactive decoration)
         :radius (decoration-radius decoration)
@@ -225,6 +237,14 @@ into a base without a second vocabulary.  Returns the list."
         :tab-max-width (decoration-tab-max-width decoration)
         :tab-gap (decoration-tab-gap decoration)
         :bar-position (decoration-bar-position decoration)))
+
+(defun decoration-total-border-width (decoration)
+  "The space DECORATION's inner and outer border rings take on each side, in layout pixels.
+
+A frame's content rectangle insets by the sum of the inner :BORDER-WIDTH and the
+optional :OUTER-BORDER-WIDTH, and the bar spans the frame's width inside both rings."
+  (+ (max 0 (decoration-border-width decoration))
+     (max 0 (decoration-outer-border-width decoration))))
 
 (defun decoration-over (base overrides)
   "The decoration BASE is, with every key in OVERRIDES replaced by its value.
@@ -454,9 +474,9 @@ tested against, so a tab cannot look one width and be clicked at another."
   "The scene nodes one frame draws its decoration with.
 
 SHADOW is the soft shadow behind the frame, hidden when the decoration draws none;
-BACKGROUND is the rounded rectangle behind the frame's contents; BORDER is the same
-rectangle stroked, the frame's visible edge; TITLE is the text node a one-client bar
-draws; TABS is an alist from client to that client's text node, used when the frame holds
+BACKGROUND is the rounded rectangle behind the frame's contents; OUTER-BORDER is the
+optional outer ring stroked at the frame's edge; BORDER is the inner ring stroked
+inside it, the frame's visible edge; TITLE is the text node a one-client bar draws; TABS is an alist from client to that client's text node, used when the frame holds
 several; HIGHLIGHT is the accent under the shown tab.  ANCHOR is the client node the
 block is placed beneath, so the block follows the tab the frame shows.  RECT, ACTIVE,
 VISIBLE and DECORATION are the values the last drawing used, which is what lets a commit
@@ -465,6 +485,7 @@ belong to."
   (scene nil)
   (shadow nil)
   (background nil)
+  (outer-border nil)
   (border nil)
   (title nil)
   (tabs nil)
@@ -497,18 +518,21 @@ node record."
            :scene scene
            :shadow (scene:make-shadow-node 1 1 0)
            :background (scene:make-rect-node 1 1 0)
+           :outer-border (scene:make-rect-node 1 1 0 :thickness 1)
            :border (scene:make-rect-node 1 1 0 :thickness 1)
            :title (scene:make-text-node "")
            :highlight (scene:make-rect-node 1 1 0)
            :shade (scene:make-rect-node 1 1 0))))
     (dolist (node (list (frame-decoration-nodes-shadow nodes)
                         (frame-decoration-nodes-background nodes)
+                        (frame-decoration-nodes-outer-border nodes)
                         (frame-decoration-nodes-border nodes)
                         (frame-decoration-nodes-title nodes)
                         (frame-decoration-nodes-highlight nodes)
                         (frame-decoration-nodes-shade nodes)))
       (setf (scene:node-hit-test-p node) nil))
     (setf (scene:node-visible-p (frame-decoration-nodes-shadow nodes)) nil
+          (scene:node-visible-p (frame-decoration-nodes-outer-border nodes)) nil
           (scene:node-visible-p (frame-decoration-nodes-shade nodes)) nil
           (scene:node-opacity (frame-decoration-nodes-shade nodes)) 0d0)
     nodes))
@@ -534,6 +558,7 @@ what the person sees.  Returns NODES."
   (let* ((scene (frame-decoration-nodes-scene nodes))
          (shadow (frame-decoration-nodes-shadow nodes))
          (background (frame-decoration-nodes-background nodes))
+         (outer-border (frame-decoration-nodes-outer-border nodes))
          (border (frame-decoration-nodes-border nodes))
          (title (frame-decoration-nodes-title nodes))
          (tabs (mapcar #'cdr (frame-decoration-nodes-tabs nodes)))
@@ -541,16 +566,18 @@ what the person sees.  Returns NODES."
     (cond
       (anchor
        ;; Beneath a node is inserted immediately before it, so the order of insertion is
-       ;; the order of drawing; the border is placed separately, above the client.
+       ;; the order of drawing; the two border rings are placed separately, above the
+       ;; client, outer then inner so the inner edge is drawn over the outer.
        (dolist (node (append (list shadow background title) tabs (list highlight)))
          (scene:scene-place-node-below scene node :below anchor))
-       (scene:scene-place-node-above scene border :above anchor))
+       (scene:scene-place-node-above scene outer-border :above anchor)
+       (scene:scene-place-node-above scene border :above outer-border))
       (t
        ;; No client to hang the chrome on: the whole block sits at the bottom of the
        ;; stack, and each insertion there goes beneath the last, so it is placed in
        ;; reverse.
-       (dolist (node (reverse (append (list shadow background border title) tabs
-                                      (list highlight))))
+       (dolist (node (reverse (append (list shadow background outer-border border title)
+                                      tabs (list highlight))))
          (scene:scene-place-node-below scene node))))
     (setf (frame-decoration-nodes-anchor nodes) anchor))
   nodes)
@@ -624,6 +651,7 @@ client, the shown one accented and the rest in the inactive title colour.  Retur
 FRAME."
   (let* ((nodes (decoration-nodes frame scene))
          (background (frame-decoration-nodes-background nodes))
+         (outer-border-node (frame-decoration-nodes-outer-border nodes))
          (border-node (frame-decoration-nodes-border nodes))
          (title (frame-decoration-nodes-title nodes))
          (highlight (frame-decoration-nodes-highlight nodes))
@@ -641,9 +669,11 @@ FRAME."
                                  (and (srv:surface-mapped-p shown)
                                       (srv:surface-current-buffer shown) t)))))
          (border (max 0 (decoration-border-width decoration)))
+         (outer-border (max 0 (decoration-outer-border-width decoration)))
          (border-colour (if active
                             (decoration-border-active decoration)
                             (decoration-border-inactive decoration)))
+         (outer-border-colour (decoration-outer-border-colour decoration))
          (background-colour (if active
                                 (decoration-background-active decoration)
                                 (decoration-background-inactive decoration)))
@@ -696,9 +726,17 @@ FRAME."
     (set-decoration-rect background x y width height background-colour on-screen-p
                          :radius radius
                          :blur (if shown (effective-blur-radius compositor decoration) 0))
-    (set-decoration-rect border-node x y width height border-colour
+    (set-decoration-rect outer-border-node x y width height outer-border-colour
+                         (and on-screen-p (plusp outer-border))
+                         :radius radius :thickness outer-border)
+    (set-decoration-rect border-node
+                         (+ x outer-border) (+ y outer-border)
+                         (max 1 (- width (* 2 outer-border)))
+                         (max 1 (- height (* 2 outer-border)))
+                         border-colour
                          (and on-screen-p (plusp border))
-                         :radius radius :thickness border)
+                         :radius (max 0 (- radius outer-border))
+                         :thickness border)
     (let ((shade-node (frame-decoration-nodes-shade nodes)))
       (when shade-node
         (let ((content (or content-rect
@@ -708,9 +746,10 @@ FRAME."
             (if (and on-screen-p shown anchor (plusp dim))
                 (progn
                   ;; The shade sits directly above the client so it darkens content
-                  ;; without darkening the border, with the border above it.
+                  ;; without darkening the border rings, with both rings above it.
                   (scene:scene-place-node-above scene shade-node :above anchor)
-                  (scene:scene-place-node-above scene border-node :above shade-node)
+                  (scene:scene-place-node-above scene outer-border-node :above shade-node)
+                  (scene:scene-place-node-above scene border-node :above outer-border-node)
                   (set-decoration-rect shade-node content-x content-y
                                        content-width content-height
                                        (logior (ash (round (* 255 (max 0d0 (min 1d0 dim))))
@@ -823,6 +862,7 @@ FRAME."
     (when nodes
       (dolist (node (append (list (frame-decoration-nodes-shadow nodes)
                                   (frame-decoration-nodes-background nodes)
+                                  (frame-decoration-nodes-outer-border nodes)
                                   (frame-decoration-nodes-border nodes)
                                   (frame-decoration-nodes-title nodes)
                                   (frame-decoration-nodes-highlight nodes)
@@ -843,6 +883,7 @@ that closes and reopens windows would collect them.  Idempotent.  Returns FRAME.
     (when nodes
       (dolist (node (append (list (frame-decoration-nodes-shadow nodes)
                                   (frame-decoration-nodes-background nodes)
+                                  (frame-decoration-nodes-outer-border nodes)
                                   (frame-decoration-nodes-border nodes)
                                   (frame-decoration-nodes-title nodes)
                                   (frame-decoration-nodes-highlight nodes)
@@ -887,9 +928,10 @@ been drawn.  Returns FRAME."
 (defun set-decoration (&rest options)
   "Set the chrome every frame starts from and return the plist it used.
 
-OPTIONS are the keys MAKE-DECORATION takes -- :border-width, :radius, colours such as
-\"#4c7899\", :shadow-enabled, :shadow-blur (:shadow-softness), :bar, :title-align,
-:bar-height and the rest -- plus :client-side, which asks the session to expect its
+OPTIONS are the keys MAKE-DECORATION takes -- :border-width, :outer-border-width,
+:outer-border-colour, :radius, colours such as \"#4c7899\", :shadow-enabled,
+:shadow-blur (:shadow-softness), :bar, :title-align, :bar-height and the rest -- plus
+:client-side, which asks the session to expect its
 clients to draw their own decorations, and :prefer-no-csd, which asks every window to
 leave its decorations to the compositor.  :client-side wins when a file sets both.  :BAR
 accepts :auto, :negotiated, :always and :never, with Umbriel's :on, :forced and :off as

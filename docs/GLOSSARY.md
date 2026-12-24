@@ -446,6 +446,10 @@ _Avoid_: rule (unqualified)
 The chrome rattoon draws for a **Frame** — border, background, bar or tab strip, shadow and blur — configured per session and overridable by a **Window rule**; the **Drag opacity** fades the frame's window and chrome while a move grab carries it.
 _Avoid_: chrome, frame (for the drawn border)
 
+**Outer border**:
+The optional second ring outside a **Frame**'s inner border, configured by `:outer-border-width` and `:outer-border-colour`; both rings are part of the client's inset, and a **Window rule** can override them.
+_Avoid_: second border, frame outline
+
 **Drag opacity**:
 The `:drag-opacity` factor between 0 and 1 that multiplies a **Window**'s resting opacity, rule opacity included, while a move grab drags it; one leaves it at full opacity.
 _Avoid_: move opacity, drag alpha

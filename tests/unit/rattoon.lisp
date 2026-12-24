@@ -2094,15 +2094,16 @@ the group and the frame of each column."
                                    (rattoon::frame-decoration-nodes-title deco)
                                    (rattoon::frame-decoration-nodes-highlight deco)
                                    (cf:surface-scene-node client)
+                                   (rattoon::frame-decoration-nodes-outer-border deco)
                                    (rattoon::frame-decoration-nodes-border deco)))))))
           (dolist (frame (rattoon:container-frames
                           (rattoon:workspace-frames group)))
             (let ((block (funcall block-of frame)))
               (ok (and (every #'identity block)
                        (equal block
-                              (loop for i from (first block) below (+ (first block) 5)
+                              (loop for i from (first block) below (+ (first block) 6)
                                     collect i)))
-                  "every frame's chrome and border surround its client in the stack")))
+                  "every frame's chrome and both border rings surround its client in the stack")))
           (let ((middle-client (cf:surface-scene-node middle)))
             (ok (> (position middle-client children)
                    (apply #'max
@@ -5634,6 +5635,48 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
         "the middle of the top border is still drawn")
     (ok (= #xFF101010 (cf:frame-pixel compositor 200 100))
         "and the frame's background is inside")))
+
+(deftest a-configured-outer-border-is-a-second-ring
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 2 :outer-border-width 3 :radius 0
+  :bar :never :border-active \"#ff0000\" :border-inactive \"#ff0000\"
+  :outer-border-colour \"#00ff00\"
+  :background-active \"#101010\" :background-inactive \"#101010\")")
+    (rattoon:apply-layout compositor)
+    (cf:inject-pointer-motion compositor 350 250)
+    (cf:render-frame compositor)
+    (ok (= #xFF00FF00 (cf:frame-pixel compositor 0 100))
+        "the outer ring is drawn at the frame's edge")
+    (ok (= #xFF00FF00 (cf:frame-pixel compositor 2 100))
+        "and is three pixels wide")
+    (ok (= #xFFFF0000 (cf:frame-pixel compositor 3 100))
+        "the inner border ring starts inside it")
+    (ok (= #xFFFF0000 (cf:frame-pixel compositor 4 100))
+        "and is two pixels wide")
+    (ok (= #xFF101010 (cf:frame-pixel compositor 5 100))
+        "the background is inside both rings")))
+
+(deftest an-outer-border-insets-the-content-and-a-rule-overrides-it
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 2 :outer-border-width 3
+  :bar :always :bar-height 20 :bar-position :top)
+(add-window-rule :app-id \"demo\"
+  :decoration '(:outer-border-width 4 :outer-border-colour \"#0000ff\"))")
+    (multiple-value-bind (surface) (fake-window compositor :app-id "demo")
+      (rattoon:apply-layout compositor)
+      (let ((decoration (rattoon:frame-decoration
+                         (rattoon:window-frame surface compositor))))
+        (ok (= 4 (rattoon:decoration-outer-border-width decoration))
+            "a window rule overrides the outer border width")
+        (ok (= #xFF0000FF (rattoon:decoration-outer-border-colour decoration))
+            "and its colour")
+        (ok (equal '(6 26) (node-position surface))
+            "the client is inset by both rings and the bar")
+        (let ((bar (rattoon::frame-bar-rect decoration 0 0 400 300)))
+          (ok (equal '(6 6 388 20) bar)
+              "the bar spans the frame's width inside both rings"))))))
 
 (deftest a-hidden-group-takes-its-chrome-with-it
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 2)

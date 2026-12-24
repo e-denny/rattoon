@@ -2618,8 +2618,9 @@ The decoration aliases -- :SHADOW-SOFTNESS for :SHADOW-BLUR and Umbriel's :ON, :
 and :OFF title bar modes -- are normalized first.  A :DRAG-OPACITY value is checked
 here, so SET-DECORATION and a window rule's :DECORATION plist both refuse a value
 outside 0..1 before the frame draws with it.  A :BLUR value is a non-negative radius in
-layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative softness;
-:BAR must be a known mode and :TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT."
+layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative softness; an
+:OUTER-BORDER-WIDTH is a non-negative integer; :BAR must be a known mode and
+:TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT."
   (let ((plist (canonical-decoration-plist plist)))
     (loop for (key value) on plist by #'cddr
           append (list key
@@ -2634,6 +2635,11 @@ layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative soft
                                 (t
                                  (error ":blur must be a non-negative number of layout pixels, not ~S"
                                         value))))
+                         (:outer-border-width
+                          (if (and (integerp value) (not (minusp value)))
+                              value
+                              (error ":outer-border-width must be a non-negative integer number of layout pixels, not ~S"
+                                     value)))
                          (:shadow-enabled (and value t))
                          (:shadow-blur
                           (if (and (realp value) (not (minusp value)))

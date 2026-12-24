@@ -568,7 +568,7 @@ FRAMES, when given, is the list SHOWN-FRAMES returned for the caller's event."
                  (floating (movable-floating-frame-p group frame))
                  (edges (and floating (floating-edges rect x y)))
                  (chrome (or (decoration-bar-drawn-p decoration)
-                             (plusp (decoration-border-width decoration))))
+                             (plusp (decoration-total-border-width decoration))))
                  (corner (and edges
                               (or (member :left edges) (member :right edges))
                               (or (member :top edges) (member :bottom edges))))

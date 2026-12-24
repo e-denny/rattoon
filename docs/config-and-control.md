@@ -1272,7 +1272,7 @@ with an optional `:group` and both no-ops where there is nothing to merge or spl
 scrolling column is not animated; workspace switches crossfade and the overview animates,
 which is `SET-ANIMATIONS` (D251).
 
-### 5.8 Decorations: borders, titles and tabs (D163, D164, D298, D299)
+### 5.8 Decorations: borders, titles and tabs (D163, D164, D298, D299, D302)
 
 **Status:** design accepted and implemented.  `SET-DECORATION` and `ADD-WINDOW-RULE`'s
 `:decoration` plist are the chrome and its per-window overrides; the content inset, the rounded
@@ -1300,6 +1300,8 @@ windows show each window's own chrome and border (D249).
 
 ```lisp
 (set-decoration :border-width 2
+            :outer-border-width 2           ; optional second ring, part of the inset
+            :outer-border-colour "#1a1a1f"
             :border-active "#4a90d9"        ; CSS order: #RRGGBB or #RRGGBBAA
             :border-inactive "#2a2a2a"
             :radius 8
@@ -1349,6 +1351,14 @@ windows show each window's own chrome and border (D249).
   omitted and the docs call out the difference.
 - **Per-rule overrides.**  Every key above may also appear in a rule's `:decoration` plist, and the first matching
   rule wins (D157).  A rule with `:border-width 0` and `:radius 0` is a borderless window.
+- **`:outer-border-width` and `:outer-border-colour`** draw a second ring outside the
+  inner border with its own colour, following the frame's rectangle and corner radius
+  (D302).  The outer ring is one colour for focused and unfocused frames; the inner
+  ring keeps `:border-active` and `:border-inactive`.  Both rings are the client's
+  inset, so the content rectangle and bar sit inside their total width, and a window
+  rule's `:decoration` plist can override either key.  The width defaults to 0 (no outer
+  ring) and a negative or non-integer width is refused; the colour defaults to
+  `#2a2a2a`.
 - **Rounded corners** apply to the frame's background, its border and the client inside it:
   the background is a rounded rectangle, the border is the same shape stroked, and the
   client is clipped to the frame's inner radius (radius minus border width) on the corners

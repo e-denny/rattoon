@@ -531,14 +531,15 @@ its own window, and answering NIL leaves its whole buffer drawn."
 (defun window-clip-radii (frame)
   "Four corner radii for FRAME's client clip, as (TL TR BR BL) in layout pixels, or NIL.
 
-The frame's background and border are rounded by DECORATION-RADIUS, and the client's
-inner rectangle meets the frame's inner border radius, MAX(0 RADIUS - BORDER-WIDTH).
+The frame's background and border rings are rounded by DECORATION-RADIUS, and the
+client's inner rectangle meets the frame's inner border radius, MAX(0 RADIUS minus the
+inner and outer border widths).
 A bar takes the top or bottom corners out of the client's outline -- the bar's own
 background is square there -- so only the corners the content rectangle actually shares
 with the frame are rounded.  A square decoration answers NIL, leaving the old square
 clip and its pixels untouched (D257)."
   (let* ((decoration (frame-drawing-decoration frame))
-         (border (max 0 (decoration-border-width decoration)))
+         (border (decoration-total-border-width decoration))
          (radius (max 0 (- (decoration-radius decoration) border))))
     (when (plusp radius)
       (cond

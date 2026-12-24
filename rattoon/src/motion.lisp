@@ -120,6 +120,7 @@ stretch together; the node's own scale and opacity are left at their captured va
     (when nodes
       (append (list (frame-decoration-nodes-shadow nodes)
                     (frame-decoration-nodes-background nodes)
+                    (frame-decoration-nodes-outer-border nodes)
                     (frame-decoration-nodes-border nodes)
                     (frame-decoration-nodes-title nodes)
                     (frame-decoration-nodes-highlight nodes)

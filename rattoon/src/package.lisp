@@ -463,6 +463,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:decoration-over
    #:parse-colour
    #:decoration-border-width
+   #:decoration-outer-border-width
+   #:decoration-outer-border-colour
    #:decoration-border-active
    #:decoration-border-inactive
    #:decoration-radius

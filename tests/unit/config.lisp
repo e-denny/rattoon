@@ -383,6 +383,39 @@
       (ok (eq :left (rattoon:decoration-title-align decoration))
           "and left title alignment"))))
 
+(deftest outer-border-is-validated-and-reset
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-decoration :border-width 2 :outer-border-width 5
+                                :outer-border-colour \"#112233\")")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (= 5 (rattoon:decoration-outer-border-width decoration))
+          "the outer border width is kept on the decoration")
+      (ok (= #xFF112233 (rattoon:decoration-outer-border-colour decoration))
+          "and its colour is parsed as a renderer colour"))
+    (let ((condition (load-fails compositor "(set-decoration :outer-border-width -1)")))
+      (ok (search "outer-border-width" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a negative outer border width is refused naming the option"))
+    (let ((condition (load-fails compositor "(set-decoration :outer-border-width \"wide\")")))
+      (ok (search "outer-border-width" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a non-integer outer border width is refused too"))
+    (load-text compositor
+               "(add-window-rule :app-id \"demo\"
+                  :decoration '(:outer-border-width 7 :outer-border-colour \"#445566\"))")
+    (let ((decoration (getf (first (rattoon:compositor-rules compositor)) :decoration)))
+      (ok (= 7 (getf decoration :outer-border-width))
+          "a window rule can override the outer border width")
+      (ok (= #xFF445566 (getf decoration :outer-border-colour))
+          "and its colour"))
+    (load-text compositor "(set-decoration :border-width 1)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (zerop (rattoon:decoration-outer-border-width decoration))
+          "a reload restores the zero outer border default")
+      (ok (= #xFF2A2A2A (rattoon:decoration-outer-border-colour decoration))
+          "and the default outer border colour"))))
+
 (deftest blur-policy-is-validated-and-reset
   (with-compositor (compositor)
     (load-text compositor "(set-blur :enabled t :radius 8)")

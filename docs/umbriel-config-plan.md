@@ -16,8 +16,11 @@ implemented and verified in D301
 (`docs/adr/0301-shadow-switch-title-bar-modes-and-alignment.md`) for the shadow
 `:enabled` switch and `:shadow-softness` alias, the `:bar` `:negotiated` mode with
 Umbriel's `:on`/`:forced`/`:off` names, and `:title-align`; title-bar buttons and their
-colour set remain deferred until the decoration node model supports them. The rest of the
-phases below are not started. Phase 0's remaining decisions (rule merge semantics,
+colour set remain deferred until the decoration node model supports them. Phase 2.1 now
+also implements the outer border ring in D302
+(`docs/adr/0302-an-outer-border-ring-is-part-of-the-frames-inset.md`); its corner-shape
+and opaque-fullscreen parts remain deferred for renderer/fullscreen work. The rest of
+the phases below are not started. Phase 0's remaining decisions (rule merge semantics,
 workspace model mapping, `Mod` alias, and the scope of later phases) are still open;
 each slice needs explicit selection and design confirmation before implementation.
 
@@ -168,7 +171,7 @@ rattoon does not have yet.
 |---|---|---|
 | `appearance.prefer_no_csd` | `set-decoration :prefer-no-csd t` answers server-side; `:client-side t` keeps precedence (D298; default agrees with client, unlike Umbriel's true) | yes |
 | `appearance.border_width` | `:border-width` | yes |
-| `appearance.outer_border_width` | — | no; deferred render/layout slice |
+| `appearance.outer_border_width` | `:outer-border-width :outer-border-colour` | yes (D302; default width 0 preserves single-border picture) |
 | `appearance.corner_radius` | `:radius` | yes |
 | `appearance.corner_shape` (`smooth`/`circular`) | — | no; deferred renderer slice |
 | `appearance.drag_opacity` | `:drag-opacity` on move grabs (D298; default 1.0, resize drags not faded) | yes |
@@ -183,7 +186,7 @@ rattoon does not have yet.
 | `appearance.tab_bar.*` (`position`, `attach`, `height`, `font`, `padding`, `tab_gap`, `gap`, `corner_radius`, `title_format`, `title_align`, `visible`, `hide_when_single`, `max_tabs`, `overflow`) | `:bar-position` (top/bottom), `:tab-max-width`, `:tab-gap`, colours | partial; most tab-bar options missing |
 | `colors.tab_bar.*` | active/inactive title colours only | partial |
 | `colors` top-level (`background`, `text_primary`, `text_muted`, `accent_primary`, `accent_secondary`, `warning`, `error`, `insert_hint`, `backdrop`, `shadow`) | mostly fixed constants across the UI/overview | no global palette setter |
-| `colors.border` (`focused`, `unfocused`, `outer`) | `:border-active`, `:border-inactive` | partial; outer missing |
+| `colors.border` (`focused`, `unfocused`, `outer`) | `:border-active`, `:border-inactive`, `:outer-border-colour` | yes (D302 for outer) |
 | `colors.overview` (`background_tint`, `workspace_background`, `badge`) | fixed overview constants | no |
 
 ### 1.5 Layouts, tabs, workspaces
@@ -368,7 +371,7 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
 
 ### Phase 2 — Appearance and colours (extend `set-decoration`, add colour setter)
 
-1. [ ] **Window chrome — PARTIAL (D298 for `:drag-opacity` and `:prefer-no-csd`).**
+1. [ ] **Window chrome — PARTIAL (D298 for `:drag-opacity` and `:prefer-no-csd`; D302 for `:outer-border-width`).**
    - [x] **`:drag-opacity` — DONE (D298, verified; ADR 0298).** A decoration value in
      `0..1` defaulting to 1 (preserving rattoon behaviour, unlike Umbriel's 0.75).
      Move grabs fade the frame's visual nodes to resting opacity times the factor:
@@ -382,11 +385,20 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      NIL keeps agreeing with each client's request.  `:client-side t` wins when both are
      set.  It is a session key, not a rule key, and `set-decoration` re-answers windows
      already on screen.  Reload clears it beside the existing `:client-side` reset.
-   - [ ] **`:outer-border-width`, `:corner-shape` (`:smooth`/`:circular`),
-     `:opaque-fullscreen` — NOT STARTED.** Outer border needs a second ring and layout
-     spacing/colour work; smooth corners need GLES2 and pixman corner-distance changes;
-     opaque fullscreen needs rattoon fullscreen-layout/backdrop semantics.  Keep as
-     separate slices.
+   - [x] **`:outer-border-width` — DONE (D302, verified; ADR 0302).** `:outer-border-width`
+     (non-negative integer, default 0) and `:outer-border-colour` (default `#2a2a2a`) draw
+     a second ring outside the inner border, with the outer colour static across focus.
+     Both rings are part of the client's inset (`decoration-total-border-width`), the bar
+     spans inside both rings, the inner ring is inset and its radius reduced by the outer
+     width, and the client clip radius subtracts both widths.  Both keys are rule-
+     overridable via `:decoration` and reset on reload.  Tests added by D302: 1 in
+     `wayland.test.config` and 2 in `wayland.test.rattoon`; targeted run 2 suites, 389
+     tests, 0 failed, 0 skipped.  Full suite and load/purity/check-config evidence are in
+     ADR 0302.
+   - [ ] **`:corner-shape` (`:smooth`/`:circular`) — NOT STARTED.** Smooth corners need
+     GLES2 and pixman corner-distance changes.
+   - [ ] **`:opaque-fullscreen` — NOT STARTED.** Opaque fullscreen needs rattoon
+     fullscreen-layout/backdrop semantics.
    - [x] Tests added by D298: 3 in `wayland.test.rattoon` and 1 in `wayland.test.config`;
      targeted run 2 suites, 377 tests, 0 failed, 0 skipped.  Full suite and load/purity
      evidence are in ADR 0298.
@@ -626,20 +638,21 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0301-shadow-switch-title-bar-modes-and-alignment.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0302-an-outer-border-ring-is-part-of-the-frames-inset.md`
+   for the Phase 2.1 outer border; `0301-shadow-switch-title-bar-modes-and-alignment.md`
    for the Phase 2.3 shadow/title-bar subset; `0299-blur-is-a-session-policy-with-a-master-switch.md`
    for the Phase 2.2 blur subset; `0298-window-drag-opacity-and-server-side-decoration-preference.md`
-   for Phase 2.1; `0297-display-features-are-output-policy.md` for Phase 1.2;
-   `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1), then this file's
-   status and open decisions.
-2. Check `git status`/`git log` for whether D296–D301 and this plan document are
-   committed; at the time of writing D301 is the latest slice.
+   for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
+   for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
+   then this file's status and open decisions.
+2. Check `git status`/`git log` for whether D296–D302 and this plan document are
+   committed; at the time of writing D302 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D301 is the latest existing number; the next is
-   D302), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D302 is the latest existing number; the next is
+   D303), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -649,8 +662,8 @@ Suggested next slices (small, testable, high value):
 
 1. Phase 2.4 tab-bar config (title format, visible/hide-when-single, max-tabs and the
    tab-bar colour table; overflow scrolling needs rendering work) or Phase 2.5 colour
-   setter; or the Phase 2.1 remainder (outer border, corner shape and opaque fullscreen)
-   as its own render/fullscreen slices.
+   setter; or the remaining Phase 2.1 parts (corner shape and opaque fullscreen) as their
+   own renderer/fullscreen slices.
 2. Phase 3.1 layout options that only need arithmetic (dwindle preserve-split/
    new-toward-cursor, master position/new-on-top/new-becomes-master, scrolling centering
    options).
