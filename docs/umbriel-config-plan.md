@@ -22,12 +22,15 @@ implemented and verified in D301
 `:enabled` switch and `:shadow-softness` alias, the `:bar` `:negotiated` mode with
 Umbriel's `:on`/`:forced`/`:off` names, and `:title-align`; title-bar buttons and their
 colour set remain deferred until the decoration node model supports them. Phase 2.4 is
-partially implemented: `:title-align` landed in D301, `:title-format`, `:visible` and
+complete through D307: `:title-align` landed in D301, `:title-format`, `:visible` and
 `:hide-when-single` in D305
-(`docs/adr/0305-tab-label-format-and-bar-visibility.md`), and `:max-tabs` and `:overflow`
-in D306 (`docs/adr/0306-tab-overflow-scrolls-or-shrinks-the-strip.md`); the remaining
-tab-bar geometry and colour options need rendering work. The rest of the phases below are
-not started.
+(`docs/adr/0305-tab-label-format-and-bar-visibility.md`), `:max-tabs` and `:overflow`
+in D306 (`docs/adr/0306-tab-overflow-scrolls-or-shrinks-the-strip.md`), and `:attach`,
+`:gap` and the tab-bar colour table in D307
+(`docs/adr/0307-a-tab-bar-attaches-separates-and-colours-its-slots.md`); the urgent
+tab-bar colours are refused until rattoon tracks urgency for hidden tabs, and
+`:tab-bar-padding`, `:tab-bar-corner-radius` and side bars remain gaps in the matrix.
+The rest of the phases below are not started.
 Phase 0's remaining decisions (rule merge semantics, workspace model mapping, `Mod`
 alias, and the scope of later phases) are still open; each slice needs explicit selection
 and design confirmation before implementation.
@@ -63,11 +66,15 @@ Rat-toon's current config surface (for reference):
 - `set-pointer` `:accel-speed :accel-profile :natural-scroll :focus-follows-mouse
   :focus-delay`; `set-drag-modifier`.
 - `set-cursor` `:size :theme`.
-- `set-decoration` `:border-width :radius :border-active :border-inactive :blur
-  :drag-opacity :shadow-blur :shadow-colour :shadow-x :shadow-y :background-active
-  :background-inactive :bar :bar-height :bar-font :title-colour-active
-  :title-colour-inactive :tab-max-width :tab-gap :bar-position :client-side
-  :prefer-no-csd` (D298 adds `:drag-opacity` and `:prefer-no-csd`).
+- `set-decoration` `:border-width :outer-border-width :outer-border-colour :radius
+  :corner-shape :border-active :border-inactive :blur :drag-opacity :opaque-fullscreen
+  :shadow-enabled :shadow-blur :shadow-colour :shadow-x :shadow-y
+  :background-active :background-inactive :bar :bar-height :bar-font
+  :title-colour-active :title-colour-inactive :title-align :title-format
+  :tab-max-width :tab-gap :max-tabs :overflow :visible :hide-when-single
+  :bar-position :attach :gap :tab-bar-background :tab-bar-text :tab-bar-active
+  :tab-bar-active-text :tab-bar-active-unfocused :tab-bar-active-unfocused-text
+  :tab-bar-gap :client-side :prefer-no-csd`.
 - `set-default-layout`, `set-workspace-layout`, `set-group-layout`, `define-region`
   (`:output :grouping :lifecycle :minimum :groups :workspace-count :layout`),
   `define-split`, `set-gaps` (`:width :margin`); layout options:
@@ -191,8 +198,8 @@ rattoon does not have yet.
 | `appearance.title_bar.title_align` | `:title-align` (`:left`/`:center`/`:right`, also applied to tab titles) | yes (D301; default `:left`, unlike Umbriel's tab-bar center) |
 | `appearance.title_bar.button_position`, `buttons`, `button_size`, `button_gap`, `button_padding`, `button_corner_radius`, `button_glyph`, `button_glyph_size`, `button_glyph_stroke`, `button_background` | — | **no**: rattoon draws no title-bar buttons |
 | `colors.title_bar.*` (background/text/close/maximize/minimize + glyph/hover) | active/inactive background + title colours only | partial; button/glyph colours missing |
-| `appearance.tab_bar.*` (`position`, `attach`, `height`, `font`, `padding`, `tab_gap`, `gap`, `corner_radius`, `title_format`, `title_align`, `visible`, `hide_when_single`, `max_tabs`, `overflow`) | `:bar-position` (top/bottom), `:bar-height`, `:bar-font`, `:tab-max-width`, `:tab-gap`, `:title-align`, `:title-format`, `:visible`, `:hide-when-single`, `:max-tabs`, `:overflow` (D301, D305, D306); colours | partial; attach, gap and tab-bar colours missing |
-| `colors.tab_bar.*` | active/inactive title colours only | partial |
+| `appearance.tab_bar.*` (`position`, `attach`, `height`, `font`, `padding`, `tab_gap`, `gap`, `corner_radius`, `title_format`, `title_align`, `visible`, `hide_when_single`, `max_tabs`, `overflow`) | `:bar-position` (top/bottom), `:bar-height`, `:bar-font`, `:tab-max-width`, `:tab-gap`, `:title-align`, `:title-format`, `:visible`, `:hide-when-single`, `:max-tabs`, `:overflow`, `:attach`, `:gap` (D301, D305, D306, D307); tab-bar colours | partial; `:tab-bar-padding`, `:tab-bar-corner-radius` and side `:left`/`:right` positions missing |
+| `colors.tab_bar.*` | `:tab-bar-background`, `:tab-bar-text`, `:tab-bar-active`, `:tab-bar-active-text`, `:tab-bar-active-unfocused`, `:tab-bar-active-unfocused-text`, `:tab-bar-gap` (D307) | partial; urgent colours refused until rattoon tracks urgency for hidden tabs |
 | `colors` top-level (`background`, `text_primary`, `text_muted`, `accent_primary`, `accent_secondary`, `warning`, `error`, `insert_hint`, `backdrop`, `shadow`) | mostly fixed constants across the UI/overview | no global palette setter |
 | `colors.border` (`focused`, `unfocused`, `outer`) | `:border-active`, `:border-inactive`, `:outer-border-colour` | yes (D302 for outer) |
 | `colors.overview` (`background_tint`, `workspace_background`, `badge`) | fixed overview constants | no |
@@ -465,7 +472,7 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
    - [x] Tests added by D301: 1 in `wayland.test.config` and 3 in
      `wayland.test.rattoon`; targeted run 2 suites, 386 tests, 0 failed, 0 skipped. Full
      suite and load/purity/check-config evidence are in ADR 0301.
-4. [ ] **Tab bar — PARTIAL (D301 for `:title-align`; D305 for `:title-format`, `:visible` and `:hide-when-single`; D306 for `:max-tabs` and `:overflow`).**
+4. [x] **Tab bar — DONE (D301 for `:title-align`; D305 for `:title-format`, `:visible` and `:hide-when-single`; D306 for `:max-tabs` and `:overflow`; D307 for `:attach`, `:gap` and the tab-bar colour table; urgent colours deferred until urgency is tracked).**
    - [x] **`:title-align` — DONE (D301, verified; ADR 0301).** Shared with the bar title:
      `:left` (default), `:center` or `:right`, applied per tab slot.
    - [x] **`:title-format`, `:visible` and `:hide-when-single` — DONE (D305, verified; ADR 0305).**
@@ -489,8 +496,21 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      Umbriel does. Tests added by D306: 1 in `wayland.test.config` and 1 in
      `wayland.test.rattoon`; targeted run 2 suites, 399 tests, 0 failed, 0 skipped; see
      ADR 0306 for full-suite evidence.
-   - [ ] Tab options remaining: `:attach`, `:gap`; tab-bar colour table. These need
-     rendering work (bar geometry and slot colours).
+   - [x] **`:attach`, `:gap` and the tab-bar colour table — DONE (D307, verified; ADR 0307).**
+     `:attach` is `:framed` (the default preserving rattoon's previous picture),
+     `:joined` or `:none`, and `:gap` (-1..500, -1 follows the layout gap) separates a
+     `:none` bar from its window. A joined or none bar spans the frame's full width
+     outside the border rings, with the window background, border rings and shadow
+     around the window alone; a `-1` gap resolves to the group layout's gap when the
+     frame's decoration is settled. The `:tab-bar-background`, `:tab-bar-text`,
+     `:tab-bar-active`, `:tab-bar-active-text`, `:tab-bar-active-unfocused`,
+     `:tab-bar-active-unfocused-text` and `:tab-bar-gap` keys default to nil and paint
+     tab slot fills, labels and strip gaps by state (nil keeps the previous frame or
+     title colour and draws no slot fill; a coloured active slot replaces the accent
+     line). `:tab-bar-urgent` and `:tab-bar-urgent-text` are refused by name until
+     rattoon tracks urgency for hidden tabs. Tests added by D307: 1 in
+     `wayland.test.config` and 2 in `wayland.test.rattoon`; targeted run 2 suites, 402
+     tests, 0 failed, 0 skipped; see ADR 0307 for full-suite evidence.
 5. [ ] **Colour setter**
    - [ ] Add one setter (or extend `set-decoration`) for the shared palette: background,
      text_primary, text_muted, accents, warning, error, insert_hint, backdrop, shadow,
@@ -682,8 +702,9 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0306-tab-overflow-scrolls-or-shrinks-the-strip.md`
-   for the Phase 2.4 tab overflow subset; `0305-tab-label-format-and-bar-visibility.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0307-a-tab-bar-attaches-separates-and-colours-its-slots.md`
+   for the Phase 2.4 attach/gap and tab-bar colour table; `0306-tab-overflow-scrolls-or-shrinks-the-strip.md`
+   for the tab overflow subset; `0305-tab-label-format-and-bar-visibility.md`
    for the tab label/visibility subset; `0304-fullscreen-frames-fill-the-usable-area-under-an-opaque-fullscreen-policy.md`
    for the Phase 2.1 opaque fullscreen; `0303-corner-shape-is-a-renderer-and-decoration-property.md`
    for the Phase 2.1 corner shape; `0302-an-outer-border-ring-is-part-of-the-frames-inset.md`
@@ -693,14 +714,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D306 and this plan document are
-   committed; at the time of writing D306 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D307 and this plan document are
+   committed; at the time of writing D307 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D306 is the latest existing number; the next is
-   D307), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D307 is the latest existing number; the next is
+   D308), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -708,8 +729,7 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 2.4 remaining tab-bar rendering options (`:attach`, `:gap` and the tab-bar
-   colour table) or Phase 2.5 colour setter.
+1. Phase 2.5 colour setter.
 2. Phase 3.1 layout options that only need arithmetic (dwindle preserve-split/
    new-toward-cursor, master position/new-on-top/new-becomes-master, scrolling centering
    options).

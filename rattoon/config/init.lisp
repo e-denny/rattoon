@@ -300,6 +300,15 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
             ;; :overflow :shrink                 ; :shrink narrows slots, :scroll cycles
             ;; :visible nil                      ; hide every bar; tabs keep switching
             ;; :hide-when-single t               ; hide the bar while a frame holds one window
+            ;; :attach :framed                   ; :framed inside the border, :joined at it, :none apart
+            ;; :gap -1                           ; space for :attach :none; -1 follows the layout gap
+            ;; :tab-bar-background "#1a1a1f"     ; slot of a tab that is not shown
+            ;; :tab-bar-text "#8a8a92"           ; its label
+            ;; :tab-bar-active "#7aa3ff"         ; shown tab's slot in the focused frame
+            ;; :tab-bar-active-text "#141419"    ; its label
+            ;; :tab-bar-active-unfocused "#292933"       ; shown slot in an unfocused frame
+            ;; :tab-bar-active-unfocused-text "#e8e8ea"  ; its label
+            ;; :tab-bar-gap "#0d0d10"            ; between slots of a joined or framed bar
             :bar :auto
             :bar-height 26)
 

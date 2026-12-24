@@ -114,21 +114,6 @@ stretch together; the node's own scale and opacity are left at their captured va
             (+ y (floor (- height new-height) 2))
             new-width new-height))))
 
-(defun frame-decoration-node-list (frame)
-  "The decoration nodes FRAME owns, or NIL before it has been drawn."
-  (let ((nodes (frame-decoration-nodes frame)))
-    (when nodes
-      (append (list (frame-decoration-nodes-shadow nodes)
-                    (frame-decoration-nodes-background nodes)
-                    (frame-decoration-nodes-outer-border nodes)
-                    (frame-decoration-nodes-border nodes)
-                    (frame-decoration-nodes-title nodes)
-                    (frame-decoration-nodes-previous-button nodes)
-                    (frame-decoration-nodes-next-button nodes)
-                    (frame-decoration-nodes-highlight nodes)
-                    (frame-decoration-nodes-shade nodes))
-              (mapcar #'cdr (frame-decoration-nodes-tabs nodes))))))
-
 (defun frame-visual-nodes (frame)
   "Every scene node that draws FRAME's shown window and its chrome, once each."
   (let ((nodes '()))

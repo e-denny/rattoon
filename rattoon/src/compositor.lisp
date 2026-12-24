@@ -2615,6 +2615,23 @@ is.  COMPOSITOR defaults to *COMPOSITOR*."
                                    (floor (output-height target) 2))))
     compositor))
 
+(defun config-decoration-colour (value option)
+  "VALUE as a decoration colour, or an error naming OPTION.
+
+NIL means the colour is not set (the option falls back to an existing decoration
+colour or draws no fill), an integer is an already-premultiplied renderer colour,
+and a string must be a CSS-order colour as PARSE-COLOUR reads it."
+  (cond
+    ((null value) nil)
+    ((integerp value) value)
+    ((stringp value)
+     (or (parse-colour value)
+         (error "~A must be a colour string such as \"#RRGGBB\" or NIL, not ~S"
+                option value)))
+    (t
+     (error "~A must be a colour string such as \"#RRGGBB\" or NIL, not ~S"
+            option value))))
+
 (defun config-decoration-plist (plist)
   "PLIST with a colour written as a string converted to the renderer's value.
 
@@ -2625,8 +2642,10 @@ outside 0..1 before the frame draws with it.  A :BLUR value is a non-negative ra
 layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative softness; an
 :OUTER-BORDER-WIDTH is a non-negative integer; :BAR must be a known mode,
 :TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT, :TITLE-FORMAT a string, :MAX-TABS an
-integer from 0 to 64, :OVERFLOW :SHRINK or :SCROLL, and :CORNER-SHAPE :SMOOTH or
-:CIRCULAR."
+integer from 0 to 64, :OVERFLOW :SHRINK or :SCROLL, :ATTACH :FRAMED, :JOINED or :NONE,
+:GAP an integer from -1 to 500, and :CORNER-SHAPE :SMOOTH or :CIRCULAR.  The :TAB-BAR-*
+colour table accepts a colour string, an integer or NIL; its urgent entries are refused
+until rattoon tracks an urgency state for hidden tabs."
   (let ((plist (canonical-decoration-plist plist)))
     (loop for (key value) on plist by #'cddr
           append (list key
@@ -2673,6 +2692,33 @@ integer from 0 to 64, :OVERFLOW :SHRINK or :SCROLL, and :CORNER-SHAPE :SMOOTH or
                           (or (parse-tab-overflow-value value)
                               (error ":overflow must be :shrink or :scroll, not ~S"
                                      value)))
+                         (:attach
+                          (or (parse-tab-attach-value value)
+                              (error ":attach must be :framed, :joined or :none, not ~S"
+                                     value)))
+                         (:gap
+                          (if (and (integerp value) (<= -1 value 500))
+                              value
+                              (error ":gap must be an integer from -1 to 500, not ~S"
+                                     value)))
+                         (:tab-bar-background
+                          (config-decoration-colour value :tab-bar-background))
+                         (:tab-bar-text
+                          (config-decoration-colour value :tab-bar-text))
+                         (:tab-bar-active
+                          (config-decoration-colour value :tab-bar-active))
+                         (:tab-bar-active-text
+                          (config-decoration-colour value :tab-bar-active-text))
+                         (:tab-bar-active-unfocused
+                          (config-decoration-colour value :tab-bar-active-unfocused))
+                         (:tab-bar-active-unfocused-text
+                          (config-decoration-colour value :tab-bar-active-unfocused-text))
+                         (:tab-bar-gap
+                          (config-decoration-colour value :tab-bar-gap))
+                         (:tab-bar-urgent
+                          (error ":tab-bar-urgent is not supported yet: rattoon has no urgency state for hidden tabs"))
+                         (:tab-bar-urgent-text
+                          (error ":tab-bar-urgent-text is not supported yet: rattoon has no urgency state for hidden tabs"))
                          (:visible (and value t))
                          (:hide-when-single (and value t))
                          (:corner-shape

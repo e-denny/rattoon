@@ -493,6 +493,15 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:decoration-visible
    #:decoration-hide-when-single
    #:decoration-bar-position
+   #:decoration-attach
+   #:decoration-gap
+   #:decoration-tab-bar-background
+   #:decoration-tab-bar-text
+   #:decoration-tab-bar-active
+   #:decoration-tab-bar-active-text
+   #:decoration-tab-bar-active-unfocused
+   #:decoration-tab-bar-active-unfocused-text
+   #:decoration-tab-bar-gap
    #:decoration-bar-drawn-p
    #:frame-title-text
    #:frame-tab-clients

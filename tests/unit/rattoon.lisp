@@ -2091,6 +2091,7 @@ the group and the frame of each column."
                           (client (rattoon::frame-shown-client frame)))
                      (mapcar (lambda (node) (position node children))
                              (list (rattoon::frame-decoration-nodes-background deco)
+                                   (rattoon::frame-decoration-nodes-bar-fill deco)
                                    (rattoon::frame-decoration-nodes-title deco)
                                    (rattoon::frame-decoration-nodes-previous-button deco)
                                    (rattoon::frame-decoration-nodes-next-button deco)
@@ -2103,7 +2104,7 @@ the group and the frame of each column."
             (let ((block (funcall block-of frame)))
               (ok (and (every #'identity block)
                        (equal block
-                              (loop for i from (first block) below (+ (first block) 8)
+                              (loop for i from (first block) below (+ (first block) 9)
                                     collect i)))
                   "every frame's chrome and both border rings surround its client in the stack")))
           (let ((middle-client (cf:surface-scene-node middle)))
@@ -6287,6 +6288,157 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
       (ok (null (rattoon::frame-tab-controls
                  frame (rattoon:frame-drawing-decoration frame) 0 0 400 300))
           "and draws no cycle buttons"))))
+
+(deftest tab-bar-attach-and-gap-place-the-bar-and-window
+  (let* ((framed (rattoon:make-decoration :border-width 2 :bar :always :bar-height 26))
+         (joined (rattoon:make-decoration :border-width 2 :bar :always :bar-height 26
+                                           :attach :joined))
+         (apart (rattoon:make-decoration :border-width 2 :bar :always :bar-height 26
+                                          :attach :none :gap 12))
+         (bottom (rattoon:make-decoration :border-width 2 :bar :always :bar-height 26
+                                           :bar-position :bottom
+                                           :attach :none :gap 12)))
+    (ok (equal '(2 2 796 26) (rattoon::frame-bar-rect framed 0 0 800 600))
+        "a framed bar stays inside the border")
+    (ok (equal '(0 0 800 600) (rattoon::frame-window-rect framed 0 0 800 600))
+        "and the window fills the frame")
+    (ok (equal '(0 0 800 26) (rattoon::frame-bar-rect joined 0 0 800 600))
+        "a joined bar sits outside the border and spans the frame's width")
+    (ok (equal '(0 26 800 574) (rattoon::frame-window-rect joined 0 0 800 600))
+        "touching the window without a gap")
+    (ok (equal '(2 28 796 570)
+               (multiple-value-list
+                (rattoon::frame-content-rect joined 0 0 800 600)))
+        "with the content still inset by the border")
+    (ok (equal '(0 0 800 26) (rattoon::frame-bar-rect apart 0 0 800 600))
+        "an unattached top bar sits at the frame's outer edge")
+    (ok (equal '(0 38 800 562) (rattoon::frame-window-rect apart 0 0 800 600))
+        "leaving the gap between the bar and the window")
+    (ok (equal '(2 40 796 558)
+               (multiple-value-list
+                (rattoon::frame-content-rect apart 0 0 800 600)))
+        "so the content also gives up the gap")
+    (ok (equal '(0 574 800 26) (rattoon::frame-bar-rect bottom 0 0 800 600))
+        "a bottom bar sits at the bottom outer edge")
+    (ok (equal '(0 0 800 562) (rattoon::frame-window-rect bottom 0 0 800 600))
+        "with its gap taken from the top side")
+    (ok (equal '(2 2 796 558)
+               (multiple-value-list
+                (rattoon::frame-content-rect bottom 0 0 800 600)))
+        "and the content above the bar"))
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-gaps :width 10 :margin 10)
+                        (set-decoration :border-width 2 :bar :always :bar-height 20
+                                        :attach :none :gap -1
+                                        :background-active \"#112233\"
+                                        :background-inactive \"#112233\")
+                        (add-window-rule :app-id \"demo\"
+                          :decoration '(:attach :joined :gap 12))")
+    (multiple-value-bind (plain) (fake-window compositor :app-id "plain")
+      (multiple-value-bind (demo) (fake-window compositor :app-id "demo")
+        (rattoon:apply-layout compositor)
+        (let* ((group (rattoon:current-workspace compositor))
+               (rects (rattoon::workspace-frame-rects group 0 0 800 600))
+               (plain-frame (rattoon:window-frame plain compositor))
+               (demo-frame (rattoon:window-frame demo compositor))
+               (plain-rect (rest (assoc plain-frame rects)))
+               (demo-rect (rest (assoc demo-frame rects))))
+          (ok (= 10 (rattoon:decoration-gap (rattoon:frame-decoration plain-frame)))
+              "a -1 gap resolves to the group layout's gap")
+          (ok (= (+ (second plain-rect) 2 20 10) (second (node-position plain)))
+              "so the client starts below the bar, gap and border")
+          (ok (eq :joined
+                  (rattoon:decoration-attach (rattoon:frame-decoration demo-frame)))
+              "a window rule can override the attach mode")
+          (ok (= (+ (second demo-rect) 2 20) (second (node-position demo)))
+              "and a joined bar leaves no gap")
+          (let* ((nodes (rattoon::frame-decoration-nodes plain-frame))
+                 (bar-fill (rattoon::frame-decoration-nodes-bar-fill nodes)))
+            (ok (scene:node-visible-p bar-fill)
+                "a bar outside the window background draws its own fill")
+            (ok (= #xFF112233 (scene:rect-node-color bar-fill))
+                "in the frame background colour when no gap colour is set")
+            (ok (equal (list (first plain-rect) (second plain-rect)
+                             (third plain-rect) 20)
+                       (list (scene:node-x bar-fill) (scene:node-y bar-fill)
+                             (scene:node-width bar-fill)
+                             (scene:node-height bar-fill)))
+                "spanning the frame's full width at its outer edge")))))))
+
+(deftest tab-bar-colours-fill-slots-and-colour-labels
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 20
+  :tab-max-width 100 :tab-gap 4
+  :tab-bar-background \"#101010\" :tab-bar-text \"#00ff00\"
+  :tab-bar-active \"#0000ff\" :tab-bar-active-text \"#ffff00\"
+  :tab-bar-active-unfocused \"#333333\"
+  :tab-bar-active-unfocused-text \"#cccccc\"
+  :tab-bar-gap \"#ff00ff\")")
+    (let ((frame (two-tabs-in-one-frame compositor)))
+      (rattoon:apply-layout compositor)
+      (cf:inject-pointer-motion compositor 390 250)
+      (cf:render-frame compositor)
+      (let* ((decoration (rattoon:frame-drawing-decoration frame))
+             (tabs (rattoon:frame-tab-layout frame decoration 0 0 400 300))
+             (nodes (rattoon::frame-decoration-nodes frame))
+             (shown (rattoon:frame-shown-client frame))
+             (shown-tab (find shown tabs :key #'first :test #'eq))
+             (other-tab (first (remove shown-tab tabs :test #'eq)))
+             (shown-text (cdr (assoc shown
+                                     (rattoon::frame-decoration-nodes-tabs nodes))))
+             (other-text (cdr (assoc (first other-tab)
+                                     (rattoon::frame-decoration-nodes-tabs nodes))))
+             (shown-fill (cdr (assoc shown
+                                     (rattoon::frame-decoration-nodes-tab-fills nodes)))))
+        (ok (= #xFFFF00FF (cf:frame-pixel compositor 106 2))
+            "the gap between slots is painted in the tab-bar gap colour")
+        (ok (= #xFF0000FF
+               (cf:frame-pixel compositor (+ (second shown-tab) 2) 2))
+            "the shown tab's slot uses the active colour")
+        (ok (= #xFF101010
+               (cf:frame-pixel compositor (+ (second other-tab) 2) 2))
+            "the other tab's slot uses the background colour")
+        (ok (= #xFFFFFF00 (scene:text-node-colour shown-text))
+            "the shown label uses the active text colour")
+        (ok (= #xFF00FF00 (scene:text-node-colour other-text))
+            "the other label uses the tab text colour")
+        (ok (and (scene:node-visible-p shown-fill)
+                 (= (second shown-tab) (scene:node-x shown-fill)))
+            "the slot fill rectangle matches the tab it fills")
+        (ok (not (scene:node-visible-p
+                  (rattoon::frame-decoration-nodes-highlight nodes)))
+            "the slot fill replaces the accent line under the shown tab")
+        (let* ((rect (rattoon::frame-decoration-nodes-rect nodes))
+               (rect-x (first rect))
+               (rect-y (second rect))
+               (rect-width (third rect))
+               (rect-height (fourth rect)))
+          (rattoon::sync-frame-decoration
+           (cf:compositor-scene compositor) frame
+           rect-x rect-y rect-width rect-height
+           :decoration decoration
+           :content-rect (multiple-value-list
+                          (rattoon::frame-content-rect decoration
+                                                       rect-x rect-y
+                                                       rect-width rect-height))
+           :active nil :visible t :compositor compositor)
+          (ok (= #xFF333333
+                 (scene:rect-node-color
+                  (cdr (assoc shown
+                              (rattoon::frame-decoration-nodes-tab-fills nodes)))))
+              "an unfocused frame's shown slot uses the active-unfocused colour")
+          (ok (= #xFFCCCCCC
+                 (scene:text-node-colour
+                  (cdr (assoc shown
+                              (rattoon::frame-decoration-nodes-tabs nodes)))))
+              "and its label uses the active-unfocused text colour")
+          (ok (= #xFF101010
+                 (scene:rect-node-color
+                  (cdr (assoc (first other-tab)
+                              (rattoon::frame-decoration-nodes-tab-fills nodes)))))
+              "while the other slot keeps the background colour"))))))
 
 (deftest a-floating-frame-blurs-the-backdrop-under-a-configured-blur
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)

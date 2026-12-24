@@ -37,15 +37,19 @@ grab's own motion is the animation and a second one would fight it.")
   "Four values: the space DECORATION takes on the left, top, right and bottom of a frame.
 
 The inner and outer border rings are on every side and the bar on the top or the
-bottom, whichever BAR-POSITION says.  FRAME-CONTENT-RECT subtracts these to place a client, and a caller
+bottom, whichever BAR-POSITION says; a bar with :ATTACH :NONE also adds its gap on the
+bar's side.  FRAME-CONTENT-RECT subtracts these to place a client, and a caller
 that has a content rectangle and wants the frame's own adds them back (a drag writing
 its result into the model)."
   (let* ((border (decoration-total-border-width decoration))
-         (bar (if (decoration-bar-drawn-p decoration)
-                  (max 0 (decoration-bar-height decoration))
+         (drawn (decoration-bar-drawn-p decoration))
+         (bar (if drawn (max 0 (decoration-bar-height decoration)) 0))
+         (gap (if (and drawn (eq (decoration-attach decoration) :none))
+                  (decoration-effective-gap decoration)
                   0))
-         (top (if (eq (decoration-bar-position decoration) :bottom) 0 bar))
-         (bottom (if (eq (decoration-bar-position decoration) :bottom) bar 0)))
+         (side (+ bar gap))
+         (top (if (eq (decoration-bar-position decoration) :bottom) 0 side))
+         (bottom (if (eq (decoration-bar-position decoration) :bottom) side 0)))
     (values border (+ border top) border (+ border bottom))))
 
 (defun frame-content-rect (decoration x y width height)
@@ -53,10 +57,12 @@ its result into the model)."
 
 X, Y, WIDTH and HEIGHT are a frame's outer rectangle, as its layout gives it.  Both
 border rings are taken from all four sides and the bar from the top or the bottom,
-whichever BAR-POSITION says.  That inner rectangle is what the frame's shown client is configured
-to, so dragging, hit testing and the client's own pixels all agree with the chrome.  A
-frame too small to hold its chrome still answers a rectangle at least one pixel wide and
-high, because a client is asked for a size and zero is not one."
+whichever BAR-POSITION says; a bar placed outside the border by :ATTACH :JOINED or
+:NONE takes its height (and :NONE's gap) from the content's edge, and that inner
+rectangle is what the frame's shown client is configured to, so dragging, hit testing
+and the client's own pixels all agree with the chrome.  A frame too small to hold its
+chrome still answers a rectangle at least one pixel wide and high, because a client is
+asked for a size and zero is not one."
   (multiple-value-bind (left top right bottom) (frame-content-insets decoration)
     (values (+ x left)
             (+ y top)
@@ -66,35 +72,68 @@ high, because a client is asked for a size and zero is not one."
 (defun frame-bar-rect (decoration x y width height)
   "The bar's rectangle inside DECORATION in X, Y, WIDTH, HEIGHT, or NIL.
 
-Answers (X Y WIDTH HEIGHT) inside the frame's border rings, at the top or the bottom
-as BAR-POSITION says, or NIL when DECORATION draws no bar.  The bar spans the frame's
-inner width: the border rings are beside it, not over it."
+Answers (X Y WIDTH HEIGHT) at the top or the bottom as BAR-POSITION says, or NIL when
+DECORATION draws no bar.  With :ATTACH :FRAMED the bar spans the frame's inner width
+inside the border rings; with :JOINED or :NONE it sits outside the border and spans
+the frame's full width."
   (when (decoration-bar-drawn-p decoration)
     (let* ((border (decoration-total-border-width decoration))
-           (bar-height (max 0 (decoration-bar-height decoration)))
-           (inner-x (+ x border))
-           (inner-width (max 1 (- width (* 2 border))))
-           (bar-y (if (eq (decoration-bar-position decoration) :bottom)
-                      (- (+ y height) border bar-height)
-                      (+ y border))))
-      (list inner-x bar-y inner-width bar-height))))
+           (bar-height (max 0 (decoration-bar-height decoration))))
+      (if (decoration-bar-outside-p decoration)
+          (list x
+                (if (eq (decoration-bar-position decoration) :bottom)
+                    (- (+ y height) bar-height)
+                    y)
+                (max 1 width)
+                bar-height)
+          (let ((inner-x (+ x border))
+                (inner-width (max 1 (- width (* 2 border))))
+                (bar-y (if (eq (decoration-bar-position decoration) :bottom)
+                           (- (+ y height) border bar-height)
+                           (+ y border))))
+            (list inner-x bar-y inner-width bar-height))))))
+
+(defun frame-window-rect (decoration x y width height)
+  "The rectangle DECORATION draws the window background and border rings around.
+
+Returns (X Y WIDTH HEIGHT).  A :FRAMED bar is inside the border, so the window is the
+whole frame rectangle; a :JOINED or :NONE bar is outside the border, so the window
+rectangle is the frame less the bar and, for :NONE, the gap on the bar's side."
+  (if (decoration-bar-outside-p decoration)
+      (let* ((bar-height (max 0 (decoration-bar-height decoration)))
+             (gap (decoration-effective-gap decoration))
+             (side (+ bar-height gap))
+             (rest-height (max 1 (- height side))))
+        (if (eq (decoration-bar-position decoration) :bottom)
+            (list x y (max 1 width) rest-height)
+            (list x (+ y side) (max 1 width) rest-height)))
+      (list x y (max 1 width) (max 1 height))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Resolving decoration before geometry
 ;;; ---------------------------------------------------------------------------
 
-(defun resolve-frame-decoration (frame compositor base)
+(defun resolve-frame-decoration (frame compositor base &optional group)
   "Give FRAME the Decoration its shown client's Window rule asks for, or BASE.
 
 The decoration is resolved before the layout computes content rectangles: the border
 and the bar are the client's inset, so a frame placed before its decoration is resolved
-would give its client the whole rectangle and draw the chrome underneath it.  Returns
-FRAME."
-  (let ((client (frame-shown-client frame)))
-    (setf (frame-decoration frame)
-          (if client
-              (decoration-for-window client compositor)
-              base)))
+would give its client the whole rectangle and draw the chrome underneath it.  When
+GROUP is given and the decoration asks for a :NONE attach with a :GAP of -1, the gap is
+replaced by GROUP's layout gap before geometry is computed, so every caller sees the
+same resolved number.  Returns FRAME."
+  (let* ((client (frame-shown-client frame))
+         (decoration (if client
+                         (decoration-for-window client compositor)
+                         base)))
+    (when (and group
+               (eq (decoration-attach decoration) :none)
+               (minusp (decoration-gap decoration)))
+      (setf decoration
+            (decoration-over decoration
+                             (list :gap (max 0 (layout-gap
+                                                (workspace-effective-layout group)))))))
+    (setf (frame-decoration frame) decoration))
   frame)
 
 ;;; ---------------------------------------------------------------------------
@@ -143,7 +182,7 @@ an ordered list of plists, one per Frame, as SETTLE-SCREEN documents."
   (let ((entries '())
         (visible-clients (workspace-visible-clients group)))
     (dolist (record records)
-      (resolve-frame-decoration (getf record :frame) compositor base))
+      (resolve-frame-decoration (getf record :frame) compositor base group))
     (dolist (record records)
       (let ((frame (getf record :frame))
             (rect (getf record :rect))
@@ -196,7 +235,7 @@ an ordered list of plists, one per Frame, as SETTLE-SCREEN documents."
          (maximized (and (null fullscreen)
                          (group-maximized-frame group))))
     (dolist (frame frames)
-      (resolve-frame-decoration frame compositor base))
+      (resolve-frame-decoration frame compositor base group))
     (dolist (rect (workspace-frame-rects group
                                          (region-x region)
                                          (region-y region)

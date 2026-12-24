@@ -1328,7 +1328,16 @@ windows show each window's own chrome and border (D249).
             :max-tabs 0                     ; scrolling strip shows at most this many tabs
             :overflow :shrink               ; :shrink narrows slots, :scroll cycles a run
             :visible t                      ; nil hides every bar, reserving no space
-            :hide-when-single nil)          ; t hides the bar while a frame holds one window
+            :hide-when-single nil           ; t hides the bar while a frame holds one window
+            :attach :framed                 ; :framed inside the border, :joined at it, :none apart
+            :gap -1                         ; space for :attach :none; -1 follows the layout gap
+            :tab-bar-background "#1a1a1f"    ; slot of a tab that is not shown
+            :tab-bar-text "#8a8a92"          ; its label
+            :tab-bar-active "#7aa3ff"        ; shown tab's slot in the focused frame
+            :tab-bar-active-text "#141419"   ; its label
+            :tab-bar-active-unfocused "#292933"      ; shown tab's slot in an unfocused frame
+            :tab-bar-active-unfocused-text "#e8e8ea" ; its label
+            :tab-bar-gap "#0d0d10")           ; between slots in a joined or framed bar
 
 (set-blur :enabled t :radius 12)        ; master switch and fallback frame radius
 (add-window-rule :app-id "firefox" :decoration '(:bar :never :radius 0))
@@ -1383,6 +1392,30 @@ windows show each window's own chrome and border (D249).
   tab strip, so these switches gate the whole bar -- a one-window frame loses its title
   bar too -- and both are decoration keys a rule can override.  Hidden tabs still cycle
   from the keyboard and commands, but their strip cannot be pressed (D305).
+- **`:attach` and `:gap`** decide how the bar meets the window.  `:framed` (the
+  default, preserving rattoon's previous picture) keeps the bar inside the frame's
+  border; `:joined` sets the bar against the border's outer edge with no gap; `:none`
+  sets it apart by `:gap`, an integer from -1 to 500 where -1 follows the group
+  layout's gap.  `:joined` and `:none` put the bar outside the border rings and span
+  the frame's full width, with the window background, border rings and shadow around
+  the window alone; `:none` takes the gap from the content as well.  A `-1` gap is
+  resolved to the layout gap when a frame's decoration is settled.  Umbriel defaults
+  to `:attach :none`; rattoon keeps `:framed` when the key is omitted and an unknown
+  attach mode or out-of-range gap is refused naming the option (D307).
+- **Tab-bar colours.**  `:tab-bar-background`, `:tab-bar-text`, `:tab-bar-active`,
+  `:tab-bar-active-text`, `:tab-bar-active-unfocused`,
+  `:tab-bar-active-unfocused-text` and `:tab-bar-gap` colour a multi-client strip's slots
+  and labels: the shown tab uses the active colours in the focused frame and the
+  active-unfocused colours in any other frame, and the remaining tabs use the background
+  and text colours.  Each defaults to NIL, which draws no slot fill and falls back to
+  the frame background or existing title colours, so an omitted table preserves the
+  previous picture; a coloured active slot replaces the two-pixel accent line under the
+  shown tab.  The gap colour paints the strip between slots in a joined or framed bar;
+  a bar outside the window background always paints a strip fill, in the gap colour
+  when set and the frame's active or inactive background otherwise.  A single-client
+  title bar keeps the title colours and frame background.  `:tab-bar-urgent` and
+  `:tab-bar-urgent-text` are refused by name until rattoon tracks urgency for hidden
+  tabs, and a malformed colour, attach mode or gap is refused naming the option (D307).
 - **Per-rule overrides.**  Every key above may also appear in a rule's `:decoration` plist, and the first matching
   rule wins (D157).  A rule with `:border-width 0` and `:radius 0` is a borderless window.
 - **`:outer-border-width` and `:outer-border-colour`** draw a second ring outside the
@@ -1475,8 +1508,8 @@ windows show each window's own chrome and border (D249).
   `SET-DECORATION` and in a window rule's `:decoration` plist, and a negative softness is
   refused with a message naming the option.
 
-What is not in the slice: window buttons and their hit regions, the remaining tab-bar
-layout options (`:attach`, `:gap` and the tab-bar colour table), side tab bars, dragging a
+What is not in the slice: window buttons and their hit regions, the urgent tab-bar
+colours (until hidden tabs can be urgent), slot corner radius, side tab bars, dragging a
 tab out of a frame, and rich text in a title.
 
 ### 5.8.1 Motion: curves, event tables, window transitions and drag physics (D251, D252, D253, D254, D258)

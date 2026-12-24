@@ -534,16 +534,18 @@ its own window, and answering NIL leaves its whole buffer drawn."
 The frame's background and border rings are rounded by DECORATION-RADIUS, and the
 client's inner rectangle meets the frame's inner border radius, MAX(0 RADIUS minus the
 inner and outer border widths).
-A bar takes the top or bottom corners out of the client's outline -- the bar's own
-background is square there -- so only the corners the content rectangle actually shares
-with the frame are rounded.  A square decoration answers NIL, leaving the old square
-clip and its pixels untouched (D257)."
+A bar inside the border (:ATTACH :FRAMED) takes the top or bottom corners out of the
+client's outline -- the bar's own background is square there -- so only the corners the
+content rectangle actually shares with the frame are rounded.  A bar outside the border
+(:JOINED or :NONE) leaves the content sharing all four window corners.  A square
+decoration answers NIL, leaving the old square clip and its pixels untouched (D257)."
   (let* ((decoration (frame-drawing-decoration frame))
          (border (decoration-total-border-width decoration))
          (radius (max 0 (- (decoration-radius decoration) border))))
     (when (plusp radius)
       (cond
-        ((not (decoration-bar-drawn-p decoration))
+        ((or (not (decoration-bar-drawn-p decoration))
+             (decoration-bar-outside-p decoration))
          (list radius radius radius radius))
         ((eq (decoration-bar-position decoration) :bottom)
          (list radius radius 0 0))

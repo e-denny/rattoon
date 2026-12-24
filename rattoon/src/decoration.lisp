@@ -92,7 +92,11 @@ it in its bar or tab slot, from :LEFT (the default), :CENTER or :RIGHT.
 TAB-MAX-WIDTH and TAB-GAP are the widths a tab strip uses, TITLE-FORMAT is the template
 for a tab's label, MAX-TABS caps a scrolling strip (0 shows every tab) and OVERFLOW
 says whether excess tabs narrow (:SHRINK) or scroll (:SCROLL), and BAR-POSITION is :TOP
-or :BOTTOM.  VISIBLE NIL hides every bar
+or :BOTTOM.  ATTACH says how the bar meets the window -- :FRAMED (the default) keeps it
+inside the frame's border with the window, :JOINED sets it against the border's outer
+edge, and :NONE sets it apart by GAP, which is -1 to follow the layout gap.  The
+TAB-BAR-* colours colour the tab slots and labels by state, each NIL when the previous
+frame or title colour should show instead.  VISIBLE NIL hides every bar
 and HIDE-WHEN-SINGLE hides the bar while the frame holds fewer than two clients; a
 hidden bar reserves no space.  DRAG-OPACITY is the opacity a frame's nodes are
 multiplied by while a move grab carries it; one leaves the window at its normal
@@ -147,7 +151,24 @@ opacity."
   ;; additionally hides a frame's bar while it holds fewer than two clients (D305).
   (visible t)
   (hide-when-single nil)
-  (bar-position :top))
+  (bar-position :top)
+  ;; How the bar meets the window: :FRAMED (the default, the bar inside the frame's border
+  ;; with the window), :JOINED (against the border's outer edge) or :NONE (apart by GAP).
+  ;; :FRAMED preserves rattoon's previous picture, while Umbriel defaults to :NONE (D307).
+  (attach :framed)
+  ;; Space between the bar and its window for :ATTACH :NONE; -1 follows the group's layout
+  ;; gap and :JOINED / :FRAMED have none.  A frame's resolved decoration replaces -1 with
+  ;; the layout's gap before the geometry is computed (D307).
+  (gap -1)
+  ;; The tab-bar colour table; NIL means the previous frame/title colour shows and no
+  ;; slot fill is drawn, so an omitted table keeps rattoon's previous picture (D307).
+  (tab-bar-background nil)
+  (tab-bar-text nil)
+  (tab-bar-active nil)
+  (tab-bar-active-text nil)
+  (tab-bar-active-unfocused nil)
+  (tab-bar-active-unfocused-text nil)
+  (tab-bar-gap nil))
 
 ;; A DEFSTRUCT has no per-slot documentation, and SBCL keeps a function's documentation with
 ;; the name -- so the accessors' docstrings are attached here, where a REPL asking
@@ -211,7 +232,25 @@ opacity."
       (documentation 'decoration-hide-when-single 'function)
       "Whether a frame with fewer than two clients hides its bar and reserves no space."
       (documentation 'decoration-bar-position 'function)
-      "Where the bar sits: :TOP above the content or :BOTTOM below it.")
+      "Where the bar sits: :TOP above the content or :BOTTOM below it."
+      (documentation 'decoration-attach 'function)
+      "How a frame's bar meets its window: :FRAMED inside the border, :JOINED against its outer edge, or :NONE apart by GAP."
+      (documentation 'decoration-gap 'function)
+      "Space between the bar and its window for :ATTACH :NONE; -1 follows the group's layout gap."
+      (documentation 'decoration-tab-bar-background 'function)
+      "The slot fill of a tab that is not shown, or NIL to leave the frame background showing."
+      (documentation 'decoration-tab-bar-text 'function)
+      "The label colour of a tab that is not shown, or NIL to use TITLE-COLOUR-INACTIVE."
+      (documentation 'decoration-tab-bar-active 'function)
+      "The slot fill of the shown tab in the focused frame, or NIL to draw only the accent line."
+      (documentation 'decoration-tab-bar-active-text 'function)
+      "The label colour of the shown tab in the focused frame, or NIL to use TITLE-COLOUR-ACTIVE."
+      (documentation 'decoration-tab-bar-active-unfocused 'function)
+      "The slot fill of the shown tab in an unfocused frame, or NIL to draw only the accent line."
+      (documentation 'decoration-tab-bar-active-unfocused-text 'function)
+      "The label colour of the shown tab in an unfocused frame, or NIL to use TITLE-COLOUR-INACTIVE."
+      (documentation 'decoration-tab-bar-gap 'function)
+      "The colour between tab slots in a joined or framed bar, or NIL to leave the frame background showing.")
 
 (defun canonical-decoration-plist (plist)
   "PLIST with SET-DECORATION's aliases spelled as DECORATION's own keys.
@@ -276,7 +315,16 @@ into a base without a second vocabulary.  Returns the list."
         :overflow (decoration-overflow decoration)
         :visible (decoration-visible decoration)
         :hide-when-single (decoration-hide-when-single decoration)
-        :bar-position (decoration-bar-position decoration)))
+        :bar-position (decoration-bar-position decoration)
+        :attach (decoration-attach decoration)
+        :gap (decoration-gap decoration)
+        :tab-bar-background (decoration-tab-bar-background decoration)
+        :tab-bar-text (decoration-tab-bar-text decoration)
+        :tab-bar-active (decoration-tab-bar-active decoration)
+        :tab-bar-active-text (decoration-tab-bar-active-text decoration)
+        :tab-bar-active-unfocused (decoration-tab-bar-active-unfocused decoration)
+        :tab-bar-active-unfocused-text (decoration-tab-bar-active-unfocused-text decoration)
+        :tab-bar-gap (decoration-tab-bar-gap decoration)))
 
 (defun decoration-total-border-width (decoration)
   "The space DECORATION's inner and outer border rings take on each side, in layout pixels.
@@ -384,6 +432,25 @@ title is doubled."
   (and (decoration-visible decoration)
        (plusp (decoration-bar-height decoration))
        (not (eq (decoration-bar decoration) :never))))
+
+(defun decoration-bar-outside-p (decoration)
+  "True when DECORATION draws its bar outside the window's border.
+
+:JOINED and :NONE put the bar outside the border rings; :FRAMED keeps it inside, and a
+hidden bar is never outside anything."
+  (and (decoration-bar-drawn-p decoration)
+       (member (decoration-attach decoration) '(:joined :none))))
+
+(defun decoration-effective-gap (decoration)
+  "DECORATION's bar-to-window gap in layout pixels.
+
+Only :ATTACH :NONE separates the bar from its window; :JOINED and :FRAMED have none.  A
+negative gap -- normally -1, follow the layout gap -- is treated as zero when a
+decoration is measured on its own, because resolving it needs the frame's group; a
+settled frame carries the layout's gap in its resolved decoration."
+  (if (eq (decoration-attach decoration) :none)
+      (max 0 (decoration-gap decoration))
+      0))
 
 (defun client-decoration-title (client)
   "CLIENT's title, else its application id, else the empty string.
@@ -539,6 +606,35 @@ font, and CF.TEXT falls back to the bitmap anyway when Pango is unavailable."
   (let ((font (decoration-bar-font decoration)))
     (and font (plusp (length (string-trim " " font))) font)))
 
+(defun tab-slot-colour (decoration client shown active)
+  "The slot fill colour for CLIENT's tab in DECORATION, or NIL to draw no fill.
+
+A shown tab uses :TAB-BAR-ACTIVE in the focused frame and
+:TAB-BAR-ACTIVE-UNFOCUSED in any other frame; every other tab uses
+:TAB-BAR-BACKGROUND.  NIL leaves the frame or bar background visible, which is what
+keeps the previous picture when the table is omitted."
+  (cond
+    ((and active (eq client shown)) (decoration-tab-bar-active decoration))
+    ((eq client shown) (decoration-tab-bar-active-unfocused decoration))
+    (t (decoration-tab-bar-background decoration))))
+
+(defun tab-text-colour (decoration client shown active)
+  "The label colour for CLIENT's tab in DECORATION.
+
+A shown tab uses its focused or unfocused active-text colour, falling back to the
+existing TITLE-COLOUR-ACTIVE or TITLE-COLOUR-INACTIVE; the other tabs use :TAB-BAR-TEXT,
+falling back to TITLE-COLOUR-INACTIVE."
+  (cond
+    ((and active (eq client shown))
+     (or (decoration-tab-bar-active-text decoration)
+         (decoration-title-colour-active decoration)))
+    ((eq client shown)
+     (or (decoration-tab-bar-active-unfocused-text decoration)
+         (decoration-title-colour-inactive decoration)))
+    (t
+     (or (decoration-tab-bar-text decoration)
+         (decoration-title-colour-inactive decoration)))))
+
 (defun aligned-title-offset (align room text-width)
   "The horizontal offset of TITLE text in ROOM for ALIGN.
 
@@ -681,23 +777,28 @@ button sits at each end of the bar and is as tall as the bar."
   "The scene nodes one frame draws its decoration with.
 
 SHADOW is the soft shadow behind the frame, hidden when the decoration draws none;
-BACKGROUND is the rounded rectangle behind the frame's contents; OUTER-BORDER is the
-optional outer ring stroked at the frame's edge; BORDER is the inner ring stroked
-inside it, the frame's visible edge; TITLE is the text node a one-client bar draws; TABS is an alist from client to that client's text node, used when the frame holds
-several; PREVIOUS-BUTTON and NEXT-BUTTON are the cycle glyphs a scrolling strip draws;
-HIGHLIGHT is the accent under the shown tab.  TAB-STRIP-FIRST remembers where the last
-scrolling strip started so a step through tabs moves the run one slot at a time.
-ANCHOR is the client node the block is placed beneath, so the block follows the tab the
-frame shows.  RECT, ACTIVE, VISIBLE and DECORATION are the values the last drawing used,
-which is what lets a commit redraw a bar without being told the frame's geometry again.
-SCENE is the scene the nodes belong to."
+BACKGROUND is the rounded rectangle behind the window's contents; BAR-FILL is the strip
+behind a bar that sits outside the window's background or fills the gap between tabs;
+OUTER-BORDER is the optional outer ring stroked at the window's edge; BORDER is the
+inner ring stroked inside it, the window's visible edge; TITLE is the text node a
+one-client bar draws; TABS is an alist from client to that client's text node, used when
+the frame holds several, and TAB-FILLS the matching alist of slot fill rectangles;
+PREVIOUS-BUTTON and NEXT-BUTTON are the cycle glyphs a scrolling strip draws; HIGHLIGHT
+is the accent under the shown tab.  TAB-STRIP-FIRST remembers where the last scrolling
+strip started so a step through tabs moves the run one slot at a time.  ANCHOR is the
+client node the block is placed beneath, so the block follows the tab the frame shows.
+RECT, ACTIVE, VISIBLE and DECORATION are the values the last drawing used, which is what
+lets a commit redraw a bar without being told the frame's geometry again.  SCENE is the
+scene the nodes belong to."
   (scene nil)
   (shadow nil)
   (background nil)
+  (bar-fill nil)
   (outer-border nil)
   (border nil)
   (title nil)
   (tabs nil)
+  (tab-fills nil)
   (previous-button nil)
   (next-button nil)
   (tab-strip-first 0)
@@ -730,6 +831,7 @@ node record."
            :scene scene
            :shadow (scene:make-shadow-node 1 1 0)
            :background (scene:make-rect-node 1 1 0)
+           :bar-fill (scene:make-rect-node 1 1 0)
            :outer-border (scene:make-rect-node 1 1 0 :thickness 1)
            :border (scene:make-rect-node 1 1 0 :thickness 1)
            :title (scene:make-text-node "")
@@ -739,6 +841,7 @@ node record."
            :shade (scene:make-rect-node 1 1 0))))
     (dolist (node (list (frame-decoration-nodes-shadow nodes)
                         (frame-decoration-nodes-background nodes)
+                        (frame-decoration-nodes-bar-fill nodes)
                         (frame-decoration-nodes-outer-border nodes)
                         (frame-decoration-nodes-border nodes)
                         (frame-decoration-nodes-title nodes)
@@ -748,12 +851,33 @@ node record."
                         (frame-decoration-nodes-shade nodes)))
       (setf (scene:node-hit-test-p node) nil))
     (setf (scene:node-visible-p (frame-decoration-nodes-shadow nodes)) nil
+          (scene:node-visible-p (frame-decoration-nodes-bar-fill nodes)) nil
           (scene:node-visible-p (frame-decoration-nodes-outer-border nodes)) nil
           (scene:node-visible-p (frame-decoration-nodes-previous-button nodes)) nil
           (scene:node-visible-p (frame-decoration-nodes-next-button nodes)) nil
           (scene:node-visible-p (frame-decoration-nodes-shade nodes)) nil
           (scene:node-opacity (frame-decoration-nodes-shade nodes)) 0d0)
     nodes))
+
+(defun frame-decoration-node-list (frame)
+  "The decoration nodes FRAME owns, or NIL before it has been drawn.
+
+One list for hiding, removing, fading and animating a frame's chrome, so a node added
+to the decoration cannot be left behind by one of those paths."
+  (let ((nodes (frame-decoration-nodes frame)))
+    (when nodes
+      (append (list (frame-decoration-nodes-shadow nodes)
+                    (frame-decoration-nodes-background nodes)
+                    (frame-decoration-nodes-bar-fill nodes)
+                    (frame-decoration-nodes-outer-border nodes)
+                    (frame-decoration-nodes-border nodes)
+                    (frame-decoration-nodes-title nodes)
+                    (frame-decoration-nodes-previous-button nodes)
+                    (frame-decoration-nodes-next-button nodes)
+                    (frame-decoration-nodes-highlight nodes)
+                    (frame-decoration-nodes-shade nodes))
+              (mapcar #'cdr (frame-decoration-nodes-tabs nodes))
+              (mapcar #'cdr (frame-decoration-nodes-tab-fills nodes))))))
 
 (defun decoration-nodes (frame scene)
   "FRAME's decoration nodes in SCENE, creating them on first use."
@@ -764,10 +888,12 @@ node record."
   "Put NODES' rectangles and text around ANCHOR in NODES' scene.
 
 ANCHOR is the frame's shown client node, or NIL for a frame with no visible client, in
-which case the block goes to the bottom of the stack.  The background, the title and
-the tabs go beneath the client, which is what makes a decoration belong to the window it
-surrounds: a client raised by a click takes them with it only as far as the block's own
-place in the stack allows, and a tab that is not shown has no decoration of its own.
+which case the block goes to the bottom of the stack.  The background, the title, the
+tab slot fills and the tabs go beneath the client, which is what makes a decoration
+belong to the window it surrounds: a client raised by a click takes them with it only as
+far as the block's own place in the stack allows, and a tab that is not shown has no
+decoration of its own.  A bar outside the window border puts its fill below the window
+background so the joined bar's extension is hidden behind the window's rounded corners.
 The border is the exception and goes directly above the client: its rounded corners are
 part of the ring, and the content rectangle is square at its corners, so a border drawn
 underneath would be covered there by the client's own pixels -- square corners over a
@@ -776,30 +902,45 @@ what the person sees.  Returns NODES."
   (let* ((scene (frame-decoration-nodes-scene nodes))
          (shadow (frame-decoration-nodes-shadow nodes))
          (background (frame-decoration-nodes-background nodes))
+         (bar-fill (frame-decoration-nodes-bar-fill nodes))
          (outer-border (frame-decoration-nodes-outer-border nodes))
          (border (frame-decoration-nodes-border nodes))
          (title (frame-decoration-nodes-title nodes))
          (tabs (mapcar #'cdr (frame-decoration-nodes-tabs nodes)))
+         (tab-fills (mapcar #'cdr (frame-decoration-nodes-tab-fills nodes)))
          (previous-button (frame-decoration-nodes-previous-button nodes))
          (next-button (frame-decoration-nodes-next-button nodes))
-         (highlight (frame-decoration-nodes-highlight nodes)))
+         (highlight (frame-decoration-nodes-highlight nodes))
+         (decoration (or (frame-decoration-nodes-decoration nodes)
+                         +plain-decoration+))
+         (under (if (decoration-bar-outside-p decoration)
+                    (append (list shadow bar-fill background) tab-fills
+                            (list title) tabs
+                            (list previous-button next-button highlight))
+                    (append (list shadow background bar-fill) tab-fills
+                            (list title) tabs
+                            (list previous-button next-button highlight)))))
     (cond
       (anchor
        ;; Beneath a node is inserted immediately before it, so the order of insertion is
        ;; the order of drawing; the two border rings are placed separately, above the
        ;; client, outer then inner so the inner edge is drawn over the outer.
-       (dolist (node (append (list shadow background title) tabs
-                             (list previous-button next-button highlight)))
+       (dolist (node under)
          (scene:scene-place-node-below scene node :below anchor))
        (scene:scene-place-node-above scene outer-border :above anchor)
        (scene:scene-place-node-above scene border :above outer-border))
       (t
        ;; No client to hang the chrome on: the whole block sits at the bottom of the
        ;; stack, and each insertion there goes beneath the last, so it is placed in
-       ;; reverse.
-       (dolist (node (reverse (append (list shadow background outer-border border title)
-                                      tabs (list previous-button next-button highlight))))
-         (scene:scene-place-node-below scene node))))
+       ;; reverse.  The border rings sit above the window background and bar fill but
+       ;; below the text.
+       (let ((base (if (decoration-bar-outside-p decoration)
+                       (list shadow bar-fill background)
+                       (list shadow background bar-fill))))
+         (dolist (node (reverse (append base (list outer-border border)
+                                        tab-fills (list title) tabs
+                                        (list previous-button next-button highlight))))
+           (scene:scene-place-node-below scene node)))))
     (setf (frame-decoration-nodes-anchor nodes) anchor))
   nodes)
 
@@ -837,18 +978,39 @@ client so that rotating tabs reuses the rasters instead of allocating one per dr
           (push (cons client node) (frame-decoration-nodes-tabs nodes))
           (values node t)))))
 
+(defun ensure-tab-fill-node (nodes client)
+  "NODES' slot fill rectangle for CLIENT's tab, creating it when needed.
+
+A rectangle is kept per visible tab so a focus change recolours it instead of creating a
+new node every sync.  It is hidden until a :TAB-BAR-* colour gives it a fill."
+  (let ((entry (assoc client (frame-decoration-nodes-tab-fills nodes) :test #'eq)))
+    (if entry
+        (cdr entry)
+        (let ((node (scene:make-rect-node 1 1 0)))
+          (setf (scene:node-hit-test-p node) nil
+                (scene:node-visible-p node) nil)
+          (push (cons client node) (frame-decoration-nodes-tab-fills nodes))
+          node))))
+
 (defun prune-tab-nodes (nodes clients)
-  "Drop NODES' text nodes for clients CLIENTS no longer holds.
+  "Drop NODES' text and slot-fill nodes for clients CLIENTS no longer holds.
 
 Returns true when one was removed, which means the block has to be placed again."
   (let ((kept '())
+        (kept-fills '())
         (removed nil))
     (dolist (entry (frame-decoration-nodes-tabs nodes))
       (if (member (car entry) clients :test #'eq)
           (push entry kept)
           (progn (scene:scene-remove-node (cdr entry))
                  (setf removed t))))
-    (setf (frame-decoration-nodes-tabs nodes) (nreverse kept))
+    (dolist (entry (frame-decoration-nodes-tab-fills nodes))
+      (if (member (car entry) clients :test #'eq)
+          (push entry kept-fills)
+          (progn (scene:scene-remove-node (cdr entry))
+                 (setf removed t))))
+    (setf (frame-decoration-nodes-tabs nodes) (nreverse kept)
+          (frame-decoration-nodes-tab-fills nodes) (nreverse kept-fills))
     removed))
 
 (defun sync-frame-decoration (scene frame x y width height
@@ -866,15 +1028,17 @@ therefore which colours are used, and VISIBLE says whether the frame is on scree
 CONTENT-RECT, when given, is the frame's inner rectangle as the settle pass computed
 it; when omitted it is derived from DECORATION.  A frame whose shown window has not
 drawn its first buffer is not on screen, whatever the caller says: chrome around an
-empty rectangle is a flash, not a frame (D246).  The frame's background, border, bar
-text and tab accent are created on first use and then moved, resized, recoloured or
-hidden, so the nodes outlive a layout change and the scene's own diff repaints only what
-changed.  The block is re-placed around the shown client on every sync so that a raised
-client carries its chrome with it.  A frame with several clients draws one tab per
-client, the shown one accented and the rest in the inactive title colour.  Returns
+empty rectangle is a flash, not a frame (D246).  The frame's background, bar fill,
+border, bar text, tab slot fills and tab accent are created on first use and then
+moved, resized, recoloured or hidden, so the nodes outlive a layout change and the
+scene's own diff repaints only what changed.  The block is re-placed around the shown
+client on every sync so that a raised client carries its chrome with it.  A frame with
+several clients draws one tab per client, the shown one filled and accented as the
+decoration's tab-bar colours say and the rest in the inactive title colour.  Returns
 FRAME."
   (let* ((nodes (decoration-nodes frame scene))
          (background (frame-decoration-nodes-background nodes))
+         (bar-fill-node (frame-decoration-nodes-bar-fill nodes))
          (outer-border-node (frame-decoration-nodes-outer-border nodes))
          (border-node (frame-decoration-nodes-border nodes))
          (title (frame-decoration-nodes-title nodes))
@@ -943,23 +1107,29 @@ FRAME."
            (cond
              (opaque-fullscreen (not client-opaque))
              (fullscreen (plusp background-blur))
-             (t t))))
+             (t t)))
+         (window (frame-window-rect decoration x y width height))
+         (window-x (first window))
+         (window-y (second window))
+         (window-width (third window))
+         (window-height (fourth window)))
     (setf (frame-decoration-nodes-scene nodes) scene
           (frame-decoration-nodes-decoration nodes) decoration
           (frame-decoration-nodes-rect nodes) (list x y width height)
           (frame-decoration-nodes-active nodes) active
           (frame-decoration-nodes-visible nodes) visible)
     (prune-tab-nodes nodes (mapcar #'first tabs))
-    ;; The text nodes have to exist before the block is placed, and the block has to be
-    ;; placed before anything is positioned: placing it puts its nodes at the anchor,
-    ;; which is the origin until the drawing below moves them.  So the placement comes
-    ;; first and the rectangles after it -- the other order leaves the background and the
-    ;; border of a frame that is drawn for the first time at the output's origin, at the
-    ;; right size, until the next layout moves them (D217).
+    ;; The text and slot-fill nodes have to exist before the block is placed, and the
+    ;; block has to be placed before anything is positioned: placing it puts its nodes at
+    ;; the anchor, which is the origin until the drawing below moves them.  So the
+    ;; placement comes first and the rectangles after it -- the other order leaves the
+    ;; background and the border of a frame that is drawn for the first time at the
+    ;; output's origin, at the right size, until the next layout moves them (D217).
     (dolist (tab tabs)
       (destructuring-bind (client tab-x tab-y tab-width tab-height text) tab
         (declare (ignore tab-x tab-y tab-width tab-height text))
-        (ensure-tab-node nodes client)))
+        (ensure-tab-node nodes client)
+        (ensure-tab-fill-node nodes client)))
     ;; The block is placed around its client on every sync, not only when the nodes are
     ;; made: a window that is focused, clicked or mapped has its client node raised to
     ;; the top of the stack, and its background, title, tab accent and border must
@@ -975,9 +1145,10 @@ FRAME."
           (shadow-colour (decoration-shadow-colour decoration)))
       (when shadow-node
         (scene:set-node-position shadow-node
-                                 (+ x (decoration-shadow-x decoration))
-                                 (+ y (decoration-shadow-y decoration)))
-        (scene:set-node-size shadow-node (max 1 width) (max 1 height))
+                                 (+ window-x (decoration-shadow-x decoration))
+                                 (+ window-y (decoration-shadow-y decoration)))
+        (scene:set-node-size shadow-node (max 1 window-width)
+                             (max 1 window-height))
         (setf (scene:shadow-node-radius shadow-node) radius
               (scene:shadow-node-corner-shape shadow-node) corner-shape
               (scene:shadow-node-blur shadow-node) shadow-blur
@@ -987,19 +1158,55 @@ FRAME."
                    (decoration-shadow-enabled decoration)
                    (plusp shadow-blur)
                    (plusp (ldb (byte 8 24) shadow-colour))))))
-    (set-decoration-rect background x y width height background-colour
+    (set-decoration-rect background window-x window-y window-width window-height
+                         background-colour
                          (and on-screen-p background-visible)
                          :radius radius
                          :corner-shape corner-shape
                          :blur background-blur)
-    (set-decoration-rect outer-border-node x y width height outer-border-colour
+    (let* ((outside (decoration-bar-outside-p decoration))
+           (bar-gap-colour (decoration-tab-bar-gap decoration))
+           (bar-fill-colour (if (and tabs bar-gap-colour)
+                                bar-gap-colour
+                                background-colour))
+           (bar-fill-visible
+             (and on-screen-p bar
+                  (or outside (and tabs bar-gap-colour))))
+           (bar-radius 0)
+           (fill-rect (and bar
+                           (list (first bar) (second bar)
+                                 (third bar) (fourth bar)))))
+      (when bar
+        (cond
+          ((eq (decoration-attach decoration) :none)
+           (setf bar-radius (min radius
+                                 (floor (max 0 (min (third bar) (fourth bar))) 2))))
+          ((eq (decoration-attach decoration) :joined)
+           (setf bar-radius (min radius
+                                 (floor (max 0 (min (third bar) (fourth bar))) 2)))
+           ;; A joined bar runs a radius behind the window's rounded seam corners so
+           ;; the seam reads straight even though a rectangle node rounds every corner.
+           (if (eq (decoration-bar-position decoration) :bottom)
+               (let ((fy (max y (- (second bar) bar-radius))))
+                 (setf fill-rect (list (first bar) fy (third bar)
+                                       (+ (fourth bar) (- (second bar) fy)))))
+               (let ((fh (min (- (+ y height) (second bar))
+                              (+ (fourth bar) bar-radius))))
+                 (setf fill-rect (list (first bar) (second bar) (third bar) fh)))))))
+      (if bar-fill-visible
+          (destructuring-bind (fx fy fw fh) fill-rect
+            (set-decoration-rect bar-fill-node fx fy fw fh bar-fill-colour t
+                                 :radius bar-radius))
+          (setf (scene:node-visible-p bar-fill-node) nil)))
+    (set-decoration-rect outer-border-node window-x window-y window-width window-height
+                         outer-border-colour
                          (and on-screen-p (plusp outer-border))
                          :radius radius :corner-shape corner-shape
                          :thickness outer-border)
     (set-decoration-rect border-node
-                         (+ x outer-border) (+ y outer-border)
-                         (max 1 (- width (* 2 outer-border)))
-                         (max 1 (- height (* 2 outer-border)))
+                         (+ window-x outer-border) (+ window-y outer-border)
+                         (max 1 (- window-width (* 2 outer-border)))
+                         (max 1 (- window-height (* 2 outer-border)))
                          border-colour
                          (and on-screen-p (plusp border))
                          :radius (max 0 (- radius outer-border))
@@ -1032,14 +1239,18 @@ FRAME."
       (destructuring-bind (client tab-x tab-y tab-width tab-height text) tab
         (multiple-value-bind (node made) (ensure-tab-node nodes client)
           (declare (ignore made))
-          (let ((room (max 0 (- tab-width (* 2 +bar-text-padding+)))))
+          (let ((room (max 0 (- tab-width (* 2 +bar-text-padding+))))
+                (fill (ensure-tab-fill-node nodes client))
+                (fill-colour (tab-slot-colour decoration client shown active)))
+            (if (and on-screen-p fill-colour)
+                (set-decoration-rect fill tab-x tab-y tab-width tab-height
+                                     fill-colour t :radius 0)
+                (setf (scene:node-visible-p fill) nil))
             (setf (scene:text-node-text node) text
                   (scene:text-node-font node) (decoration-text-font decoration)
                   (scene:text-node-max-width node) room
                   (scene:text-node-colour node)
-                  (if (and active (eq client shown))
-                      (decoration-title-colour-active decoration)
-                      (decoration-title-colour-inactive decoration)))
+                  (tab-text-colour decoration client shown active))
             (scene:set-node-position
              node
              (+ tab-x +bar-text-padding+
@@ -1065,9 +1276,10 @@ FRAME."
                         (scene:text-node-font node) (decoration-text-font decoration)
                         (scene:text-node-max-width node) room
                         (scene:text-node-colour node)
-                        (if active
-                            (decoration-title-colour-active decoration)
-                            (decoration-title-colour-inactive decoration)))
+                        (or (decoration-tab-bar-text decoration)
+                            (if active
+                                (decoration-title-colour-active decoration)
+                                (decoration-title-colour-inactive decoration))))
                   (scene:set-node-position
                    node
                    (+ control-x
@@ -1079,8 +1291,9 @@ FRAME."
               (progn
                 (setf (scene:text-node-text node) ""
                       (scene:node-visible-p node) nil))))))
-    (let ((shown-tab (find shown tabs :key #'first :test #'eq)))
-      (if (and on-screen-p bar shown-tab)
+    (let* ((shown-tab (find shown tabs :key #'first :test #'eq))
+           (shown-fill (and shown (tab-slot-colour decoration shown shown active))))
+      (if (and on-screen-p bar shown-tab (null shown-fill))
           (destructuring-bind (client tab-x tab-y tab-width tab-height text) shown-tab
             (declare (ignore client text))
             (set-decoration-rect highlight tab-x
@@ -1114,10 +1327,11 @@ FRAME."
             (progn
               (setf (scene:text-node-text title) ""
                     (scene:node-visible-p title) nil))))
-    ;; The bar's own rectangle is not a node: the frame's background is already the
-    ;; colour behind it, and the text is drawn on that.  A frame with a bar and no
-    ;; client therefore still shows the bar's colour and border, which is what makes an
-    ;; empty slot visible before it is filled.
+    ;; The bar's background is the bar-fill node when the bar sits outside the window
+    ;; background or a tab-bar gap colour paints it; otherwise the frame background is
+    ;; already behind it and the text draws on that.  A frame with a bar and no client
+    ;; still shows the bar's colour and border, which is what makes an empty slot visible
+    ;; before it is filled.
     frame))
 
 (defun frame-tab-at (frame x y)
@@ -1174,16 +1388,7 @@ tabs also stop being pressable, since FRAME-TAB-AT answers from the same slot.  
 FRAME."
   (let ((nodes (frame-decoration-nodes frame)))
     (when nodes
-      (dolist (node (append (list (frame-decoration-nodes-shadow nodes)
-                                  (frame-decoration-nodes-background nodes)
-                                  (frame-decoration-nodes-outer-border nodes)
-                                  (frame-decoration-nodes-border nodes)
-                                  (frame-decoration-nodes-title nodes)
-                                  (frame-decoration-nodes-previous-button nodes)
-                                  (frame-decoration-nodes-next-button nodes)
-                                  (frame-decoration-nodes-highlight nodes)
-                                  (frame-decoration-nodes-shade nodes))
-                            (mapcar #'cdr (frame-decoration-nodes-tabs nodes))))
+      (dolist (node (frame-decoration-node-list frame))
         (when node
           (setf (scene:node-visible-p node) nil)))
       (setf (frame-decoration-nodes-visible nodes) nil))
@@ -1197,19 +1402,11 @@ picture and not for the scene: an invisible node stays in the draw list, so a se
 that closes and reopens windows would collect them.  Idempotent.  Returns FRAME."
   (let ((nodes (frame-decoration-nodes frame)))
     (when nodes
-      (dolist (node (append (list (frame-decoration-nodes-shadow nodes)
-                                  (frame-decoration-nodes-background nodes)
-                                  (frame-decoration-nodes-outer-border nodes)
-                                  (frame-decoration-nodes-border nodes)
-                                  (frame-decoration-nodes-title nodes)
-                                  (frame-decoration-nodes-previous-button nodes)
-                                  (frame-decoration-nodes-next-button nodes)
-                                  (frame-decoration-nodes-highlight nodes)
-                                  (frame-decoration-nodes-shade nodes))
-                            (mapcar #'cdr (frame-decoration-nodes-tabs nodes))))
+      (dolist (node (frame-decoration-node-list frame))
         (when node (scene:scene-remove-node node)))
-      (setf (frame-decoration-nodes-tabs nodes) nil)
-      (setf (frame-decoration-nodes frame) nil)))
+      (setf (frame-decoration-nodes-tabs nodes) nil
+            (frame-decoration-nodes-tab-fills nodes) nil
+            (frame-decoration-nodes frame) nil)))
   frame)
 
 (defun resync-frame-decoration (frame &optional (compositor *compositor*))
@@ -1259,10 +1456,15 @@ accepts :auto, :negotiated, :always and :never, with Umbriel's :on, :forced and 
 aliases, :TITLE-ALIGN is :left, :center or :right, :TITLE-FORMAT is each tab's label
 template ({title}, {app_id} and {index} are replaced), :MAX-TABS 0..64 caps a scrolling
 strip (0 shows every tab), :OVERFLOW is :shrink (the default; narrow every tab to fit) or
-:scroll (show a run following the shown tab with cycle buttons), :VISIBLE nil hides every
-bar and :HIDE-WHEN-SINGLE t hides a frame's bar while it holds fewer than two clients,
-with a hidden bar reserving no space, and :CORNER-SHAPE is :circular (the default) or
-:smooth.
+:scroll (show a run following the shown tab with cycle buttons), :ATTACH is :framed (the
+default; the bar inside the border), :joined (against the border's outer edge) or :none
+(apart by :GAP, an integer from -1 to 500 where -1 follows the layout gap), :VISIBLE nil
+hides every bar and :HIDE-WHEN-SINGLE t hides a frame's bar while it holds fewer than two
+clients, with a hidden bar reserving no space, :CORNER-SHAPE is :circular (the default)
+or :smooth, and the :TAB-BAR-BACKGROUND, :TAB-BAR-TEXT, :TAB-BAR-ACTIVE,
+:TAB-BAR-ACTIVE-TEXT, :TAB-BAR-ACTIVE-UNFOCUSED, :TAB-BAR-ACTIVE-UNFOCUSED-TEXT and
+:TAB-BAR-GAP colours colour the tab slots and labels by state (NIL keeps the previous
+frame or title colour, and the urgent colours are refused until urgency is tracked).
 A colour string is converted to the renderer's premultiplied value here."
   (let* ((compositor (config-compositor))
          (client-side (getf options :client-side))

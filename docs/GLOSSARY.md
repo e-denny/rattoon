@@ -471,8 +471,12 @@ The `:bar` setting that decides when a **Frame** draws a title bar: `:auto` (`:o
 _Avoid_: bar policy, title mode
 
 **Tab bar**:
-The bar a **Frame** draws for a multi-client stack, with one slot per tab; rattoon draws it with the same bar that shows a single window's title. `:title-format` composes each tab's label from `{title}`, `{app_id}` and `{index}`, `:visible` gates every bar, `:hide-when-single` hides a frame's bar while it holds fewer than two clients, `:max-tabs` caps a scrolling strip, and `:overflow` chooses `:shrink` or `:scroll` with cycle buttons.
+The bar a **Frame** draws for a multi-client stack, with one slot per tab; rattoon draws it with the same bar that shows a single window's title. `:title-format` composes each tab's label from `{title}`, `{app_id}` and `{index}`, `:visible` gates every bar, `:hide-when-single` hides a frame's bar while it holds fewer than two clients, `:max-tabs` caps a scrolling strip, `:overflow` chooses `:shrink` or `:scroll` with cycle buttons, `:attach` chooses `:framed`, `:joined` or `:none` with `:gap` between a separated bar and its window, and the `:tab-bar-*` colour keys paint the slots, labels and gap by state.
 _Avoid_: tab strip config, tab style
+
+**Tab bar attach**:
+How a **Tab bar** meets its window: `:framed` (the default) draws it inside the frame border with the window, `:joined` puts it against the border's outer edge and `:none` separates it from the window by `:gap` (where -1 follows the group layout's gap).
+_Avoid_: tab bar mode, detached bar
 
 **Shadow**:
 The soft falloff a **Decoration** draws beneath a **Frame** with a shown client, following the frame's rectangle and corner radius; `:shadow-enabled` gates it, `:shadow-blur` (or `:shadow-softness`) sets the falloff, and `:shadow-colour`, `:shadow-x` and `:shadow-y` place it.
