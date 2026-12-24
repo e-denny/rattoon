@@ -192,6 +192,20 @@ configuration might use."
         ((string= name "framed") :framed)
         (t nil)))))
 
+(defun parse-bar-position-value (value)
+  "VALUE as :TOP, :BOTTOM, :LEFT or :RIGHT, or NIL when it is not one.
+
+Accepts the keywords and the lowercase string spellings a TOML-shaped
+configuration might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "top") :top)
+        ((string= name "bottom") :bottom)
+        ((string= name "left") :left)
+        ((string= name "right") :right)
+        (t nil)))))
+
 (defun parse-title-align-value (value)
   "VALUE as :LEFT, :CENTER or :RIGHT, or NIL when it is not one.
 

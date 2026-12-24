@@ -35,40 +35,13 @@
 ;;; ---------------------------------------------------------------------------
 ;;; What it looks like
 ;;; ---------------------------------------------------------------------------
-
-(defparameter +overview-background-colour+ #xFF101010
-  "The sheet the tiles are drawn on: opaque, so the windows under it are culled, not painted over.")
-
-(defparameter +overview-tile-colour+ #xFF1C1C1C
-  "A tile's own rectangle, a shade above the sheet so the tile's extent is visible.")
-
-(defparameter +overview-frame-colour+ #xFF4A4A4A
-  "A frame's rectangle, drawn under its picture and left showing as a one-pixel border.
-
-An empty frame is this rectangle and nothing else, which is what makes an empty slot read
-as a place rather than as a gap.")
-
-(defparameter +overview-label-colour+ #xFFB8B8B8
-  "Tile labels: which region and group the tile is.")
-
-(defparameter +overview-highlight-colour+ #xFF3A5F8A
-  "The ring around the entry the keyboard would choose.")
-
-(defparameter +overview-drop-colour+ #xFF8A6A2A
-  "The ring around the frame a drag would drop into, when it is not also the selection.")
-
-(defparameter +overview-close-colour+ #xFFB04040
-  "The small box that closes a window, in the corner of its picture.")
-
-(defparameter +overview-frame-title-colour+ #xFFE8E8E8
-  "A frame's title, drawn over its picture or in its own tab.")
-
-(defparameter +overview-ghost-colour+ #xFF2E4A2E
-  "The footprint of the window a drag is carrying, drawn under the pointer.
-
-A rectangle rather than a picture: a snapshot taken per motion would add a node to the
-overlay, and a changed draw-list order is a full repaint by definition (D161).  The
-drop ring still says where it would land; the ghost says what is being carried.")
+;;
+;; The overview's colours come from the shared palette (SET-COLORS, D309), not from
+;; constants here: the sheet is :OVERVIEW-BACKGROUND-TINT, a tile
+;; :OVERVIEW-WORKSPACE-BACKGROUND, the frame outline :OVERVIEW-FRAME, labels
+;; :TEXT-MUTED, titles :TEXT-PRIMARY, the selection ring :OVERVIEW-BADGE, the drop
+;; ring :WARNING, a close box :ERROR and a drag ghost :INSERT-HINT.  The remaining
+;; knobs below are pixel geometry, not colour.
 
 (defparameter +overview-tab-height+ 8
   "The height of a stacked frame's tab strip, in layout pixels, when the frame can hold one.
@@ -446,21 +419,22 @@ an empty frame has."
                                              width height)
              :x x :y y)))))))
 
-(defun overview-add-tabs (scene frame)
-  "Draw FRAME's tab strip, and return the number of tabs drawn.
+(defun overview-add-tabs (scene frame palette)
+  "Draw FRAME's tab strip in its colours from PALETTE, and return the number of tabs drawn.
 
-The shown tab is the highlight colour, so the picture above it is the tab it names; the
-others are the frame's own colour, which is what makes them read as tabs rather than as
-part of the picture."
+The shown tab is PALETTE's :OVERVIEW-BADGE colour, so the picture above it is the tab it
+names; the others are :OVERVIEW-FRAME, which is what makes them read as tabs rather than
+as part of the picture."
   (let ((tabs (getf frame :tabs)))
     (dolist (tab tabs)
-      (overview-add-rect scene (getf tab :rect)
-                         (if (getf tab :shown)
-                             +overview-highlight-colour+
-                             +overview-frame-colour+)))
+      (overview-add-rect
+       scene (getf tab :rect)
+       (if (getf tab :shown)
+           (colour-palette-overview-badge palette)
+           (colour-palette-overview-frame palette))))
     (length tabs)))
 
-(defun overview-add-frame-title (scene frame)
+(defun overview-add-frame-title (scene frame palette)
   "Put FRAME's title where the screen has it: in the bar it draws, or in its tabs.
 
 A stacked frame names each tab, because that is what makes the strip a list of choices.
@@ -468,9 +442,11 @@ A frame with one window draws its title in the frame's own bar and nowhere else:
 there is a bar is the decoration's answer, so a frame whose configuration switched titles
 off draws no title here either, and one that draws a bar has the title inside it, above
 the picture rather than over it.  A bar scaled too short for the bitmap font gets no
-title, for the same reason a tab strip that short gets none."
+title, for the same reason a tab strip that short gets none.  The title is painted in
+PALETTE's :TEXT-PRIMARY colour."
   (let ((tabs (getf frame :tabs))
-        (bar (getf frame :bar)))
+        (bar (getf frame :bar))
+        (colour (colour-palette-text-primary palette)))
     (cond
       (tabs
        (dolist (tab tabs)
@@ -479,14 +455,14 @@ title, for the same reason a tab strip that short gets none."
              (overview-add-label scene
                                  (or (overview-frame-title (getf tab :client)) "")
                                  (+ tab-x 2) (+ tab-y 1) (max 1 (- tab-width 4))
-                                 +overview-frame-title-colour+)))))
+                                 colour)))))
       (bar
        (let ((font (getf frame :title-font)))
          (destructuring-bind (bar-x bar-y bar-width bar-height) bar
            (when (and font (>= bar-width 8))
              (overview-add-label scene (or (getf frame :title) "")
                                  (+ bar-x 2) (+ bar-y 1) (max 1 (- bar-width 4))
-                                 +overview-frame-title-colour+ :font font)))))))
+                                 colour :font font)))))))
   frame)
 
 (defun overview-draw (view)
@@ -500,6 +476,7 @@ would change the draw list's order, and a changed order is a full repaint by def
   (let* ((compositor (overview-view-compositor view))
          (scene (cf:compositor-scene compositor))
          (layout (overview-view-layout view))
+         (palette (colour-palette-of compositor))
          (tile-lists (make-hash-table :test #'eq)))
     (labels ((children () (scene:node-children (scene:scene-overlay scene)))
            (remember (tile start)
@@ -507,39 +484,46 @@ would change the draw list's order, and a changed order is a full repaint by def
                    (append (gethash tile tile-lists) (copy-list (nthcdr start (children)))))))
       (scene:scene-clear-overlay scene)
       (overview-add-rect scene (list 0 0 (getf layout :width) (getf layout :height))
-                         +overview-background-colour+)
+                         (colour-palette-overview-background-tint palette))
       (dolist (tile (getf layout :tiles))
         (let ((start (length (children)))
               (rect (getf tile :rect)))
-          (overview-add-rect scene rect +overview-tile-colour+)
+          (overview-add-rect scene rect
+                             (colour-palette-overview-workspace-background palette))
           (overview-add-label scene (getf tile :label)
                               (+ (first rect) 4) (+ (second rect) 3)
-                              (- (third rect) 8) +overview-label-colour+)
+                              (- (third rect) 8)
+                              (colour-palette-text-muted palette))
           (remember tile start)))
       ;; The rings go under the pictures: a ring drawn over a picture would hide the top of
       ;; the window, and a picture inset by the frame border leaves an unfilled ring showing.
       (setf (overview-view-highlight view)
-            (overview-add-rect scene (list 0 0 1 1) +overview-highlight-colour+)
+            (overview-add-rect scene (list 0 0 1 1)
+                               (colour-palette-overview-badge palette))
             (overview-view-drop view)
-            (overview-add-rect scene (list 0 0 1 1) +overview-drop-colour+))
+            (overview-add-rect scene (list 0 0 1 1)
+                               (colour-palette-warning palette)))
       (setf (scene:node-visible-p (overview-view-highlight view)) nil
             (scene:node-visible-p (overview-view-drop view)) nil)
       (dolist (tile (getf layout :tiles))
         (let ((start (length (children))))
           (dolist (frame (getf tile :frames))
             (let ((rect (getf frame :rect)))
-              (overview-add-rect scene rect +overview-frame-colour+)
+              (overview-add-rect scene rect
+                                 (colour-palette-overview-frame palette))
               (overview-add-picture scene compositor frame (getf frame :content))
-              (overview-add-tabs scene frame)
-              (overview-add-frame-title scene frame)
+              (overview-add-tabs scene frame palette)
+              (overview-add-frame-title scene frame palette)
               (let ((close (getf frame :close)))
                 (when close
-                  (overview-add-rect scene close +overview-close-colour+)))))
+                  (overview-add-rect scene close
+                                     (colour-palette-error palette))))))
           (remember tile start)))
       ;; The ghost goes over the pictures: it is the thing in the hand, and a footprint under
       ;; a picture would be the one node a drag could not show.
       (setf (overview-view-ghost view)
-            (overview-add-rect scene (list 0 0 1 1) +overview-ghost-colour+))
+            (overview-add-rect scene (list 0 0 1 1)
+                               (colour-palette-insert-hint palette)))
       (setf (scene:node-visible-p (overview-view-ghost view)) nil)
       (setf (overview-view-tile-nodes view)
             (loop for tile in (getf layout :tiles) collect (gethash tile tile-lists))))

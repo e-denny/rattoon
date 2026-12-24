@@ -89,10 +89,11 @@ hides it -- and BAR-HEIGHT its height in layout pixels; BAR-FONT is the font des
 a shaped-text renderer reads, and the bitmap font draws the bar until one is present.
 TITLE-COLOUR-ACTIVE and TITLE-COLOUR-INACTIVE colour the text, and TITLE-ALIGN places
 it in its bar or tab slot, from :LEFT (the default), :CENTER or :RIGHT.
-TAB-MAX-WIDTH and TAB-GAP are the widths a tab strip uses, TITLE-FORMAT is the template
+TAB-MAX-WIDTH and TAB-GAP are the extent a tab strip uses, TAB-BAR-PADDING the space a
+label keeps from either end of its slot, TITLE-FORMAT is the template
 for a tab's label, MAX-TABS caps a scrolling strip (0 shows every tab) and OVERFLOW
-says whether excess tabs narrow (:SHRINK) or scroll (:SCROLL), and BAR-POSITION is :TOP
-or :BOTTOM.  ATTACH says how the bar meets the window -- :FRAMED (the default) keeps it
+says whether excess tabs narrow (:SHRINK) or scroll (:SCROLL), and BAR-POSITION is :TOP,
+:BOTTOM, :LEFT or :RIGHT -- the side bars stack their slots vertically.  ATTACH says how the bar meets the window -- :FRAMED (the default) keeps it
 inside the frame's border with the window, :JOINED sets it against the border's outer
 edge, and :NONE sets it apart by GAP, which is -1 to follow the layout gap.  The
 TAB-BAR-* colours colour the tab slots and labels by state, each NIL when the previous
@@ -141,6 +142,12 @@ opacity."
   (title-format "{title}")
   (tab-max-width 220)
   (tab-gap 2)
+  ;; Space a tab or title label keeps from either end of its slot; 4 preserves the
+  ;; padding rattoon used before it was configurable (Umbriel defaults to 8).
+  (tab-bar-padding 4)
+  ;; Corner rounding of a detached (:ATTACH :NONE) tab slot fill; -1 follows RADIUS,
+  ;; and a joined or framed bar rounds its outer corners with the window's instead.
+  (tab-bar-corner-radius -1)
   ;; A scrolling strip shows at most MAX-TABS slots at once; 0 shows every tab.  OVERFLOW
   ;; :SHRINK keeps every tab visible and narrows the slots; :SCROLL shows a run following
   ;; the shown tab with cycle buttons at the ends.  :SHRINK is rattoon's previous
@@ -232,7 +239,11 @@ opacity."
       (documentation 'decoration-hide-when-single 'function)
       "Whether a frame with fewer than two clients hides its bar and reserves no space."
       (documentation 'decoration-bar-position 'function)
-      "Where the bar sits: :TOP above the content or :BOTTOM below it."
+      "Where the bar sits: :TOP or :BOTTOM across the frame, or :LEFT or :RIGHT down its side."
+      (documentation 'decoration-tab-bar-padding 'function)
+      "Space a tab or title label keeps from either end of its slot, in layout pixels."
+      (documentation 'decoration-tab-bar-corner-radius 'function)
+      "Corner rounding of a detached tab slot fill; -1 follows the frame's RADIUS."
       (documentation 'decoration-attach 'function)
       "How a frame's bar meets its window: :FRAMED inside the border, :JOINED against its outer edge, or :NONE apart by GAP."
       (documentation 'decoration-gap 'function)
@@ -311,6 +322,8 @@ into a base without a second vocabulary.  Returns the list."
         :title-format (decoration-title-format decoration)
         :tab-max-width (decoration-tab-max-width decoration)
         :tab-gap (decoration-tab-gap decoration)
+        :tab-bar-padding (decoration-tab-bar-padding decoration)
+        :tab-bar-corner-radius (decoration-tab-bar-corner-radius decoration)
         :max-tabs (decoration-max-tabs decoration)
         :overflow (decoration-overflow decoration)
         :visible (decoration-visible decoration)
@@ -407,6 +420,195 @@ frame; NIL inherits the policy.  Returns a non-negative number in layout pixels.
                    explicit
                    (if settings (blur-settings-radius settings) 0))))))
 
+(defstruct (colour-palette (:constructor %make-colour-palette))
+  "The session's shared colour palette, from SET-COLORS.
+
+The values use the names of Umbriel's [colors] tables.  The window chrome reads the
+border, shadow, title-bar and tab-bar entries as the defaults a DECORATION starts from,
+so a rule or an explicit SET-DECORATION key still overrides them; the overview reads
+the text, warning, error, insert-hint and overview entries.  BACKGROUND,
+ACCENT-PRIMARY and ACCENT-SECONDARY are stored for the panels and emphasis rattoon does
+not draw yet, and BACKDROP, when set, is the colour behind an opaque fullscreen window
+(NIL leaves the compositor's screen background in charge).  Every default preserves the
+picture rattoon drew before the palette existed."
+  ;; Umbriel's top-level [colors] table.  Background, the accents and backdrop have no
+  ;; panel surface yet; they are kept here so the palette is one vocabulary.
+  (background #xFF141419)
+  (text-primary #xFFE8E8E8)
+  (text-muted #xFFB8B8B8)
+  (accent-primary #xFF7AA3FF)
+  (accent-secondary #xFFF5C96B)
+  (warning #xFF8A6A2A)
+  (error #xFFB04040)
+  (insert-hint #xFF2E4A2E)
+  (backdrop nil)
+  (shadow #x80000000)
+  ;; [colors.border]
+  (border-focused #xFF4A90D9)
+  (border-unfocused #xFF2A2A2A)
+  (border-outer #xFF2A2A2A)
+  ;; [colors.overview]; OVERVIEW-FRAME is rattoon's frame-outline entry, which Umbriel
+  ;; has no equivalent key for.
+  (overview-background-tint #xFF101010)
+  (overview-workspace-background #xFF1C1C1C)
+  (overview-badge #xFF3A5F8A)
+  (overview-frame #xFF4A4A4A)
+  ;; [colors.title_bar]; the button and glyph colours wait on title-bar buttons.
+  (title-bar-background #xFF1E1E1E)
+  (title-bar-background-unfocused #xFF181818)
+  (title-bar-text #xFFFFFFFF)
+  (title-bar-text-unfocused #xFFA0A0A0)
+  ;; [colors.tab_bar]; NIL keeps the frame or title colour showing, as DECORATION does.
+  (tab-bar-background nil)
+  (tab-bar-text nil)
+  (tab-bar-active nil)
+  (tab-bar-active-text nil)
+  (tab-bar-active-unfocused nil)
+  (tab-bar-active-unfocused-text nil)
+  (tab-bar-gap nil))
+
+(setf (documentation 'colour-palette-background 'function)
+      "The shared panel and banner background colour, premultiplied 0xAARRGGBB."
+      (documentation 'colour-palette-text-primary 'function)
+      "The primary text colour, used by the overview's frame titles."
+      (documentation 'colour-palette-text-muted 'function)
+      "The muted text colour, used by the overview's tile labels."
+      (documentation 'colour-palette-accent-primary 'function)
+      "The primary emphasis colour in the shared palette."
+      (documentation 'colour-palette-accent-secondary 'function)
+      "The secondary emphasis colour in the shared palette."
+      (documentation 'colour-palette-warning 'function)
+      "The warning colour, used by the overview's drop-target ring."
+      (documentation 'colour-palette-error 'function)
+      "The error colour, used by the overview's close box."
+      (documentation 'colour-palette-insert-hint 'function)
+      "The drop-target preview colour, used by the overview's drag ghost."
+      (documentation 'colour-palette-backdrop 'function)
+      "The opaque fullscreen backdrop colour, or NIL to use the compositor's screen background."
+      (documentation 'colour-palette-shadow 'function)
+      "The default window shadow colour."
+      (documentation 'colour-palette-border-focused 'function)
+      "The default focused window border colour."
+      (documentation 'colour-palette-border-unfocused 'function)
+      "The default unfocused window border colour."
+      (documentation 'colour-palette-border-outer 'function)
+      "The default outer border ring colour."
+      (documentation 'colour-palette-overview-background-tint 'function)
+      "The colour the overview draws its sheet on."
+      (documentation 'colour-palette-overview-workspace-background 'function)
+      "The background behind each overview workspace tile."
+      (documentation 'colour-palette-overview-badge 'function)
+      "The overview's selection ring and badge colour."
+      (documentation 'colour-palette-overview-frame 'function)
+      "The overview's frame-outline colour."
+      (documentation 'colour-palette-title-bar-background 'function)
+      "The default background of a focused frame's title bar."
+      (documentation 'colour-palette-title-bar-background-unfocused 'function)
+      "The default background of an unfocused frame's title bar."
+      (documentation 'colour-palette-title-bar-text 'function)
+      "The default title text colour of a focused frame."
+      (documentation 'colour-palette-title-bar-text-unfocused 'function)
+      "The default title text colour of an unfocused frame."
+      (documentation 'colour-palette-tab-bar-background 'function)
+      "The default slot fill of a tab that is not shown."
+      (documentation 'colour-palette-tab-bar-text 'function)
+      "The default label colour of a tab that is not shown."
+      (documentation 'colour-palette-tab-bar-active 'function)
+      "The default slot fill of the shown tab in a focused frame."
+      (documentation 'colour-palette-tab-bar-active-text 'function)
+      "The default label colour of the shown tab in a focused frame."
+      (documentation 'colour-palette-tab-bar-active-unfocused 'function)
+      "The default slot fill of the shown tab in an unfocused frame."
+      (documentation 'colour-palette-tab-bar-active-unfocused-text 'function)
+      "The default label colour of the shown tab in an unfocused frame."
+      (documentation 'colour-palette-tab-bar-gap 'function)
+      "The default colour between tab slots in a joined or framed bar.")
+
+(defun colour-palette-of (compositor)
+  "COMPOSITOR's shared colour palette, creating the defaults on first use.
+
+A compositor with no palette yet still has one: every default preserves the colour
+rattoon drew before SET-COLORS existed.  A NIL COMPOSITOR, as a test helper may pass,
+answers a fresh default palette."
+  (if compositor
+      (or (compositor-colours compositor)
+          (setf (compositor-colours compositor) (%make-colour-palette)))
+      (%make-colour-palette)))
+
+(defun colour-palette-plist (palette)
+  "PALETTE as a property list of its configuration keys, in a stable order."
+  (list :background (colour-palette-background palette)
+        :text-primary (colour-palette-text-primary palette)
+        :text-muted (colour-palette-text-muted palette)
+        :accent-primary (colour-palette-accent-primary palette)
+        :accent-secondary (colour-palette-accent-secondary palette)
+        :warning (colour-palette-warning palette)
+        :error (colour-palette-error palette)
+        :insert-hint (colour-palette-insert-hint palette)
+        :backdrop (colour-palette-backdrop palette)
+        :shadow (colour-palette-shadow palette)
+        :border-focused (colour-palette-border-focused palette)
+        :border-unfocused (colour-palette-border-unfocused palette)
+        :border-outer (colour-palette-border-outer palette)
+        :overview-background-tint
+        (colour-palette-overview-background-tint palette)
+        :overview-workspace-background
+        (colour-palette-overview-workspace-background palette)
+        :overview-badge (colour-palette-overview-badge palette)
+        :overview-frame (colour-palette-overview-frame palette)
+        :title-bar-background (colour-palette-title-bar-background palette)
+        :title-bar-background-unfocused
+        (colour-palette-title-bar-background-unfocused palette)
+        :title-bar-text (colour-palette-title-bar-text palette)
+        :title-bar-text-unfocused
+        (colour-palette-title-bar-text-unfocused palette)
+        :tab-bar-background (colour-palette-tab-bar-background palette)
+        :tab-bar-text (colour-palette-tab-bar-text palette)
+        :tab-bar-active (colour-palette-tab-bar-active palette)
+        :tab-bar-active-text (colour-palette-tab-bar-active-text palette)
+        :tab-bar-active-unfocused
+        (colour-palette-tab-bar-active-unfocused palette)
+        :tab-bar-active-unfocused-text
+        (colour-palette-tab-bar-active-unfocused-text palette)
+        :tab-bar-gap (colour-palette-tab-bar-gap palette)))
+
+(defun colour-palette-decoration-defaults (palette)
+  "PALETTE as the decoration keys a DECORATION starts from, as a property list.
+
+A decoration key explicitly given to SET-DECORATION or a window rule replaces the
+palette value; a key neither names takes the palette's, which defaults to rattoon's
+previous decoration values."
+  (list :border-active (colour-palette-border-focused palette)
+        :border-inactive (colour-palette-border-unfocused palette)
+        :outer-border-colour (colour-palette-border-outer palette)
+        :shadow-colour (colour-palette-shadow palette)
+        :background-active (colour-palette-title-bar-background palette)
+        :background-inactive
+        (colour-palette-title-bar-background-unfocused palette)
+        :title-colour-active (colour-palette-title-bar-text palette)
+        :title-colour-inactive
+        (colour-palette-title-bar-text-unfocused palette)
+        :tab-bar-background (colour-palette-tab-bar-background palette)
+        :tab-bar-text (colour-palette-tab-bar-text palette)
+        :tab-bar-active (colour-palette-tab-bar-active palette)
+        :tab-bar-active-text (colour-palette-tab-bar-active-text palette)
+        :tab-bar-active-unfocused
+        (colour-palette-tab-bar-active-unfocused palette)
+        :tab-bar-active-unfocused-text
+        (colour-palette-tab-bar-active-unfocused-text palette)
+        :tab-bar-gap (colour-palette-tab-bar-gap palette)))
+
+(defun decoration-from-options (compositor options)
+  "The base DECORATION COMPOSITOR's SET-DECORATION OPTIONS make over its palette.
+
+OPTIONS are an already validated decoration plist.  The palette supplies every colour
+OPTIONS leaves out, so a configuration that sets the palette and a chrome section in
+either order gets the same decoration, while a key SET-DECORATION names explicitly
+wins over the palette."
+  (let* ((base (colour-palette-decoration-defaults
+                (colour-palette-of compositor))))
+    (apply #'make-decoration (plist-merged base options))))
+
 (defparameter +plain-decoration+
   (%make-decoration :border-width 0 :bar :never
                     :background-active #x00000000
@@ -440,6 +642,23 @@ title is doubled."
 hidden bar is never outside anything."
   (and (decoration-bar-drawn-p decoration)
        (member (decoration-attach decoration) '(:joined :none))))
+
+(defun decoration-bar-vertical-p (decoration)
+  "True when DECORATION draws its bar down the frame's left or right side.
+
+A side bar's slots stack vertically and its cycle buttons sit at the top and bottom;
+the title text still reads across."
+  (member (decoration-bar-position decoration) '(:left :right)))
+
+(defun decoration-tab-corner-radius (decoration)
+  "The corner rounding DECORATION gives a detached tab slot fill, in layout pixels.
+
+A negative :TAB-BAR-CORNER-RADIUS -- -1 is the default -- follows the frame's :RADIUS,
+which keeps a configuration that sets only the window radius square or round alike."
+  (let ((value (decoration-tab-bar-corner-radius decoration)))
+    (if (and (integerp value) (not (minusp value)))
+        value
+        (max 0 (decoration-radius decoration)))))
 
 (defun decoration-effective-gap (decoration)
   "DECORATION's bar-to-window gap in layout pixels.
@@ -647,6 +866,20 @@ width has already ellipsised it to fit."
     (:right (max 0 (- room text-width)))
     (t 0)))
 
+(defun tab-accent-rect (decoration tab-x tab-y tab-width tab-height)
+  "The accent strip under or beside the shown tab, as (X Y WIDTH HEIGHT).
+
+The strip sits on the side of the slot that faces the window: along the bottom of a top
+bar, the top of a bottom bar, the right edge of a left bar and the left edge of a right
+bar, two pixels thick."
+  (case (decoration-bar-position decoration)
+    (:bottom (list tab-x tab-y tab-width (min 2 tab-height)))
+    (:left (list (- (+ tab-x tab-width) (min 2 tab-width)) tab-y
+                 (min 2 tab-width) tab-height))
+    (:right (list tab-x tab-y (min 2 tab-width) tab-height))
+    (t (list tab-x (- (+ tab-y tab-height) (min 2 tab-height))
+             tab-width (min 2 tab-height)))))
+
 (defun tab-cycle-button-width (decoration bar-width)
   "The width of each cycle button in a scrolling tab strip, in layout pixels.
 
@@ -718,41 +951,55 @@ previous drawing started so the run moves one slot at a time.  TEXT is the clien
 composed from TITLE-FORMAT with its 1-based index (a single-client frame's bar is a
 title, not a strip, and has no tab entries); the tab node bounds it to the space inside
 the tab and ellipsises it when it is drawn.  The same list is what is drawn and what a
-press is tested against, so a tab cannot look one width and be clicked at another."
+press is tested against, so a tab cannot look one width and be clicked at another.  A
+side bar (:LEFT or :RIGHT) stacks the slots down the bar: the same arithmetic
+partitions the bar's height, each slot is as tall as a horizontal slot is wide, and
+its width is the bar's thickness."
   (let ((clients (frame-tab-clients frame)))
     (when (and clients (decoration-bar-drawn-p decoration))
       (let* ((bar (frame-bar-rect decoration x y width height))
              (gap (max 0 (decoration-tab-gap decoration)))
              (max-width (max 1 (decoration-tab-max-width decoration)))
+             (padding (max 0 (decoration-tab-bar-padding decoration)))
              (format (decoration-title-format decoration))
+             (vertical (decoration-bar-vertical-p decoration))
              (bar-x (first bar))
              (bar-y (second bar))
              (bar-width (third bar))
              (bar-height (fourth bar))
+             (along (if vertical bar-height bar-width))
+             (thickness (if vertical bar-width bar-height))
              (count (length clients)))
-        (multiple-value-bind (first length)
+        (multiple-value-bind (first shown)
             (frame-tab-strip frame decoration strip-first)
           (multiple-value-bind (button slots-x slots-width)
-              (tab-strip-parts decoration bar-width (< length count))
+              (tab-strip-parts decoration along (< shown count))
             (declare (ignore button))
-            (let* ((room (- slots-width (* 2 +bar-text-padding+)
-                            (* gap (1- length))))
-                   (natural (floor (max 0 room) length))
-                   (tab-width (max 1 (min max-width natural)))
-                   (visible (subseq clients first (+ first length))))
+            (let* ((room (- slots-width (* 2 padding)
+                            (* gap (1- shown))))
+                   (natural (floor (max 0 room) shown))
+                   (tab-extent (max 1 (min max-width natural)))
+                   (visible (subseq clients first (+ first shown))))
               (loop for client in visible
                     for offset from 0
                     for index = (+ first offset)
-                    for tab-x = (+ bar-x slots-x +bar-text-padding+
-                                  (* offset (+ tab-width gap)))
-                    collect (list client tab-x bar-y tab-width bar-height
-                                  (tab-label format client index))))))))))
+                    for tab-start = (+ slots-x padding
+                                       (* offset (+ tab-extent gap)))
+                    if vertical
+                      collect (list client bar-x (+ bar-y tab-start)
+                                    thickness tab-extent
+                                    (tab-label format client index))
+                    else
+                      collect (list client (+ bar-x tab-start) bar-y
+                                    tab-extent thickness
+                                    (tab-label format client index))))))))))
 
 (defun frame-tab-controls (frame decoration x y width height &optional (strip-first 0))
   "The cycle-button rectangles FRAME's scrolling tab bar draws, as (KIND X Y WIDTH HEIGHT).
 
 KIND is :PREVIOUS or :NEXT.  Empty when the strip shows every tab or draws no bar; a
-button sits at each end of the bar and is as tall as the bar."
+button sits at each end of the bar, across its thickness.  On a side bar the previous
+button is at the top and the next at the bottom, as thick as the bar is wide."
   (let ((clients (frame-tab-clients frame)))
     (when (and clients (decoration-bar-drawn-p decoration))
       (multiple-value-bind (first length scrolls)
@@ -764,10 +1011,16 @@ button sits at each end of the bar and is as tall as the bar."
                  (bar-y (second bar))
                  (bar-width (third bar))
                  (bar-height (fourth bar))
-                 (button (tab-cycle-button-width decoration bar-width)))
-            (list (list :previous bar-x bar-y button bar-height)
-                  (list :next (- (+ bar-x bar-width) button) bar-y
-                        button bar-height))))))))
+                 (vertical (decoration-bar-vertical-p decoration))
+                 (along (if vertical bar-height bar-width))
+                 (button (tab-cycle-button-width decoration along)))
+            (if vertical
+                (list (list :previous bar-x bar-y bar-width button)
+                      (list :next bar-x (- (+ bar-y bar-height) button)
+                            bar-width button))
+                (list (list :previous bar-x bar-y button bar-height)
+                      (list :next (- (+ bar-x bar-width) button) bar-y
+                            button bar-height)))))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The nodes a frame draws
@@ -1091,9 +1344,13 @@ FRAME."
          ;; blur frosts only the desktop behind the transparent client.
          (background-colour
            (cond
-             (opaque-fullscreen (if compositor
-                                    (cf:compositor-background compositor)
-                                    #xFF000000))
+             (opaque-fullscreen
+              (or (and compositor (typep compositor 'rattoon-compositor)
+                       (colour-palette-backdrop
+                        (colour-palette-of compositor)))
+                  (if compositor
+                      (cf:compositor-background compositor)
+                      #xFF000000)))
              (fullscreen #x00000000)
              (active (decoration-background-active decoration))
              (t (decoration-background-inactive decoration))))
@@ -1172,6 +1429,7 @@ FRAME."
            (bar-fill-visible
              (and on-screen-p bar
                   (or outside (and tabs bar-gap-colour))))
+           (position (decoration-bar-position decoration))
            (bar-radius 0)
            (fill-rect (and bar
                            (list (first bar) (second bar)
@@ -1179,20 +1437,32 @@ FRAME."
       (when bar
         (cond
           ((eq (decoration-attach decoration) :none)
-           (setf bar-radius (min radius
-                                 (floor (max 0 (min (third bar) (fourth bar))) 2))))
+           (setf bar-radius
+                 (min (decoration-tab-corner-radius decoration)
+                      (floor (max 0 (min (third bar) (fourth bar))) 2))))
           ((eq (decoration-attach decoration) :joined)
            (setf bar-radius (min radius
                                  (floor (max 0 (min (third bar) (fourth bar))) 2)))
            ;; A joined bar runs a radius behind the window's rounded seam corners so
            ;; the seam reads straight even though a rectangle node rounds every corner.
-           (if (eq (decoration-bar-position decoration) :bottom)
-               (let ((fy (max y (- (second bar) bar-radius))))
-                 (setf fill-rect (list (first bar) fy (third bar)
-                                       (+ (fourth bar) (- (second bar) fy)))))
-               (let ((fh (min (- (+ y height) (second bar))
-                              (+ (fourth bar) bar-radius))))
-                 (setf fill-rect (list (first bar) (second bar) (third bar) fh)))))))
+           (case position
+             (:bottom
+              (let ((fy (max y (- (second bar) bar-radius))))
+                (setf fill-rect (list (first bar) fy (third bar)
+                                      (+ (fourth bar) (- (second bar) fy))))))
+             (:left
+              (let ((fw (min (- (+ x width) (first bar))
+                             (+ (third bar) bar-radius))))
+                (setf fill-rect (list (first bar) (second bar) fw (fourth bar)))))
+             (:right
+              (let ((fx (max x (- (first bar) bar-radius))))
+                (setf fill-rect (list fx (second bar)
+                                      (+ (third bar) (- (first bar) fx))
+                                      (fourth bar)))))
+             (t
+              (let ((fh (min (- (+ y height) (second bar))
+                             (+ (fourth bar) bar-radius))))
+                (setf fill-rect (list (first bar) (second bar) (third bar) fh))))))))
       (if bar-fill-visible
           (destructuring-bind (fx fy fw fh) fill-rect
             (set-decoration-rect bar-fill-node fx fy fw fh bar-fill-colour t
@@ -1239,12 +1509,17 @@ FRAME."
       (destructuring-bind (client tab-x tab-y tab-width tab-height text) tab
         (multiple-value-bind (node made) (ensure-tab-node nodes client)
           (declare (ignore made))
-          (let ((room (max 0 (- tab-width (* 2 +bar-text-padding+))))
-                (fill (ensure-tab-fill-node nodes client))
-                (fill-colour (tab-slot-colour decoration client shown active)))
+          (let* ((padding (max 0 (decoration-tab-bar-padding decoration)))
+                 (room (max 0 (- tab-width (* 2 padding))))
+                 (fill (ensure-tab-fill-node nodes client))
+                 (fill-colour (tab-slot-colour decoration client shown active))
+                 (fill-radius (if (eq (decoration-attach decoration) :none)
+                                  (min (decoration-tab-corner-radius decoration)
+                                       (floor (max 0 (min tab-width tab-height)) 2))
+                                  0)))
             (if (and on-screen-p fill-colour)
                 (set-decoration-rect fill tab-x tab-y tab-width tab-height
-                                     fill-colour t :radius 0)
+                                     fill-colour t :radius fill-radius)
                 (setf (scene:node-visible-p fill) nil))
             (setf (scene:text-node-text node) text
                   (scene:text-node-font node) (decoration-text-font decoration)
@@ -1253,7 +1528,7 @@ FRAME."
                   (tab-text-colour decoration client shown active))
             (scene:set-node-position
              node
-             (+ tab-x +bar-text-padding+
+             (+ tab-x padding
                 (aligned-title-offset (decoration-title-align decoration)
                                       room (scene:node-width node)))
              (+ tab-y (max 0 (floor (- tab-height
@@ -1272,7 +1547,9 @@ FRAME."
                 (declare (ignore control-kind))
                 (let ((room (max 0 (- control-width (* 2 +bar-text-padding+)))))
                   (setf (scene:text-node-text node)
-                        (if (eq kind :previous) "‹" "›")
+                        (if (eq kind :previous)
+                            (if (decoration-bar-vertical-p decoration) "▴" "‹")
+                            (if (decoration-bar-vertical-p decoration) "▾" "›"))
                         (scene:text-node-font node) (decoration-text-font decoration)
                         (scene:text-node-max-width node) room
                         (scene:text-node-colour node)
@@ -1296,16 +1573,17 @@ FRAME."
       (if (and on-screen-p bar shown-tab (null shown-fill))
           (destructuring-bind (client tab-x tab-y tab-width tab-height text) shown-tab
             (declare (ignore client text))
-            (set-decoration-rect highlight tab-x
-                                  (if (eq (decoration-bar-position decoration) :bottom)
-                                      tab-y
-                                      (- (+ tab-y tab-height) 2))
-                                  tab-width 2 border-colour t))
+            (destructuring-bind (highlight-x highlight-y
+                                 highlight-width highlight-height)
+                (tab-accent-rect decoration tab-x tab-y tab-width tab-height)
+              (set-decoration-rect highlight highlight-x highlight-y
+                                    highlight-width highlight-height
+                                    border-colour t)))
           (setf (scene:node-visible-p highlight) nil)))
     (if tabs
         (setf (scene:node-visible-p title) nil)
         (if (and on-screen-p bar)
-            (let* ((padding +bar-text-padding+)
+            (let* ((padding (max 0 (decoration-tab-bar-padding decoration)))
                    (room (max 0 (- (third bar) (* 2 padding))))
                    (colour (if active
                                (decoration-title-colour-active decoration)
@@ -1460,7 +1738,11 @@ strip (0 shows every tab), :OVERFLOW is :shrink (the default; narrow every tab t
 default; the bar inside the border), :joined (against the border's outer edge) or :none
 (apart by :GAP, an integer from -1 to 500 where -1 follows the layout gap), :VISIBLE nil
 hides every bar and :HIDE-WHEN-SINGLE t hides a frame's bar while it holds fewer than two
-clients, with a hidden bar reserving no space, :CORNER-SHAPE is :circular (the default)
+clients, with a hidden bar reserving no space, :BAR-POSITION is :top or :bottom
+across the frame or :left or :right down its side, :TAB-BAR-PADDING an integer from 0
+to 64 for the space a label keeps from either end of its slot, :TAB-BAR-CORNER-RADIUS
+an integer from -1 to 100 (-1 follows the frame's :RADIUS; an attached bar rounds its
+outer corners with the window's instead), :CORNER-SHAPE is :circular (the default)
 or :smooth, and the :TAB-BAR-BACKGROUND, :TAB-BAR-TEXT, :TAB-BAR-ACTIVE,
 :TAB-BAR-ACTIVE-TEXT, :TAB-BAR-ACTIVE-UNFOCUSED, :TAB-BAR-ACTIVE-UNFOCUSED-TEXT and
 :TAB-BAR-GAP colours colour the tab slots and labels by state (NIL keeps the previous
@@ -1474,7 +1756,9 @@ A colour string is converted to the renderer's premultiplied value here."
                  (plist-without-keys options
                                      '(:client-side :prefer-no-csd
                                        :opaque-fullscreen)))))
-    (setf (compositor-decoration compositor) (apply #'make-decoration plist)
+    (setf (compositor-decoration-options compositor) plist
+          (compositor-decoration compositor)
+          (decoration-from-options compositor plist)
           (compositor-client-side-decorations compositor) (and client-side t)
           (compositor-prefer-no-csd compositor) (and prefer-no-csd t)
           (compositor-opaque-fullscreen compositor) (and opaque-fullscreen t))
@@ -1514,3 +1798,127 @@ does not have yet, so they are refused rather than accepted and ignored.
           (blur-settings-radius settings) radius)
     (apply-layout compositor)
     (list :enabled enabled :radius radius)))
+
+(defun config-colour-value (value key &key optional)
+  "VALUE as a palette colour for KEY, or an error naming the option.
+
+A colour string or an already-premultiplied integer is accepted; OPTIONAL keys also
+accept NIL, which means leaving the existing colour or background showing.  Any other
+value signals an error whose detail names KEY."
+  (let* ((option (format nil ":~(~A~)" key))
+         (colour (config-decoration-colour value option)))
+    (when (and (null colour) (not optional))
+      (error "~A must be a colour string such as \"#RRGGBB\", not ~S" option value))
+    colour))
+
+(defun set-colors (&rest options)
+  "Set the shared colour palette and return the plist now in force.
+
+OPTIONS are keyword/value pairs named after Umbriel's [colors] tables.  The top-level
+entries are :BACKGROUND, :TEXT-PRIMARY, :TEXT-MUTED, :ACCENT-PRIMARY,
+:ACCENT-SECONDARY, :WARNING, :ERROR, :INSERT-HINT, :BACKDROP and :SHADOW; the border
+entries :BORDER-FOCUSED, :BORDER-UNFOCUSED and :BORDER-OUTER; the overview entries
+:OVERVIEW-BACKGROUND-TINT, :OVERVIEW-WORKSPACE-BACKGROUND, :OVERVIEW-BADGE and
+rattoon's own :OVERVIEW-FRAME; the title-bar entries :TITLE-BAR-BACKGROUND,
+:TITLE-BAR-BACKGROUND-UNFOCUSED, :TITLE-BAR-TEXT and :TITLE-BAR-TEXT-UNFOCUSED; and the
+tab-bar entries :TAB-BAR-BACKGROUND, :TAB-BAR-TEXT, :TAB-BAR-ACTIVE,
+:TAB-BAR-ACTIVE-TEXT, :TAB-BAR-ACTIVE-UNFOCUSED, :TAB-BAR-ACTIVE-UNFOCUSED-TEXT and
+:TAB-BAR-GAP.
+
+The border, shadow and title-bar entries are the defaults a frame's decoration starts
+from, so SET-DECORATION and a window rule's :DECORATION plist still win over the
+palette and a reload that names no decoration key follows the palette.  The overview
+reads its text, warning, error, insert-hint and overview entries; :BACKDROP, when set
+(a colour rather than NIL), is the backdrop behind an opaque fullscreen window.
+:BACKGROUND, :ACCENT-PRIMARY and :ACCENT-SECONDARY are kept in the shared palette for
+surfaces rattoon does not draw yet.  :BACKDROP and the tab-bar entries accept NIL;
+every other key needs a colour string or premultiplied integer.  An omitted key keeps
+its previous value; BEGIN-CONFIGURATION restores the defaults before a reload.
+
+:TAB-BAR-URGENT and :TAB-BAR-URGENT-TEXT are refused by name until rattoon tracks
+urgency for hidden tabs, and the title-bar button and glyph colours are refused by name
+until the decoration node model draws title-bar buttons.
+
+    (set-colors :text-primary \"#e8e8ea\" :border-focused \"#7aa3ff\")"
+  (let* ((compositor (config-compositor))
+         (palette (colour-palette-of compositor))
+         (updates '()))
+    (loop for (key value) on options by #'cddr
+          do (case key
+               ((:tab-bar-urgent :tab-bar-urgent-text)
+                (error "~S is not supported yet: rattoon has no urgency state for hidden tabs"
+                       key))
+               ((:title-bar-close :title-bar-close-glyph
+                 :title-bar-close-glyph-hover
+                 :title-bar-maximize :title-bar-maximize-glyph
+                 :title-bar-maximize-glyph-hover
+                 :title-bar-minimize :title-bar-minimize-glyph
+                 :title-bar-minimize-glyph-hover)
+                (error "~S is not supported yet: rattoon does not draw title-bar buttons"
+                       key))
+               ((:backdrop :tab-bar-background :tab-bar-text :tab-bar-active
+                 :tab-bar-active-text :tab-bar-active-unfocused
+                 :tab-bar-active-unfocused-text :tab-bar-gap)
+                (push (cons key (config-colour-value value key :optional t))
+                      updates))
+               ((:background :text-primary :text-muted :accent-primary
+                 :accent-secondary :warning :error :insert-hint :shadow
+                 :border-focused :border-unfocused :border-outer
+                 :overview-background-tint :overview-workspace-background
+                 :overview-badge :overview-frame
+                 :title-bar-background :title-bar-background-unfocused
+                 :title-bar-text :title-bar-text-unfocused)
+                (push (cons key (config-colour-value value key)) updates))
+               (otherwise
+                (error "unknown colour option ~S; SET-COLORS takes the shared palette keys"
+                       key))))
+    (dolist (update (nreverse updates))
+      (let ((key (car update))
+            (value (cdr update)))
+        (case key
+          (:background (setf (colour-palette-background palette) value))
+          (:text-primary (setf (colour-palette-text-primary palette) value))
+          (:text-muted (setf (colour-palette-text-muted palette) value))
+          (:accent-primary (setf (colour-palette-accent-primary palette) value))
+          (:accent-secondary (setf (colour-palette-accent-secondary palette) value))
+          (:warning (setf (colour-palette-warning palette) value))
+          (:error (setf (colour-palette-error palette) value))
+          (:insert-hint (setf (colour-palette-insert-hint palette) value))
+          (:backdrop (setf (colour-palette-backdrop palette) value))
+          (:shadow (setf (colour-palette-shadow palette) value))
+          (:border-focused (setf (colour-palette-border-focused palette) value))
+          (:border-unfocused (setf (colour-palette-border-unfocused palette) value))
+          (:border-outer (setf (colour-palette-border-outer palette) value))
+          (:overview-background-tint
+           (setf (colour-palette-overview-background-tint palette) value))
+          (:overview-workspace-background
+           (setf (colour-palette-overview-workspace-background palette) value))
+          (:overview-badge (setf (colour-palette-overview-badge palette) value))
+          (:overview-frame (setf (colour-palette-overview-frame palette) value))
+          (:title-bar-background
+           (setf (colour-palette-title-bar-background palette) value))
+          (:title-bar-background-unfocused
+           (setf (colour-palette-title-bar-background-unfocused palette) value))
+          (:title-bar-text (setf (colour-palette-title-bar-text palette) value))
+          (:title-bar-text-unfocused
+           (setf (colour-palette-title-bar-text-unfocused palette) value))
+          (:tab-bar-background
+           (setf (colour-palette-tab-bar-background palette) value))
+          (:tab-bar-text (setf (colour-palette-tab-bar-text palette) value))
+          (:tab-bar-active (setf (colour-palette-tab-bar-active palette) value))
+          (:tab-bar-active-text
+           (setf (colour-palette-tab-bar-active-text palette) value))
+          (:tab-bar-active-unfocused
+           (setf (colour-palette-tab-bar-active-unfocused palette) value))
+          (:tab-bar-active-unfocused-text
+           (setf (colour-palette-tab-bar-active-unfocused-text palette) value))
+          (:tab-bar-gap (setf (colour-palette-tab-bar-gap palette) value)))))
+    (when (compositor-decoration-options compositor)
+      (setf (compositor-decoration compositor)
+            (decoration-from-options compositor
+                                     (compositor-decoration-options compositor))))
+    (when (compositor-overview compositor)
+      (overview-refresh compositor))
+    (answer-decoration-modes compositor)
+    (apply-layout compositor)
+    (colour-palette-plist palette)))

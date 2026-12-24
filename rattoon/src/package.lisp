@@ -140,6 +140,36 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:add-virtual-output
    #:remove-virtual-output
    #:set-decoration
+   #:set-colors
+   #:compositor-colours
+   #:colour-palette-background
+   #:colour-palette-text-primary
+   #:colour-palette-text-muted
+   #:colour-palette-accent-primary
+   #:colour-palette-accent-secondary
+   #:colour-palette-warning
+   #:colour-palette-error
+   #:colour-palette-insert-hint
+   #:colour-palette-backdrop
+   #:colour-palette-shadow
+   #:colour-palette-border-focused
+   #:colour-palette-border-unfocused
+   #:colour-palette-border-outer
+   #:colour-palette-overview-background-tint
+   #:colour-palette-overview-workspace-background
+   #:colour-palette-overview-badge
+   #:colour-palette-overview-frame
+   #:colour-palette-title-bar-background
+   #:colour-palette-title-bar-background-unfocused
+   #:colour-palette-title-bar-text
+   #:colour-palette-title-bar-text-unfocused
+   #:colour-palette-tab-bar-background
+   #:colour-palette-tab-bar-text
+   #:colour-palette-tab-bar-active
+   #:colour-palette-tab-bar-active-text
+   #:colour-palette-tab-bar-active-unfocused
+   #:colour-palette-tab-bar-active-unfocused-text
+   #:colour-palette-tab-bar-gap
    #:set-blur
    #:compositor-blur-settings
    #:blur-settings-enabled
@@ -488,6 +518,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:decoration-title-format
    #:decoration-tab-max-width
    #:decoration-tab-gap
+   #:decoration-tab-bar-padding
+   #:decoration-tab-bar-corner-radius
    #:decoration-max-tabs
    #:decoration-overflow
    #:decoration-visible
@@ -611,6 +643,7 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:add-virtual-output
                 #:remove-virtual-output
                 #:set-decoration
+                #:set-colors
                 #:set-blur
                 #:set-animations
                 #:define-curve
@@ -637,6 +670,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:add-virtual-output
    #:remove-virtual-output
    #:set-decoration
+   #:set-colors
    #:set-blur
    #:set-animations
    #:define-curve

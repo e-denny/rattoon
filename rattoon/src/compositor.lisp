@@ -259,6 +259,12 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    ;; SET-DECORATION or the built-in plain default.  A frame's own
    ;; DECORATION is this value, or this value with a window rule's overrides applied.
    (decoration :initform +plain-decoration+ :accessor compositor-decoration)
+   ;; The decoration keys SET-DECORATION named explicitly, so a later SET-COLORS can
+   ;; rebuild the base over the new palette while an explicit key keeps winning (D309).
+   (decoration-options :initform nil :accessor compositor-decoration-options)
+   ;; The shared colour palette from SET-COLORS; NIL means the built-in defaults, which
+   ;; preserve the colours rattoon drew before the setter existed (D309).
+   (colours :initform nil :accessor compositor-colours)
    ;; Whether this session expects its clients to draw their own decorations, from the
    ;; SET-DECORATION's :CLIENT-SIDE.  A true answer changes what the protocol
    ;; negotiation is told and therefore which frames draw a bar (DECORATION.lisp).
@@ -2643,7 +2649,9 @@ layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative soft
 :OUTER-BORDER-WIDTH is a non-negative integer; :BAR must be a known mode,
 :TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT, :TITLE-FORMAT a string, :MAX-TABS an
 integer from 0 to 64, :OVERFLOW :SHRINK or :SCROLL, :ATTACH :FRAMED, :JOINED or :NONE,
-:GAP an integer from -1 to 500, and :CORNER-SHAPE :SMOOTH or :CIRCULAR.  The :TAB-BAR-*
+:GAP an integer from -1 to 500, :BAR-POSITION :TOP, :BOTTOM, :LEFT or :RIGHT,
+:TAB-BAR-PADDING an integer from 0 to 64, :TAB-BAR-CORNER-RADIUS an integer from -1 to
+100, and :CORNER-SHAPE :SMOOTH or :CIRCULAR.  The :TAB-BAR-*
 colour table accepts a colour string, an integer or NIL; its urgent entries are refused
 until rattoon tracks an urgency state for hidden tabs."
   (let ((plist (canonical-decoration-plist plist)))
@@ -2700,6 +2708,20 @@ until rattoon tracks an urgency state for hidden tabs."
                           (if (and (integerp value) (<= -1 value 500))
                               value
                               (error ":gap must be an integer from -1 to 500, not ~S"
+                                     value)))
+                         (:bar-position
+                          (or (parse-bar-position-value value)
+                              (error ":bar-position must be :top, :bottom, :left or :right, not ~S"
+                                     value)))
+                         (:tab-bar-padding
+                          (if (and (integerp value) (<= 0 value 64))
+                              value
+                              (error ":tab-bar-padding must be an integer from 0 to 64, not ~S"
+                                     value)))
+                         (:tab-bar-corner-radius
+                          (if (and (integerp value) (<= -1 value 100))
+                              value
+                              (error ":tab-bar-corner-radius must be an integer from -1 to 100, not ~S"
                                      value)))
                          (:tab-bar-background
                           (config-decoration-colour value :tab-bar-background))

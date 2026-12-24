@@ -6366,6 +6366,304 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
                              (scene:node-height bar-fill)))
                 "spanning the frame's full width at its outer edge")))))))
 
+(deftest side-bars-place-the-bar-window-and-content-on-their-edge
+  (let* ((left-framed (rattoon:make-decoration :border-width 2 :bar :always
+                                                :bar-height 60 :bar-position :left))
+         (left-joined (rattoon:make-decoration :border-width 2 :bar :always
+                                                :bar-height 60 :bar-position :left
+                                                :attach :joined))
+         (left-apart (rattoon:make-decoration :border-width 2 :bar :always
+                                               :bar-height 60 :bar-position :left
+                                               :attach :none :gap 12))
+         (right-framed (rattoon:make-decoration :border-width 2 :bar :always
+                                                 :bar-height 60 :bar-position :right))
+         (right-apart (rattoon:make-decoration :border-width 2 :bar :always
+                                                :bar-height 60 :bar-position :right
+                                                :attach :none :gap 12)))
+    (ok (equal '(2 2 60 596) (rattoon::frame-bar-rect left-framed 0 0 800 600))
+        "a framed left bar spans the frame's inner height")
+    (ok (equal '(0 0 800 600) (rattoon::frame-window-rect left-framed 0 0 800 600))
+        "a framed bar leaves the window the whole frame")
+    (ok (equal '(62 2 736 596)
+               (multiple-value-list
+                (rattoon::frame-content-rect left-framed 0 0 800 600)))
+        "the content sits right of the bar and border")
+    (ok (equal '(0 0 60 600) (rattoon::frame-bar-rect left-joined 0 0 800 600))
+        "a joined left bar sits outside the border at the outer edge")
+    (ok (equal '(60 0 740 600) (rattoon::frame-window-rect left-joined 0 0 800 600))
+        "touching the window")
+    (ok (equal '(62 2 736 596)
+               (multiple-value-list
+                (rattoon::frame-content-rect left-joined 0 0 800 600)))
+        "and the content is inset by the bar and border")
+    (ok (equal '(0 0 60 600) (rattoon::frame-bar-rect left-apart 0 0 800 600))
+        "an unattached left bar stays at the frame edge")
+    (ok (equal '(72 0 728 600) (rattoon::frame-window-rect left-apart 0 0 800 600))
+        "leaving the gap between the bar and the window")
+    (ok (equal '(74 2 724 596)
+               (multiple-value-list
+                (rattoon::frame-content-rect left-apart 0 0 800 600)))
+        "so the content gives up the bar and gap on the left")
+    (ok (equal '(738 2 60 596)
+               (rattoon::frame-bar-rect right-framed 0 0 800 600))
+        "a framed right bar sits inside the right border")
+    (ok (equal '(2 2 736 596)
+               (multiple-value-list
+                (rattoon::frame-content-rect right-framed 0 0 800 600)))
+        "with the content left of the bar")
+    (ok (equal '(740 0 60 600) (rattoon::frame-bar-rect right-apart 0 0 800 600))
+        "a right unattached bar sits at the right edge")
+    (ok (equal '(0 0 728 600) (rattoon::frame-window-rect right-apart 0 0 800 600))
+        "with its gap on the right")
+    (ok (equal '(2 2 724 596)
+               (multiple-value-list
+                (rattoon::frame-content-rect right-apart 0 0 800 600)))
+        "and the content inset from that side"))
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 2 :bar :always :bar-height 60
+  :bar-position :left :attach :none :gap 10)")
+    (multiple-value-bind (surface) (fake-window compositor :title "side")
+      (rattoon:apply-layout compositor)
+      (ok (equal '(72 2) (node-position surface))
+          "the client is placed right of a left bar, gap and border"))))
+
+(deftest side-bar-clip-radii-keep-the-bar-side-square
+  (let ((frame (rattoon:make-frame))
+        (entries
+          (list
+           (list "left framed"
+                 (rattoon:make-decoration :radius 12 :border-width 2
+                                          :bar :always :bar-height 20
+                                          :bar-position :left)
+                 '(0 10 10 0))
+           (list "right framed"
+                 (rattoon:make-decoration :radius 12 :border-width 2
+                                          :bar :always :bar-height 20
+                                          :bar-position :right)
+                 '(10 0 0 10))
+           (list "left outside"
+                 (rattoon:make-decoration :radius 12 :border-width 2
+                                          :bar :always :bar-height 20
+                                          :bar-position :left :attach :none)
+                 '(10 10 10 10)))))
+    (dolist (entry entries)
+      (destructuring-bind (name decoration radii) entry
+        (setf (rattoon:frame-decoration frame) decoration)
+        (ok (equal radii (rattoon::window-clip-radii frame))
+            (format nil "~A corners are ~S, got ~S" name radii
+                    (rattoon::window-clip-radii frame)))))))
+
+(deftest a-side-tab-strip-stacks-slots-with-padding-and-accent
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 80
+  :bar-position :left :tab-max-width 50 :tab-gap 4 :tab-bar-padding 8)")
+    (let ((frame (two-tabs-in-one-frame compositor)))
+      (rattoon:apply-layout compositor)
+      (let* ((decoration (rattoon:frame-drawing-decoration frame))
+             (tabs (rattoon:frame-tab-layout frame decoration 0 0 400 300)))
+        (destructuring-bind ((first-client fx fy fw fh first-text)
+                             (second-client sx sy sw sh second-text))
+            tabs
+          (declare (ignore sw sh second-text))
+          (ok (equal (list first-text second-text)
+                     '("first" "second"))
+              "the side strip labels both tabs")
+          (ok (and (zerop fx) (= 8 fy) (= 80 fw) (= 50 fh))
+              (format nil "the first slot starts after the 8px padding, got ~S"
+                      (list fx fy fw fh)))
+          (ok (and (zerop sx) (= (+ 8 50 4) sy))
+              (format nil "the second slot stacks below with the tab gap, got ~S"
+                      (list sx sy)))
+          (ok (eq first-client (rattoon::frame-tab-at frame 40 30))
+              "a press in the first slot hits the first tab")
+          (cf:inject-pointer-motion compositor 40 30)
+          (cf:inject-pointer-button compositor :left :pressed)
+          (cf:inject-pointer-button compositor :left :released)
+          (rattoon:apply-layout compositor)
+          (ok (eq first-client (rattoon:frame-shown-client frame))
+              "and selects it")
+          (let* ((nodes (rattoon::frame-decoration-nodes frame))
+                 (highlight (rattoon::frame-decoration-nodes-highlight nodes)))
+            (ok (and (= (- (+ fx fw) 2) (scene:node-x highlight))
+                     (= fy (scene:node-y highlight))
+                     (= 2 (scene:node-width highlight))
+                     (= fh (scene:node-height highlight)))
+                "the accent strip runs along the right edge of a left-bar slot")))))))
+
+(deftest a-side-scrolling-strip-cycles-with-up-and-down-glyphs
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 80
+  :bar-position :right :title-format \"{index}\" :max-tabs 1 :overflow :scroll
+  :tab-gap 4)")
+    (let* ((region (rattoon:current-region compositor))
+           (group (rattoon:current-workspace compositor))
+           (first (fake-window compositor :title "one"))
+           (frame (rattoon:workspace-frame-of group first)))
+      (dolist (title '("two" "three"))
+        (let ((window (fake-window compositor :title title)))
+          (rattoon:assign-client :client window :region region :group group
+                                 :frame frame :focus t :compositor compositor)))
+      (rattoon:apply-layout compositor)
+      (let* ((decoration (rattoon:frame-drawing-decoration frame))
+             (controls (rattoon::frame-tab-controls frame decoration 0 0 400 300))
+             (tabs (rattoon:frame-tab-layout frame decoration 0 0 400 300))
+             (nodes (rattoon::frame-decoration-nodes frame)))
+        (ok (equal '((:previous 320 0 80 32) (:next 320 268 80 32)) controls)
+            (format nil "the side cycle buttons sit top and bottom, got ~S" controls))
+        (ok (string= "▴"
+                     (scene:text-node-text
+                      (rattoon::frame-decoration-nodes-previous-button nodes)))
+            "the previous button points up")
+        (ok (string= "▾"
+                     (scene:text-node-text
+                      (rattoon::frame-decoration-nodes-next-button nodes)))
+            "and the next button points down")
+        (ok (equal '(320 40 80 220 "3")
+                   (list (second (first tabs)) (third (first tabs))
+                         (fourth (first tabs)) (fifth (first tabs))
+                         (sixth (first tabs))))
+            (format nil "the one visible slot sits between the buttons, got ~S"
+                    (first tabs)))
+        (ok (eq (nth 1 (rattoon:frame-stack frame))
+                (rattoon::frame-tab-at frame 360 10))
+            "the top button answers the previous tab")
+        (ok (eq first (rattoon::frame-tab-at frame 360 290))
+            "and the bottom button cycles forward")))))
+
+(deftest a-detached-tab-bar-honours-padding-and-slot-corner-radius
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 40
+  :attach :none :gap 10 :tab-max-width 100 :tab-gap 4 :tab-bar-padding 8
+  :tab-bar-background \"#ff0000\" :tab-bar-active \"#00ff00\"
+  :tab-bar-corner-radius 8)")
+    (let ((frame (two-tabs-in-one-frame compositor)))
+      (rattoon:apply-layout compositor)
+      (let* ((decoration (rattoon:frame-drawing-decoration frame))
+             (tabs (rattoon:frame-tab-layout frame decoration 0 0 400 300))
+             (nodes (rattoon::frame-decoration-nodes frame))
+             (shown (rattoon:frame-shown-client frame))
+             (fill (cdr (assoc shown (rattoon::frame-decoration-nodes-tab-fills nodes))))
+             (bar-fill (rattoon::frame-decoration-nodes-bar-fill nodes)))
+        (ok (= 8 (second (first tabs)))
+            "the first detached slot starts after the configured padding")
+        (ok (= 8 (scene:rect-node-radius fill))
+            "a detached slot fill uses the tab-bar corner radius")
+        (ok (= 8 (scene:rect-node-radius bar-fill))
+            "and the bar strip follows the same resolved radius")))))
+
+(deftest the-palette-colours-the-overview
+  (with-rattoon (compositor :width 320 :height 240 :workspace-count 2)
+    (fake-window compositor :title "alpha" :width 100 :height 80)
+    (apply-rule-config compositor
+                       "(set-colors :overview-background-tint \"#202020\"
+                          :overview-workspace-background \"#303030\"
+                          :overview-frame \"#505050\" :overview-badge \"#606060\"
+                          :text-primary \"#707070\" :text-muted \"#808080\"
+                          :warning \"#909090\" :error \"#a0a0a0\"
+                          :insert-hint \"#b0b0b0\")
+                        (set-decoration :bar :always :bar-height 20 :border-width 0)")
+    (let* ((view (rattoon:overview-show compositor))
+           (children (overlay-children compositor))
+           (rect-colours (loop for node in children
+                               when (typep node 'scene:rect-node)
+                                 collect (scene:rect-node-color node)))
+           (text-colours (loop for node in children
+                               when (typep node 'scene:text-node)
+                                 collect (scene:text-node-colour node))))
+      (declare (ignore view))
+      (ok (member #xFF202020 rect-colours)
+          "the overview sheet uses :overview-background-tint")
+      (ok (member #xFF303030 rect-colours)
+          "a tile uses :overview-workspace-background")
+      (ok (member #xFF505050 rect-colours)
+          "a frame outline uses :overview-frame")
+      (ok (member #xFF606060 rect-colours)
+          "the selection ring uses :overview-badge")
+      (ok (member #xFF909090 rect-colours)
+          "the drop ring uses :warning")
+      (ok (member #xFFA0A0A0 rect-colours)
+          "a close box uses :error")
+      (ok (member #xFFB0B0B0 rect-colours)
+          "the drag ghost uses :insert-hint")
+      (ok (member #xFF707070 text-colours)
+          "a frame title uses :text-primary")
+      (ok (member #xFF808080 text-colours)
+          "a tile label uses :text-muted")
+      (cf:inject-pointer-motion compositor 300 220)
+      (cf:render-frame compositor)
+      (ok (= #xFF202020 (cf:frame-pixel compositor 2 220))
+          "the palette's sheet colour reaches the screen"))
+    (rattoon:overview-hide compositor)))
+
+(deftest the-palette-feeds-decoration-defaults-and-a-rule-wins
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-colors :border-focused \"#ff0000\"
+                          :border-unfocused \"#00ff00\"
+                          :title-bar-background \"#112233\"
+                          :tab-bar-active \"#0000ff\")
+                        (set-decoration :border-width 2
+                          :border-inactive \"#00ffff\" :bar :never)
+                        (add-window-rule :app-id \"demo\"
+                          :decoration '(:border-active \"#0000ff\"))")
+    (multiple-value-bind (plain) (fake-window compositor :app-id "plain")
+      (multiple-value-bind (demo) (fake-window compositor :app-id "demo")
+        (rattoon:apply-layout compositor)
+        (let ((base (rattoon:decoration-for-window plain compositor))
+              (ruled (rattoon:decoration-for-window demo compositor)))
+          (ok (= #xFFFF0000 (rattoon:decoration-border-active base))
+              "an omitted focused border colour follows the palette")
+          (ok (= #xFF00FFFF (rattoon:decoration-border-inactive base))
+              "an explicit SET-DECORATION colour wins over the palette")
+          (ok (= #xFF112233 (rattoon:decoration-background-active base))
+              "the title-bar background feeds the frame background")
+          (ok (= #xFF0000FF (rattoon:decoration-tab-bar-active base))
+              "and the tab-bar table feeds the tab-bar defaults")
+          (ok (= #xFF0000FF (rattoon:decoration-border-active ruled))
+              "a window rule's decoration colour wins over the palette")
+          (ok (= #xFF00FFFF (rattoon:decoration-border-inactive ruled))
+              "while the rest of the rule's decoration is inherited"))))))
+
+(deftest set-colors-repaints-an-existing-frame-and-paints-the-backdrop
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-colors :border-focused \"#ff0000\")
+                        (set-decoration :border-width 2 :bar :never :radius 0
+                          :border-inactive \"#00ff00\"
+                          :background-active \"#00000000\"
+                          :background-inactive \"#00000000\")")
+    (fake-window compositor :app-id "plain" :width 200 :height 100)
+    (rattoon:apply-layout compositor)
+    (cf:inject-pointer-motion compositor 350 250)
+    (cf:render-frame compositor)
+    (ok (= #xFFFF0000 (cf:frame-pixel compositor 200 0))
+        "the palette's focused border colour is drawn")
+    (rattoon:set-colors :border-focused "#0000ff")
+    (cf:render-frame compositor)
+    (ok (= #xFF0000FF (cf:frame-pixel compositor 200 0))
+        "SET-COLORS repaints a frame that is already on screen"))
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-colors :backdrop \"#112233\")
+                        (set-decoration :opaque-fullscreen t :border-width 0
+                          :bar :never
+                          :background-active \"#00000000\"
+                          :background-inactive \"#00000000\")
+                        (add-window-rule :app-id \"movie\" :opacity 0.5)")
+    (multiple-value-bind (surface node toplevel)
+        (fake-window compositor :app-id "movie" :width 400 :height 300)
+      (declare (ignore node))
+      (srv:toplevel-fullscreen-requested surface toplevel nil)
+      (rattoon:apply-layout compositor)
+      (cf:inject-pointer-motion compositor 350 250)
+      (cf:render-frame compositor)
+      (ok (= #xFF112233 (cf:frame-pixel compositor 100 150))
+          "the palette's backdrop paints behind an opaque fullscreen window"))))
+
 (deftest tab-bar-colours-fill-slots-and-colour-labels
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
     (apply-rule-config compositor

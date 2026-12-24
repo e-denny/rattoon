@@ -244,6 +244,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | an output's enabled state, position, mode and refresh, scale, startup focus, VRR policy, tearing and direct-scanout gates (scale may be fractional) | `(configure-output NAME &rest OPTIONS)` |
 | a virtual output | `(add-virtual-output &rest OPTIONS)`, `(remove-virtual-output NAME)` |
 | the session's chrome | `(set-decoration &rest OPTIONS)` |
+| the shared colour palette | `(set-colors &rest OPTIONS)` |
 | the session's blur policy | `(set-blur &rest OPTIONS)` |
 | motion: curve names, effect names, defaults and per-event tables | `(set-animations &rest OPTIONS)`, `(define-curve NAME SPEC)`, `(define-effect NAME &rest OPTIONS)` |
 | the session's spacing | `(set-gaps &rest OPTIONS)` |
@@ -288,6 +289,8 @@ Nothing evaluates a value at a different time from ordinary Lisp: `(set-default-
 (define-split :row 1/2 "left" "right" :output "HDMI-A-1")
 (set-group-layout "left" "web" :layout :master :master-count 2)
 
+(set-colors :text-primary "#e8e8ea" :text-muted "#8a8a92"
+            :border-focused "#7aa3ff" :border-unfocused "#292933")
 (set-decoration :border-width 2 :radius 6
                 :border-active "#4c7899" :border-inactive "#2f343f"
                 :bar :auto :bar-height 26)
@@ -444,7 +447,7 @@ its setters and the layout protocol.  A plugin's package uses `CL`, `RATTOON.CON
 
 | To | Call | Package |
 |---|---|---|
-| set the session | `set-default-layout`, `set-workspace-layout`, `define-region`, `split`, `define-split`, `set-group-layout`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
+| set the session | `set-default-layout`, `set-workspace-layout`, `define-region`, `split`, `define-split`, `set-group-layout`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
 | react to an event | `add-hook`, `remove-hook`, `run-hooks`, and the six `*...-hook*` variables | `rattoon.init` |
 | change a function you do not own | `advise`, `unadvise`, `advised-p` | `rattoon.init` |
 | load another file | `load-plugin`, `plugin-unload`, `*plugin-path*` | `rattoon.init` |
@@ -550,7 +553,8 @@ the picture is the client's rectangle -- inside the border and the bar -- rather
 frame's.  A bar's title is shaped at the bar's scaled size -- the decoration's own family and a
 size proportional to the bar -- so the tile's title is the picture's, not the overlay's;
 a strip scaled too short for the font gets none, because an ellipsis is not a name.  A
-frame's close box is scaled with the frame too, and sits in the bar.
+frame's close box is scaled with the frame too, and sits in the bar.  The overview's
+colours come from the shared palette (`SET-COLORS`, D309) rather than fixed constants.
 While it is up the overview owns the keyboard and
 the pointer: Tab and j/k walk every client, h/l jump to the next tile with a client, Return
 chooses the window under the ring, `c` closes it, Escape hides the overview, and a key it does
@@ -1272,7 +1276,7 @@ with an optional `:group` and both no-ops where there is nothing to merge or spl
 scrolling column is not animated; workspace switches crossfade and the overview animates,
 which is `SET-ANIMATIONS` (D251).
 
-### 5.8 Decorations: borders, titles and tabs (D163, D164, D298, D299, D302, D303, D304)
+### 5.8 Decorations: borders, titles and tabs (D163, D164, D298, D299, D302, D303, D304, D305, D306, D307, D308, D309)
 
 **Status:** design accepted and implemented.  `SET-DECORATION` and `ADD-WINDOW-RULE`'s
 `:decoration` plist are the chrome and its per-window overrides; the content inset, the rounded
@@ -1318,6 +1322,7 @@ windows show each window's own chrome and border (D249).
             :shadow-y 4
             :bar :auto                      ; :auto (:on), :negotiated, :always (:forced), :never (:off)
             :bar-height 26
+            :bar-position :top              ; :top, :bottom, :left or :right
             :bar-font "Inter 10"            ; a Pango description
             :title-colour-active "#ffffff"
             :title-colour-inactive "#a0a0a0"
@@ -1325,6 +1330,8 @@ windows show each window's own chrome and border (D249).
             :title-format "{title}"         ; tab label: {title}, {app_id}, {index}
             :tab-max-width 220
             :tab-gap 2
+            :tab-bar-padding 4              ; label space at either end of a slot (0..64)
+            :tab-bar-corner-radius -1       ; detached slot radius; -1 follows :radius
             :max-tabs 0                     ; scrolling strip shows at most this many tabs
             :overflow :shrink               ; :shrink narrows slots, :scroll cycles a run
             :visible t                      ; nil hides every bar, reserving no space
@@ -1340,6 +1347,11 @@ windows show each window's own chrome and border (D249).
             :tab-bar-gap "#0d0d10")           ; between slots in a joined or framed bar
 
 (set-blur :enabled t :radius 12)        ; master switch and fallback frame radius
+(set-colors :overview-background-tint "#101010"
+            :overview-workspace-background "#1c1c1c"
+            :overview-frame "#4a4a4a"
+            :overview-badge "#3a5f8a"
+            :text-primary "#e8e8e8" :text-muted "#b8b8b8")
 (add-window-rule :app-id "firefox" :decoration '(:bar :never :radius 0))
 ```
 
@@ -1416,6 +1428,21 @@ windows show each window's own chrome and border (D249).
   title bar keeps the title colours and frame background.  `:tab-bar-urgent` and
   `:tab-bar-urgent-text` are refused by name until rattoon tracks urgency for hidden
   tabs, and a malformed colour, attach mode or gap is refused naming the option (D307).
+- **`:bar-position`, `:tab-bar-padding` and `:tab-bar-corner-radius`** complete the
+  tab-bar matrix. `:bar-position` accepts `:top`, `:bottom`, `:left` or `:right`
+  (strings too); a left or right bar runs down the frame's side with its slots stacked
+  vertically and titles still reading across, its cycle buttons at the top and bottom
+  with `▴`/`▾` glyphs, and its accent strip on the edge facing the window. A framed side
+  bar sits inside the border rings and takes the bar-side client corners out of the
+  rounded clip; a joined or unattached one sits outside the border and leaves all four
+  window corners rounded. `:tab-bar-padding` (0 to 64, default 4 preserving rattoon's
+  previous padding; Umbriel defaults to 8) is the space a label keeps from either end
+  of its slot and applies to the single-client title as well. `:tab-bar-corner-radius`
+  (-1 to 100, default -1 following the frame's `:radius`) rounds each detached
+  (`:attach :none`) slot fill and its strip; a joined or framed bar keeps square slot
+  fills because its outer corners follow the window's. Both keys are rule-overridable,
+  an unknown position or out-of-range value is refused naming the option, and a reload
+  restores the defaults (D308).
 - **Per-rule overrides.**  Every key above may also appear in a rule's `:decoration` plist, and the first matching
   rule wins (D157).  A rule with `:border-width 0` and `:radius 0` is a borderless window.
 - **`:outer-border-width` and `:outer-border-colour`** draw a second ring outside the
@@ -1508,9 +1535,35 @@ windows show each window's own chrome and border (D249).
   `SET-DECORATION` and in a window rule's `:decoration` plist, and a negative softness is
   refused with a message naming the option.
 
+- **Shared palette (`SET-COLORS`).**  One setter names Umbriel's `[colors]` vocabulary as
+  a property list and stores a `COLOUR-PALETTE` on the compositor (`COMPOSITOR-COLOURS`).
+  Top-level keys are `:background`, `:text-primary`, `:text-muted`, `:accent-primary`,
+  `:accent-secondary`, `:warning`, `:error`, `:insert-hint`, `:backdrop` and `:shadow`;
+  border keys `:border-focused`, `:border-unfocused` and `:border-outer`; overview keys
+  `:overview-background-tint`, `:overview-workspace-background`, `:overview-badge` and
+  rattoon's own `:overview-frame`; title-bar keys `:title-bar-background`,
+  `:title-bar-background-unfocused`, `:title-bar-text` and
+  `:title-bar-text-unfocused`; and tab-bar keys `:tab-bar-background`, `:tab-bar-text`,
+  `:tab-bar-active`, `:tab-bar-active-text`, `:tab-bar-active-unfocused`,
+  `:tab-bar-active-unfocused-text` and `:tab-bar-gap`.  A colour is a CSS-order string or
+  a premultiplied integer; `:backdrop` and the tab-bar keys also accept NIL.  The border,
+  shadow, title-bar and tab-bar entries are the defaults `SET-DECORATION` starts from, so
+  an explicit `SET-DECORATION` key wins over the palette and a window rule's `:decoration`
+  plist wins over both, whatever order the file calls `SET-COLORS` and `SET-DECORATION`;
+  a file that calls neither keeps the previous built-in picture.  The overview reads the
+  text, warning, error, insert-hint and overview entries for its sheet, tiles, frame
+  outlines, labels, titles, selection and drop rings, close boxes and drag ghost, and
+  `:backdrop`, when set, paints behind an opaque fullscreen window instead of
+  `cf:compositor-background`.  `:background`, `:accent-primary` and `:accent-secondary`
+  are stored for panels and emphasis rattoon does not draw yet.  A malformed colour,
+  NIL on a required key, an unknown key, the urgent tab-bar colours and the title-bar
+  button/glyph colours are all refused by name; an omitted key keeps its previous value,
+  a `SET-COLORS` while the overview is open refreshes it, and a reload restores every
+  default (D309).
+
 What is not in the slice: window buttons and their hit regions, the urgent tab-bar
-colours (until hidden tabs can be urgent), slot corner radius, side tab bars, dragging a
-tab out of a frame, and rich text in a title.
+colours (until hidden tabs can be urgent), dragging a tab out of a frame, and rich text
+in a title.
 
 ### 5.8.1 Motion: curves, event tables, window transitions and drag physics (D251, D252, D253, D254, D258)
 

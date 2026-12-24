@@ -455,7 +455,7 @@ How a rounded corner meets the straight edges: `:circular` (the default, plain a
 _Avoid_: squircle config, corner style
 
 **Opaque fullscreen**:
-The `:opaque-fullscreen` session policy from `SET-DECORATION` for a fullscreen **Frame**: when true the frame paints the screen background as an opaque backdrop behind the client, ignores window rule opacity and keeps fullscreen blur off; when false (the default) a translucent fullscreen window shows the desktop behind it and a configured blur softens that desktop.
+The `:opaque-fullscreen` session policy from `SET-DECORATION` for a fullscreen **Frame**: when true the frame paints the **Shared palette**'s `:backdrop` colour (or the compositor's screen background when unset) as an opaque backdrop behind the client, ignores window rule opacity and keeps fullscreen blur off; when false (the default) a translucent fullscreen window shows the desktop behind it and a configured blur softens that desktop.
 _Avoid_: fullscreen opacity, solid fullscreen
 
 **Drag opacity**:
@@ -471,7 +471,7 @@ The `:bar` setting that decides when a **Frame** draws a title bar: `:auto` (`:o
 _Avoid_: bar policy, title mode
 
 **Tab bar**:
-The bar a **Frame** draws for a multi-client stack, with one slot per tab; rattoon draws it with the same bar that shows a single window's title. `:title-format` composes each tab's label from `{title}`, `{app_id}` and `{index}`, `:visible` gates every bar, `:hide-when-single` hides a frame's bar while it holds fewer than two clients, `:max-tabs` caps a scrolling strip, `:overflow` chooses `:shrink` or `:scroll` with cycle buttons, `:attach` chooses `:framed`, `:joined` or `:none` with `:gap` between a separated bar and its window, and the `:tab-bar-*` colour keys paint the slots, labels and gap by state.
+The bar a **Frame** draws for a multi-client stack, with one slot per tab; rattoon draws it with the same bar that shows a single window's title. `:title-format` composes each tab's label from `{title}`, `{app_id}` and `{index}`, `:visible` gates every bar, `:hide-when-single` hides a frame's bar while it holds fewer than two clients, `:bar-position` puts it on the top, bottom, left or right edge (side bars stack their slots vertically), `:max-tabs` caps a scrolling strip, `:overflow` chooses `:shrink` or `:scroll` with cycle buttons, `:tab-bar-padding` spaces a label from either end of its slot, `:tab-bar-corner-radius` rounds a detached slot (`-1` follows the frame's radius), `:attach` chooses `:framed`, `:joined` or `:none` with `:gap` between a separated bar and its window, and the `:tab-bar-*` colour keys paint the slots, labels and gap by state.
 _Avoid_: tab strip config, tab style
 
 **Tab bar attach**:
@@ -482,8 +482,12 @@ _Avoid_: tab bar mode, detached bar
 The soft falloff a **Decoration** draws beneath a **Frame** with a shown client, following the frame's rectangle and corner radius; `:shadow-enabled` gates it, `:shadow-blur` (or `:shadow-softness`) sets the falloff, and `:shadow-colour`, `:shadow-x` and `:shadow-y` place it.
 _Avoid_: drop shadow config, frame glow
 
+**Shared palette**:
+The session's colour vocabulary set by `SET-COLORS` — top-level background, text, accent, warning, error, insert-hint, backdrop and shadow colours, border focused/unfocused/outer, overview sheet/tile/frame/badge, title-bar backgrounds and texts, and the tab-bar table. Border, shadow, title-bar and tab-bar entries are the defaults a **Decoration** starts from (a `SET-DECORATION` key and a **Window rule** override them), the overview reads its colours from it, and `:backdrop` paints behind an opaque fullscreen window.
+_Avoid_: colour scheme, theme, colour table (for the whole session)
+
 **Overview**:
-The modal view that tiles every **Group** of every **Region**, draws each arrangement scaled with **Snapshot**s, and lets a user select, drag or close windows; while up it owns keyboard and pointer except for configured bindings.
+The modal view that tiles every **Group** of every **Region**, draws each arrangement scaled with **Snapshot**s, and lets a user select, drag or close windows; while up it owns keyboard and pointer except for configured bindings. Its colours come from the **Shared palette**.
 _Avoid_: expose, activities
 
 **Scratchpad**:

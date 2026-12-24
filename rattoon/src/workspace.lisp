@@ -534,9 +534,9 @@ its own window, and answering NIL leaves its whole buffer drawn."
 The frame's background and border rings are rounded by DECORATION-RADIUS, and the
 client's inner rectangle meets the frame's inner border radius, MAX(0 RADIUS minus the
 inner and outer border widths).
-A bar inside the border (:ATTACH :FRAMED) takes the top or bottom corners out of the
-client's outline -- the bar's own background is square there -- so only the corners the
-content rectangle actually shares with the frame are rounded.  A bar outside the border
+A bar inside the border (:ATTACH :FRAMED) takes the bar-side corners out of the client's
+outline -- the bar's own background is square there -- so only the corners the content
+rectangle actually shares with the frame are rounded.  A bar outside the border
 (:JOINED or :NONE) leaves the content sharing all four window corners.  A square
 decoration answers NIL, leaving the old square clip and its pixels untouched (D257)."
   (let* ((decoration (frame-drawing-decoration frame))
@@ -549,6 +549,10 @@ decoration answers NIL, leaving the old square clip and its pixels untouched (D2
          (list radius radius radius radius))
         ((eq (decoration-bar-position decoration) :bottom)
          (list radius radius 0 0))
+        ((eq (decoration-bar-position decoration) :left)
+         (list 0 radius radius 0))
+        ((eq (decoration-bar-position decoration) :right)
+         (list radius 0 0 radius))
         (t (list 0 0 radius radius))))))
 
 (defun sync-window-geometry-clip (window &optional frame)

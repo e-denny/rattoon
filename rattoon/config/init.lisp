@@ -296,6 +296,9 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
             :shadow-x 0
             :shadow-y 4
             ;; :title-format "{index}: {title}"  ; tab labels: {title}, {app_id}, {index}
+            ;; :bar-position :top                ; :top, :bottom, :left or :right
+            ;; :tab-bar-padding 4                ; label space at either end of a slot
+            ;; :tab-bar-corner-radius -1         ; detached slot radius; -1 follows :radius
             ;; :max-tabs 0                       ; scrolling strip shows at most N tabs
             ;; :overflow :shrink                 ; :shrink narrows slots, :scroll cycles
             ;; :visible nil                      ; hide every bar; tabs keep switching
@@ -311,6 +314,18 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
             ;; :tab-bar-gap "#0d0d10"            ; between slots of a joined or framed bar
             :bar :auto
             :bar-height 26)
+
+;;; The shared colour palette, named after Umbriel's [colors] tables.  Border, shadow,
+;;; title-bar and tab-bar entries are the defaults SET-DECORATION starts from (an
+;;; explicit key or a window rule still wins); the overview reads its colours from it;
+;;; and :backdrop paints behind an opaque fullscreen window.  Values are colour strings
+;;; (CSS order: #RRGGBB or #RRGGBBAA) and the tab-bar table and :backdrop take nil.
+;;; Unknown keys and the urgent/button colours are refused by name (D309).
+;; (set-colors :text-primary "#e8e8ea" :text-muted "#8a8a92"
+;;             :border-focused "#7aa3ff" :border-unfocused "#292933"
+;;             :overview-background-tint "#101010"
+;;             :overview-workspace-background "#1c1c1c"
+;;             :overview-frame "#4a4a4a" :overview-badge "#3a5f8a")
 
 ;;; Blur is a session policy: ENABLED is a master switch for every backdrop blur, and
 ;;; RADIUS is the radius a frame uses when its decoration does not name :blur (so

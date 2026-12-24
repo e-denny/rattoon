@@ -36,11 +36,11 @@ grab's own motion is the animation and a second one would fight it.")
 (defun frame-content-insets (decoration)
   "Four values: the space DECORATION takes on the left, top, right and bottom of a frame.
 
-The inner and outer border rings are on every side and the bar on the top or the
-bottom, whichever BAR-POSITION says; a bar with :ATTACH :NONE also adds its gap on the
-bar's side.  FRAME-CONTENT-RECT subtracts these to place a client, and a caller
-that has a content rectangle and wants the frame's own adds them back (a drag writing
-its result into the model)."
+The inner and outer border rings are on every side and the bar on one side -- the top,
+bottom, left or right, whichever BAR-POSITION says; a bar with :ATTACH :NONE also adds
+its gap on the bar's side.  FRAME-CONTENT-RECT subtracts these to place a client, and
+a caller that has a content rectangle and wants the frame's own adds them back (a drag
+writing its result into the model)."
   (let* ((border (decoration-total-border-width decoration))
          (drawn (decoration-bar-drawn-p decoration))
          (bar (if drawn (max 0 (decoration-bar-height decoration)) 0))
@@ -48,21 +48,29 @@ its result into the model)."
                   (decoration-effective-gap decoration)
                   0))
          (side (+ bar gap))
-         (top (if (eq (decoration-bar-position decoration) :bottom) 0 side))
-         (bottom (if (eq (decoration-bar-position decoration) :bottom) side 0)))
-    (values border (+ border top) border (+ border bottom))))
+         (top 0)
+         (bottom 0)
+         (left 0)
+         (right 0))
+    (when drawn
+      (case (decoration-bar-position decoration)
+        (:bottom (setf bottom side))
+        (:left (setf left side))
+        (:right (setf right side))
+        (t (setf top side))))
+    (values (+ border left) (+ border top) (+ border right) (+ border bottom))))
 
 (defun frame-content-rect (decoration x y width height)
   "Four values: the rectangle inside DECORATION's border and bar in X, Y, WIDTH, HEIGHT.
 
 X, Y, WIDTH and HEIGHT are a frame's outer rectangle, as its layout gives it.  Both
-border rings are taken from all four sides and the bar from the top or the bottom,
-whichever BAR-POSITION says; a bar placed outside the border by :ATTACH :JOINED or
-:NONE takes its height (and :NONE's gap) from the content's edge, and that inner
-rectangle is what the frame's shown client is configured to, so dragging, hit testing
-and the client's own pixels all agree with the chrome.  A frame too small to hold its
-chrome still answers a rectangle at least one pixel wide and high, because a client is
-asked for a size and zero is not one."
+border rings are taken from all four sides and the bar from the top, bottom, left or
+right, whichever BAR-POSITION says; a bar placed outside the border by :ATTACH :JOINED
+or :NONE takes its thickness (and :NONE's gap) from the content's edge on that side, and
+that inner rectangle is what the frame's shown client is configured to, so dragging, hit
+testing and the client's own pixels all agree with the chrome.  A frame too small to
+hold its chrome still answers a rectangle at least one pixel wide and high, because a
+client is asked for a size and zero is not one."
   (multiple-value-bind (left top right bottom) (frame-content-insets decoration)
     (values (+ x left)
             (+ y top)
@@ -72,26 +80,31 @@ asked for a size and zero is not one."
 (defun frame-bar-rect (decoration x y width height)
   "The bar's rectangle inside DECORATION in X, Y, WIDTH, HEIGHT, or NIL.
 
-Answers (X Y WIDTH HEIGHT) at the top or the bottom as BAR-POSITION says, or NIL when
-DECORATION draws no bar.  With :ATTACH :FRAMED the bar spans the frame's inner width
-inside the border rings; with :JOINED or :NONE it sits outside the border and spans
-the frame's full width."
+Answers (X Y WIDTH HEIGHT) on the side BAR-POSITION names -- the top, bottom, left or
+right -- or NIL when DECORATION draws no bar.  With :ATTACH :FRAMED the bar spans the
+frame's inner height or width inside the border rings; with :JOINED or :NONE it sits
+outside the border and spans the frame's full edge."
   (when (decoration-bar-drawn-p decoration)
     (let* ((border (decoration-total-border-width decoration))
-           (bar-height (max 0 (decoration-bar-height decoration))))
+           (thickness (max 0 (decoration-bar-height decoration)))
+           (position (decoration-bar-position decoration)))
       (if (decoration-bar-outside-p decoration)
-          (list x
-                (if (eq (decoration-bar-position decoration) :bottom)
-                    (- (+ y height) bar-height)
-                    y)
-                (max 1 width)
-                bar-height)
+          (case position
+            (:bottom (list x (- (+ y height) thickness) (max 1 width) thickness))
+            (:left (list x y thickness (max 1 height)))
+            (:right (list (- (+ x width) thickness) y thickness (max 1 height)))
+            (t (list x y (max 1 width) thickness)))
           (let ((inner-x (+ x border))
+                (inner-y (+ y border))
                 (inner-width (max 1 (- width (* 2 border))))
-                (bar-y (if (eq (decoration-bar-position decoration) :bottom)
-                           (- (+ y height) border bar-height)
-                           (+ y border))))
-            (list inner-x bar-y inner-width bar-height))))))
+                (inner-height (max 1 (- height (* 2 border)))))
+            (case position
+              (:bottom (list inner-x (- (+ inner-y inner-height) thickness)
+                             inner-width thickness))
+              (:left (list inner-x inner-y thickness inner-height))
+              (:right (list (- (+ inner-x inner-width) thickness) inner-y
+                            thickness inner-height))
+              (t (list inner-x inner-y inner-width thickness))))))))
 
 (defun frame-window-rect (decoration x y width height)
   "The rectangle DECORATION draws the window background and border rings around.
@@ -100,13 +113,14 @@ Returns (X Y WIDTH HEIGHT).  A :FRAMED bar is inside the border, so the window i
 whole frame rectangle; a :JOINED or :NONE bar is outside the border, so the window
 rectangle is the frame less the bar and, for :NONE, the gap on the bar's side."
   (if (decoration-bar-outside-p decoration)
-      (let* ((bar-height (max 0 (decoration-bar-height decoration)))
+      (let* ((thickness (max 0 (decoration-bar-height decoration)))
              (gap (decoration-effective-gap decoration))
-             (side (+ bar-height gap))
-             (rest-height (max 1 (- height side))))
-        (if (eq (decoration-bar-position decoration) :bottom)
-            (list x y (max 1 width) rest-height)
-            (list x (+ y side) (max 1 width) rest-height)))
+             (side (+ thickness gap)))
+        (case (decoration-bar-position decoration)
+          (:bottom (list x y (max 1 width) (max 1 (- height side))))
+          (:left (list (+ x side) y (max 1 (- width side)) (max 1 height)))
+          (:right (list x y (max 1 (- width side)) (max 1 height)))
+          (t (list x (+ y side) (max 1 width) (max 1 (- height side))))))
       (list x y (max 1 width) (max 1 height))))
 
 ;;; ---------------------------------------------------------------------------

@@ -91,6 +91,8 @@ and the session keeps running."
           (compositor-rules compositor) nil
           (compositor-layer-rules compositor) nil
           (compositor-decoration compositor) +plain-decoration+
+          (compositor-decoration-options compositor) nil
+          (compositor-colours compositor) nil
           (compositor-client-side-decorations compositor) nil
           (compositor-prefer-no-csd compositor) nil
           (compositor-opaque-fullscreen compositor) nil

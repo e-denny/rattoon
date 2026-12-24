@@ -616,6 +616,216 @@
       (ok (null (rattoon:decoration-tab-bar-gap decoration))
           "and the gap colour"))))
 
+(deftest tab-bar-padding-radius-and-side-positions-are-validated-and-reset
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-decoration :bar-position :left :tab-bar-padding 8
+                  :tab-bar-corner-radius 6)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (eq :left (rattoon:decoration-bar-position decoration))
+          "a side bar position is kept on the decoration")
+      (ok (= 8 (rattoon:decoration-tab-bar-padding decoration))
+          "and the label padding")
+      (ok (= 6 (rattoon:decoration-tab-bar-corner-radius decoration))
+          "and the slot corner radius"))
+    (load-text compositor
+               "(set-decoration :bar-position \"right\" :tab-bar-padding 0
+                  :tab-bar-corner-radius -1)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (eq :right (rattoon:decoration-bar-position decoration))
+          "the string spelling of a side bar is accepted")
+      (ok (zerop (rattoon:decoration-tab-bar-padding decoration))
+          "zero padding is allowed")
+      (ok (= -1 (rattoon:decoration-tab-bar-corner-radius decoration))
+          "and -1 means follow the frame radius"))
+    (let ((condition
+            (load-fails compositor "(set-decoration :bar-position :middle)")))
+      (ok (search "bar-position" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "an unknown bar position is refused naming the option"))
+    (let ((condition
+            (load-fails compositor "(set-decoration :tab-bar-padding 65)")))
+      (ok (search "tab-bar-padding" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "padding above 64 is refused naming the option"))
+    (let ((condition
+            (load-fails compositor "(set-decoration :tab-bar-corner-radius 101)")))
+      (ok (search "tab-bar-corner-radius" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a corner radius above 100 is refused naming the option"))
+    (load-text compositor
+               "(add-window-rule :app-id \"demo\"
+                  :decoration '(:bar-position :right :tab-bar-padding 12
+                                :tab-bar-corner-radius 4))")
+    (let ((decoration (getf (first (rattoon:compositor-rules compositor))
+                            :decoration)))
+      (ok (eq :right (getf decoration :bar-position))
+          "a window rule can override the bar side")
+      (ok (= 12 (getf decoration :tab-bar-padding))
+          "and the padding")
+      (ok (= 4 (getf decoration :tab-bar-corner-radius))
+          "and the slot corner radius"))
+    (load-text compositor "(set-decoration :border-width 1)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (eq :top (rattoon:decoration-bar-position decoration))
+          "a reload restores the top bar default")
+      (ok (= 4 (rattoon:decoration-tab-bar-padding decoration))
+          "and the four-pixel padding default")
+      (ok (= -1 (rattoon:decoration-tab-bar-corner-radius decoration))
+          "and the follow-radius default"))))
+
+(deftest set-colors-parses-validates-and-feeds-decoration-defaults
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-colors :background \"#141419\" :text-primary \"#e8e8ea\"
+                  :text-muted \"#8a8a92\" :accent-primary \"#7aa3ff\"
+                  :accent-secondary \"#f5c96b\" :warning \"#f5c96b\"
+                  :error \"#ff6b6b\" :insert-hint \"#7fc8ff80\"
+                  :backdrop \"#102030\" :shadow \"#0000007f\"
+                  :border-focused \"#ff0000\" :border-unfocused \"#00ff00\"
+                  :border-outer \"#0000ff\"
+                  :overview-background-tint \"#101014\"
+                  :overview-workspace-background \"#202020\"
+                  :overview-badge \"#303030\" :overview-frame \"#404040\"
+                  :title-bar-background \"#112233\"
+                  :title-bar-background-unfocused \"#223344\"
+                  :title-bar-text \"#ffffff\"
+                  :title-bar-text-unfocused \"#aabbcc\"
+                  :tab-bar-background \"#101010\" :tab-bar-text \"#00ff00\"
+                  :tab-bar-active \"#0000ff\" :tab-bar-active-text \"#ffff00\"
+                  :tab-bar-active-unfocused \"#333333\"
+                  :tab-bar-active-unfocused-text \"#cccccc\"
+                  :tab-bar-gap \"#ff00ff\")")
+    (let ((palette (rattoon:compositor-colours compositor)))
+      (ok (= #xFF141419 (rattoon:colour-palette-background palette))
+          "a top-level palette colour is parsed")
+      (ok (= #xFFE8E8EA (rattoon:colour-palette-text-primary palette))
+          "the primary text colour")
+      (ok (= #xFF8A8A92 (rattoon:colour-palette-text-muted palette))
+          "the muted text colour")
+      (ok (= #xFF7AA3FF (rattoon:colour-palette-accent-primary palette))
+          "the primary accent")
+      (ok (= #xFFF5C96B (rattoon:colour-palette-accent-secondary palette))
+          "the secondary accent")
+      (ok (= #xFFF5C96B (rattoon:colour-palette-warning palette))
+          "the warning colour")
+      (ok (= #xFFFF6B6B (rattoon:colour-palette-error palette))
+          "the error colour")
+      (ok (= (rattoon::parse-colour "#7fc8ff80")
+             (rattoon:colour-palette-insert-hint palette))
+          "an alpha colour is premultiplied like any other")
+      (ok (= #xFF102030 (rattoon:colour-palette-backdrop palette))
+          "the backdrop colour")
+      (ok (= (rattoon::parse-colour "#0000007f")
+             (rattoon:colour-palette-shadow palette))
+          "the shadow colour")
+      (ok (= #xFFFF0000 (rattoon:colour-palette-border-focused palette))
+          "the focused border colour")
+      (ok (= #xFF00FF00 (rattoon:colour-palette-border-unfocused palette))
+          "the unfocused border colour")
+      (ok (= #xFF0000FF (rattoon:colour-palette-border-outer palette))
+          "the outer border colour")
+      (ok (= #xFF101014 (rattoon:colour-palette-overview-background-tint palette))
+          "the overview sheet colour")
+      (ok (= #xFF202020 (rattoon:colour-palette-overview-workspace-background palette))
+          "the overview tile colour")
+      (ok (= #xFF303030 (rattoon:colour-palette-overview-badge palette))
+          "the overview badge colour")
+      (ok (= #xFF404040 (rattoon:colour-palette-overview-frame palette))
+          "rattoon's overview frame colour")
+      (ok (= #xFF112233 (rattoon:colour-palette-title-bar-background palette))
+          "the focused title-bar background")
+      (ok (= #xFF223344 (rattoon:colour-palette-title-bar-background-unfocused palette))
+          "the unfocused title-bar background")
+      (ok (= #xFFFFFFFF (rattoon:colour-palette-title-bar-text palette))
+          "the focused title-bar text colour")
+      (ok (= #xFFAABBCC (rattoon:colour-palette-title-bar-text-unfocused palette))
+          "the unfocused title-bar text colour")
+      (ok (= #xFF101010 (rattoon:colour-palette-tab-bar-background palette))
+          "the tab-bar background colour")
+      (ok (= #xFF00FF00 (rattoon:colour-palette-tab-bar-text palette))
+          "the tab-bar text colour")
+      (ok (= #xFF0000FF (rattoon:colour-palette-tab-bar-active palette))
+          "the focused active tab colour")
+      (ok (= #xFFFFFF00 (rattoon:colour-palette-tab-bar-active-text palette))
+          "the focused active tab text colour")
+      (ok (= #xFF333333 (rattoon:colour-palette-tab-bar-active-unfocused palette))
+          "the unfocused active tab colour")
+      (ok (= #xFFCCCCCC
+             (rattoon:colour-palette-tab-bar-active-unfocused-text palette))
+          "the unfocused active tab text colour")
+      (ok (= #xFFFF00FF (rattoon:colour-palette-tab-bar-gap palette))
+          "and the tab gap colour"))
+    (load-text compositor
+               "(set-colors :border-focused \"#ff0000\" :border-unfocused \"#00ff00\"
+                  :title-bar-background \"#112233\" :tab-bar-active \"#0000ff\")
+                (set-decoration :border-width 1 :border-active \"#00ffff\")")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (= #xFF00FFFF (rattoon:decoration-border-active decoration))
+          "an explicit SET-DECORATION colour wins over the palette")
+      (ok (= #xFF00FF00 (rattoon:decoration-border-inactive decoration))
+          "while an omitted border colour follows the palette")
+      (ok (= #xFF112233 (rattoon:decoration-background-active decoration))
+          "and the title-bar background feeds the frame background")
+      (ok (= #xFF0000FF (rattoon:decoration-tab-bar-active decoration))
+          "and the tab-bar table feeds the tab-bar defaults"))
+    (load-text compositor
+               "(set-colors :border-focused \"#ff0000\" :border-unfocused \"#00ff00\"
+                  :title-bar-background \"#112233\" :tab-bar-active \"#0000ff\")
+                (set-decoration :border-width 1 :border-active \"#00ffff\")
+                (set-colors :border-focused \"#0000ff\" :border-unfocused \"#00ffff\"
+                  :title-bar-background \"#445566\" :tab-bar-active \"#ff0000\")")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (= #xFF00FFFF (rattoon:decoration-border-active decoration))
+          "a later palette change still leaves an explicit decoration key alone")
+      (ok (= #xFF00FFFF (rattoon:decoration-border-inactive decoration))
+          "while a palette-driven decoration key follows the new palette")
+      (ok (= #xFF445566 (rattoon:decoration-background-active decoration))
+          "including the title-bar background")
+      (ok (= #xFFFF0000 (rattoon:decoration-tab-bar-active decoration))
+          "and the tab-bar defaults"))
+    (load-text compositor "(set-colors :tab-bar-active nil :backdrop nil)")
+    (let ((palette (rattoon:compositor-colours compositor)))
+      (ok (null (rattoon:colour-palette-tab-bar-active palette))
+          "the tab-bar table and backdrop accept NIL")
+      (ok (null (rattoon:colour-palette-backdrop palette))
+          "with NIL meaning leave the existing background showing"))
+    (let ((condition
+            (load-fails compositor "(set-colors :border-focused \"#12345\")")))
+      (ok (search "border-focused" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a malformed palette colour is refused naming the option"))
+    (let ((condition (load-fails compositor "(set-colors :text-primary nil)")))
+      (ok (search "text-primary" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a required palette colour refuses NIL naming the option"))
+    (let ((condition (load-fails compositor "(set-colors :nonsense \"#ffffff\")")))
+      (ok (search "nonsense" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "an unknown palette key is refused by name"))
+    (let ((condition (load-fails compositor "(set-colors :tab-bar-urgent \"#ff0000\")")))
+      (ok (search "tab-bar-urgent" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "urgent tab-bar colours are refused by name"))
+    (let ((condition
+            (load-fails compositor "(set-colors :title-bar-close \"#ff0000\")")))
+      (ok (search "title-bar-close" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "title-bar button colours are refused by name until buttons exist"))
+    (load-text compositor "(set-decoration :border-width 1)")
+    (let ((palette (rattoon:compositor-colours compositor))
+          (decoration (rattoon:compositor-decoration compositor)))
+      (ok (= #xFF4A90D9 (rattoon:colour-palette-border-focused palette))
+          "a reload restores the default focused border colour")
+      (ok (= #xFF101010 (rattoon:colour-palette-overview-background-tint palette))
+          "and the default overview sheet colour")
+      (ok (null (rattoon:colour-palette-tab-bar-active palette))
+          "and clears the tab-bar table")
+      (ok (null (rattoon:colour-palette-backdrop palette))
+          "and the backdrop override")
+      (ok (= #xFF4A90D9 (rattoon:decoration-border-active decoration))
+          "and the frame decoration follows the restored palette"))))
+
 (deftest opaque-fullscreen-is-stored-and-reset
   (with-compositor (compositor)
     (load-text compositor "(set-decoration :opaque-fullscreen t)")
