@@ -471,7 +471,7 @@ The `:bar` setting that decides when a **Frame** draws a title bar: `:auto` (`:o
 _Avoid_: bar policy, title mode
 
 **Tab bar**:
-The bar a **Frame** draws for a multi-client stack, with one slot per tab; rattoon draws it with the same bar that shows a single window's title. `:title-format` composes each tab's label from `{title}`, `{app_id}` and `{index}`, `:visible` gates every bar, and `:hide-when-single` hides a frame's bar while it holds fewer than two clients.
+The bar a **Frame** draws for a multi-client stack, with one slot per tab; rattoon draws it with the same bar that shows a single window's title. `:title-format` composes each tab's label from `{title}`, `{app_id}` and `{index}`, `:visible` gates every bar, `:hide-when-single` hides a frame's bar while it holds fewer than two clients, `:max-tabs` caps a scrolling strip, and `:overflow` chooses `:shrink` or `:scroll` with cycle buttons.
 _Avoid_: tab strip config, tab style
 
 **Shadow**:

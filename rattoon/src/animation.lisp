@@ -953,6 +953,8 @@ Nodes are listed once each even if a frame's stack repeats one."
             (add (frame-decoration-nodes-background deco))
             (add (frame-decoration-nodes-border deco))
             (add (frame-decoration-nodes-title deco))
+            (add (frame-decoration-nodes-previous-button deco))
+            (add (frame-decoration-nodes-next-button deco))
             (add (frame-decoration-nodes-highlight deco))
             (add (frame-decoration-nodes-shade deco))
             (dolist (tab (frame-decoration-nodes-tabs deco))

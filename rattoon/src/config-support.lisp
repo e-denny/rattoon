@@ -167,6 +167,18 @@ configuration might use."
         ((string= name "circular") :circular)
         (t nil)))))
 
+(defun parse-tab-overflow-value (value)
+  "VALUE as :SHRINK or :SCROLL, or NIL when it is not one.
+
+Accepts the keywords and the lowercase string spellings a TOML-shaped
+configuration might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "shrink") :shrink)
+        ((string= name "scroll") :scroll)
+        (t nil)))))
+
 (defun parse-title-align-value (value)
   "VALUE as :LEFT, :CENTER or :RIGHT, or NIL when it is not one.
 

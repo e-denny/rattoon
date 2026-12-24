@@ -1325,6 +1325,8 @@ windows show each window's own chrome and border (D249).
             :title-format "{title}"         ; tab label: {title}, {app_id}, {index}
             :tab-max-width 220
             :tab-gap 2
+            :max-tabs 0                     ; scrolling strip shows at most this many tabs
+            :overflow :shrink               ; :shrink narrows slots, :scroll cycles a run
             :visible t                      ; nil hides every bar, reserving no space
             :hide-when-single nil)          ; t hides the bar while a frame holds one window
 
@@ -1361,6 +1363,17 @@ windows show each window's own chrome and border (D249).
   alone, and any other text or braces are copied through unchanged.  A single-client
   frame's bar is the title bar and still shows the window title rather than a tab label.
   A non-string template is refused with a message naming the option (D305).
+- **`:max-tabs` and `:overflow`** decide what a strip does when a frame holds more tabs.
+  `:overflow :shrink` (the default, preserving rattoon's previous narrowed slots) fits
+  every tab by narrowing them and ignores `:max-tabs`.  `:overflow :scroll` with
+  `:max-tabs` from 0 to 64 shows at most that many slots at once (0 shows every tab as
+  before): the run follows the shown tab, moving one slot at a time as focus steps
+  through tabs, and the bar draws `‹` and `›` cycle buttons at its ends that select the
+  previous and next tab, wrapping at the ends.  A press on a button cycles the tabs and
+  never reaches a client; the press hit test reads the same run geometry the drawing
+  used.  Both keys are decoration keys a rule can override; an out-of-range `:max-tabs`
+  or unknown `:overflow` is refused naming the option.  Umbriel defaults to `:scroll`;
+  rattoon keeps `:shrink` when the key is omitted (D306).
 - **`:visible` and `:hide-when-single`** gate whether a frame draws its bar at all.
   `:visible` defaults true; nil hides every frame's bar and reserves no space for it,
   winning over `:bar` and per-frame bar modes.  `:hide-when-single` defaults nil; true
@@ -1463,8 +1476,8 @@ windows show each window's own chrome and border (D249).
   refused with a message naming the option.
 
 What is not in the slice: window buttons and their hit regions, the remaining tab-bar
-layout options (`:attach`, `:gap`, `:max-tabs`, `:overflow` and the tab-bar colour table),
-side tab bars, dragging a tab out of a frame, and rich text in a title.
+layout options (`:attach`, `:gap` and the tab-bar colour table), side tab bars, dragging a
+tab out of a frame, and rich text in a title.
 
 ### 5.8.1 Motion: curves, event tables, window transitions and drag physics (D251, D252, D253, D254, D258)
 

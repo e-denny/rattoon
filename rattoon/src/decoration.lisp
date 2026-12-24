@@ -90,7 +90,9 @@ a shaped-text renderer reads, and the bitmap font draws the bar until one is pre
 TITLE-COLOUR-ACTIVE and TITLE-COLOUR-INACTIVE colour the text, and TITLE-ALIGN places
 it in its bar or tab slot, from :LEFT (the default), :CENTER or :RIGHT.
 TAB-MAX-WIDTH and TAB-GAP are the widths a tab strip uses, TITLE-FORMAT is the template
-for a tab's label, and BAR-POSITION is :TOP or :BOTTOM.  VISIBLE NIL hides every bar
+for a tab's label, MAX-TABS caps a scrolling strip (0 shows every tab) and OVERFLOW
+says whether excess tabs narrow (:SHRINK) or scroll (:SCROLL), and BAR-POSITION is :TOP
+or :BOTTOM.  VISIBLE NIL hides every bar
 and HIDE-WHEN-SINGLE hides the bar while the frame holds fewer than two clients; a
 hidden bar reserves no space.  DRAG-OPACITY is the opacity a frame's nodes are
 multiplied by while a move grab carries it; one leaves the window at its normal
@@ -135,6 +137,12 @@ opacity."
   (title-format "{title}")
   (tab-max-width 220)
   (tab-gap 2)
+  ;; A scrolling strip shows at most MAX-TABS slots at once; 0 shows every tab.  OVERFLOW
+  ;; :SHRINK keeps every tab visible and narrows the slots; :SCROLL shows a run following
+  ;; the shown tab with cycle buttons at the ends.  :SHRINK is rattoon's previous
+  ;; behaviour and the default (D306).
+  (max-tabs 0)
+  (overflow :shrink)
   ;; A hidden bar reserves no space.  VISIBLE is the master gate; HIDE-WHEN-SINGLE
   ;; additionally hides a frame's bar while it holds fewer than two clients (D305).
   (visible t)
@@ -194,6 +202,10 @@ opacity."
       "The widest a tab grows, in layout pixels, before its title is shortened with an ellipsis."
       (documentation 'decoration-tab-gap 'function)
       "The space between neighbouring tabs, in layout pixels."
+      (documentation 'decoration-max-tabs 'function)
+      "The most tab slots a scrolling strip shows at once; 0 shows every tab."
+      (documentation 'decoration-overflow 'function)
+      "What a tab strip does with more tabs than MAX-TABS: :SHRINK narrows slots, :SCROLL cycles a run."
       (documentation 'decoration-visible 'function)
       "Whether a frame draws its bar at all; NIL hides it and reserves no space."
       (documentation 'decoration-hide-when-single 'function)
@@ -260,6 +272,8 @@ into a base without a second vocabulary.  Returns the list."
         :title-format (decoration-title-format decoration)
         :tab-max-width (decoration-tab-max-width decoration)
         :tab-gap (decoration-tab-gap decoration)
+        :max-tabs (decoration-max-tabs decoration)
+        :overflow (decoration-overflow decoration)
         :visible (decoration-visible decoration)
         :hide-when-single (decoration-hide-when-single decoration)
         :bar-position (decoration-bar-position decoration)))
@@ -537,37 +551,127 @@ width has already ellipsised it to fit."
     (:right (max 0 (- room text-width)))
     (t 0)))
 
-(defun frame-tab-layout (frame decoration x y width height)
+(defun tab-cycle-button-width (decoration bar-width)
+  "The width of each cycle button in a scrolling tab strip, in layout pixels.
+
+A button is as thick as DECORATION's bar clamped between 16 and 32 pixels, and never
+more than a quarter of BAR-WIDTH, so a narrow frame still leaves room for its tabs."
+  (max 1 (min (max 16 (min 32 (max 1 (decoration-bar-height decoration))))
+              (max 0 (floor (max 0 bar-width) 4)))))
+
+(defun tab-strip-bounds (count active max-tabs overflow previous-first)
+  "The run of tabs a strip shows, as two values FIRST and LENGTH.
+
+COUNT is the total tab count, ACTIVE the shown tab's index, MAX-TABS the configured cap
+(0 shows every tab), OVERFLOW :SHRINK or :SCROLL, and PREVIOUS-FIRST the first slot the
+last drawing showed.  A :SHRINK strip, a zero cap or a count that fits shows every tab
+from zero.  A :SCROLL strip moves only as far as needed to keep ACTIVE in view, so
+stepping through tabs advances the run one slot at a time."
+  (let ((max-visible (if (and (eq overflow :scroll) (plusp max-tabs)) max-tabs 0)))
+    (if (or (zerop max-visible) (<= count max-visible))
+        (values 0 count)
+        (let* ((active (max 0 (min active (1- count))))
+               (first (min (max 0 previous-first) (- count max-visible))))
+          (cond
+            ((< active first) (setf first active))
+            ((>= active (+ first max-visible))
+             (setf first (1+ (- active max-visible)))))
+          (values first max-visible)))))
+
+(defun frame-tab-strip (frame decoration &optional (previous-first 0))
+  "The run of tabs FRAME shows with DECORATION, as FIRST, LENGTH and SCROLLS-P.
+
+Answers (0 0 NIL) when FRAME has fewer than two clients or DECORATION draws no bar.
+SCROLLS-P is true when there are more tabs than the run shows, which is when the cycle
+buttons are drawn."
+  (let ((clients (frame-tab-clients frame)))
+    (if (and clients (decoration-bar-drawn-p decoration))
+        (let* ((showed (frame-shown-client frame))
+               (active (or (position showed clients :test #'eq) 0))
+               (count (length clients)))
+          (multiple-value-bind (first length)
+              (tab-strip-bounds count active (decoration-max-tabs decoration)
+                                (decoration-overflow decoration)
+                                previous-first)
+            (values first length (< length count))))
+        (values 0 0 nil))))
+
+(defun tab-strip-parts (decoration bar-width scrolls)
+  "Three values: BUTTON width, SLOTS-X and SLOTS-WIDTH for a bar BAR-WIDTH wide.
+
+When SCROLLS, a cycle button and TAB-GAP sit at each end and the slots share what
+remains; otherwise the whole bar is slots and the button width is zero."
+  (if (not scrolls)
+      (values 0 0 (max 0 bar-width))
+      (let* ((button (tab-cycle-button-width decoration bar-width))
+             (gap (max 0 (decoration-tab-gap decoration)))
+             (slots-x (+ button gap))
+             (slots-width (max 1 (- bar-width (* 2 (+ button gap))))))
+        (values button slots-x slots-width))))
+
+(defun frame-tab-layout (frame decoration x y width height &key (strip-first 0))
   "The tabs FRAME's bar shows, as a list of (CLIENT X Y WIDTH HEIGHT TEXT).
 
 X, Y, WIDTH and HEIGHT are the frame's outer rectangle and DECORATION its values.  A
 frame with fewer than two clients answers NIL: its bar is a title, not a strip.  The tabs
 share the bar's inner width -- each as wide as its natural text size, capped by
 TAB-MAX-WIDTH, or equally narrowed when they would not all fit -- separated by TAB-GAP.
-TEXT is the client's label composed from TITLE-FORMAT with its 1-based index (a
-single-client frame's bar is a title, not a strip, and has no tab entries); the tab
-node bounds it to the space inside the tab and ellipsises it when it is drawn.  The
-same list is what is drawn and what a press is tested against, so a tab cannot look
-one width and be clicked at another."
+A :SCROLL strip whose :MAX-TABS is smaller than the tab count shows only a run following
+the shown tab, leaving room for the cycle buttons at the ends; STRIP-FIRST is where the
+previous drawing started so the run moves one slot at a time.  TEXT is the client's label
+composed from TITLE-FORMAT with its 1-based index (a single-client frame's bar is a
+title, not a strip, and has no tab entries); the tab node bounds it to the space inside
+the tab and ellipsises it when it is drawn.  The same list is what is drawn and what a
+press is tested against, so a tab cannot look one width and be clicked at another."
   (let ((clients (frame-tab-clients frame)))
     (when (and clients (decoration-bar-drawn-p decoration))
       (let* ((bar (frame-bar-rect decoration x y width height))
              (gap (max 0 (decoration-tab-gap decoration)))
              (max-width (max 1 (decoration-tab-max-width decoration)))
              (format (decoration-title-format decoration))
-             (count (length clients))
-             (room (- (third bar) (* 2 +bar-text-padding+)
-                      (* gap (1- count))))
-             (natural (floor (max 0 room) count))
-             (tab-width (max 1 (min max-width natural)))
+             (bar-x (first bar))
              (bar-y (second bar))
-             (bar-height (fourth bar)))
-        (loop for client in clients
-              for index from 0
-              for tab-x = (+ (first bar) +bar-text-padding+
-                             (* index (+ tab-width gap)))
-              collect (list client tab-x bar-y tab-width bar-height
-                            (tab-label format client index)))))))
+             (bar-width (third bar))
+             (bar-height (fourth bar))
+             (count (length clients)))
+        (multiple-value-bind (first length)
+            (frame-tab-strip frame decoration strip-first)
+          (multiple-value-bind (button slots-x slots-width)
+              (tab-strip-parts decoration bar-width (< length count))
+            (declare (ignore button))
+            (let* ((room (- slots-width (* 2 +bar-text-padding+)
+                            (* gap (1- length))))
+                   (natural (floor (max 0 room) length))
+                   (tab-width (max 1 (min max-width natural)))
+                   (visible (subseq clients first (+ first length))))
+              (loop for client in visible
+                    for offset from 0
+                    for index = (+ first offset)
+                    for tab-x = (+ bar-x slots-x +bar-text-padding+
+                                  (* offset (+ tab-width gap)))
+                    collect (list client tab-x bar-y tab-width bar-height
+                                  (tab-label format client index))))))))))
+
+(defun frame-tab-controls (frame decoration x y width height &optional (strip-first 0))
+  "The cycle-button rectangles FRAME's scrolling tab bar draws, as (KIND X Y WIDTH HEIGHT).
+
+KIND is :PREVIOUS or :NEXT.  Empty when the strip shows every tab or draws no bar; a
+button sits at each end of the bar and is as tall as the bar."
+  (let ((clients (frame-tab-clients frame)))
+    (when (and clients (decoration-bar-drawn-p decoration))
+      (multiple-value-bind (first length scrolls)
+          (frame-tab-strip frame decoration strip-first)
+        (declare (ignore first length))
+        (when scrolls
+          (let* ((bar (frame-bar-rect decoration x y width height))
+                 (bar-x (first bar))
+                 (bar-y (second bar))
+                 (bar-width (third bar))
+                 (bar-height (fourth bar))
+                 (button (tab-cycle-button-width decoration bar-width)))
+            (list (list :previous bar-x bar-y button bar-height)
+                  (list :next (- (+ bar-x bar-width) button) bar-y
+                        button bar-height))))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The nodes a frame draws
@@ -580,11 +684,13 @@ SHADOW is the soft shadow behind the frame, hidden when the decoration draws non
 BACKGROUND is the rounded rectangle behind the frame's contents; OUTER-BORDER is the
 optional outer ring stroked at the frame's edge; BORDER is the inner ring stroked
 inside it, the frame's visible edge; TITLE is the text node a one-client bar draws; TABS is an alist from client to that client's text node, used when the frame holds
-several; HIGHLIGHT is the accent under the shown tab.  ANCHOR is the client node the
-block is placed beneath, so the block follows the tab the frame shows.  RECT, ACTIVE,
-VISIBLE and DECORATION are the values the last drawing used, which is what lets a commit
-redraw a bar without being told the frame's geometry again.  SCENE is the scene the nodes
-belong to."
+several; PREVIOUS-BUTTON and NEXT-BUTTON are the cycle glyphs a scrolling strip draws;
+HIGHLIGHT is the accent under the shown tab.  TAB-STRIP-FIRST remembers where the last
+scrolling strip started so a step through tabs moves the run one slot at a time.
+ANCHOR is the client node the block is placed beneath, so the block follows the tab the
+frame shows.  RECT, ACTIVE, VISIBLE and DECORATION are the values the last drawing used,
+which is what lets a commit redraw a bar without being told the frame's geometry again.
+SCENE is the scene the nodes belong to."
   (scene nil)
   (shadow nil)
   (background nil)
@@ -592,6 +698,9 @@ belong to."
   (border nil)
   (title nil)
   (tabs nil)
+  (previous-button nil)
+  (next-button nil)
+  (tab-strip-first 0)
   (highlight nil)
   ;; The unfocused-window shade and the rule-opacity target the animation
   ;; layer reads and writes; the shade is a rect node drawn between a client
@@ -624,6 +733,8 @@ node record."
            :outer-border (scene:make-rect-node 1 1 0 :thickness 1)
            :border (scene:make-rect-node 1 1 0 :thickness 1)
            :title (scene:make-text-node "")
+           :previous-button (scene:make-text-node "")
+           :next-button (scene:make-text-node "")
            :highlight (scene:make-rect-node 1 1 0)
            :shade (scene:make-rect-node 1 1 0))))
     (dolist (node (list (frame-decoration-nodes-shadow nodes)
@@ -631,11 +742,15 @@ node record."
                         (frame-decoration-nodes-outer-border nodes)
                         (frame-decoration-nodes-border nodes)
                         (frame-decoration-nodes-title nodes)
+                        (frame-decoration-nodes-previous-button nodes)
+                        (frame-decoration-nodes-next-button nodes)
                         (frame-decoration-nodes-highlight nodes)
                         (frame-decoration-nodes-shade nodes)))
       (setf (scene:node-hit-test-p node) nil))
     (setf (scene:node-visible-p (frame-decoration-nodes-shadow nodes)) nil
           (scene:node-visible-p (frame-decoration-nodes-outer-border nodes)) nil
+          (scene:node-visible-p (frame-decoration-nodes-previous-button nodes)) nil
+          (scene:node-visible-p (frame-decoration-nodes-next-button nodes)) nil
           (scene:node-visible-p (frame-decoration-nodes-shade nodes)) nil
           (scene:node-opacity (frame-decoration-nodes-shade nodes)) 0d0)
     nodes))
@@ -665,13 +780,16 @@ what the person sees.  Returns NODES."
          (border (frame-decoration-nodes-border nodes))
          (title (frame-decoration-nodes-title nodes))
          (tabs (mapcar #'cdr (frame-decoration-nodes-tabs nodes)))
+         (previous-button (frame-decoration-nodes-previous-button nodes))
+         (next-button (frame-decoration-nodes-next-button nodes))
          (highlight (frame-decoration-nodes-highlight nodes)))
     (cond
       (anchor
        ;; Beneath a node is inserted immediately before it, so the order of insertion is
        ;; the order of drawing; the two border rings are placed separately, above the
        ;; client, outer then inner so the inner edge is drawn over the outer.
-       (dolist (node (append (list shadow background title) tabs (list highlight)))
+       (dolist (node (append (list shadow background title) tabs
+                             (list previous-button next-button highlight)))
          (scene:scene-place-node-below scene node :below anchor))
        (scene:scene-place-node-above scene outer-border :above anchor)
        (scene:scene-place-node-above scene border :above outer-border))
@@ -680,7 +798,7 @@ what the person sees.  Returns NODES."
        ;; stack, and each insertion there goes beneath the last, so it is placed in
        ;; reverse.
        (dolist (node (reverse (append (list shadow background outer-border border title)
-                                      tabs (list highlight))))
+                                      tabs (list previous-button next-button highlight))))
          (scene:scene-place-node-below scene node))))
     (setf (frame-decoration-nodes-anchor nodes) anchor))
   nodes)
@@ -783,7 +901,15 @@ FRAME."
          (radius (max 0 (decoration-radius decoration)))
          (corner-shape (decoration-corner-shape decoration))
          (bar (frame-bar-rect decoration x y width height))
-         (tabs (frame-tab-layout frame decoration x y width height))
+         (strip-first (nth-value 0 (frame-tab-strip
+                                    frame decoration
+                                    (frame-decoration-nodes-tab-strip-first nodes))))
+         (tabs (progn
+                 (setf (frame-decoration-nodes-tab-strip-first nodes) strip-first)
+                 (frame-tab-layout frame decoration x y width height
+                                   :strip-first strip-first)))
+         (controls (frame-tab-controls frame decoration x y width height
+                                       strip-first))
          (shown (frame-shown-client frame))
          (fullscreen (frame-fullscreen-p frame))
          (opaque-fullscreen (and fullscreen
@@ -923,6 +1049,36 @@ FRAME."
                                        (scene:node-height node))
                                     2)))))
           (setf (scene:node-visible-p node) (and on-screen-p (plusp (length text)))))))
+    (dolist (entry (list (cons :previous
+                               (frame-decoration-nodes-previous-button nodes))
+                         (cons :next (frame-decoration-nodes-next-button nodes))))
+      (destructuring-bind (kind . node) entry
+        (let ((control (find kind controls :key #'first)))
+          (if (and on-screen-p control)
+              (destructuring-bind (control-kind control-x control-y
+                                   control-width control-height)
+                  control
+                (declare (ignore control-kind))
+                (let ((room (max 0 (- control-width (* 2 +bar-text-padding+)))))
+                  (setf (scene:text-node-text node)
+                        (if (eq kind :previous) "‹" "›")
+                        (scene:text-node-font node) (decoration-text-font decoration)
+                        (scene:text-node-max-width node) room
+                        (scene:text-node-colour node)
+                        (if active
+                            (decoration-title-colour-active decoration)
+                            (decoration-title-colour-inactive decoration)))
+                  (scene:set-node-position
+                   node
+                   (+ control-x
+                      (max 0 (floor (- control-width (scene:node-width node)) 2)))
+                   (+ control-y
+                      (max 0 (floor (- control-height (scene:node-height node)) 2))))
+                  (setf (scene:node-visible-p node)
+                        (and (plusp room) (plusp (length (scene:text-node-text node)))))))
+              (progn
+                (setf (scene:text-node-text node) ""
+                      (scene:node-visible-p node) nil))))))
     (let ((shown-tab (find shown tabs :key #'first :test #'eq)))
       (if (and on-screen-p bar shown-tab)
           (destructuring-bind (client tab-x tab-y tab-width tab-height text) shown-tab
@@ -965,20 +1121,36 @@ FRAME."
     frame))
 
 (defun frame-tab-at (frame x y)
-  "The client whose tab in FRAME contains the point X, Y, or NIL.
+  "The client whose tab or cycle button in FRAME contains the point X, Y, or NIL.
 
 The bars that can be pressed are the ones that were drawn, so the answer is computed from
-the rectangle and decoration the last drawing used: an undrawn frame has no tabs to hit."
+the rectangle and decoration the last drawing used: an undrawn frame has no tabs to hit.
+A press on a scrolling strip's previous or next button answers the neighbour client the
+button cycles to, wrapping at the ends."
   (let* ((nodes (frame-decoration-nodes frame))
          (rect (and nodes (frame-decoration-nodes-rect nodes)))
          (decoration (and nodes (frame-decoration-nodes-decoration nodes))))
     (when (and nodes rect decoration (frame-decoration-nodes-visible nodes))
       (destructuring-bind (rx ry rw rh) rect
-        (dolist (tab (frame-tab-layout frame decoration rx ry rw rh))
-          (destructuring-bind (client tx ty tw th text) tab
-            (declare (ignore text))
-            (when (and (<= tx x) (< x (+ tx tw)) (<= ty y) (< y (+ ty th)))
-              (return-from frame-tab-at client))))))))
+        (let ((strip-first (frame-decoration-nodes-tab-strip-first nodes)))
+          (dolist (tab (frame-tab-layout frame decoration rx ry rw rh
+                                         :strip-first strip-first))
+            (destructuring-bind (client tx ty tw th text) tab
+              (declare (ignore text))
+              (when (and (<= tx x) (< x (+ tx tw)) (<= ty y) (< y (+ ty th)))
+                (return-from frame-tab-at client))))
+          (dolist (control (frame-tab-controls frame decoration rx ry rw rh
+                                               strip-first))
+            (destructuring-bind (kind cx cy cw ch) control
+              (when (and (<= cx x) (< x (+ cx cw)) (<= cy y) (< y (+ cy ch)))
+                (let* ((clients (frame-tab-clients frame))
+                       (shown (frame-shown-client frame))
+                       (index (or (position shown clients :test #'eq) 0))
+                       (count (length clients))
+                       (delta (if (eq kind :previous) -1 1)))
+                  (return-from frame-tab-at
+                    (and clients (plusp count)
+                         (nth (mod (+ index delta) count) clients))))))))))))
 
 (defun frame-decoration-title (frame)
   "The text node FRAME's bar draws, or NIL before the frame has been drawn.
@@ -1007,6 +1179,8 @@ FRAME."
                                   (frame-decoration-nodes-outer-border nodes)
                                   (frame-decoration-nodes-border nodes)
                                   (frame-decoration-nodes-title nodes)
+                                  (frame-decoration-nodes-previous-button nodes)
+                                  (frame-decoration-nodes-next-button nodes)
                                   (frame-decoration-nodes-highlight nodes)
                                   (frame-decoration-nodes-shade nodes))
                             (mapcar #'cdr (frame-decoration-nodes-tabs nodes))))
@@ -1028,6 +1202,8 @@ that closes and reopens windows would collect them.  Idempotent.  Returns FRAME.
                                   (frame-decoration-nodes-outer-border nodes)
                                   (frame-decoration-nodes-border nodes)
                                   (frame-decoration-nodes-title nodes)
+                                  (frame-decoration-nodes-previous-button nodes)
+                                  (frame-decoration-nodes-next-button nodes)
                                   (frame-decoration-nodes-highlight nodes)
                                   (frame-decoration-nodes-shade nodes))
                             (mapcar #'cdr (frame-decoration-nodes-tabs nodes))))
@@ -1081,9 +1257,12 @@ windows over an opaque backdrop, ignores their rule opacity and turns off fullsc
 blur (D304).  :client-side wins when a file sets both.  :BAR
 accepts :auto, :negotiated, :always and :never, with Umbriel's :on, :forced and :off as
 aliases, :TITLE-ALIGN is :left, :center or :right, :TITLE-FORMAT is each tab's label
-template ({title}, {app_id} and {index} are replaced), :VISIBLE nil hides every bar and
-:HIDE-WHEN-SINGLE t hides a frame's bar while it holds fewer than two clients, with a
-hidden bar reserving no space, and :CORNER-SHAPE is :circular (the default) or :smooth.
+template ({title}, {app_id} and {index} are replaced), :MAX-TABS 0..64 caps a scrolling
+strip (0 shows every tab), :OVERFLOW is :shrink (the default; narrow every tab to fit) or
+:scroll (show a run following the shown tab with cycle buttons), :VISIBLE nil hides every
+bar and :HIDE-WHEN-SINGLE t hides a frame's bar while it holds fewer than two clients,
+with a hidden bar reserving no space, and :CORNER-SHAPE is :circular (the default) or
+:smooth.
 A colour string is converted to the renderer's premultiplied value here."
   (let* ((compositor (config-compositor))
          (client-side (getf options :client-side))

@@ -2092,6 +2092,8 @@ the group and the frame of each column."
                      (mapcar (lambda (node) (position node children))
                              (list (rattoon::frame-decoration-nodes-background deco)
                                    (rattoon::frame-decoration-nodes-title deco)
+                                   (rattoon::frame-decoration-nodes-previous-button deco)
+                                   (rattoon::frame-decoration-nodes-next-button deco)
                                    (rattoon::frame-decoration-nodes-highlight deco)
                                    (cf:surface-scene-node client)
                                    (rattoon::frame-decoration-nodes-outer-border deco)
@@ -2101,7 +2103,7 @@ the group and the frame of each column."
             (let ((block (funcall block-of frame)))
               (ok (and (every #'identity block)
                        (equal block
-                              (loop for i from (first block) below (+ (first block) 6)
+                              (loop for i from (first block) below (+ (first block) 8)
                                     collect i)))
                   "every frame's chrome and both border rings surround its client in the stack")))
           (let ((middle-client (cf:surface-scene-node middle)))
@@ -6200,6 +6202,91 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
       (rattoon:rotate-frame :compositor compositor)
       (ok (not (eq before (rattoon:frame-shown-client frame)))
           "tabs still switch from the keyboard when the bar is hidden"))))
+
+(deftest max-tabs-scrolls-or-shrinks-the-strip
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 20
+  :tab-max-width 100 :tab-gap 4 :title-format \"{index}\"
+  :max-tabs 2 :overflow :scroll)")
+    (let* ((region (rattoon:current-region compositor))
+           (group (rattoon:current-workspace compositor))
+           (first (fake-window compositor :title "one"))
+           (frame (rattoon:workspace-frame-of group first)))
+      (dolist (title '("two" "three" "four"))
+        (let ((window (fake-window compositor :title title)))
+          (rattoon:assign-client :client window :region region :group group
+                                 :frame frame :focus t :compositor compositor)))
+      (rattoon:apply-layout compositor)
+      (let* ((decoration (rattoon:frame-drawing-decoration frame))
+             (tabs (rattoon:frame-tab-layout frame decoration 0 0 400 300)))
+        (ok (= 2 (length tabs))
+            "a scrolling strip shows only :max-tabs slots")
+        (ok (equal '("3" "4") (mapcar #'sixth tabs))
+            (format nil "and starts on a run ending at the shown tab, got ~S"
+                    (mapcar #'sixth tabs)))
+        (let ((nodes (rattoon::frame-decoration-nodes frame)))
+          (ok (string= "‹"
+                       (scene:text-node-text
+                        (rattoon::frame-decoration-nodes-previous-button nodes)))
+              "the previous cycle button is drawn")
+          (ok (string= "›"
+                       (scene:text-node-text
+                        (rattoon::frame-decoration-nodes-next-button nodes)))
+              "and so is the next button"))
+        (ok (eq (nth 2 (rattoon:frame-stack frame))
+                (rattoon:frame-tab-at frame 5 10))
+            "the previous button answers the previous tab")
+        (ok (eq (first (rattoon:frame-stack frame))
+                (rattoon:frame-tab-at frame 390 10))
+            "and the next button wraps to the first tab")
+        (cf:inject-pointer-motion compositor 5 10)
+        (cf:inject-pointer-button compositor :left :pressed)
+        (cf:inject-pointer-button compositor :left :released)
+        (rattoon:apply-layout compositor)
+        (ok (eq (nth 2 (rattoon:frame-stack frame))
+                (rattoon:frame-shown-client frame))
+            "a press on the previous button selects the previous tab")
+        (let ((shifted (rattoon:frame-tab-layout
+                        frame (rattoon:frame-drawing-decoration frame) 0 0 400 300
+                        :strip-first
+                        (rattoon::frame-decoration-nodes-tab-strip-first
+                         (rattoon::frame-decoration-nodes frame)))))
+          (ok (equal '("3" "4") (mapcar #'sixth shifted))
+              "the run stays while the selected tab is already visible"))
+        ;; Select the unseen tab before the run: the strip moves to include it.
+        (rattoon:select-tab frame (nth 1 (rattoon:frame-stack frame)) compositor)
+        (rattoon:apply-layout compositor)
+        (let ((scrolled (rattoon:frame-tab-layout
+                         frame (rattoon:frame-drawing-decoration frame) 0 0 400 300
+                         :strip-first
+                         (rattoon::frame-decoration-nodes-tab-strip-first
+                          (rattoon::frame-decoration-nodes frame)))))
+          (ok (equal '("2" "3") (mapcar #'sixth scrolled))
+              "stepping before the run shifts it one slot back")))))
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 20
+  :tab-max-width 100 :tab-gap 4 :title-format \"{index}\"
+  :max-tabs 2 :overflow :shrink)")
+    (let* ((region (rattoon:current-region compositor))
+           (group (rattoon:current-workspace compositor))
+           (first (fake-window compositor :title "one"))
+           (frame (rattoon:workspace-frame-of group first)))
+      (dolist (title '("two" "three"))
+        (let ((window (fake-window compositor :title title)))
+          (rattoon:assign-client :client window :region region :group group
+                                 :frame frame :focus t :compositor compositor)))
+      (rattoon:apply-layout compositor)
+      (ok (equal '("1" "2" "3")
+                 (mapcar #'sixth
+                         (rattoon:frame-tab-layout
+                          frame (rattoon:frame-drawing-decoration frame)
+                          0 0 400 300)))
+          "shrink narrows every tab instead of scrolling at :max-tabs")
+      (ok (null (rattoon::frame-tab-controls
+                 frame (rattoon:frame-drawing-decoration frame) 0 0 400 300))
+          "and draws no cycle buttons"))))
 
 (deftest a-floating-frame-blurs-the-backdrop-under-a-configured-blur
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)

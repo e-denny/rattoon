@@ -485,6 +485,47 @@
       (ok (eq nil (rattoon:decoration-hide-when-single decoration))
           "and the hide-when-single default"))))
 
+(deftest tab-overflow-settings-are-validated-and-reset
+  (with-compositor (compositor)
+    (load-text compositor "(set-decoration :max-tabs 3 :overflow :scroll)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (= 3 (rattoon:decoration-max-tabs decoration))
+          "the tab count cap is kept on the decoration")
+      (ok (eq :scroll (rattoon:decoration-overflow decoration))
+          "and the overflow mode is stored"))
+    (load-text compositor "(set-decoration :overflow \"shrink\")")
+    (ok (eq :shrink
+            (rattoon:decoration-overflow
+             (rattoon:compositor-decoration compositor)))
+        "the string spelling of shrink is accepted")
+    (let ((condition (load-fails compositor "(set-decoration :max-tabs 65)")))
+      (ok (search "max-tabs" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a max-tabs above 64 is refused naming the option"))
+    (let ((condition (load-fails compositor "(set-decoration :max-tabs -1)")))
+      (ok (search "max-tabs" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a negative max-tabs is refused too"))
+    (let ((condition (load-fails compositor "(set-decoration :overflow :wrap)")))
+      (ok (search "overflow" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "an unknown overflow mode is refused naming the option"))
+    (load-text compositor
+               "(add-window-rule :app-id \"demo\"
+                  :decoration '(:max-tabs 4 :overflow :scroll))")
+    (let ((decoration (getf (first (rattoon:compositor-rules compositor))
+                            :decoration)))
+      (ok (= 4 (getf decoration :max-tabs))
+          "a window rule can override the tab count cap")
+      (ok (eq :scroll (getf decoration :overflow))
+          "and the overflow mode"))
+    (load-text compositor "(set-decoration :border-width 1)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (zerop (rattoon:decoration-max-tabs decoration))
+          "a reload restores the show-every-tab default")
+      (ok (eq :shrink (rattoon:decoration-overflow decoration))
+          "and the shrink overflow default"))))
+
 (deftest opaque-fullscreen-is-stored-and-reset
   (with-compositor (compositor)
     (load-text compositor "(set-decoration :opaque-fullscreen t)")

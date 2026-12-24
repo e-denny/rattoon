@@ -2624,8 +2624,9 @@ here, so SET-DECORATION and a window rule's :DECORATION plist both refuse a valu
 outside 0..1 before the frame draws with it.  A :BLUR value is a non-negative radius in
 layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative softness; an
 :OUTER-BORDER-WIDTH is a non-negative integer; :BAR must be a known mode,
-:TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT, :TITLE-FORMAT a string, and
-:CORNER-SHAPE :SMOOTH or :CIRCULAR."
+:TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT, :TITLE-FORMAT a string, :MAX-TABS an
+integer from 0 to 64, :OVERFLOW :SHRINK or :SCROLL, and :CORNER-SHAPE :SMOOTH or
+:CIRCULAR."
   (let ((plist (canonical-decoration-plist plist)))
     (loop for (key value) on plist by #'cddr
           append (list key
@@ -2663,6 +2664,15 @@ layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative soft
                           (if (stringp value)
                               value
                               (error ":title-format must be a string, not ~S" value)))
+                         (:max-tabs
+                          (if (and (integerp value) (<= 0 value 64))
+                              value
+                              (error ":max-tabs must be an integer from 0 to 64, not ~S"
+                                     value)))
+                         (:overflow
+                          (or (parse-tab-overflow-value value)
+                              (error ":overflow must be :shrink or :scroll, not ~S"
+                                     value)))
                          (:visible (and value t))
                          (:hide-when-single (and value t))
                          (:corner-shape

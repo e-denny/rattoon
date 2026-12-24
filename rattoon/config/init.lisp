@@ -296,6 +296,8 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
             :shadow-x 0
             :shadow-y 4
             ;; :title-format "{index}: {title}"  ; tab labels: {title}, {app_id}, {index}
+            ;; :max-tabs 0                       ; scrolling strip shows at most N tabs
+            ;; :overflow :shrink                 ; :shrink narrows slots, :scroll cycles
             ;; :visible nil                      ; hide every bar; tabs keep switching
             ;; :hide-when-single t               ; hide the bar while a frame holds one window
             :bar :auto

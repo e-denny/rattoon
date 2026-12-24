@@ -488,6 +488,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:decoration-title-format
    #:decoration-tab-max-width
    #:decoration-tab-gap
+   #:decoration-max-tabs
+   #:decoration-overflow
    #:decoration-visible
    #:decoration-hide-when-single
    #:decoration-bar-position
