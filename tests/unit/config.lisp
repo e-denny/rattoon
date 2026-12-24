@@ -446,6 +446,45 @@
              (rattoon:compositor-decoration compositor)))
         "a reload restores the circular default")))
 
+(deftest tab-bar-label-and-visibility-settings-are-validated-and-reset
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-decoration :title-format \"{index}: {app_id}\"
+                                :visible nil :hide-when-single t)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (string= "{index}: {app_id}"
+                   (rattoon:decoration-title-format decoration))
+          "the tab label template is kept on the decoration")
+      (ok (eq nil (rattoon:decoration-visible decoration))
+          "and :visible is stored")
+      (ok (eq t (rattoon:decoration-hide-when-single decoration))
+          "and :hide-when-single is stored"))
+    (let ((condition
+            (load-fails compositor "(set-decoration :title-format :title)")))
+      (ok (search "title-format" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a non-string tab label template is refused naming the option"))
+    (load-text compositor
+               "(add-window-rule :app-id \"demo\"
+                  :decoration '(:title-format \"{title}\" :visible t
+                                :hide-when-single nil))")
+    (let ((decoration (getf (first (rattoon:compositor-rules compositor))
+                            :decoration)))
+      (ok (equal "{title}" (getf decoration :title-format))
+          "a window rule can override the tab label template")
+      (ok (eq t (getf decoration :visible))
+          "and the bar visibility")
+      (ok (eq nil (getf decoration :hide-when-single))
+          "and the single-client bar rule"))
+    (load-text compositor "(set-decoration :border-width 1)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (string= "{title}" (rattoon:decoration-title-format decoration))
+          "a reload restores the default tab label template")
+      (ok (eq t (rattoon:decoration-visible decoration))
+          "the visible default")
+      (ok (eq nil (rattoon:decoration-hide-when-single decoration))
+          "and the hide-when-single default"))))
+
 (deftest opaque-fullscreen-is-stored-and-reset
   (with-compositor (compositor)
     (load-text compositor "(set-decoration :opaque-fullscreen t)")

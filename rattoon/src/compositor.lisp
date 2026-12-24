@@ -2624,7 +2624,8 @@ here, so SET-DECORATION and a window rule's :DECORATION plist both refuse a valu
 outside 0..1 before the frame draws with it.  A :BLUR value is a non-negative radius in
 layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative softness; an
 :OUTER-BORDER-WIDTH is a non-negative integer; :BAR must be a known mode,
-:TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT, and :CORNER-SHAPE :SMOOTH or :CIRCULAR."
+:TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT, :TITLE-FORMAT a string, and
+:CORNER-SHAPE :SMOOTH or :CIRCULAR."
   (let ((plist (canonical-decoration-plist plist)))
     (loop for (key value) on plist by #'cddr
           append (list key
@@ -2658,6 +2659,12 @@ layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative soft
                           (or (parse-title-align-value value)
                               (error ":title-align must be :left, :center or :right, not ~S"
                                      value)))
+                         (:title-format
+                          (if (stringp value)
+                              value
+                              (error ":title-format must be a string, not ~S" value)))
+                         (:visible (and value t))
+                         (:hide-when-single (and value t))
                          (:corner-shape
                           (or (parse-corner-shape-value value)
                               (error ":corner-shape must be :smooth or :circular, not ~S"

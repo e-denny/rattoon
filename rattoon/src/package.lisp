@@ -485,8 +485,11 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:decoration-title-colour-active
    #:decoration-title-colour-inactive
    #:decoration-title-align
+   #:decoration-title-format
    #:decoration-tab-max-width
    #:decoration-tab-gap
+   #:decoration-visible
+   #:decoration-hide-when-single
    #:decoration-bar-position
    #:decoration-bar-drawn-p
    #:frame-title-text

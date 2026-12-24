@@ -21,10 +21,14 @@ implemented and verified in D301
 (`docs/adr/0301-shadow-switch-title-bar-modes-and-alignment.md`) for the shadow
 `:enabled` switch and `:shadow-softness` alias, the `:bar` `:negotiated` mode with
 Umbriel's `:on`/`:forced`/`:off` names, and `:title-align`; title-bar buttons and their
-colour set remain deferred until the decoration node model supports them. The rest of
-the phases below are not started. Phase 0's remaining decisions (rule merge semantics,
-workspace model mapping, `Mod` alias, and the scope of later phases) are still open;
-each slice needs explicit selection and design confirmation before implementation.
+colour set remain deferred until the decoration node model supports them. Phase 2.4 is
+partially implemented: `:title-align` landed in D301 and `:title-format`, `:visible` and
+`:hide-when-single` in D305
+(`docs/adr/0305-tab-label-format-and-bar-visibility.md`); the remaining tab-bar geometry
+and colour options need rendering work. The rest of the phases below are not started.
+Phase 0's remaining decisions (rule merge semantics, workspace model mapping, `Mod`
+alias, and the scope of later phases) are still open; each slice needs explicit selection
+and design confirmation before implementation.
 
 Sources read:
 
@@ -185,7 +189,7 @@ rattoon does not have yet.
 | `appearance.title_bar.title_align` | `:title-align` (`:left`/`:center`/`:right`, also applied to tab titles) | yes (D301; default `:left`, unlike Umbriel's tab-bar center) |
 | `appearance.title_bar.button_position`, `buttons`, `button_size`, `button_gap`, `button_padding`, `button_corner_radius`, `button_glyph`, `button_glyph_size`, `button_glyph_stroke`, `button_background` | — | **no**: rattoon draws no title-bar buttons |
 | `colors.title_bar.*` (background/text/close/maximize/minimize + glyph/hover) | active/inactive background + title colours only | partial; button/glyph colours missing |
-| `appearance.tab_bar.*` (`position`, `attach`, `height`, `font`, `padding`, `tab_gap`, `gap`, `corner_radius`, `title_format`, `title_align`, `visible`, `hide_when_single`, `max_tabs`, `overflow`) | `:bar-position` (top/bottom), `:tab-max-width`, `:tab-gap`, colours | partial; most tab-bar options missing |
+| `appearance.tab_bar.*` (`position`, `attach`, `height`, `font`, `padding`, `tab_gap`, `gap`, `corner_radius`, `title_format`, `title_align`, `visible`, `hide_when_single`, `max_tabs`, `overflow`) | `:bar-position` (top/bottom), `:bar-height`, `:bar-font`, `:tab-max-width`, `:tab-gap`, `:title-align`, `:title-format`, `:visible`, `:hide-when-single` (D301, D305); colours | partial; attach, gap, max-tabs, overflow and tab-bar colours missing |
 | `colors.tab_bar.*` | active/inactive title colours only | partial |
 | `colors` top-level (`background`, `text_primary`, `text_muted`, `accent_primary`, `accent_secondary`, `warning`, `error`, `insert_hint`, `backdrop`, `shadow`) | mostly fixed constants across the UI/overview | no global palette setter |
 | `colors.border` (`focused`, `unfocused`, `outer`) | `:border-active`, `:border-inactive`, `:outer-border-colour` | yes (D302 for outer) |
@@ -459,13 +463,24 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
    - [x] Tests added by D301: 1 in `wayland.test.config` and 3 in
      `wayland.test.rattoon`; targeted run 2 suites, 386 tests, 0 failed, 0 skipped. Full
      suite and load/purity/check-config evidence are in ADR 0301.
-4. [ ] **Tab bar**
+4. [ ] **Tab bar — PARTIAL (D301 for `:title-align`; D305 for `:title-format`, `:visible` and `:hide-when-single`).**
    - [x] **`:title-align` — DONE (D301, verified; ADR 0301).** Shared with the bar title:
      `:left` (default), `:center` or `:right`, applied per tab slot.
-   - [ ] Tab options: `:attach`, `:gap`, `:title-format` (`{title}`, `{app_id}`,
-     `{index}`), `:visible`, `:hide-when-single`, `:max-tabs`,
-     `:overflow`; tab-bar colour table. Some are config-only (title format,
-     visible/hide-when-single); overflow scrolling needs rendering work.
+   - [x] **`:title-format`, `:visible` and `:hide-when-single` — DONE (D305, verified; ADR 0305).**
+     `:title-format` composes tab labels with `{title}` (title, falling back to app id),
+     `{app_id}` and 1-based `{index}`, defaulting to `"{title}"` and drawing no text for
+     an empty template. `:visible nil` hides every bar without reserving space and
+     `:hide-when-single t` hides the bar while a frame holds fewer than two clients;
+     both are decoration keys a rule can override, and hidden tabs still switch from the
+     keyboard. Tests added by D305: 1 in `wayland.test.config` and 2 in
+     `wayland.test.rattoon`; targeted run 2 suites, 397 tests, 0 failed, 0 skipped; see
+     ADR 0305 for full-suite evidence. Rattoon spells Umbriel's `tab_bar.visible` as
+     `:visible` on `SET-DECORATION`; its single bar serves both the single-client title
+     and the multi-client tab strip, so the two switches gate the whole bar.
+   - [ ] Tab options remaining: `:attach`, `:gap`, `:max-tabs`, `:overflow`; tab-bar
+     colour table. These need rendering work (bar geometry, overflow scrolling and slot
+     colours); `:max-tabs` applies only to `:overflow :scroll` in Umbriel, so the pair
+     lands together.
 5. [ ] **Colour setter**
    - [ ] Add one setter (or extend `set-decoration`) for the shared palette: background,
      text_primary, text_muted, accents, warning, error, insert_hint, backdrop, shadow,
@@ -657,23 +672,24 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0304-fullscreen-frames-fill-the-usable-area-under-an-opaque-fullscreen-policy.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0305-tab-label-format-and-bar-visibility.md`
+   for the Phase 2.4 tab label/visibility subset; `0304-fullscreen-frames-fill-the-usable-area-under-an-opaque-fullscreen-policy.md`
    for the Phase 2.1 opaque fullscreen; `0303-corner-shape-is-a-renderer-and-decoration-property.md`
    for the Phase 2.1 corner shape; `0302-an-outer-border-ring-is-part-of-the-frames-inset.md`
    for the Phase 2.1 outer border; `0301-shadow-switch-title-bar-modes-and-alignment.md`
-   for the Phase 2.3 shadow/title-bar subset; `0299-blur-is-a-session-policy-with-a-master-switch.md`
+   for the Phase 2.3 shadow/title-bar subset and `:title-align`; `0299-blur-is-a-session-policy-with-a-master-switch.md`
    for the Phase 2.2 blur subset; `0298-window-drag-opacity-and-server-side-decoration-preference.md`
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D304 and this plan document are
-   committed; at the time of writing D304 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D305 and this plan document are
+   committed; at the time of writing D305 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D304 is the latest existing number; the next is
-   D305), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D305 is the latest existing number; the next is
+   D306), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -681,9 +697,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 2.4 tab-bar config (title format, visible/hide-when-single, max-tabs and the
-   tab-bar colour table; overflow scrolling needs rendering work) or Phase 2.5 colour
-   setter.
+1. Phase 2.4 remaining tab-bar rendering options (`:attach`, `:gap`, `:max-tabs`,
+   `:overflow` with scrolling and the tab-bar colour table) or Phase 2.5 colour setter.
 2. Phase 3.1 layout options that only need arithmetic (dwindle preserve-split/
    new-toward-cursor, master position/new-on-top/new-becomes-master, scrolling centering
    options).

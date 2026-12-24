@@ -295,6 +295,9 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
             :shadow-colour "#00000080"
             :shadow-x 0
             :shadow-y 4
+            ;; :title-format "{index}: {title}"  ; tab labels: {title}, {app_id}, {index}
+            ;; :visible nil                      ; hide every bar; tabs keep switching
+            ;; :hide-when-single t               ; hide the bar while a frame holds one window
             :bar :auto
             :bar-height 26)
 

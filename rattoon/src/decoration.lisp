@@ -89,9 +89,12 @@ hides it -- and BAR-HEIGHT its height in layout pixels; BAR-FONT is the font des
 a shaped-text renderer reads, and the bitmap font draws the bar until one is present.
 TITLE-COLOUR-ACTIVE and TITLE-COLOUR-INACTIVE colour the text, and TITLE-ALIGN places
 it in its bar or tab slot, from :LEFT (the default), :CENTER or :RIGHT.
-TAB-MAX-WIDTH and TAB-GAP are the widths a tab strip uses, and BAR-POSITION is :TOP or
-:BOTTOM.  DRAG-OPACITY is the opacity a frame's nodes are multiplied by while a move grab
-carries it; one leaves the window at its normal opacity."
+TAB-MAX-WIDTH and TAB-GAP are the widths a tab strip uses, TITLE-FORMAT is the template
+for a tab's label, and BAR-POSITION is :TOP or :BOTTOM.  VISIBLE NIL hides every bar
+and HIDE-WHEN-SINGLE hides the bar while the frame holds fewer than two clients; a
+hidden bar reserves no space.  DRAG-OPACITY is the opacity a frame's nodes are
+multiplied by while a move grab carries it; one leaves the window at its normal
+opacity."
   (border-width 2)
   ;; A second ring outside the inner border, in its own colour.  Zero draws none, so a
   ;; session that never names it keeps the single-border picture it had before D302.
@@ -127,8 +130,15 @@ carries it; one leaves the window at its normal opacity."
   (title-colour-active #xFFFFFFFF)
   (title-colour-inactive #xFFA0A0A0)
   (title-align :left)
+  ;; The label template for each tab of a multi-client frame; {title}, {app_id} and
+  ;; {index} are replaced, and an empty template draws the slots alone (D305).
+  (title-format "{title}")
   (tab-max-width 220)
   (tab-gap 2)
+  ;; A hidden bar reserves no space.  VISIBLE is the master gate; HIDE-WHEN-SINGLE
+  ;; additionally hides a frame's bar while it holds fewer than two clients (D305).
+  (visible t)
+  (hide-when-single nil)
   (bar-position :top))
 
 ;; A DEFSTRUCT has no per-slot documentation, and SBCL keeps a function's documentation with
@@ -178,10 +188,16 @@ carries it; one leaves the window at its normal opacity."
       "The title text colour of a frame without the keyboard."
       (documentation 'decoration-title-align 'function)
       "How the bar title sits in its slot: :LEFT, :CENTER or :RIGHT."
+      (documentation 'decoration-title-format 'function)
+      "The template for each tab's label, with {title}, {app_id} and {index} replaced."
       (documentation 'decoration-tab-max-width 'function)
       "The widest a tab grows, in layout pixels, before its title is shortened with an ellipsis."
       (documentation 'decoration-tab-gap 'function)
       "The space between neighbouring tabs, in layout pixels."
+      (documentation 'decoration-visible 'function)
+      "Whether a frame draws its bar at all; NIL hides it and reserves no space."
+      (documentation 'decoration-hide-when-single 'function)
+      "Whether a frame with fewer than two clients hides its bar and reserves no space."
       (documentation 'decoration-bar-position 'function)
       "Where the bar sits: :TOP above the content or :BOTTOM below it.")
 
@@ -241,8 +257,11 @@ into a base without a second vocabulary.  Returns the list."
         :title-colour-active (decoration-title-colour-active decoration)
         :title-colour-inactive (decoration-title-colour-inactive decoration)
         :title-align (decoration-title-align decoration)
+        :title-format (decoration-title-format decoration)
         :tab-max-width (decoration-tab-max-width decoration)
         :tab-gap (decoration-tab-gap decoration)
+        :visible (decoration-visible decoration)
+        :hide-when-single (decoration-hide-when-single decoration)
         :bar-position (decoration-bar-position decoration)))
 
 (defun decoration-total-border-width (decoration)
@@ -348,7 +367,8 @@ resolves whether :AUTO or :NEGOTIATED actually shows it for the frame's client. 
 client that has not asked for server-side decoration is a client with no preference, so
 :AUTO draws the bar for it: a frame with no title at all is worse than a frame whose
 title is doubled."
-  (and (plusp (decoration-bar-height decoration))
+  (and (decoration-visible decoration)
+       (plusp (decoration-bar-height decoration))
        (not (eq (decoration-bar decoration) :never))))
 
 (defun client-decoration-title (client)
@@ -357,6 +377,54 @@ title is doubled."
 The title is what a person reads, and the application id is the honest second choice: a
 client that sets no title still says what it is."
   (or (and client (cf:window-title client)) ""))
+
+(defun tab-label (format client index)
+  "CLIENT's tab label with FORMAT's placeholders filled in at 1-based INDEX.
+
+{title} is the client's title, falling back to its application id; {app_id} is the
+application id alone; {index} is the tab's 1-based position.  An empty FORMAT draws no
+text, and any other braces or characters are copied through unchanged.  Returns the
+label string."
+  (if (zerop (length format))
+      ""
+      (let* ((shell (and (typep client 'srv:surface)
+                         (srv:surface-shell-surface client)))
+             (role (and shell (srv:xdg-surface-role shell)))
+             (raw-app-id (and (typep role 'srv:xdg-toplevel)
+                              (srv:xdg-toplevel-app-id role)))
+             (app-id (if (and (stringp raw-app-id) (plusp (length raw-app-id)))
+                         raw-app-id
+                         ""))
+             (title (client-decoration-title client))
+             (index-text (princ-to-string (1+ index)))
+            (parts '())
+            (start 0)
+            (length (length format)))
+        (loop
+          (let ((open (position #\{ format :start start)))
+            (cond
+              ((null open)
+               (push (subseq format start) parts)
+               (return))
+              ((and (<= (+ open 7) length)
+                    (string= format "{title}" :start1 open :end1 (+ open 7)))
+               (push (subseq format start open) parts)
+               (push title parts)
+               (setf start (+ open 7)))
+              ((and (<= (+ open 8) length)
+                    (string= format "{app_id}" :start1 open :end1 (+ open 8)))
+               (push (subseq format start open) parts)
+               (push app-id parts)
+               (setf start (+ open 8)))
+              ((and (<= (+ open 7) length)
+                    (string= format "{index}" :start1 open :end1 (+ open 7)))
+               (push (subseq format start open) parts)
+               (push index-text parts)
+               (setf start (+ open 7)))
+              (t
+               (push (subseq format start (1+ open)) parts)
+               (setf start (1+ open))))))
+        (apply #'concatenate 'string (nreverse parts)))))
 
 (defun frame-title-text (frame)
   "The text FRAME's bar shows for its shown client.
@@ -436,6 +504,9 @@ drawing, which is why the layout asks this and not only the bar."
             (not (client-negotiated-server-side-decoration-p
                   (frame-shown-client frame))))
        (decoration-over decoration (list :bar :never)))
+      ((and (decoration-hide-when-single decoration)
+            (<= (length (frame-stack frame)) 1))
+       (decoration-over decoration (list :bar :never)))
       (t decoration))))
 
 (defun frame-tab-clients (frame)
@@ -473,14 +544,17 @@ X, Y, WIDTH and HEIGHT are the frame's outer rectangle and DECORATION its values
 frame with fewer than two clients answers NIL: its bar is a title, not a strip.  The tabs
 share the bar's inner width -- each as wide as its natural text size, capped by
 TAB-MAX-WIDTH, or equally narrowed when they would not all fit -- separated by TAB-GAP.
-TEXT is the client's title; the tab node bounds it to the space inside the tab and
-ellipsises it when it is drawn.  The same list is what is drawn and what a press is
-tested against, so a tab cannot look one width and be clicked at another."
+TEXT is the client's label composed from TITLE-FORMAT with its 1-based index (a
+single-client frame's bar is a title, not a strip, and has no tab entries); the tab
+node bounds it to the space inside the tab and ellipsises it when it is drawn.  The
+same list is what is drawn and what a press is tested against, so a tab cannot look
+one width and be clicked at another."
   (let ((clients (frame-tab-clients frame)))
     (when (and clients (decoration-bar-drawn-p decoration))
       (let* ((bar (frame-bar-rect decoration x y width height))
              (gap (max 0 (decoration-tab-gap decoration)))
              (max-width (max 1 (decoration-tab-max-width decoration)))
+             (format (decoration-title-format decoration))
              (count (length clients))
              (room (- (third bar) (* 2 +bar-text-padding+)
                       (* gap (1- count))))
@@ -493,7 +567,7 @@ tested against, so a tab cannot look one width and be clicked at another."
               for tab-x = (+ (first bar) +bar-text-padding+
                              (* index (+ tab-width gap)))
               collect (list client tab-x bar-y tab-width bar-height
-                            (client-decoration-title client)))))))
+                            (tab-label format client index)))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The nodes a frame draws
@@ -1006,9 +1080,11 @@ leave its decorations to the compositor, and :opaque-fullscreen, which draws ful
 windows over an opaque backdrop, ignores their rule opacity and turns off fullscreen
 blur (D304).  :client-side wins when a file sets both.  :BAR
 accepts :auto, :negotiated, :always and :never, with Umbriel's :on, :forced and :off as
-aliases, :TITLE-ALIGN is :left, :center or :right, and :CORNER-SHAPE is :circular (the
-default) or :smooth.  A colour string is converted to the renderer's premultiplied
-value here."
+aliases, :TITLE-ALIGN is :left, :center or :right, :TITLE-FORMAT is each tab's label
+template ({title}, {app_id} and {index} are replaced), :VISIBLE nil hides every bar and
+:HIDE-WHEN-SINGLE t hides a frame's bar while it holds fewer than two clients, with a
+hidden bar reserving no space, and :CORNER-SHAPE is :circular (the default) or :smooth.
+A colour string is converted to the renderer's premultiplied value here."
   (let* ((compositor (config-compositor))
          (client-side (getf options :client-side))
          (prefer-no-csd (getf options :prefer-no-csd))

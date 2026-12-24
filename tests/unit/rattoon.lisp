@@ -6101,6 +6101,106 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
                  (- (+ tab-x tab-width) 4))
               "a right-aligned tab title ends at the tab's right padding"))))))
 
+(deftest title-format-renders-tab-labels
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 20
+  :tab-max-width 100 :tab-gap 4 :title-format \"{index}: {title} [{app_id}]\")")
+    (let ((frame (two-tabs-in-one-frame compositor)))
+      (rattoon:apply-layout compositor)
+      (ok (equal '("1: first [one]" "2: second [two]") (tab-titles frame))
+          (format nil "the template fills {index}, {title} and {app_id}, got ~S"
+                  (tab-titles frame)))
+      (let* ((nodes (rattoon::frame-decoration-nodes frame))
+             (shown-node (cdr (assoc (rattoon:frame-shown-client frame)
+                                     (rattoon::frame-decoration-nodes-tabs nodes)))))
+        (ok (string= "2: second [two]" (scene:text-node-text shown-node))
+            "the shown tab's text node carries the formatted label"))))
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 20
+  :tab-max-width 120 :tab-gap 4 :title-format \"{index}.{title}/{app_id}\")")
+    (let* ((region (rattoon:current-region compositor))
+           (group (rattoon:current-workspace compositor))
+           (first (fake-window compositor :app-id "nameless"))
+           (second (fake-window compositor :app-id "namedapp" :title "named"))
+           (frame (rattoon:workspace-frame-of group first)))
+      (rattoon:assign-client :client second :region region :group group
+                             :frame frame :focus nil :compositor compositor)
+      (rattoon:apply-layout compositor)
+      (let ((labels (tab-titles frame)))
+        (ok (equal '("1.nameless/nameless" "2.named/namedapp") labels)
+            (format nil "a window with no title shows its app id, got ~S" labels)))))
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 20
+  :tab-max-width 100 :tab-gap 4 :title-format \"\")")
+    (let ((frame (two-tabs-in-one-frame compositor)))
+      (rattoon:apply-layout compositor)
+      (ok (equal '("" "") (tab-titles frame))
+          "an empty template draws the slots alone")
+      (let ((nodes (rattoon::frame-decoration-nodes frame)))
+        (ok (not (loop for (nil . node) in (rattoon::frame-decoration-nodes-tabs nodes)
+                       thereis (scene:node-visible-p node)))
+            "and no tab text is drawn")))))
+
+(deftest visible-and-hide-when-single-gate-the-bar
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 2 :bar :always :bar-height 20
+                                        :hide-when-single t)")
+    (multiple-value-bind (surface) (fake-window compositor :title "alone")
+      (rattoon:apply-layout compositor)
+      (let ((frame (rattoon:window-frame surface compositor))
+            (group (rattoon:current-workspace compositor)))
+        (ok (equal '(2 2) (node-position surface))
+            "a single-client frame with :hide-when-single has no bar and keeps its space")
+        (ok (null (rattoon:frame-tab-layout
+                   frame (rattoon:frame-drawing-decoration frame) 0 0 400 300))
+            "and has no tab strip")
+        (ok (= 2 (second (node-position surface)))
+            "the client starts at the border's top edge, not below a bar")
+        (multiple-value-bind (second) (fake-window compositor :title "second")
+          (rattoon:assign-client :client second
+                                 :region (rattoon:current-region compositor)
+                                 :group group :frame frame :focus t
+                                 :compositor compositor)
+          (rattoon:apply-layout compositor)
+          (ok (= 2 (length (rattoon:frame-tab-layout
+                            frame (rattoon:frame-drawing-decoration frame)
+                            0 0 400 300)))
+              "a joined window brings the tab strip back")
+          (ok (= 22 (second (node-position second)))
+              "and the content is inset below the bar again")
+          (rattoon:workspace-remove-window group second)
+          (rattoon:apply-layout compositor)
+          (ok (equal '(2 2) (node-position surface))
+              "leaving one window hides the bar and its space again")))))
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 2 :bar :always :bar-height 20
+  :tab-max-width 100 :tab-gap 4 :visible nil)")
+    (let* ((region (rattoon:current-region compositor))
+           (group (rattoon:current-workspace compositor))
+           (first (fake-window compositor :title "alpha"))
+           (second (fake-window compositor :title "beta"))
+           (frame (rattoon:workspace-frame-of group first))
+           (before second))
+      (declare (ignore first))
+      (rattoon:assign-client :client second :region region :group group
+                             :frame frame :focus t :compositor compositor)
+      (rattoon:apply-layout compositor)
+      (ok (equal '(2 2) (node-position (rattoon:frame-shown-client frame)))
+          ":visible nil hides the bar and lets the client take its space")
+      (ok (null (rattoon:frame-tab-layout
+                 frame (rattoon:frame-drawing-decoration frame) 0 0 400 300))
+          "and no tab strip is drawn")
+      (ok (null (rattoon:frame-tab-at frame 5 8))
+          "a press cannot land on a hidden tab strip")
+      (rattoon:rotate-frame :compositor compositor)
+      (ok (not (eq before (rattoon:frame-shown-client frame)))
+          "tabs still switch from the keyboard when the bar is hidden"))))
+
 (deftest a-floating-frame-blurs-the-backdrop-under-a-configured-blur
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
     (apply-rule-config compositor

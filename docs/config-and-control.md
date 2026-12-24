@@ -1322,8 +1322,11 @@ windows show each window's own chrome and border (D249).
             :title-colour-active "#ffffff"
             :title-colour-inactive "#a0a0a0"
             :title-align :left              ; :left, :center or :right
+            :title-format "{title}"         ; tab label: {title}, {app_id}, {index}
             :tab-max-width 220
-            :tab-gap 2)
+            :tab-gap 2
+            :visible t                      ; nil hides every bar, reserving no space
+            :hide-when-single nil)          ; t hides the bar while a frame holds one window
 
 (set-blur :enabled t :radius 12)        ; master switch and fallback frame radius
 (add-window-rule :app-id "firefox" :decoration '(:bar :never :radius 0))
@@ -1351,6 +1354,22 @@ windows show each window's own chrome and border (D249).
   `:left` (the default, preserving rattoon's previous drawing), `:center` or `:right`.
   Umbriel's tab bar defaults to center alignment; rattoon keeps `:left` when the key is
   omitted and the docs call out the difference.
+- **`:title-format`** composes the label of each tab on a frame with several clients.
+  `{title}` is the client's title, falling back to its application id when it has none;
+  `{app_id}` is the application id and `{index}` the tab's 1-based position.  The
+  default `"{title}"` preserves the previous labels, an empty template draws the slots
+  alone, and any other text or braces are copied through unchanged.  A single-client
+  frame's bar is the title bar and still shows the window title rather than a tab label.
+  A non-string template is refused with a message naming the option (D305).
+- **`:visible` and `:hide-when-single`** gate whether a frame draws its bar at all.
+  `:visible` defaults true; nil hides every frame's bar and reserves no space for it,
+  winning over `:bar` and per-frame bar modes.  `:hide-when-single` defaults nil; true
+  hides the bar and its space while the frame holds fewer than two clients (an empty
+  slot or one window) and leaves a multi-client tab strip drawn.  Rattoon keeps no
+  persistent tab-group flag and draws one bar for both a single window's title and a
+  tab strip, so these switches gate the whole bar -- a one-window frame loses its title
+  bar too -- and both are decoration keys a rule can override.  Hidden tabs still cycle
+  from the keyboard and commands, but their strip cannot be pressed (D305).
 - **Per-rule overrides.**  Every key above may also appear in a rule's `:decoration` plist, and the first matching
   rule wins (D157).  A rule with `:border-width 0` and `:radius 0` is a borderless window.
 - **`:outer-border-width` and `:outer-border-colour`** draw a second ring outside the
@@ -1443,8 +1462,9 @@ windows show each window's own chrome and border (D249).
   `SET-DECORATION` and in a window rule's `:decoration` plist, and a negative softness is
   refused with a message naming the option.
 
-What is not in the slice: window buttons and their hit regions, side or bottom bars, dragging
-a tab out of a frame, and rich text in a title.
+What is not in the slice: window buttons and their hit regions, the remaining tab-bar
+layout options (`:attach`, `:gap`, `:max-tabs`, `:overflow` and the tab-bar colour table),
+side tab bars, dragging a tab out of a frame, and rich text in a title.
 
 ### 5.8.1 Motion: curves, event tables, window transitions and drag physics (D251, D252, D253, D254, D258)
 

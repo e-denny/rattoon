@@ -470,6 +470,10 @@ _Avoid_: blur config, blur table
 The `:bar` setting that decides when a **Frame** draws a title bar: `:auto` (`:on`) follows the client's decoration preference and draws when none is known, `:negotiated` draws only after server-side decoration negotiation, `:always` (`:forced`) draws regardless of the client, and `:never` (`:off`) hides it.
 _Avoid_: bar policy, title mode
 
+**Tab bar**:
+The bar a **Frame** draws for a multi-client stack, with one slot per tab; rattoon draws it with the same bar that shows a single window's title. `:title-format` composes each tab's label from `{title}`, `{app_id}` and `{index}`, `:visible` gates every bar, and `:hide-when-single` hides a frame's bar while it holds fewer than two clients.
+_Avoid_: tab strip config, tab style
+
 **Shadow**:
 The soft falloff a **Decoration** draws beneath a **Frame** with a shown client, following the frame's rectangle and corner radius; `:shadow-enabled` gates it, `:shadow-blur` (or `:shadow-softness`) sets the falloff, and `:shadow-colour`, `:shadow-x` and `:shadow-y` place it.
 _Avoid_: drop shadow config, frame glow
