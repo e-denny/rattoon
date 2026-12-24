@@ -192,7 +192,9 @@ an ordered list of plists, one per Frame, as SETTLE-SCREEN documents."
 (defun refresh-group (compositor scene focused base region group)
   "Resolve and repaint the selected GROUP's chrome without placing its clients."
   (let* ((frames (group-frames group))
-         (maximized (group-maximized-frame group)))
+         (fullscreen (workspace-fullscreen-frame group))
+         (maximized (and (null fullscreen)
+                         (group-maximized-frame group))))
     (dolist (frame frames)
       (resolve-frame-decoration frame compositor base))
     (dolist (rect (workspace-frame-rects group
@@ -207,7 +209,9 @@ an ordered list of plists, one per Frame, as SETTLE-SCREEN documents."
                          (frame-content-rect drawing frame-x frame-y
                                              frame-width frame-height)))
                (active (and client (eq client focused)))
-               (visible (or (null maximized) (eq frame maximized))))
+               (visible (if fullscreen
+                            (eq frame fullscreen)
+                            (or (null maximized) (eq frame maximized)))))
           (sync-frame-chrome compositor scene frame
                              frame-x frame-y frame-width frame-height
                              active visible content))))))

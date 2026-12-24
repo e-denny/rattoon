@@ -472,12 +472,22 @@ at once, which is what keeps dim and blur visible without a fade."
 ;;; ---------------------------------------------------------------------------
 
 (defun window-rule-opacity (window &optional (compositor *compositor*))
-  "WINDOW's rule opacity in COMPOSITOR, or 1.0 when no rule names one."
+  "WINDOW's effective resting opacity in COMPOSITOR, or 1.0 when none applies.
+
+A window rule's :OPACITY is the value, unless the window is fullscreen and the
+session's :OPAQUE-FULLSCREEN policy is true: that policy deliberately ignores rule
+opacity for fullscreen windows (D304), so their content and chrome stay at full
+opacity over the opaque backdrop."
   (let* ((rule (and compositor window (matching-rule window compositor)))
-         (value (and rule (getf rule :opacity))))
-    (if (and (realp value) (<= 0 value 1))
-        (float value 1d0)
-        1d0)))
+         (value (and rule (getf rule :opacity)))
+         (opacity (if (and (realp value) (<= 0 value 1))
+                      (float value 1d0)
+                      1d0)))
+    (if (and (typep compositor 'rattoon-compositor)
+             (compositor-opaque-fullscreen compositor)
+             (client-fullscreen-p window))
+        1d0
+        opacity)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Scratchpad backdrop

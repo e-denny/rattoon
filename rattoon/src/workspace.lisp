@@ -682,37 +682,62 @@ for a frame that has not been laid out yet."
       (place-client-node window (first origin) (second origin) frame)))
   window)
 
+(defun workspace-fullscreen-frame (workspace)
+  "The Frame of WORKSPACE that is shown fullscreen, or NIL when none is.
+
+The focused client's Frame wins when more than one Frame holds a fullscreen client,
+so focusing one of them puts that one on the screen; otherwise the first fullscreen
+Frame in tiled order and then floating order is the one.  A fullscreen Frame fills the
+Group's area and hides the others (D304)."
+  (let* ((frames (append (container-frames (workspace-frames workspace))
+                         (workspace-floating-frames workspace)))
+         (focused (workspace-focused workspace))
+         (focused-frame (and focused
+                             (find-if (lambda (frame)
+                                        (and (eq (frame-shown-client frame) focused)
+                                             (frame-fullscreen-p frame)))
+                                      frames))))
+    (or focused-frame (find-if #'frame-fullscreen-p frames))))
+
 (defun workspace-visible-clients (workspace)
   "The clients WORKSPACE's layout puts on the screen, in layout order, floating last.
 
-The layout decides how many tiled clients: :FRAME shows one client per frame (the
-frame's tab), :STACK shows every client of every frame, and :SINGLE shows only the
-focused frame's tab.  A group whose focused client is gone falls back to its first
-frame, because a monocle with nothing to monocle has to show something.  A floating
-frame is outside the layout, so its tab is shown whatever the layout says -- a window
-that floats above the tiles does not disappear because a monocle is in force.  Returns
-the clients, and may return duplicates only if a client is in two frames of one group,
-which the model does not allow."
+A fullscreen Frame is the only visible one: its shown client fills the Group's area
+and every other Frame is hidden behind it.  Otherwise the layout decides how many
+tiled clients: :FRAME shows one client per frame (the frame's tab), :STACK shows every
+client of every frame, and :SINGLE shows only the focused frame's tab.  A group whose
+focused client is gone falls back to its first frame, because a monocle with nothing
+to monocle has to show something.  A floating frame is outside the layout, so its tab
+is shown whatever the layout says -- a window that floats above the tiles does not
+disappear because a monocle is in force.  Returns the clients, and may return
+duplicates only if a client is in two frames of one group, which the model does not
+allow."
   (let* ((layout (workspace-effective-layout workspace))
          (frames (container-frames (workspace-frames workspace)))
-         (maximized (find-if #'frame-maximized-p
-                             (append frames (workspace-floating-frames workspace))))
-         (tiled (if maximized
-                    (remove nil (list (frame-shown-client maximized)))
-                    (case (layout-display layout)
-                      (:stack (container-clients (workspace-frames workspace)))
-                      (:single
-                       (let* ((focus (workspace-focused workspace))
-                              (frame (or (and focus
-                                              (find (workspace-frame-of workspace focus)
-                                                    frames))
-                                         (find (workspace-target-frame workspace) frames)
-                                         (container-first-frame (workspace-frames workspace)))))
-                         (remove nil (list (and frame (frame-shown-client frame))))))
-                      (t (remove nil (mapcar #'frame-shown-client
-                                             (container-frames
-                                              (workspace-frames workspace)))))))))
-    (if maximized
+         (fullscreen (workspace-fullscreen-frame workspace))
+         (maximized (and (null fullscreen)
+                         (find-if #'frame-maximized-p
+                                  (append frames (workspace-floating-frames workspace)))))
+         (tiled (cond
+                  (fullscreen
+                   (remove nil (list (frame-shown-client fullscreen))))
+                  (maximized
+                   (remove nil (list (frame-shown-client maximized))))
+                  (t
+                   (case (layout-display layout)
+                     (:stack (container-clients (workspace-frames workspace)))
+                     (:single
+                      (let* ((focus (workspace-focused workspace))
+                             (frame (or (and focus
+                                             (find (workspace-frame-of workspace focus)
+                                                   frames))
+                                        (find (workspace-target-frame workspace) frames)
+                                        (container-first-frame (workspace-frames workspace)))))
+                        (remove nil (list (and frame (frame-shown-client frame))))))
+                     (t (remove nil (mapcar #'frame-shown-client
+                                            (container-frames
+                                             (workspace-frames workspace))))))))))
+    (if (or fullscreen maximized)
         tiled
         (remove nil (append tiled (workspace-floating-shown workspace))))))
 
@@ -727,6 +752,7 @@ the layout's margin, and no policy is asked.  Empty frames are included, which i
 lets one function draw the screen and another draw an overview of groups that are not
 on screen."
   (let* ((layout (workspace-effective-layout workspace))
+         (fullscreen (workspace-fullscreen-frame workspace))
          (rects (layout-frame-rects layout workspace x y width height))
          (tiled (length rects))
          (floating (loop for frame in (workspace-floating-frames workspace)
@@ -736,7 +762,10 @@ on screen."
                                                               x y width height)
                                             (cascade-rect index x y width height
                                                           :offset +floating-cascade-offset+))))))
-    ;; A maximized frame is the group's area; the others keep the rectangles the
+    ;; A fullscreen frame is the Group's usable area itself, ignoring the layout's
+    ;; gaps and margin and drawing no chrome; the others keep the rectangles the
+    ;; layout gave them and are hidden by WORKSPACE-VISIBLE-CLIENTS.  A maximized
+    ;; frame is the group's area inside the margin; the others keep the rectangles the
     ;; layout gave them, because restoring maximized must be a recomputation and not a
     ;; remembered geometry.  They are hidden until it is.  The group's area is the
     ;; region inside the layout's margin, exactly as every other arrangement of the
@@ -746,9 +775,12 @@ on screen."
     (multiple-value-bind (area-x area-y area-width area-height)
         (inset-rect x y width height (layout-margin layout))
       (loop for rect in (append rects floating)
-            collect (if (frame-maximized-p (first rect))
-                        (list (first rect) area-x area-y area-width area-height)
-                        rect)))))
+            collect (cond
+                      ((and fullscreen (eq (first rect) fullscreen))
+                       (list (first rect) x y width height))
+                      ((frame-maximized-p (first rect))
+                       (list (first rect) area-x area-y area-width area-height))
+                      (t rect))))))
 
 (defun window-toplevel (window)
   "WINDOW's xdg_toplevel role, or NIL for a surface that has none."

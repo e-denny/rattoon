@@ -4,11 +4,16 @@
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
-(`docs/adr/0297-display-features-are-output-policy.md`); Phase 2.1 is partially
-implemented and verified in D298
+(`docs/adr/0297-display-features-are-output-policy.md`); Phase 2.1 (window chrome) is
+complete: D298
 (`docs/adr/0298-window-drag-opacity-and-server-side-decoration-preference.md`) for
-`:drag-opacity` and `:prefer-no-csd`; its outer-border, corner-shape and opaque-fullscreen
-parts remain deferred for renderer/fullscreen work. Phase 2.2 is partially implemented
+`:drag-opacity` and `:prefer-no-csd`, D302
+(`docs/adr/0302-an-outer-border-ring-is-part-of-the-frames-inset.md`) for the outer
+border ring, D303
+(`docs/adr/0303-corner-shape-is-a-renderer-and-decoration-property.md`) for
+`:corner-shape`, and D304
+(`docs/adr/0304-fullscreen-frames-fill-the-usable-area-under-an-opaque-fullscreen-policy.md`)
+for fullscreen layout and `:opaque-fullscreen`. Phase 2.2 is partially implemented
 and verified in D299 (`docs/adr/0299-blur-is-a-session-policy-with-a-master-switch.md`)
 for the global blur policy's `:enabled` and `:radius`; the other Umbriel blur keys remain
 deferred until the renderer and client blur protocol support them. Phase 2.3 is partially
@@ -16,12 +21,7 @@ implemented and verified in D301
 (`docs/adr/0301-shadow-switch-title-bar-modes-and-alignment.md`) for the shadow
 `:enabled` switch and `:shadow-softness` alias, the `:bar` `:negotiated` mode with
 Umbriel's `:on`/`:forced`/`:off` names, and `:title-align`; title-bar buttons and their
-colour set remain deferred until the decoration node model supports them. Phase 2.1 now
-also implements the outer border ring in D302
-(`docs/adr/0302-an-outer-border-ring-is-part-of-the-frames-inset.md`); its corner shape
-is implemented and verified in D303
-(`docs/adr/0303-corner-shape-is-a-renderer-and-decoration-property.md`), and its
-opaque-fullscreen part remains deferred for fullscreen-layout work. The rest of
+colour set remain deferred until the decoration node model supports them. The rest of
 the phases below are not started. Phase 0's remaining decisions (rule merge semantics,
 workspace model mapping, `Mod` alias, and the scope of later phases) are still open;
 each slice needs explicit selection and design confirmation before implementation.
@@ -177,7 +177,7 @@ rattoon does not have yet.
 | `appearance.corner_radius` | `:radius` | yes |
 | `appearance.corner_shape` (`smooth`/`circular`) | `:corner-shape :smooth`/`:circular` on `set-decoration`, rules and decoration nodes; both renderers | yes (D303; default `:circular`, unlike Umbriel's `smooth`) |
 | `appearance.drag_opacity` | `:drag-opacity` on move grabs (D298; default 1.0, resize drags not faded) | yes |
-| `appearance.opaque_fullscreen` | — | no; deferred until fullscreen layout/backdrop policy |
+| `appearance.opaque_fullscreen` | `:opaque-fullscreen` on `set-decoration`; fullscreen frames fill the usable area without chrome, with or without an opaque backdrop | yes (D304; default `nil`, unlike Umbriel's `true`) |
 | `appearance.blur.*` (`enabled`, `client_requests`, `optimized`, `passes`, `radius`, `noise`, `brightness`, `contrast`, `saturation`) | `set-blur :enabled :radius` owns the session blur policy and fallback radius; `set-decoration :blur` remains the per-frame override (D299) | partial; `:enabled` and `:radius` are implemented; `:client-requests`, `:optimized`, `:passes`, `:noise`, `:brightness`, `:contrast` and `:saturation` are refused until renderer/protocol support |
 | `appearance.shadow.*` (`enabled`, `softness`, `offset_x`, `offset_y`) | `:shadow-enabled :shadow-blur` (`:shadow-softness`) `:shadow-colour :shadow-x :shadow-y` | yes (D301; defaults preserve rattoon's no-shadow-until-blur) |
 | `appearance.title_bar.mode` (`off`/`negotiated`/`on`/`forced`) | `:bar` `:auto` (`:on`), `:negotiated`, `:always` (`:forced`), `:never` (`:off`) | yes (D301) |
@@ -373,7 +373,7 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
 
 ### Phase 2 — Appearance and colours (extend `set-decoration`, add colour setter)
 
-1. [ ] **Window chrome — PARTIAL (D298 for `:drag-opacity` and `:prefer-no-csd`; D302 for `:outer-border-width`).**
+1. [x] **Window chrome — DONE (D298 for `:drag-opacity` and `:prefer-no-csd`; D302 for `:outer-border-width`; D303 for `:corner-shape`; D304 for `:opaque-fullscreen`).**
    - [x] **`:drag-opacity` — DONE (D298, verified; ADR 0298).** A decoration value in
      `0..1` defaulting to 1 (preserving rattoon behaviour, unlike Umbriel's 0.75).
      Move grabs fade the frame's visual nodes to resting opacity times the factor:
@@ -408,8 +408,16 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      1 in `wayland.test.config`, 1 in `wayland.test.rattoon`, 3 in
      `wayland.test.render`, and extended corner-shape assertions in 1 existing
      `wayland.test.scene` test; see ADR 0303 for exact counts and full-suite evidence.
-   - [ ] **`:opaque-fullscreen` — NOT STARTED.** Opaque fullscreen needs rattoon
-     fullscreen-layout/backdrop semantics.
+   - [x] **`:opaque-fullscreen` — DONE (D304, verified; ADR 0304).**
+     Fullscreen frames fill the Group's usable area, hide the other frames, and draw no
+     border rings, title bar, radius or shadow.  `set-decoration :opaque-fullscreen t`
+     (default `nil`, preserving rattoon's previous opacity/show-through behaviour) paints
+     the screen background as an opaque backdrop behind the client, ignores window rule
+     `:opacity` for fullscreen windows, and skips fullscreen blur; `nil` shows the
+     desktop behind a translucent fullscreen client and lets a configured blur frost it.
+     An opaque fullscreen client draws no backdrop item, keeping the one-item direct
+     scanout path.  Tests added by D304: 1 in `wayland.test.config` and 2 in
+     `wayland.test.rattoon`; full-suite evidence is in ADR 0304.
    - [x] Tests added by D298: 3 in `wayland.test.rattoon` and 1 in `wayland.test.config`;
      targeted run 2 suites, 377 tests, 0 failed, 0 skipped.  Full suite and load/purity
      evidence are in ADR 0298.
@@ -649,7 +657,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0303-corner-shape-is-a-renderer-and-decoration-property.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0304-fullscreen-frames-fill-the-usable-area-under-an-opaque-fullscreen-policy.md`
+   for the Phase 2.1 opaque fullscreen; `0303-corner-shape-is-a-renderer-and-decoration-property.md`
    for the Phase 2.1 corner shape; `0302-an-outer-border-ring-is-part-of-the-frames-inset.md`
    for the Phase 2.1 outer border; `0301-shadow-switch-title-bar-modes-and-alignment.md`
    for the Phase 2.3 shadow/title-bar subset; `0299-blur-is-a-session-policy-with-a-master-switch.md`
@@ -657,14 +666,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D303 and this plan document are
-   committed; at the time of writing D303 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D304 and this plan document are
+   committed; at the time of writing D304 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D303 is the latest existing number; the next is
-   D304), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D304 is the latest existing number; the next is
+   D305), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -674,8 +683,7 @@ Suggested next slices (small, testable, high value):
 
 1. Phase 2.4 tab-bar config (title format, visible/hide-when-single, max-tabs and the
    tab-bar colour table; overflow scrolling needs rendering work) or Phase 2.5 colour
-   setter; or the remaining Phase 2.1 part (opaque fullscreen) as its own
-   fullscreen-policy slice.
+   setter.
 2. Phase 3.1 layout options that only need arithmetic (dwindle preserve-split/
    new-toward-cursor, master position/new-on-top/new-becomes-master, scrolling centering
    options).

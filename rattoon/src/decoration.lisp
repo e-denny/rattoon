@@ -393,20 +393,42 @@ answered :SERVER-SIDE, and not merely for one that has no preference."
     (and (typep toplevel 'srv:xdg-toplevel)
          (eq (srv:xdg-toplevel-decoration-mode-in-force toplevel) :server-side))))
 
+(defun client-fullscreen-p (client)
+  "True when CLIENT's xdg_toplevel has been configured fullscreen.
+
+A client with no surface or no toplevel role answers NIL, so an empty frame or a
+non-toplevel surface is never fullscreen.  The answer is the protocol state the
+compositor set, not a client request that was refused."
+  (let* ((shell (and (typep client 'srv:surface)
+                     (srv:surface-shell-surface client)))
+         (toplevel (and shell (srv:xdg-surface-role shell))))
+    (and (typep toplevel 'srv:xdg-toplevel)
+         (srv:xdg-toplevel-fullscreen-p toplevel))))
+
+(defun frame-fullscreen-p (frame)
+  "True when FRAME's shown client is fullscreen."
+  (client-fullscreen-p (frame-shown-client frame)))
+
 (defun frame-drawing-decoration (frame)
   "The decoration FRAME draws with: its own, unless its shown client draws its own chrome.
 
-A frame whose bar mode is :AUTO consults the client's decoration preference: a client
-that asked for client-side decorations draws its own title bar, so the frame draws the
-border and no bar, and the client gets the whole frame content.  A client that never
-asked has no preference, and a bar with a title is the better default.  :NEGOTIATED is
-stricter: it draws a bar only when the client's negotiation actually selected
-server-side decorations, so a client that never negotiated, or was answered
-client-side, gets no bar.  :ALWAYS and :NEVER do not consult the client at all.  The
-answer changes the content inset as well as the drawing, which is why the layout asks
-this and not only the bar."
+A fullscreen frame draws no border, bar, outer ring, corner radius or shadow: the
+client fills the frame's area and the frame's background is the fullscreen backdrop
+policy's business (D304).  Otherwise a frame whose bar mode is :AUTO consults the
+client's decoration preference: a client that asked for client-side decorations draws
+its own title bar, so the frame draws the border and no bar, and the client gets the
+whole frame content.  A client that never asked has no preference, and a bar with a
+title is the better default.  :NEGOTIATED is stricter: it draws a bar only when the
+client's negotiation actually selected server-side decorations, so a client that never
+negotiated, or was answered client-side, gets no bar.  :ALWAYS and :NEVER do not
+consult the client at all.  The answer changes the content inset as well as the
+drawing, which is why the layout asks this and not only the bar."
   (let ((decoration (or (frame-decoration frame) +plain-decoration+)))
     (cond
+      ((frame-fullscreen-p frame)
+       (decoration-over decoration
+                        (list :border-width 0 :outer-border-width 0
+                              :bar :never :radius 0 :shadow-enabled nil)))
       ((and (eq (decoration-bar decoration) :auto)
             (client-prefers-client-side-decoration-p (frame-shown-client frame)))
        (decoration-over decoration (list :bar :never)))
@@ -684,14 +706,44 @@ FRAME."
                             (decoration-border-active decoration)
                             (decoration-border-inactive decoration)))
          (outer-border-colour (decoration-outer-border-colour decoration))
-         (background-colour (if active
-                                (decoration-background-active decoration)
-                                (decoration-background-inactive decoration)))
          (radius (max 0 (decoration-radius decoration)))
          (corner-shape (decoration-corner-shape decoration))
          (bar (frame-bar-rect decoration x y width height))
          (tabs (frame-tab-layout frame decoration x y width height))
-         (shown (frame-shown-client frame)))
+         (shown (frame-shown-client frame))
+         (fullscreen (frame-fullscreen-p frame))
+         (opaque-fullscreen (and fullscreen
+                                 (typep compositor 'rattoon-compositor)
+                                 (compositor-opaque-fullscreen compositor)))
+         (client-opaque (and shown
+                             (let ((buffer (and (typep shown 'srv:surface)
+                                                (srv:surface-current-buffer shown))))
+                               (and buffer (cf.render:buffer-opaque-p buffer)))))
+         ;; A fullscreen frame's background is its backdrop policy (D304): with
+         ;; :opaque-fullscreen it is the screen's opaque background behind a translucent
+         ;; fullscreen client, or hidden when the client itself is opaque (so an opaque
+         ;; fullscreen dma-buf can still go straight to the plane as one draw item).
+         ;; Without the option the decoration background is not painted and a configured
+         ;; blur frosts only the desktop behind the transparent client.
+         (background-colour
+           (cond
+             (opaque-fullscreen (if compositor
+                                    (cf:compositor-background compositor)
+                                    #xFF000000))
+             (fullscreen #x00000000)
+             (active (decoration-background-active decoration))
+             (t (decoration-background-inactive decoration))))
+         (background-blur
+           (cond
+             (opaque-fullscreen 0)
+             (fullscreen (if shown (effective-blur-radius compositor decoration) 0))
+             (shown (effective-blur-radius compositor decoration))
+             (t 0)))
+         (background-visible
+           (cond
+             (opaque-fullscreen (not client-opaque))
+             (fullscreen (plusp background-blur))
+             (t t))))
     (setf (frame-decoration-nodes-scene nodes) scene
           (frame-decoration-nodes-decoration nodes) decoration
           (frame-decoration-nodes-rect nodes) (list x y width height)
@@ -735,10 +787,11 @@ FRAME."
                    (decoration-shadow-enabled decoration)
                    (plusp shadow-blur)
                    (plusp (ldb (byte 8 24) shadow-colour))))))
-    (set-decoration-rect background x y width height background-colour on-screen-p
+    (set-decoration-rect background x y width height background-colour
+                         (and on-screen-p background-visible)
                          :radius radius
                          :corner-shape corner-shape
-                         :blur (if shown (effective-blur-radius compositor decoration) 0))
+                         :blur background-blur)
     (set-decoration-rect outer-border-node x y width height outer-border-colour
                          (and on-screen-p (plusp outer-border))
                          :radius radius :corner-shape corner-shape
@@ -948,8 +1001,10 @@ OPTIONS are the keys MAKE-DECORATION takes -- :border-width, :outer-border-width
 \"#4c7899\", :shadow-enabled, :shadow-blur (:shadow-softness), :bar, :title-align,
 :bar-height and the rest -- plus
 :client-side, which asks the session to expect its
-clients to draw their own decorations, and :prefer-no-csd, which asks every window to
-leave its decorations to the compositor.  :client-side wins when a file sets both.  :BAR
+clients to draw their own decorations, :prefer-no-csd, which asks every window to
+leave its decorations to the compositor, and :opaque-fullscreen, which draws fullscreen
+windows over an opaque backdrop, ignores their rule opacity and turns off fullscreen
+blur (D304).  :client-side wins when a file sets both.  :BAR
 accepts :auto, :negotiated, :always and :never, with Umbriel's :on, :forced and :off as
 aliases, :TITLE-ALIGN is :left, :center or :right, and :CORNER-SHAPE is :circular (the
 default) or :smooth.  A colour string is converted to the renderer's premultiplied
@@ -957,11 +1012,15 @@ value here."
   (let* ((compositor (config-compositor))
          (client-side (getf options :client-side))
          (prefer-no-csd (getf options :prefer-no-csd))
+         (opaque-fullscreen (getf options :opaque-fullscreen))
          (plist (config-decoration-plist
-                 (plist-without-keys options '(:client-side :prefer-no-csd)))))
+                 (plist-without-keys options
+                                     '(:client-side :prefer-no-csd
+                                       :opaque-fullscreen)))))
     (setf (compositor-decoration compositor) (apply #'make-decoration plist)
           (compositor-client-side-decorations compositor) (and client-side t)
-          (compositor-prefer-no-csd compositor) (and prefer-no-csd t))
+          (compositor-prefer-no-csd compositor) (and prefer-no-csd t)
+          (compositor-opaque-fullscreen compositor) (and opaque-fullscreen t))
     (answer-decoration-modes compositor)
     (apply-layout compositor)
     plist))

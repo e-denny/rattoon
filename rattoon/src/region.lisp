@@ -462,9 +462,12 @@ A group with no region has no place on a screen yet and nothing to record."
                                              (region-x region) (region-y region)
                                              (region-width region) (region-height region)))
           (let ((frame (first rect)))
-            ;; A maximized frame is drawn at the group's area, not at its own rectangle,
-            ;; so recording that would make it unmaximize into the whole region.
-            (when (and (frame-stack frame) (not (frame-maximized-p frame)))
+            ;; A maximized or fullscreen frame is drawn at the group's area, not at its
+            ;; own rectangle, so recording that would make it restore into the whole
+            ;; region.
+            (when (and (frame-stack frame)
+                       (not (frame-maximized-p frame))
+                       (not (frame-fullscreen-p frame)))
               (setf (frame-rect frame) (rest rect))))))))
   (call-next-method))
 

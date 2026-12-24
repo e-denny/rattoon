@@ -1786,6 +1786,7 @@ have reported.")
    #:compositor-client-damage-region
    #:compositor-draw-ms
    #:compositor-renderer
+   #:compositor-background
    #:compositor-background-bounds
    #:compositor-partial-frame-count
    #:compositor-presented-count
@@ -2322,6 +2323,7 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:compositor-client-damage-region
                 #:compositor-renderer
                 #:compositor-draw-ms
+                #:compositor-background
                 #:compositor-background-bounds
                 #:compositor-partial-frame-count
                 #:compositor-presented-count
@@ -2675,6 +2677,7 @@ defines it.")
    #:compositor-frame-repairer
    #:compositor-client-damage
    #:compositor-draw-ms
+   #:compositor-background
    #:compositor-background-bounds
    #:compositor-partial-frame-count
    #:compositor-presented-count

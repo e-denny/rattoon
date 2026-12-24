@@ -1272,7 +1272,7 @@ with an optional `:group` and both no-ops where there is nothing to merge or spl
 scrolling column is not animated; workspace switches crossfade and the overview animates,
 which is `SET-ANIMATIONS` (D251).
 
-### 5.8 Decorations: borders, titles and tabs (D163, D164, D298, D299, D302, D303)
+### 5.8 Decorations: borders, titles and tabs (D163, D164, D298, D299, D302, D303, D304)
 
 **Status:** design accepted and implemented.  `SET-DECORATION` and `ADD-WINDOW-RULE`'s
 `:decoration` plist are the chrome and its per-window overrides; the content inset, the rounded
@@ -1306,6 +1306,7 @@ windows show each window's own chrome and border (D249).
             :border-inactive "#2a2a2a"
             :radius 8
             :corner-shape :circular         ; or :smooth for continuous-curvature corners
+            :opaque-fullscreen nil          ; t: opaque backdrop, ignore rule opacity in fullscreen
             :background-active "#1e1e1ee6"  ; translucent, so the blur has a backdrop
             :background-inactive "#181818e6"
             :blur 12                        ; per-frame override of SET-BLUR's radius
@@ -1383,6 +1384,18 @@ windows show each window's own chrome and border (D249).
   clients that support it to leave their decorations to the compositor instead of
   drawing their own header bars.  It is a `SET-DECORATION` key and not a rule key; a
   reload that changes it answers the windows already on screen again (D298).
+- **Fullscreen windows and `:opaque-fullscreen`.**  A fullscreen frame fills its Group's
+  usable area, ignoring the layout's gaps and margin; it draws no border rings, title
+  bar, corner radius or shadow, and the group's other frames are hidden behind it
+  (D304).  `:opaque-fullscreen` is a `SET-DECORATION` session key, not a per-window
+  rule key, deciding the backdrop: with `t` the frame paints the screen background
+  colour (`cf:compositor-background`) behind the client, ignores a window rule's
+  `:opacity` on that window, and keeps fullscreen blur off; an opaque client then
+  draws no extra backdrop item, leaving one opaque fullscreen buffer eligible for
+  direct scanout.  With `nil` (the default, preserving rattoon's previous opacity and
+  desktop show-through behaviour, unlike Umbriel's `true`) a translucent fullscreen
+  window shows the desktop behind it, and a configured blur frosts that desktop
+  without tinting it.  A reload that omits the key restores the false default.
 - **`:client-side t`** says the session expects its clients to draw their own decorations:
   every negotiation is answered `client-side`, whatever the client asked for, and the frame
   follows that answer, so with `:bar :auto` no window gets a title bar.  It is a

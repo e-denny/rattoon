@@ -267,6 +267,10 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    ;; Whether SET-DECORATION's :PREFER-NO-CSD asks every client to leave its decorations
    ;; to the compositor.  :CLIENT-SIDE wins when both are set (DECORATION.lisp).
    (prefer-no-csd :initform nil :accessor compositor-prefer-no-csd)
+   ;; Whether SET-DECORATION's :OPAQUE-FULLSCREEN draws fullscreen windows over an opaque
+   ;; backdrop, ignores their window-rule opacity and skips blur (D304).  NIL preserves
+   ;; rattoon's previous fullscreen opacity/blur behaviour.
+   (opaque-fullscreen :initform nil :accessor compositor-opaque-fullscreen)
    ;; The session blur policy from SET-BLUR: the enabled master switch and the radius
    ;; a frame draws its backdrop blur with when its decoration does not name :BLUR
    ;; (DECORATION.lisp).  NIL means the defaults: enabled, radius zero.

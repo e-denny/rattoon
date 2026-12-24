@@ -93,6 +93,7 @@ and the session keeps running."
           (compositor-decoration compositor) +plain-decoration+
           (compositor-client-side-decorations compositor) nil
           (compositor-prefer-no-csd compositor) nil
+          (compositor-opaque-fullscreen compositor) nil
           (compositor-blur-settings compositor) nil
           (compositor-animation-settings compositor) nil
           (compositor-gaps compositor) 0

@@ -329,6 +329,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:compositor-environment
    #:compositor-client-side-decorations
    #:compositor-prefer-no-csd
+   #:compositor-opaque-fullscreen
    #:compositor-gaps
    #:compositor-margin
    #:set-focus-follows-mouse

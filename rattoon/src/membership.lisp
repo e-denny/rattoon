@@ -65,7 +65,9 @@ listed because the Screen settle places and configures it."
       (dolist (region (screens compositor))
         (let ((group (region-selection region)))
           (when group
-            (let ((maximized (group-maximized-frame group)))
+            (let* ((fullscreen (workspace-fullscreen-frame group))
+                   (maximized (and (null fullscreen)
+                                   (group-maximized-frame group))))
               (dolist (rect (workspace-frame-rects group
                                                    (region-x region)
                                                    (region-y region)
@@ -76,7 +78,10 @@ listed because the Screen settle places and configures it."
                               :rect (list x y width height)
                               :group group
                               :region region
-                              :visible (or (null maximized) (eq frame maximized)))
+                              :visible (if fullscreen
+                                           (eq frame fullscreen)
+                                           (or (null maximized)
+                                               (eq frame maximized))))
                         frames))))))))
     (nreverse frames)))
 
@@ -201,7 +206,8 @@ rectangle, so its rectangle is not where its pixels are.  MOVABLE-FLOATING-SLOT-
 the pointer hit tests share this one rule."
   (and group frame
        (workspace-floating-frame-p group frame)
-       (not (frame-maximized-p frame))))
+       (not (frame-maximized-p frame))
+       (not (frame-fullscreen-p frame))))
 
 (defun movable-floating-slot-p (slot)
   "True when SLOT holds a floating frame a drag or nudge may move.

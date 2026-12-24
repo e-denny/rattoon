@@ -4315,6 +4315,117 @@ the groups its region starts with."
         (ok (not (cf:output-adaptive-sync-p output))
             "leaving fullscreen turns it off even from another group")))))
 
+(deftest a-fullscreen-window-fills-the-usable-area-without-chrome
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-gaps :width 8 :margin 12)
+                        (set-decoration :border-width 2 :outer-border-width 2 :radius 8
+                                        :bar :always :bar-height 20
+                                        :shadow-enabled t :shadow-blur 8
+                                        :shadow-colour \"#00000080\")
+                        (add-window-rule :app-id \"other\" :float t)")
+    (multiple-value-bind (other-surface) (fake-window compositor :app-id "other")
+      (declare (ignore other-surface))
+      (multiple-value-bind (surface node toplevel)
+          (fake-window compositor :app-id "game" :width 200 :height 150)
+        (declare (ignore node))
+        (ok (srv:toplevel-fullscreen-requested surface toplevel nil)
+            "the window goes fullscreen")
+        (let* ((frame (rattoon:window-frame surface compositor))
+               (drawing (rattoon:frame-drawing-decoration frame))
+               (nodes (rattoon:frame-decoration-nodes frame)))
+          (ok (equal '(0 0 800 600) (rattoon::frame-decoration-nodes-rect nodes))
+              "the fullscreen frame fills the usable area, ignoring gaps and margin")
+          (ok (= 0 (rattoon:decoration-border-width drawing))
+              "and draws no inner border")
+          (ok (= 0 (rattoon:decoration-outer-border-width drawing))
+              "no outer border")
+          (ok (eq :never (rattoon:decoration-bar drawing))
+              "no title bar")
+          (ok (= 0 (rattoon:decoration-radius drawing))
+              "no corner radius")
+          (ok (eq nil (rattoon:decoration-shadow-enabled drawing))
+              "and no shadow")
+          (ok (equal '(0 0) (node-position surface))
+              "the client sits at the fullscreen origin")
+          (ok (not (scene:node-visible-p (cf:surface-scene-node other-surface)))
+              "the other frame's window is hidden")
+          (ok (not (scene:node-visible-p
+                    (rattoon::frame-decoration-nodes-border nodes)))
+              "the border node is hidden")
+          (ok (not (scene:node-visible-p
+                    (rattoon::frame-decoration-nodes-title nodes)))
+              "the title node is hidden")
+          (ok (not (scene:node-visible-p
+                    (rattoon::frame-decoration-nodes-shadow nodes)))
+              "and the shadow node is hidden")
+          (destructuring-bind (width height states) (first (configure-shapes toplevel))
+            (ok (= 800 width) "the client is configured for the fullscreen width")
+            (ok (= 600 height) "and height")
+            (ok (member xdg:+xdg-toplevel-state-fullscreen+ states)
+                "with the fullscreen state")))
+        (srv:unset-toplevel-fullscreen toplevel)
+        (srv:toplevel-fullscreen-ended surface toplevel)
+        (let* ((frame (rattoon:window-frame surface compositor))
+               (drawing (rattoon:frame-drawing-decoration frame)))
+          (ok (= 2 (rattoon:decoration-border-width drawing))
+              "leaving fullscreen brings the border back")
+          (ok (eq :always (rattoon:decoration-bar drawing))
+              "and the title bar")
+          (ok (scene:node-visible-p (cf:surface-scene-node other-surface))
+              "and the other frame is visible again"))))))
+
+(deftest opaque-fullscreen-covers-the-desktop-and-ignores-rule-opacity
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (let ((wallpaper (scene:make-rect-node 400 300 #xFF00FF00))
+          (stripe (scene:make-rect-node 8 300 #xFF0000FF)))
+      (scene:scene-add-node (cf:compositor-scene compositor) wallpaper :x 0 :y 0)
+      (scene:scene-add-node (cf:compositor-scene compositor) stripe :x 196 :y 0))
+    (apply-rule-config compositor
+                       "(set-blur :enabled t :radius 8)
+                        (set-decoration :border-width 0 :bar :never
+                          :background-active \"#00000000\"
+                          :background-inactive \"#00000000\")
+                        (add-window-rule :app-id \"movie\" :opacity 0.5)")
+    (multiple-value-bind (surface node toplevel)
+        (fake-window compositor :app-id "movie" :width 400 :height 300)
+      (declare (ignore node))
+      (srv:toplevel-fullscreen-requested surface toplevel nil)
+      (ok (< (abs (- (scene:node-opacity (cf:surface-scene-node surface)) 0.5d0))
+             1d-5)
+          "without the option the fullscreen window keeps its rule opacity")
+      (cf:inject-pointer-motion compositor 350 250)
+      (cf:render-frame compositor)
+      (ok (= #xFF00FF00 (cf:frame-pixel compositor 100 150))
+          "and a translucent fullscreen window shows the desktop behind it")
+      (let ((blurred (cf:frame-pixel compositor 196 150)))
+        (ok (and (not (= #xFF00FF00 blurred))
+                 (not (= #xFF0000FF blurred)))
+            (format nil "and the configured blur softens that desktop, got ~8,'0X"
+                    blurred)))
+      (apply-rule-config compositor
+                         "(set-decoration :opaque-fullscreen t :border-width 0
+                            :bar :never
+                            :background-active \"#00000000\"
+                            :background-inactive \"#00000000\")
+                          (add-window-rule :app-id \"movie\" :opacity 0.5)")
+      (rattoon:apply-layout compositor)
+      (ok (eq t (rattoon:compositor-opaque-fullscreen compositor))
+          "the option is in force after the reload")
+      (ok (= 1d0 (scene:node-opacity (cf:surface-scene-node surface)))
+          "with :opaque-fullscreen the fullscreen window ignores its rule opacity")
+      (cf:inject-pointer-motion compositor 350 250)
+      (cf:render-frame compositor)
+      (ok (= #xFF000000 (cf:frame-pixel compositor 100 150))
+          "and the opaque backdrop covers the desktop behind the translucent client")
+      (setf (srv:shm-buffer-format (srv:surface-current-buffer surface)) 1)
+      (rattoon:apply-layout compositor)
+      (let* ((frame (rattoon:window-frame surface compositor))
+             (nodes (rattoon:frame-decoration-nodes frame)))
+        (ok (not (scene:node-visible-p
+                  (rattoon::frame-decoration-nodes-background nodes)))
+            "an opaque fullscreen client needs no backdrop item")))))
+
 (deftest applying-a-scale-makes-the-target-bigger
   (with-rattoon (compositor :width 400 :height 300)
     (apply-rule-config compositor "(configure-output \"output-1\" :scale 2)")

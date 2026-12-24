@@ -454,6 +454,10 @@ _Avoid_: second border, frame outline
 How a rounded corner meets the straight edges: `:circular` (the default, plain arcs) or `:smooth` (a curvature-continuous superellipse easing out of the edges and blending to a circle at full radius). It applies to the frame's background, border rings, shadow, blur mask and client clip, and a **Window rule** can override it.
 _Avoid_: squircle config, corner style
 
+**Opaque fullscreen**:
+The `:opaque-fullscreen` session policy from `SET-DECORATION` for a fullscreen **Frame**: when true the frame paints the screen background as an opaque backdrop behind the client, ignores window rule opacity and keeps fullscreen blur off; when false (the default) a translucent fullscreen window shows the desktop behind it and a configured blur softens that desktop.
+_Avoid_: fullscreen opacity, solid fullscreen
+
 **Drag opacity**:
 The `:drag-opacity` factor between 0 and 1 that multiplies a **Window**'s resting opacity, rule opacity included, while a move grab drags it; one leaves it at full opacity.
 _Avoid_: move opacity, drag alpha

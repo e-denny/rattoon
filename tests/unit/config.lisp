@@ -446,6 +446,21 @@
              (rattoon:compositor-decoration compositor)))
         "a reload restores the circular default")))
 
+(deftest opaque-fullscreen-is-stored-and-reset
+  (with-compositor (compositor)
+    (load-text compositor "(set-decoration :opaque-fullscreen t)")
+    (ok (eq t (rattoon:compositor-opaque-fullscreen compositor))
+        ":opaque-fullscreen is stored on the session")
+    (ok (eq t (rattoon:compositor-opaque-fullscreen compositor))
+        "and its exported accessor answers it")
+    (load-text compositor "(set-decoration :opaque-fullscreen nil)")
+    (ok (eq nil (rattoon:compositor-opaque-fullscreen compositor))
+        "a later call can turn it off")
+    (load-text compositor "(set-decoration :opaque-fullscreen t)")
+    (load-text compositor "(set-decoration :border-width 1)")
+    (ok (eq nil (rattoon:compositor-opaque-fullscreen compositor))
+        "a reload that omits it restores the default")))
+
 (deftest blur-policy-is-validated-and-reset
   (with-compositor (compositor)
     (load-text compositor "(set-blur :enabled t :radius 8)")
