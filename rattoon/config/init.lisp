@@ -58,9 +58,14 @@
 ;;; machine has.  SPAWN looks the program up on PATH and logs, without failing the rest
 ;;; of the hook, when it is not installed.
 (defvar *terminal* '("kitty"))
+;;; SPAWN execs the command without a shell, so ~ does not expand; build the wallpaper's
+;;; absolute path from HOME instead.
+(defvar *wallpaper*
+  (namestring (merge-pathnames "Pictures/Wallpapers/japan-street-Dark.png"
+                               (user-homedir-pathname))))
 (defvar *startup-programs*
-  '(("waybar")
-    ("swaybg" "-c" "1a1a1a")
+  `(("waybar")
+    ("swaybg" "-c" "1a1a1a" "-i" ,*wallpaper* "-m" "fill")
     ;; The policy-kit agent, so pkexec, a package manager asking for the superuser and
     ;; an udisks mount ask on this screen instead of answering "no agent is available".
     ;; A passphrase for an SSH key is not one of those: SSH never asks polkit.  It asks
@@ -289,8 +294,8 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
             ;; :opaque-fullscreen t         ; fullscreen backdrop + ignore rule opacity
             :border-active "#4c7899"
             :border-inactive "#2f343f"
-            :background-active "#1e1e1ee6"   ; a little translucent so the backdrop shows
-            :background-inactive "#181818e6"
+            :background-active "#1e1e1e33"   ; translucent enough for the wallpaper to show
+            :background-inactive "#18181833"
             :shadow-blur 20                   ; soft shadow under a frame with a client
             :shadow-colour "#00000080"
             :shadow-x 0
@@ -387,6 +392,9 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;
 ;; (add-window-rule :app-id "pavucontrol" :decoration '(:bar :never))
 
+;; kitty's translucent background comes from background_opacity in kitty.conf; the rule
+;; frosts the wallpaper more strongly behind it than SET-BLUR's fallback radius does.
+(add-window-rule :app-id "kitty" :decoration '(:blur 20))
 (add-window-rule :app-id "firefox" :workspace "2")
 (add-window-rule :app-id "pavucontrol" :float t)
 (add-window-rule :title "Picture-in-Picture" :float t)

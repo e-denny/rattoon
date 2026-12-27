@@ -1314,8 +1314,8 @@ windows show each window's own chrome and border (D249).
             :radius 8
             :corner-shape :circular         ; or :smooth for continuous-curvature corners
             :opaque-fullscreen nil          ; t: opaque backdrop, ignore rule opacity in fullscreen
-            :background-active "#1e1e1ee6"  ; translucent, so the blur has a backdrop
-            :background-inactive "#181818e6"
+            :background-active "#1e1e1e33"  ; translucent, so the blur has a backdrop
+            :background-inactive "#18181833"
             :blur 12                        ; per-frame override of SET-BLUR's radius
             :drag-opacity 0.75              ; opacity while a move grab drags it
             :shadow-enabled t               ; NIL hides the shadow
@@ -1516,9 +1516,11 @@ windows show each window's own chrome and border (D249).
   radius in layout pixels; NIL (the default) inherits `SET-BLUR`'s radius, while zero
   turns blur off for that frame.  A window rule's `:decoration` plist overrides it like
   any other chrome key.  The frame needs a translucent background for the blur to be
-  visible.  The GLES2 renderer blurs in two offscreen passes and the reference renderer
-  uses the same nine-tap kernel on the CPU, so a blur is defined in pixels rather than
-  per renderer.
+  visible, and a translucent client multiplies its own alpha with the frame's: the
+  shipped file uses `#1e1e1e33` so a kitty with `background_opacity 0.70` still shows
+  the wallpaper through both layers.  The GLES2 renderer blurs in two offscreen passes
+  and the reference renderer uses the same nine-tap kernel on the CPU, so a blur is
+  defined in pixels rather than per renderer.
 - **Blur policy.** `SET-BLUR` owns the session-wide switch and fallback radius:
   `:enabled` (default true) is a master switch that NIL turns every backdrop blur off,
   including one a frame's decoration names and the scratchpad backdrop, and `:radius`
