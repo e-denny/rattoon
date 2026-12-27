@@ -5740,6 +5740,9 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
                        "(set-decoration :border-width 2 :radius 12 :bar :never
   :border-active \"#ff0000\" :border-inactive \"#ff0000\"
   :background-active \"#101010\" :background-inactive \"#101010\")")
+    ;; Split the empty group so the first slot draws its chrome (D310).
+    (rattoon:workspace-split-frame (rattoon:current-workspace compositor)
+                                   :direction :row)
     (rattoon:apply-layout compositor)
     (cf:inject-pointer-motion compositor 350 250)
     (cf:render-frame compositor)
@@ -5755,6 +5758,9 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
     (apply-rule-config compositor
                        "(set-decoration :border-width 0 :radius 12 :corner-shape :circular
   :bar :never :background-active \"#ff0000\" :background-inactive \"#ff0000\")")
+    ;; Split the empty group so the first slot draws its chrome (D310).
+    (rattoon:workspace-split-frame (rattoon:current-workspace compositor)
+                                   :direction :row)
     (rattoon:apply-layout compositor)
     (cf:inject-pointer-motion compositor 350 250)
     (cf:render-frame compositor)
@@ -5794,6 +5800,9 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
   :bar :never :border-active \"#ff0000\" :border-inactive \"#ff0000\"
   :outer-border-colour \"#00ff00\"
   :background-active \"#101010\" :background-inactive \"#101010\")")
+    ;; Split the empty group so the first slot draws its chrome (D310).
+    (rattoon:workspace-split-frame (rattoon:current-workspace compositor)
+                                   :direction :row)
     (rattoon:apply-layout compositor)
     (cf:inject-pointer-motion compositor 350 250)
     (cf:render-frame compositor)
@@ -5842,8 +5851,8 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
         "the shown group's frame is active and green")
     (rattoon:switch-workspace "2" :compositor compositor)
     (cf:render-frame compositor)
-    (ok (= #xFF0000FF (cf:frame-pixel compositor 0 0))
-        "the empty group's frame is drawn inactive, so the green border is gone")
+    (ok (= #xFF000000 (cf:frame-pixel compositor 0 0))
+        "the empty group's placeholder draws no frame, so the green border is gone")
     (rattoon:switch-workspace "1" :compositor compositor)
     (cf:render-frame compositor)
     (ok (= #xFF00FF00 (cf:frame-pixel compositor 0 0))
@@ -5862,8 +5871,8 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
       (rattoon:switch-workspace "2" :compositor compositor)
       (cf:inject-pointer-motion compositor 350 250)
       (cf:render-frame compositor)
-      (ok (= #xFF0000FF (cf:frame-pixel compositor 0 0))
-          "the shown group's empty frame is the only chrome on screen")
+      (ok (= #xFF000000 (cf:frame-pixel compositor 0 0))
+          "the shown group's empty placeholder draws no frame")
       ;; A terminal renames itself with every prompt, so a commit from a window in a
       ;; group nobody is looking at is the common case.  The frame it commits in is
       ;; still there, and its bar has to be updated -- without the frame's border,
@@ -5871,9 +5880,9 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
       (setf (srv:xdg-toplevel-title toplevel) "a prompt, renamed")
       (cf:on-surface-commit compositor surface)
       (cf:render-frame compositor)
-      (ok (= #xFF0000FF (cf:frame-pixel compositor 0 0))
-          "a commit in a hidden group leaves the shown frame's border alone")
-      (ok (= #xFF202020 (cf:frame-pixel compositor 200 100))
+      (ok (= #xFF000000 (cf:frame-pixel compositor 0 0))
+          "a commit in a hidden group leaves the desktop alone")
+      (ok (= #xFF000000 (cf:frame-pixel compositor 200 100))
           "and does not paint the hidden frame's background over it")
       (rattoon:switch-workspace "1" :compositor compositor)
       (cf:render-frame compositor)
@@ -5890,9 +5899,14 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
                        "(set-gaps :width 8 :margin 12)
 (set-decoration :border-width 4 :bar :never
   :border-inactive \"#0000ff\" :background-inactive \"#202020\")")
-    ;; Group 2 has never been on screen, so this is the first drawing of its frame's
+    ;; Group 2 has never been on screen, so this is the first drawing of its frames'
     ;; chrome: placing the block beneath a client that does not exist is what puts it at
     ;; the origin, and the rectangle has to be written after that, not before (D217).
+    ;; Split the empty group first so these are real slots rather than its lone
+    ;; placeholder, which draws no chrome (D310).
+    (rattoon:workspace-split-frame (rattoon:region-group
+                                    (rattoon:current-region compositor) "2")
+                                   :direction :row)
     (rattoon:switch-workspace "2" :compositor compositor)
     (cf:inject-pointer-motion compositor 350 250)
     (cf:render-frame compositor)
@@ -5903,16 +5917,31 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
     (ok (not (= #xFF0000FF (cf:frame-pixel compositor 2 100)))
         "and nothing of the frame at the output's own origin")))
 
-(deftest an-empty-frame-still-shows-its-bar
-  (with-rattoon (compositor :width 400 :height 300)
+(deftest a-placeholder-empty-frame-draws-no-chrome
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
     (apply-rule-config compositor
-                       "(set-decoration :border-width 2 :bar :always :bar-height 20
+                       "(set-decoration :border-width 4 :bar :always :bar-height 20
   :border-inactive \"#445566\" :background-inactive \"#112233\")")
     (rattoon:apply-layout compositor)
     (cf:inject-pointer-motion compositor 350 250)
     (cf:render-frame compositor)
+    (ok (= #xFF000000 (cf:frame-pixel compositor 0 0))
+        "a fresh group's lone empty frame paints no border over the desktop")
+    (ok (= #xFF000000 (cf:frame-pixel compositor 100 100))
+        "and no background either")))
+
+(deftest a-split-empty-frame-still-shows-its-bar
+  (with-rattoon (compositor :width 400 :height 300)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 2 :bar :always :bar-height 20
+  :border-inactive \"#445566\" :background-inactive \"#112233\")")
+    (rattoon:workspace-split-frame (rattoon:current-workspace compositor)
+                                   :direction :row)
+    (rattoon:apply-layout compositor)
+    (cf:inject-pointer-motion compositor 350 250)
+    (cf:render-frame compositor)
     (ok (= #xFF445566 (cf:frame-pixel compositor 0 0))
-        "a frame with no client still draws its border")
+        "a slot with no client still draws its border")
     (ok (= #xFF112233 (cf:frame-pixel compositor 10 10))
         "and its bar, so an empty slot is visible before it is filled")))
 
@@ -7628,6 +7657,9 @@ would have committed."
       (let* ((region (rattoon:current-region compositor))
              (two (rattoon:region-group region "2"))
              (seat (cf:compositor-seat compositor)))
+        ;; Split the empty group so its frames are visible slots, not its lone
+        ;; placeholder (D310); the inactive border proves the chrome was redrawn.
+        (rattoon:workspace-split-frame two :direction :row)
         (rattoon:switch-workspace "2" :compositor compositor)
         (cf:focus-surface compositor window)
         (let* ((frame (first (rattoon:container-frames

@@ -182,6 +182,18 @@ transition is started from the drawing state the nodes held before this sync."
     (hide-frame-decoration frame))
   group)
 
+(defun placeholder-frame-p (group frame)
+  "True when FRAME is GROUP's lone empty tiled frame, not a slot the user split.
+
+A group is born with one empty frame so the first client has somewhere to go (D144),
+and closing a client leaves that same frame behind.  It is not a tile to paint: its
+background covers the whole region and hides the desktop picture behind the bar
+(D310).  A group with more than one tiled frame holds empty leaves the user made by
+splitting, and those keep their chrome so the slots stay visible and chooseable."
+  (and (frame-empty-p frame)
+       (not (member frame (workspace-floating-frames group) :test #'eq))
+       (= 1 (container-frame-count (workspace-frames group)))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Settling one group
 ;;; ---------------------------------------------------------------------------
@@ -209,7 +221,11 @@ an ordered list of plists, one per Frame, as SETTLE-SCREEN documents."
                                                frame-width frame-height)))
                  (bar (frame-bar-rect drawing frame-x frame-y
                                       frame-width frame-height))
-                 (active (and client (eq client focused))))
+                 (active (and client (eq client focused)))
+                 ;; The arrangement keeps the layout's VISIBLE answer; a lone empty
+                 ;; placeholder paints no chrome, which is a separate question (D310).
+                 (chrome-visible (and visible
+                                      (not (placeholder-frame-p group frame)))))
             (destructuring-bind (content-x content-y content-width content-height)
                 content
               (setf (frame-content-origin frame)
@@ -232,7 +248,7 @@ an ordered list of plists, one per Frame, as SETTLE-SCREEN documents."
                           (setf (scene:node-visible-p node) nil)))))))
             (sync-frame-chrome compositor scene frame
                                frame-x frame-y frame-width frame-height
-                               active visible content)
+                               active chrome-visible content)
             (push (list :frame frame
                         :rect (list frame-x frame-y frame-width frame-height)
                         :content content
@@ -264,10 +280,12 @@ an ordered list of plists, one per Frame, as SETTLE-SCREEN documents."
                (active (and client (eq client focused)))
                (visible (if fullscreen
                             (eq frame fullscreen)
-                            (or (null maximized) (eq frame maximized)))))
+                            (or (null maximized) (eq frame maximized))))
+               (chrome-visible (and visible
+                                    (not (placeholder-frame-p group frame)))))
           (sync-frame-chrome compositor scene frame
                              frame-x frame-y frame-width frame-height
-                             active visible content))))))
+                             active chrome-visible content))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The settle pass

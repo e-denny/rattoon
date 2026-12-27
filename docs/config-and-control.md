@@ -518,7 +518,10 @@ nine starts with nine empty groups and then follows the clients (D147).
 **A group arranges frames.**  A frame holds a stack of clients with one shown: one client is
 an ordinary window, two or more are tabs, and zero is an **empty slot** (D144).  An empty
 frame is real: a user splits an empty frame into two, chooses one, and the next launch fills
-it instead of going wherever the layout would have put it.  Where a client goes with no
+it instead of going wherever the layout would have put it.  A group's lone empty frame is
+the placeholder for its first client and draws no chrome, so a fresh desktop shows the
+wallpaper rather than a full-screen frame; empty leaves created by splitting keep their
+chrome so the slots stay visible (D310).  Where a client goes with no
 chosen frame is the layout's answer -- appended in layout order for master/stack, split off
 the focused frame with alternating axis for dwindle, cascaded for floating.
 
@@ -1505,8 +1508,9 @@ windows show each window's own chrome and border (D249).
 - **Text** is laid out by Pango and drawn from a cached image (`cf.text`, D164), at the
   output's scale, with an ellipsis at the space the bar or tab gives it; the 5x7 bitmap
   font remains the fallback when Pango is absent.  A client with no title shows its
-  application id, and a frame with no client draws an empty bar, so an empty slot is
-  visible before it is filled.
+  application id.  A group's lone empty placeholder frame draws no chrome at all
+  (D310); a split empty slot still draws its bar and border, so it is visible before it
+  is filled.
 - **`:blur`** frosts what is already on the screen under the frame's rounded background
   before the translucent `:background-*` colour is painted over it (D251).  It is a
   radius in layout pixels; NIL (the default) inherits `SET-BLUR`'s radius, while zero
