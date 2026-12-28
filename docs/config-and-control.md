@@ -1181,26 +1181,41 @@ generic functions:
 
 `LAYOUT-INSERTION` is `:column` (append a frame), `:split` (divide the focused frame, as
 dwindle does), `:float` (give it its own rectangle) or `:scroll` (a new column at the
-right).  `LAYOUT-DISPLAY` is `:frame` (one client per frame, the frame's tab), `:stack`
+right).  A `:column` layout can refine the position with `LAYOUT-INSERTION-INDEX`:
+`:master` answers 0 for `:new-becomes-master` (the newcomer becomes the first master and
+the old last master drops into the stack) or the end of the master column for
+`:new-on-top` (top of the stack), and the default appends.  A `:split` layout answers
+both the direction and the side with `LAYOUT-SPLIT-PLACEMENT`: `:dwindle` takes
+`:preserve-split t` to keep the parent split's axis instead of alternating, and
+`:new-toward-cursor t` to put the newcomer on the pointer's side of the focused frame --
+left/right for a row split and above/below for a column split.  `LAYOUT-DISPLAY` is `:frame`
+(one client per frame, the frame's tab), `:stack`
 (every client of every frame, which is what a pile is) or `:single` (only the focused
 frame, which is what a monocle is).  `LAYOUT-BOUNDARIES` is the fourth question and the
 one that decides whether a line inside a group can be dragged: it returns the lines the
 arrangement is divided by, and a policy with nothing to divide returns nothing, because a
 line it would ignore is not a control worth offering.  `:dwindle` returns its frame
 splits, `:master` returns the column divider while a stack exists (`:master-count` and
-`:master-ratio` are the group's own settings), and `:scrolling` returns the line between
+`:master-ratio` are the group's own settings; `:position` places the master column
+`:left` (the default), `:right` or `:center`, where `:center` splits the stack into two
+equal side columns with the extra frame on the right), and `:scrolling` returns the line between
 the focused column and its neighbour, which writes the group's `:column-width` in pixels
 (D151, D152).  A
 scrolling column's width is, most specific first: the group's `:column-width` in pixels, the
 column's own **extent** (a fraction of the region the column carries with it), the layout's
-`:column-width`, the layout's `:default-extent`, and then the share of the region a strip
-uses when a column has said nothing.  `:extent-presets` are the fractions `(cycle-extent)`
-steps a column through and `(set-extent 2/3)` picks one outright, so a strip can hold a
-window worth a third of the screen and another worth all of it.  A strip starts at the
-region's left edge while its columns fit -- the first half-width window takes the left
-half and the second opens beside it on the right -- and is shifted left by the focused
-column's overflow once they do not fit, so a third half-width column puts the second on
-the left, takes the right, and pushes the first off the edge (D248).  Because a scrolling
+`:column-width`, the layout's `:default-extent` (or its alias `:default-extent-fraction`), and then the share
+of the region a strip uses when a column has said nothing.  `:extent-presets` are the
+fractions `(cycle-extent)` steps a column through and `(set-extent 2/3)` picks one
+outright, so a strip can hold a window worth a third of the screen and another worth all
+of it.  A strip starts at the region's left edge while its columns fit -- the first
+half-width window takes the left half and the second opens beside it on the right -- and
+is shifted left by the focused column's overflow once they do not fit, so a third
+half-width column puts the second on the left, takes the right, and pushes the first off
+the edge (D248).  `:center-underfull-strip t` centres a strip narrower than the region,
+and `:center-focused` chooses the alignment around the focused column: `:never` (the
+default, the left-then-right-edge rule above), `:always` (centre the focused column even
+when the strip fits) or `:on-overflow` (centre it only once the strip is wider than the
+region, clamped so the strip still covers the region).  Because a scrolling
 strip lays its columns out from the focused one, a focus change runs the layout for every
 way the focus moves -- a key, a click, follow-the-mouse, an activation, a window taking
 the keyboard when it maps -- so the windows move with the strip and not only the chrome
@@ -1262,10 +1277,13 @@ names it.  A layout that arrives from a plugin loaded at runtime is in the image
 time the setter that names it runs, because loading is evaluation and the order in the
 file is the order of the calls.
 
-The options a setter may carry are shared by every policy: `:master-count`,
-`:master-ratio`, `:gaps`, `:margin`, `:column-width`, `:step`.  A policy reads the ones it
+The options every policy accepts are `:gaps` and `:margin`.  A policy reads the ones it
 knows and ignores the rest, which is what lets a user switch `:type` without editing the
-rest of the call.  `(layout-types)` lists what the image has, and
+rest of the call: `:master` reads `:master-count`, `:master-ratio`, `:position`,
+`:new-on-top` and `:new-becomes-master`; `:dwindle` reads `:preserve-split` and
+`:new-toward-cursor`; `:scrolling` reads `:column-width`, `:extent-presets`,
+`:default-extent` (alias `:default-extent-fraction`), `:center-underfull-strip` and
+`:center-focused`; `:stacking` reads `:step`.  `(layout-types)` lists what the image has, and
 `(layout-documentation :centred)` is the docstring the file gave.
 
 `LAYOUT-BOUNDARIES`, described above, is the fourth question; the classes in

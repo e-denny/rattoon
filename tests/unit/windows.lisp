@@ -166,6 +166,38 @@
                  (mapcar #'rest (rattoon:workspace-frame-rects group 0 0 100 100)))
           "and the rectangles follow the splits"))))
 
+(deftest a-dwindle-keeps-a-split-s-axis-when-asked
+  (let* ((layout (rattoon:make-dwindle-layout :preserve-split t))
+         (group (rattoon:make-workspace :name "1" :layout layout)))
+    (dolist (client '(a b c))
+      (rattoon:workspace-add-window group client))
+    (let* ((tree (rattoon:workspace-frames group))
+           (frames (rattoon:container-frames tree)))
+      (ok (eq :row (rattoon:container-depth-direction tree (third frames)))
+          "the third frame follows the parent split's row axis instead of alternating")
+      (ok (equal '((0 0 50 100) (50 0 25 100) (75 0 25 100))
+                 (mapcar #'rest (rattoon:workspace-frame-rects group 0 0 100 100)))
+          "so three frames sit side by side with the preserved row split"))))
+
+(deftest a-master-option-chooses-where-a-new-frame-goes
+  (flet ((windows (layout)
+           (let ((group (rattoon:make-workspace :name "1" :layout layout)))
+             (dolist (client '(a b c d))
+               (rattoon:workspace-add-window group client))
+             (rattoon:workspace-windows group))))
+    (ok (equal '(a b c d) (windows (rattoon:make-master-stack-layout)))
+        "the default appends new frames in layout order")
+    (ok (equal '(a d c b)
+               (windows (rattoon:make-master-stack-layout :new-on-top t)))
+        "new-on-top puts each newcomer at the top of the stack")
+    (ok (equal '(d c b a)
+               (windows (rattoon:make-master-stack-layout :new-becomes-master t)))
+        "new-becomes-master puts each newcomer at the head of the masters")
+    (ok (equal '(d c b a)
+               (windows (rattoon:make-master-stack-layout :new-on-top t
+                                                          :new-becomes-master t)))
+        "a new master wins over a new stack top")))
+
 (deftest master-stack-tiles-every-frame-including-empty-ones
   (let* ((group (rattoon:make-workspace :name "1"
                                         :layout (rattoon:make-master-stack-layout
@@ -401,6 +433,52 @@ insertion path, so their frames are whatever LAYOUT makes of three clients."
         "each column is the layout's share of the region's width")
     (ok (equal (list 'a 'b 'c) (rattoon:workspace-visible-clients group))
         "each column displays its frame's client, so three columns show three windows")))
+
+(deftest a-scrolling-strip-can-centre-itself-in-the-region
+  (let* ((layout (rattoon:make-scrolling-layout :default-extent 1/3
+                                                 :center-underfull-strip t))
+         (group (rattoon:make-workspace :name "1" :layout layout)))
+    (rattoon:workspace-add-window group 'a)
+    (rattoon:workspace-add-window group 'b)
+    (ok (equal '((150 0 300 600) (450 0 300 600))
+               (mapcar #'rest (rattoon:workspace-frame-rects group 0 0 900 600)))
+        "a strip narrower than the region is centred instead of left-aligned")))
+
+(deftest a-scrolling-column-can-stay-centred-on-the-focus
+  (let* ((always (rattoon:make-scrolling-layout :default-extent 2/3
+                                                 :center-focused :always))
+         (group (rattoon:make-workspace :name "1" :layout always)))
+    (rattoon:workspace-add-window group 'a)
+    (rattoon:workspace-add-window group 'b)
+    (ok (equal '(-450 150)
+               (mapcar #'second (rattoon:workspace-frame-rects group 0 0 900 600)))
+        "the focused second column is centred, its neighbour on the left")
+    (rattoon:workspace-focus-window group 'a)
+    (ok (equal '(150 750)
+               (mapcar #'second (rattoon:workspace-frame-rects group 0 0 900 600)))
+        "moving the focus to the first column centres that one instead")))
+
+(deftest a-scrolling-overflow-can-centre-only-when-it-does-not-fit
+  (let* ((on-overflow (rattoon:make-scrolling-layout :center-focused :on-overflow))
+         (group (rattoon:make-workspace :name "1" :layout on-overflow)))
+    (rattoon:workspace-add-window group 'a)
+    (rattoon:workspace-add-window group 'b)
+    (rattoon:workspace-focus-window group 'a)
+    (ok (equal '(0 450)
+               (mapcar #'second (rattoon:workspace-frame-rects group 0 0 900 600)))
+        "a fitting strip keeps the left edge")
+    (rattoon:workspace-add-window group 'c)
+    (rattoon:workspace-focus-window group 'b)
+    (ok (equal '(-225 225 675)
+               (mapcar #'second (rattoon:workspace-frame-rects group 0 0 900 600)))
+        "an overflowing strip centres the focused middle column"))
+  ;; A narrower default extent still accepts Umbriel's spelling of the option.
+  (let* ((layout (rattoon:make-layout :scrolling '(:default-extent-fraction 1/3)))
+         (group (rattoon:make-workspace :name "1" :layout layout)))
+    (rattoon:workspace-add-window group 'a)
+    (rattoon:workspace-add-window group 'b)
+    (ok (= 300 (fourth (first (rattoon:workspace-frame-rects group 0 0 900 600))))
+        "default-extent-fraction is the same option as default-extent")))
 
 (deftest a-single-scrolling-column-uses-the-whole-region
   (let ((group (rattoon:make-workspace :name "1"

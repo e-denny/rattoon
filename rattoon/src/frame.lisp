@@ -298,22 +298,29 @@ reason to lose the tree."
         (walk container)
         container)))
 
-(defun container-insert-frame (container frame &key target (direction :row) (ratio 1/2))
+(defun container-insert-frame (container frame &key target (direction :row) (ratio 1/2)
+                                                 before)
   "Put FRAME into CONTAINER beside TARGET, and return the new tree.
 
 TARGET defaults to the last frame, so an appended frame follows the others in layout
 order.  It must be a frame of CONTAINER; a target that is not there leaves the tree
 unchanged, because a stale frame is a caller's bug and not a reason to lose the tree.
-The new split takes DIRECTION and RATIO; TARGET keeps its place as the first child."
+The new split takes DIRECTION and RATIO.  BEFORE places FRAME ahead of TARGET in
+layout order and makes TARGET the split's second child; NIL keeps TARGET first."
   (labels ((walk (node)
              (cond ((eq node target)
-                    (make-frame-split node frame
-                                      :direction direction :ratio ratio))
+                    (if before
+                        (make-frame-split frame node
+                                          :direction direction :ratio ratio)
+                        (make-frame-split node frame
+                                          :direction direction :ratio ratio)))
                    ((typep node 'frame) node)
                    (t (make-frame-split (walk (split-first node))
                                         (walk (split-second node))
                                         :direction (split-direction node)
                                         :ratio (split-ratio node))))))
     (if (eq container target)
-        (make-frame-split container frame :direction direction :ratio ratio)
+        (if before
+            (make-frame-split frame container :direction direction :ratio ratio)
+            (make-frame-split container frame :direction direction :ratio ratio))
         (walk container))))

@@ -14,7 +14,10 @@
 (in-package #:rattoon)
 
 (defclass dwindle (layout)
-  ()
+  ((preserve-split :initarg :preserve-split :initform nil
+                   :accessor dwindle-preserve-split)
+   (new-toward-cursor :initarg :new-toward-cursor :initform nil
+                      :accessor dwindle-new-toward-cursor))
   (:documentation
    "A layout that follows the frame tree: every split divides its space by its own
 direction and ratio.
@@ -22,17 +25,28 @@ direction and ratio.
 This is the layout for a user who arranges the screen by hand.  The first client fills
 the region, the next splits it across, the next splits one of those along the other
 axis, and so on, because WORKSPACE-ADD-WINDOW alternates the split direction as it
-inserts.  A split the user dragged is honoured exactly: the tree is the geometry."))
+inserts.  A split the user dragged is honoured exactly: the tree is the geometry.
 
-(defun make-dwindle-layout (&key (gap 0) (margin 0))
+PRESERVE-SPLIT keeps a split's axis instead of alternating when a frame is split again:
+a leaf under a :ROW parent gets another :ROW split, and under :COLUMN another :COLUMN.
+NEW-TOWARD-CURSOR puts the new frame on the side of the focused frame the pointer is
+on -- left or right for a row split, above or below for a column split -- instead of
+always after the anchor."))
+
+(defun make-dwindle-layout (&key (gap 0) (margin 0) (preserve-split nil)
+                                 (new-toward-cursor nil))
   "A dwindle layout with GAP between frames and MARGIN at the region's edge.
 
-Both default to 0 and must not be negative.  Returns the layout."
+Both default to 0 and must not be negative.  PRESERVE-SPLIT keeps an existing split's
+axis when a frame is split again instead of alternating; NEW-TOWARD-CURSOR puts a new
+frame on the pointer's side of the focused frame.  Returns the layout."
   (unless (and (integerp gap) (not (minusp gap)))
     (error "GAP must be a non-negative integer, not ~S" gap))
   (unless (and (integerp margin) (not (minusp margin)))
     (error "MARGIN must be a non-negative integer, not ~S" margin))
-  (make-instance 'dwindle :name :dwindle :gap gap :margin margin))
+  (make-instance 'dwindle :name :dwindle :gap gap :margin margin
+                          :preserve-split (and preserve-split t)
+                          :new-toward-cursor (and new-toward-cursor t)))
 
 (defmethod layout-insertion ((layout dwindle))
   :split)
@@ -107,7 +121,44 @@ CONTAINER (not a client that lives in one).  Returns :ROW or :COLUMN."
     (:row :column)
     (:column :row)))
 
+(defun dwindle-cursor-before-p (group frame direction)
+  "True when the pointer is on the before side of FRAME for DIRECTION.
+
+The side is decided against FRAME's current rectangle -- the geometry the last layout
+pass gave it -- so :ROW compares the pointer's X with the frame's centre and :COLUMN
+compares Y.  A group without a region or a compositor has no pointer to ask, so the
+default after placement stays."
+  (let ((compositor *compositor*))
+    (when compositor
+      (destructuring-bind (x y width height) (workspace-region-rect group)
+        (let* ((rects (workspace-frame-rects group x y width height))
+               (record (find frame rects :key #'first :test #'eq)))
+          (when record
+            (destructuring-bind (frame-x frame-y frame-width frame-height) (rest record)
+              (let ((pointer-x (cf:compositor-cursor-x compositor))
+                    (pointer-y (cf:compositor-cursor-y compositor)))
+                (ecase direction
+                  (:row (< pointer-x (+ frame-x (floor frame-width 2))))
+                  (:column (< pointer-y (+ frame-y (floor frame-height 2)))))))))))))
+
+(defmethod layout-split-placement ((layout dwindle) group frame)
+  "Choose a split's axis and side for GROUP's next frame beside FRAME.
+
+The axis alternates from FRAME's parent by default, or keeps the parent's axis when
+PRESERVE-SPLIT is true (a root frame still splits :ROW).  With NEW-TOWARD-CURSOR the
+new frame goes before FRAME when the pointer is on its left/top half, otherwise after
+it, so the newcomer opens toward the pointer."
+  (let* ((tree (workspace-frames group))
+         (direction (if (dwindle-preserve-split layout)
+                        (or (container-depth-direction tree frame) :row)
+                        (dwindle-split-direction tree frame)))
+         (before (and (dwindle-new-toward-cursor layout)
+                      (dwindle-cursor-before-p group frame direction))))
+    (values direction (and before t))))
+
 (define-layout :dwindle (options)
   "Splits that follow the frame tree, alternating axis as the tree deepens."
   (make-dwindle-layout :gap (getf options :gaps 0)
-                       :margin (getf options :margin 0)))
+                       :margin (getf options :margin 0)
+                       :preserve-split (getf options :preserve-split nil)
+                       :new-toward-cursor (getf options :new-toward-cursor nil)))

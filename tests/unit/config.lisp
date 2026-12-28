@@ -181,6 +181,46 @@
              (rattoon:workspace-layout (rattoon:workspace-named "2" compositor))))
         "the later call is the one in force")))
 
+(deftest layout-policy-options-reach-the-policy
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-default-layout :master :position :right :new-on-top t
+                                    :new-becomes-master t)
+(set-workspace-layout \"2\" :dwindle :preserve-split t :new-toward-cursor t)
+(set-workspace-layout \"3\" :scrolling :center-underfull-strip t
+                                 :center-focused \"on-overflow\"
+                                 :default-extent-fraction 1/3)")
+    (let ((master (rattoon:workspace-layout (rattoon:workspace-named "1" compositor)))
+          (dwindle (rattoon:workspace-layout (rattoon:workspace-named "2" compositor)))
+          (scrolling (rattoon:workspace-layout (rattoon:workspace-named "3" compositor))))
+      (ok (eq :right (rattoon:master-position master))
+          "the master column can sit on the right")
+      (ok (rattoon:master-new-on-top master)
+          "new stack frames go on top")
+      (ok (rattoon:master-new-becomes-master master)
+          "and a newcomer can become a master")
+      (ok (rattoon:dwindle-preserve-split dwindle)
+          "dwindle can preserve the parent split's axis")
+      (ok (rattoon:dwindle-new-toward-cursor dwindle)
+          "and split toward the pointer")
+      (ok (rattoon:scrolling-center-underfull-strip scrolling)
+          "a scrolling strip can centre itself when underfull")
+      (ok (eq :on-overflow (rattoon:scrolling-center-focused scrolling))
+          "the centring policy accepts its underscore string spelling")
+      (ok (= 1/3 (rattoon:scrolling-default-extent scrolling))
+          "default-extent-fraction is an alias for default-extent"))))
+
+(deftest a-layout-policy-refuses-an-unknown-choice
+  (with-compositor (compositor)
+    (let ((condition (load-fails compositor
+                                 "(set-default-layout :master :position :middle)")))
+      (ok (search ":position" (rattoon:config-error-detail condition))
+          "an unknown master position is refused by name"))
+    (let ((condition (load-fails compositor
+                                 "(set-workspace-layout \"1\" :scrolling :center-focused :sometimes)")))
+      (ok (search ":center-focused" (rattoon:config-error-detail condition))
+          "an unknown scrolling centring policy is refused by name"))))
+
 (deftest define-region-describes-a-leaf
   (with-compositor (compositor)
     (load-text compositor

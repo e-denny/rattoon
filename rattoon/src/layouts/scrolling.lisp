@@ -35,7 +35,11 @@ already knows: a third, a half, two thirds, the whole region.")
    (extent-presets :initarg :extent-presets :initform +default-extent-presets+
                    :accessor scrolling-extent-presets)
    (default-extent :initarg :default-extent :initform nil
-                   :accessor scrolling-default-extent))
+                   :accessor scrolling-default-extent)
+   (center-underfull-strip :initarg :center-underfull-strip :initform nil
+                           :accessor scrolling-center-underfull-strip)
+   (center-focused :initarg :center-focused :initform :never
+                   :accessor scrolling-center-focused))
   (:documentation
    "Columns laid left to right, scrolled only as far as the focused column overflows.
 
@@ -55,34 +59,52 @@ all of them (ADJUST-COLUMN-WIDTH writes it).
 EXTENT-PRESETS are the fractions CYCLE-EXTENT steps a column through, and DEFAULT-EXTENT
 is the one a column with no extent of its own starts at.  Those two are the difference
 between a strip of equal columns and a strip where a window can be worth a third of the
-screen or all of it."))
+screen or all of it.
+
+CENTER-UNDERFULL-STRIP centres a strip narrower than the region instead of leaving it
+against the left edge.  CENTER-FOCUSED chooses where the strip sits relative to its
+focus: :NEVER keeps the rule that left-aligns a fitting strip and right-aligns an
+overflowing one; :ALWAYS centres the focused column; :ON-OVERFLOW centres it only when
+the strip is wider than the region, clamping the offset so the strip still covers the
+region."))
 
 (defun make-scrolling-layout (&key column-width (share 1/2) (gap 0) (margin 0)
                                    (extent-presets +default-extent-presets+)
-                                   default-extent)
+                                   default-extent default-extent-fraction
+                                   (center-underfull-strip nil)
+                                   (center-focused :never))
   "A scrolling layout with COLUMN-WIDTH (or an extent, or SHARE of the region) and a gap.
 
 COLUMN-WIDTH is a positive integer or NIL; SHARE is between 1/5 and 1, which keeps a
 column wide enough to use.  EXTENT-PRESETS is a non-empty list of fractions between 1/5
 and 1, the values CYCLE-EXTENT steps through, and DEFAULT-EXTENT is the fraction a column
-with no extent of its own takes, or NIL for the share.  GAP is the space between columns
-and inside a column's stack; MARGIN is the space around the region.  Returns the layout."
+with no extent of its own takes, or NIL for the share; DEFAULT-EXTENT-FRACTION is the
+same option under Umbriel's name.  CENTER-UNDERFULL-STRIP and CENTER-FOCUSED choose the
+strip's alignment when it fits and relative to its focused column; CENTER-FOCUSED is
+:NEVER, :ALWAYS or :ON-OVERFLOW.  GAP is the space between columns and inside a column's
+stack; MARGIN is the space around the region.  Returns the layout."
   (unless (or (null column-width)
               (and (integerp column-width) (plusp column-width)))
     (error "COLUMN-WIDTH must be a positive integer or NIL, not ~S" column-width))
   (unless (and (consp extent-presets)
                (every (lambda (extent) (and (realp extent) (< 0 extent 1.001))) extent-presets))
     (error "EXTENT-PRESETS must be a non-empty list of fractions, not ~S" extent-presets))
-  (unless (or (null default-extent)
-              (and (realp default-extent) (< 0 default-extent 1.001)))
-    (error "DEFAULT-EXTENT must be a fraction or NIL, not ~S" default-extent))
-  (make-instance 'scrolling
-                 :name :scrolling
-                 :column-width column-width
-                 :share (max 1/5 (min 1 share))
-                 :extent-presets (copy-list extent-presets)
-                 :default-extent default-extent
-                 :gap gap :margin margin))
+  (let ((default-extent (or default-extent default-extent-fraction))
+        (center-focused (or (parse-scrolling-center-value center-focused)
+                            (error ":center-focused must be :never, :always or :on-overflow, not ~S"
+                                   center-focused))))
+    (unless (or (null default-extent)
+                (and (realp default-extent) (< 0 default-extent 1.001)))
+      (error "DEFAULT-EXTENT must be a fraction or NIL, not ~S" default-extent))
+    (make-instance 'scrolling
+                   :name :scrolling
+                   :column-width column-width
+                   :share (max 1/5 (min 1 share))
+                   :extent-presets (copy-list extent-presets)
+                   :default-extent default-extent
+                   :center-underfull-strip (and center-underfull-strip t)
+                   :center-focused center-focused
+                   :gap gap :margin margin)))
 
 (defmethod layout-insertion ((layout scrolling))
   :scroll)
@@ -154,19 +176,36 @@ its size and zero is not one."
                  (t (floor (* region-width (scrolling-share layout)))))))
     (max 1 (min region-width natural))))
 
-(defun scrolling-strip-offset (widths focus gap region-width)
+(defun scrolling-strip-offset (widths focus gap region-width
+                               &key center-underfull-strip (center-focused :never))
   "How far left the strip of WIDTHS is shifted to show column FOCUS, GAP between columns.
 
 Zero while the columns up to FOCUS fit in REGION-WIDTH: the strip starts at the left
 edge, so a second half-width column appears to the right of the first and the screen fills
 up instead of the strip scrolling.  A strip that has outgrown the region is shifted by
 exactly the overflow, so the focused column ends at the region's right edge and the
-columns before it take the rest of the screen."
+columns before it take the rest of the screen.  CENTER-UNDERFULL-STRIP centres a strip
+that still fits.  CENTER-FOCUSED :ALWAYS centres the focused column even in a fitting
+strip; :ON-OVERFLOW does it only once the strip is wider than the region, clamped so no
+part of the region is left uncovered."
   (let* ((before (loop for column-width in widths
                        for index below focus
                        sum (+ column-width gap)))
-         (focused (or (nth focus widths) 0)))
-    (max 0 (- (+ before focused) region-width))))
+         (focused (or (nth focus widths) 0))
+         (after (loop for column-width in (nthcdr (1+ focus) widths)
+                      sum (+ column-width gap)))
+         (total (+ before focused after))
+         (centre (round (- (+ before (floor focused 2))
+                           (floor region-width 2)))))
+    (cond
+      ((eq center-focused :always)
+       centre)
+      ((and (eq center-focused :on-overflow) (> total region-width))
+       (max 0 (min (- total region-width) centre)))
+      ((and center-underfull-strip (<= total region-width))
+       (- (floor (- region-width total) 2)))
+      (t
+       (max 0 (- (+ before focused) region-width))))))
 
 (defmethod layout-frame-rects ((layout scrolling) group x y width height)
   "Lay GROUP's columns out as a strip, shifted only as far as the focused column overflows.
@@ -188,7 +227,10 @@ scrolling group is a picture of the strip, not of the visible part of it."
                              (scrolling-column-size layout group column width count))
                            columns))
            (focus (scrolling-focus-column group columns))
-           (offset (scrolling-strip-offset widths focus gap width)))
+           (offset (scrolling-strip-offset
+                    widths focus gap width
+                    :center-underfull-strip (scrolling-center-underfull-strip layout)
+                    :center-focused (scrolling-center-focused layout))))
       (loop with column-x = (- x offset)
             for column in columns
             for column-width in widths
@@ -220,7 +262,10 @@ ADJUST-COLUMN-WIDTH writes."
            (widths (mapcar (lambda (column)
                              (scrolling-column-size layout group column width count))
                            columns))
-           (offset (scrolling-strip-offset widths focus gap width))
+           (offset (scrolling-strip-offset
+                    widths focus gap width
+                    :center-underfull-strip (scrolling-center-underfull-strip layout)
+                    :center-focused (scrolling-center-focused layout)))
            (column-width (or (nth focus widths) 0))
            (focus-x (+ x
                        (loop for column-width in widths
@@ -348,5 +393,8 @@ strip does not fit (niri)."
                          :extent-presets (getf options :extent-presets
                                                 +default-extent-presets+)
                          :default-extent (getf options :default-extent nil)
+                         :default-extent-fraction (getf options :default-extent-fraction nil)
+                         :center-underfull-strip (getf options :center-underfull-strip nil)
+                         :center-focused (getf options :center-focused :never)
                          :gap (getf options :gaps 0)
                          :margin (getf options :margin 0)))

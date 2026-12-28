@@ -66,6 +66,31 @@ with the newcomer, :FLOAT gives the newcomer its own rectangle, and :SCROLL adds
 column at the right of a scrolling strip.  The default is :COLUMN, which is what most
 tiling layouts want."))
 
+(defgeneric layout-insertion-index (layout group)
+  (:documentation
+   "The position in the frame order a new frame takes, or NIL to append.
+
+Only a layout whose LAYOUT-INSERTION is :COLUMN is asked.  An index is zero-based
+among the group's current frames; NIL keeps the layout's ordinary append at the end.
+A layout that puts new clients at the top of a stack or among its masters answers
+the index that keeps that order, while the frames already there keep their places."))
+
+(defmethod layout-insertion-index ((layout layout) group)
+  (declare (ignore group))
+  nil)
+
+(defgeneric layout-split-placement (layout group frame)
+  (:documentation
+   "For a :SPLIT layout, the DIRECTION and BEFORE flag for a new frame beside FRAME.
+
+Returns two values: the split direction (:ROW or :COLUMN) and whether the new frame
+goes before FRAME in the frame order rather than after it.  The default answers
+(:ROW, NIL), preserving the right/below placement a split policy starts with."))
+
+(defmethod layout-split-placement ((layout layout) group frame)
+  (declare (ignore group frame))
+  (values :row nil))
+
 (defgeneric layout-display (layout)
   (:documentation
    "Which clients of the group this layout puts on the screen.

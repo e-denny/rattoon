@@ -277,13 +277,90 @@ to go out."
   (ok (null (rattoon:layout-rectangles (rattoon:make-master-stack-layout) 800 600 0))
       "an empty workspace has no slots"))
 
+(deftest a-master-column-can-sit-on-the-right-or-in-the-centre
+  (let ((right (rattoon:layout-rectangles
+                (rattoon:make-master-stack-layout :master-ratio 1/2 :position :right)
+                1000 600 3))
+        (centre (rattoon:layout-rectangles
+                 (rattoon:make-master-stack-layout :master-ratio 1/2 :position :center)
+                 1000 600 3)))
+    (ok (equal '((500 0 500 600) (0 0 500 300) (0 300 500 300)) right)
+        "on the right, the stack is on the left and the master keeps the right half")
+    (ok (equal '((250 0 500 600) (0 0 250 600) (750 0 250 600)) centre)
+        "centred, the master has a quarter-width stack on each side")))
+
+(deftest a-centred-master-with-one-stack-frame-puts-it-on-the-right
+  (ok (equal '((250 0 500 600) (750 0 250 600))
+             (rattoon:layout-rectangles
+              (rattoon:make-master-stack-layout :master-ratio 1/2 :position :center)
+              1000 600 2))
+      "the single stack frame goes to the right, keeping the master centred"))
+
+(deftest a-centred-master-has-a-divider-on-both-sides
+  (let* ((layout (rattoon:make-master-stack-layout :position :center
+                                                   :master-ratio 1/2))
+         (group (rattoon:make-workspace :name "1" :layout layout)))
+    (dolist (client '(a b c))
+      (rattoon:workspace-add-window group client))
+    (let ((lines (rattoon:layout-boundaries layout group 0 0 800 600)))
+      (ok (= 2 (length lines)) "a centred master has a divider on each side")
+      (ok (equal '(200 600)
+                 (mapcar (lambda (line) (getf line :position)) lines))
+          "the dividers sit at the two edges of its side stacks"))))
+
+(deftest a-right-master-divider-drags-the-master-column
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (let ((group (rattoon:current-workspace compositor)))
+      (setf (rattoon:workspace-layout group)
+            (rattoon:make-master-stack-layout :position :right :master-ratio 0.5))
+      (fake-window compositor)
+      (fake-window compositor)
+      (let ((line (first (rattoon:layout-boundaries
+                          (rattoon:workspace-layout group) group 0 0 800 600))))
+        (ok (= 400 (getf line :position))
+            "the divider is between the left stack and the right master")
+        (cf:inject-key compositor "Super_L" :pressed)
+        (cf:inject-pointer-motion compositor 400 300)
+        (ok (eq t (cf:inject-pointer-button compositor :left :pressed)))
+        (cf:inject-pointer-motion compositor 300 300)
+        (let ((rects (rattoon:workspace-frame-rects group 0 0 800 600)))
+          (ok (= 500 (fourth (first rects)))
+              "dragging the divider left widens the master column")
+          (ok (= 300 (second (first rects)))
+              "and the master's left edge follows the pointer"))
+        (cf:inject-pointer-button compositor :left :released)
+        (cf:inject-key compositor "Super_L" :released)))))
+
+(deftest a-dwindle-opens-new-frames-toward-the-cursor
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (let ((group (rattoon:current-workspace compositor)))
+      (setf (rattoon:workspace-layout group)
+            (rattoon:make-layout :dwindle '(:new-toward-cursor t)))
+      (multiple-value-bind (first) (fake-window compositor)
+        (cf:inject-pointer-motion compositor 100 100)
+        (multiple-value-bind (second) (fake-window compositor)
+          (ok (= 400 (first (node-position first)))
+              "a pointer in the left half splits the frame to the left")
+          (ok (= 0 (first (node-position second)))
+              "so the new frame is the left half")
+          (cf:inject-pointer-motion compositor 100 100)
+          (multiple-value-bind (third) (fake-window compositor)
+            (ok (= 0 (first (node-position third)))
+                "the third frame opens above the focused left column")
+            (ok (= 300 (second (node-position second)))
+                "and the second frame moves to the lower half")))))))
+
 (deftest a-layout-refuses-parameters-it-cannot-honour
   (ok (signals (rattoon:make-master-stack-layout :master-count 0))
       "a master count of zero is a mistake, not a layout")
   (ok (signals (rattoon:make-master-stack-layout :gap -1))
       "a negative gap is a mistake")
   (ok (signals (rattoon:make-master-stack-layout :margin -1))
-      "a negative margin is a mistake"))
+      "a negative margin is a mistake")
+  (ok (signals (rattoon:make-master-stack-layout :position :middle))
+      "a master position outside left/right/centre is refused")
+  (ok (signals (rattoon:make-scrolling-layout :center-focused :sometimes))
+      "a scrolling centre policy outside never/always/on-overflow is refused"))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Workspaces

@@ -219,6 +219,32 @@ configuration might use."
         ((string= name "right") :right)
         (t nil)))))
 
+(defun parse-master-position-value (value)
+  "VALUE as :LEFT, :CENTER or :RIGHT, or NIL when it is not one.
+
+Accepts the keywords and the lowercase string spellings a TOML-shaped
+configuration might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "left") :left)
+        ((string= name "center") :center)
+        ((string= name "right") :right)
+        (t nil)))))
+
+(defun parse-scrolling-center-value (value)
+  "VALUE as :NEVER, :ALWAYS or :ON-OVERFLOW, or NIL when it is not one.
+
+Accepts the keywords and the lowercase string spellings a TOML-shaped
+configuration might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "never") :never)
+        ((string= name "always") :always)
+        ((string= name "on-overflow") :on-overflow)
+        (t nil)))))
+
 (defun output-mode-keyword (value)
   "VALUE as an output mode keyword, or NIL when it is not one.
 

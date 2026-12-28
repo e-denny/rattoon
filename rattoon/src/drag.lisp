@@ -192,11 +192,16 @@ from grabbing the other half's line."
 (defun boundary-ratio (boundary coordinate)
   "The ratio BOUNDARY gets when the pointer is at COORDINATE on its axis.
 
-COORDINATE is the pointer's X for a vertical line and its Y for a horizontal one.  The
+COORDINATE is the pointer's X for a vertical line and the Y for a horizontal one.  The
+raw fraction across :ORIGIN and :EXTENT is mapped through :RATIO-BASE and :RATIO-SCALE
+when the line's relation to the ratio is not the plain left-to-right one (a master
+column on the right or centred splits the same ratio around the line differently).  The
 result is clamped to the range a split may have, so a drag past an edge stops at a
 sliver rather than turning a side inside out."
-  (let ((ratio (/ (- coordinate (getf boundary :origin))
-                  (max 1 (getf boundary :extent)))))
+  (let* ((raw (/ (- coordinate (getf boundary :origin))
+                 (max 1 (getf boundary :extent))))
+         (ratio (+ (getf boundary :ratio-base 0)
+                   (* (getf boundary :ratio-scale 1) raw))))
     (max 0.05 (min 0.95 (coerce ratio 'single-float)))))
 
 (defun resize-boundary (boundary coordinate)

@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-23).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-27).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -34,8 +34,13 @@ tab-bar colours are refused until rattoon tracks urgency for hidden tabs. Phase 
 (the shared colour setter) is implemented and verified in D309
 (`docs/adr/0309-one-palette-colours-chrome-the-overview-and-the-backdrop.md`); the
 remaining Phase 2 work is the blur renderer/protocol keys (2.2) and title-bar buttons
-with their colours (2.3).
-The rest of the phases below are not started.
+with their colours (2.3); D310 and D311 also landed the placeholder-chrome fix and the
+wallpaper-showing shipped frame backgrounds. Phase 3.1 (layout option extensions) is
+partially implemented and verified in D312
+(`docs/adr/0312-layout-policy-options-place-new-frames-and-centre-the-strip.md`): master
+`:position`, `:new-on-top` and `:new-becomes-master`, dwindle `:preserve-split` and
+`:new-toward-cursor`, and scrolling `:center-underfull-strip`, `:center-focused` and the
+`:default-extent-fraction` alias. The remaining layout keys below are not started.
 Phase 0's remaining decisions (rule merge semantics, workspace model mapping, `Mod`
 alias, and the scope of later phases) are still open; each slice needs explicit selection
 and design confirmation before implementation.
@@ -559,17 +564,23 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
 
 ### Phase 3 — Layouts, tabs and workspaces
 
-1. [ ] **Layout option extensions**
+1. [ ] **Layout option extensions — PARTIAL (D312 for master, dwindle and scrolling centring).**
    - [ ] Global/every layout: `:new-exits-fullscreen`, `:client-maximize`
      (`:column`/`:edges`), per-edge `:struts` (needs layout usable-area integration).
    - [ ] Scrolling: `:default-extent-fraction` alias/range, `:center-underfull-strip`,
      `:center-focused` (`:never/:always/:on-overflow`), `:center-on-overview-select`,
      `:scroll-step` (plus scroll actions if absent).
-   - [ ] Dwindle: `:preserve-split`, `:new-toward-cursor`.
-   - [ ] Master: `:position` (`:left/:right/:center`), `:new-on-top`, `:new-becomes-master`.
-     (Rendering/arithmetic changes in `master-stack`; `:center` needs two stacks.)
+     - [x] `:default-extent-fraction` alias, `:center-underfull-strip` and
+       `:center-focused` (`:never`/`:always`/`:on-overflow`) — DONE (D312, verified;
+       ADR 0312); the extent range stays capped at 1 because a column wider than the
+       region is clamped, and `:center-on-overview-select`/`:scroll-step` remain open.
+   - [x] Dwindle: `:preserve-split`, `:new-toward-cursor` — DONE (D312, verified; ADR 0312).
+   - [x] Master: `:position` (`:left/:right/:center`), `:new-on-top`, `:new-becomes-master` —
+     DONE (D312, verified; ADR 0312; `:center` splits the stack into two side columns).
    - [ ] Stacking: `:drop-zones`, `:drop-zone-actions` only if rattoon's stacking gains
      region placement; otherwise record as a feature gap, not an option.
+   - [x] Tests added by D312: 2 in `wayland.test.config`, 5 in `wayland.test.windows` and
+     5 in `wayland.test.rattoon`; see ADR 0312 for exact counts and full-suite evidence.
 2. [ ] **Tabs options**
    - [ ] `:default-display` (`:normal`/`:tabbed`), `:new-tab-position` (`:end`/
      `:after-active`), `:wrap-focus`, `:scroll-switches-tabs`, `:middle-click-closes`.
@@ -741,7 +752,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0309-one-palette-colours-chrome-the-overview-and-the-backdrop.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0312-layout-policy-options-place-new-frames-and-centre-the-strip.md`
+   for the Phase 3.1 layout policy options; `0309-one-palette-colours-chrome-the-overview-and-the-backdrop.md`
    for the Phase 2.5 shared palette setter; `0308-a-tab-bar-pads-rounds-and-runs-down-a-side.md`
    for the Phase 2.4 side bars/padding/corner radius; `0307-a-tab-bar-attaches-separates-and-colours-its-slots.md`
    for the attach/gap and tab-bar colour table; `0306-tab-overflow-scrolls-or-shrinks-the-strip.md`
@@ -755,14 +767,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D309 and this plan document are
-   committed; at the time of writing D309 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D312 and this plan document are
+   committed; at the time of writing D312 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D309 is the latest existing number; the next is
-   D310), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D312 is the latest existing number; the next is
+   D313), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -770,9 +782,9 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 3.1 layout options that only need arithmetic (dwindle preserve-split/
-   new-toward-cursor, master position/new-on-top/new-becomes-master, scrolling centering
-   options).
+1. Phase 3.1 remaining layout options: global `:new-exits-fullscreen`,
+   `:client-maximize`, per-edge `:struts`; scrolling `:center-on-overview-select` and
+   `:scroll-step`; stacking `:drop-zones` is a feature gap until region placement exists.
 2. Phase 4.1–4.2 window rule matching and placement keys (settle rule merge semantics
    first).
 3. Phase 2.2 remaining renderer work: blur passes/noise/colour adjustments and

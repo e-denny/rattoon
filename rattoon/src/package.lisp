@@ -554,6 +554,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:layout-frame-rects
    #:layout-rectangles
    #:layout-insertion
+   #:layout-insertion-index
+   #:layout-split-placement
    #:layout-display
    #:layout-boundaries
    #:layout-types
@@ -576,10 +578,15 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:make-master-stack-layout
    #:master-count
    #:master-ratio
+   #:master-position
+   #:master-new-on-top
+   #:master-new-becomes-master
    ;; layouts: dwindle
    #:dwindle
    #:make-dwindle-layout
    #:dwindle-split-direction
+   #:dwindle-preserve-split
+   #:dwindle-new-toward-cursor
    ;; layouts: floating
    #:floating
    #:make-floating-layout
@@ -599,6 +606,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:scrolling-focused-frame
    #:scrolling-extent-presets
    #:scrolling-default-extent
+   #:scrolling-center-underfull-strip
+   #:scrolling-center-focused
    #:adjust-column-width
    ;; layouts: monocle
    #:monocle

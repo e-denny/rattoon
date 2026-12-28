@@ -173,19 +173,24 @@ DISPLAY of :SINGLE keeps showing the tiled frame the user was in."
 ;;; Clients joining and leaving
 ;;; ---------------------------------------------------------------------------
 
-(defun workspace-insert-frame (workspace frame &key target direction)
+(defun workspace-insert-frame (workspace frame &key target direction before)
   "Put FRAME into WORKSPACE beside TARGET and return FRAME.
 
 TARGET defaults to the last frame, which appends the new one in layout order.
-DIRECTION defaults to :ROW and only a layout that reads the tree (DWINDLE) cares."
+DIRECTION defaults to :ROW and only a layout that reads the tree (DWINDLE) cares.
+BEFORE places FRAME ahead of TARGET in layout order rather than after it."
   (let* ((tree (workspace-frames workspace))
-         (target (or target (container-last-frame tree))))
+         (target (or target (container-last-frame tree)))
+         (direction (or direction :row)))
     (setf (workspace-frames workspace)
           (if (eq tree target)
-              (make-frame-split tree frame :direction (or direction :row))
+              (if before
+                  (make-frame-split frame tree :direction direction)
+                  (make-frame-split tree frame :direction direction))
               (container-insert-frame tree frame
                                       :target target
-                                      :direction (or direction :row))))
+                                      :direction direction
+                                      :before before)))
     frame))
 
 (defparameter +floating-cascade-offset+ 32
@@ -353,9 +358,20 @@ without taking the keyboard."
                    (new-frame (make-frame)))
               (ecase (layout-insertion layout)
                 (:column
-                 (workspace-insert-frame workspace new-frame
-                                         :target (container-last-frame tree)
-                                         :direction :row))
+                 (let ((index (layout-insertion-index layout workspace)))
+                   (cond
+                     ((and index (zerop index))
+                      (workspace-insert-frame workspace new-frame
+                                              :target (first frames)
+                                              :direction :row :before t))
+                     ((and index (<= 0 index (length frames)))
+                      (workspace-insert-frame workspace new-frame
+                                              :target (nth (1- index) frames)
+                                              :direction :row))
+                     (t
+                      (workspace-insert-frame workspace new-frame
+                                              :target (container-last-frame tree)
+                                              :direction :row)))))
                 (:scroll
                  ;; A scrolling strip takes the newcomer as a column at the right, which
                  ;; is a :ROW split with the whole existing strip on one side; the
@@ -363,10 +379,12 @@ without taking the keyboard."
                  (setf (workspace-frames workspace)
                        (make-frame-split tree new-frame :direction :row)))
                 (:split
-                 (workspace-insert-frame
-                  workspace new-frame
-                  :target anchor
-                  :direction (dwindle-split-direction tree anchor)))
+                 (multiple-value-bind (direction before)
+                     (layout-split-placement layout workspace anchor)
+                   (workspace-insert-frame workspace new-frame
+                                           :target anchor
+                                           :direction direction
+                                           :before before)))
                 (:float
                  (let ((rect (workspace-region-rect workspace)))
                    (setf (frame-rect new-frame)

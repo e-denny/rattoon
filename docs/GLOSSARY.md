@@ -434,6 +434,14 @@ _Avoid_: tiler, tiling manager, window manager
 A line inside a **Group**'s arrangement that a pointer drag can move to change a frame's share; a **Layout** reports only the lines it will honour.
 _Avoid_: divider (when the draggable line is meant)
 
+**Master position**:
+The `:master` **Layout** option `:position` placing the master column `:left` (the default), `:right` or `:center`, where `:center` splits the stack into two equal side columns with the extra frame on the right; `:new-on-top` and `:new-becomes-master` decide where a new frame joins the stack or master column.
+_Avoid_: master side, master alignment
+
+**Strip centring**:
+The `:scrolling` **Layout** options `:center-underfull-strip` (centre a strip that fits) and `:center-focused` (`:never`, `:always` or `:on-overflow`) that decide where the strip sits relative to its focused column.
+_Avoid_: scroll alignment, niri centring
+
 **Window rule**:
 A first-match rule, matched on app id or title, that assigns a new **Window** to a **Region**, **Group**, **Layout**, **Floating frame** or size on an **Output**; an optional reapply applies it to existing windows.
 _Avoid_: placement rule, rule (unqualified)
