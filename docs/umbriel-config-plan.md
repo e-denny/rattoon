@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-27).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-28).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -13,10 +13,14 @@ border ring, D303
 (`docs/adr/0303-corner-shape-is-a-renderer-and-decoration-property.md`) for
 `:corner-shape`, and D304
 (`docs/adr/0304-fullscreen-frames-fill-the-usable-area-under-an-opaque-fullscreen-policy.md`)
-for fullscreen layout and `:opaque-fullscreen`. Phase 2.2 is partially implemented
-and verified in D299 (`docs/adr/0299-blur-is-a-session-policy-with-a-master-switch.md`)
-for the global blur policy's `:enabled` and `:radius`; the other Umbriel blur keys remain
-deferred until the renderer and client blur protocol support them. Phase 2.3 is
+for fullscreen layout and `:opaque-fullscreen`. Phase 2.2 is complete: D299
+(`docs/adr/0299-blur-is-a-session-policy-with-a-master-switch.md`) implemented the
+global blur policy's `:enabled` and `:radius`, and D317
+(`docs/adr/0317-blur-renderer-controls-and-client-requested-blur.md`) added the
+`:client-requests`, `:optimized`, `:passes`, `:noise`, `:brightness`, `:contrast` and
+`:saturation` keys, the repeated-pass/adjusted renderer, and `ext_background_effect_v1`
+client-requested blur (`:optimized` is stored and forwarded; the single-scene renderer
+takes the live path for both values). Phase 2.3 is
 complete in D301 (`docs/adr/0301-shadow-switch-title-bar-modes-and-alignment.md`) for
 the shadow `:enabled` switch and `:shadow-softness` alias, the `:bar` `:negotiated` mode
 with Umbriel's `:on`/`:forced`/`:off` names, and `:title-align`, and in D316
@@ -32,8 +36,9 @@ in D306 (`docs/adr/0306-tab-overflow-scrolls-or-shrinks-the-strip.md`), `:attach
 (`docs/adr/0308-a-tab-bar-pads-rounds-and-runs-down-a-side.md`); the urgent
 tab-bar colours are refused until rattoon tracks urgency for hidden tabs. Phase 2.5
 (the shared colour setter) is implemented and verified in D309
-(`docs/adr/0309-one-palette-colours-chrome-the-overview-and-the-backdrop.md`); the
-remaining Phase 2 work is the blur renderer/protocol keys (2.2); D310 and D311 also
+(`docs/adr/0309-one-palette-colours-chrome-the-overview-and-the-backdrop.md`); D317
+(`docs/adr/0317-blur-renderer-controls-and-client-requested-blur.md`) completed the
+remaining Phase 2.2 blur renderer and client-request keys; D310 and D311 also
 landed the placeholder-chrome fix and the
 wallpaper-showing shipped frame backgrounds. Phase 3.1 (layout option extensions) is
 implemented through D313
@@ -245,7 +250,7 @@ rattoon does not have yet.
 | `appearance.corner_shape` (`smooth`/`circular`) | `:corner-shape :smooth`/`:circular` on `set-decoration`, rules and decoration nodes; both renderers | yes (D303; default `:circular`, unlike Umbriel's `smooth`) |
 | `appearance.drag_opacity` | `:drag-opacity` on move grabs (D298; default 1.0, resize drags not faded) | yes |
 | `appearance.opaque_fullscreen` | `:opaque-fullscreen` on `set-decoration`; fullscreen frames fill the usable area without chrome, with or without an opaque backdrop | yes (D304; default `nil`, unlike Umbriel's `true`) |
-| `appearance.blur.*` (`enabled`, `client_requests`, `optimized`, `passes`, `radius`, `noise`, `brightness`, `contrast`, `saturation`) | `set-blur :enabled :radius` owns the session blur policy and fallback radius; `set-decoration :blur` remains the per-frame override (D299) | partial; `:enabled` and `:radius` are implemented; `:client-requests`, `:optimized`, `:passes`, `:noise`, `:brightness`, `:contrast` and `:saturation` are refused until renderer/protocol support |
+| `appearance.blur.*` (`enabled`, `client_requests`, `optimized`, `passes`, `radius`, `noise`, `brightness`, `contrast`, `saturation`) | `set-blur` owns all nine keys; `set-decoration :blur` remains the per-frame override, the renderer repeats the kernel and applies noise/brightness/contrast/saturation, and `ext_background_effect_v1` exposes client-requested blur regions gated by `:enabled` and `:client-requests` (D299, D317) | yes; `:optimized` is stored and forwarded, but the current single-scene renderer takes the live backdrop path for both values |
 | `appearance.shadow.*` (`enabled`, `softness`, `offset_x`, `offset_y`) | `:shadow-enabled :shadow-blur` (`:shadow-softness`) `:shadow-colour :shadow-x :shadow-y` | yes (D301; defaults preserve rattoon's no-shadow-until-blur) |
 | `appearance.title_bar.mode` (`off`/`negotiated`/`on`/`forced`) | `:bar` `:auto` (`:on`), `:negotiated`, `:always` (`:forced`), `:never` (`:off`) | yes (D301) |
 | `appearance.title_bar.height/font` | `:bar-height :bar-font` | yes |
@@ -489,22 +494,32 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
    - [x] Tests added by D298: 3 in `wayland.test.rattoon` and 1 in `wayland.test.config`;
      targeted run 2 suites, 377 tests, 0 failed, 0 skipped.  Full suite and load/purity
      evidence are in ADR 0298.
-2. [ ] **Blur settings — PARTIAL (D299 for `:enabled` and `:radius`).**
+2. [x] **Blur settings — DONE (D299 for `:enabled` and `:radius`; D317 for renderer controls and client requests).**
    - [x] Extend the decoration/chrome configuration with a session blur policy setter
      `(set-blur :enabled BOOL :radius N)`; `:enabled` defaults true as a master switch
      and `:radius` defaults 0 as the fallback frame-backdrop radius.  A reload that omits
-     it restores the defaults.  Umbriel's other keys (`:client-requests`, `:optimized`,
-     `:passes`, `:noise`, `:brightness`, `:contrast`, `:saturation`) are **refused by
-     name**, not accepted and ignored, until the renderer and client blur protocol
-     support them.
+     it restores the defaults.  D317 adds `:client-requests`, `:optimized`, `:passes`
+     (0..8), `:noise` (0..1) and `:brightness`, `:contrast` and `:saturation` (0..2);
+     all are validated by name and reset on reload.
    - [x] Keep `set-decoration :blur N` and a rule's `:decoration '(:blur N)` working as
      per-frame overrides; a decoration with no `:blur` inherits the policy radius, and
      `:blur 0` turns blur off for that frame.
    - [x] The policy also gates the scratchpad backdrop blur; tests added in
      `wayland.test.config` (1) and `wayland.test.rattoon` (2) by D299 (ADR 0299).
-   - [ ] `:client-requests`, `:optimized`, `:passes`, `:noise`, `:brightness`, `:contrast`
-     and `:saturation` once renderer support exists (fixed kernel passes/noise and
-     colour adjustments; `ext-background-effect-v1` for client requests).
+   - [x] `:client-requests`, `:optimized`, `:passes`, `:noise`, `:brightness`, `:contrast`
+     and `:saturation` — DONE (D317, verified; ADR 0317).  The kernel repeats `:passes`
+     times and applies deterministic noise plus premultiplied brightness/contrast/
+     saturation in both renderers; the options reach frame backgrounds, the scratchpad
+     backdrop and client regions.  The server always registers
+     `ext_background_effect_manager_v1`, double-buffers one region per surface with
+     commit semantics, and `set-blur` drives its blur capability from `:enabled` and
+     `:client-requests`; client regions are clipped to the surface/rounded clip and
+     painted blurred before the client buffer.  `:optimized` is stored and forwarded,
+     with the live renderer path for both values as a documented limit.  Tests added
+     by D317: 2 in `wayland.test.render`, 6 in the new `wayland.test.background-effect`
+     suite, 1 in `wayland.test.rattoon`, plus extended assertions in
+     `wayland.test.config`; targeted run 4 suites, 530 tests, 0 failed, 0 skipped, and
+     full suite 59 suites, 1768 tests, 0 failed, 0 skipped (ADR 0317).
 3. [x] **Shadow and title bar — DONE (D301 for the shadow switch/softness alias and title-bar modes/alignment; D316 for buttons and their colour set).**
    - [x] **Shadow `:enabled` toggle and softness alias — DONE (D301, verified; ADR 0301).**
      `:shadow-enabled` (default true; NIL hides a shadow whose blur is positive) and
@@ -811,7 +826,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0316-title-bar-buttons-layout-hit-and-colours.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0317-blur-renderer-controls-and-client-requested-blur.md`
+   for the Phase 2.2 renderer controls and client blur requests; `docs/adr/0316-title-bar-buttons-layout-hit-and-colours.md`
    for the Phase 2.3 title-bar buttons and colour set; `docs/adr/0315-workspace-behaviour-and-named-workspace-declarations.md`
    for the Phase 3.3 workspace options and named declarations; `docs/adr/0314-tab-options-join-order-wrap-switch-and-middle-click.md`
    for the Phase 3.2 tabs options; `0313-global-layout-policy-fullscreen-exit-maximize-to-edges-struts-and-strip-panning.md`
@@ -826,18 +842,18 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for the Phase 2.1 corner shape; `0302-an-outer-border-ring-is-part-of-the-frames-inset.md`
    for the Phase 2.1 outer border; `0301-shadow-switch-title-bar-modes-and-alignment.md`
    for the Phase 2.3 shadow/title-bar subset and `:title-align`; `0299-blur-is-a-session-policy-with-a-master-switch.md`
-   for the Phase 2.2 blur subset; `0298-window-drag-opacity-and-server-side-decoration-preference.md`
+   for the Phase 2.2 blur master switch and radius; `0298-window-drag-opacity-and-server-side-decoration-preference.md`
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D316 and this plan document are
-   committed; at the time of writing D316 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D317 and this plan document are
+   committed; at the time of writing D317 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D316 is the latest existing number; the next is
-   D317), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D317 is the latest existing number; the next is
+   D318), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -848,8 +864,9 @@ Suggested next slices (small, testable, high value):
 1. Phase 4.1–4.2 window rule matching and placement keys (settle rule merge semantics
    first). Phase 3.1's stacking `:drop-zones` is a feature gap until region placement
    exists and the scrolling extent range above 1 remains open.
-2. Phase 2.2 remaining renderer work: blur passes/noise/colour adjustments and
-   `ext-background-effect-v1` client requests, only after the renderer seams are chosen.
+2. Later phases from the gap matrix (Phase 5 input/pointer/focus/cursor, Phase 6 key
+   binding model, Phase 7 scratchpads/overview/switcher, Phase 8 general/events/security
+   extras), each with its own ADR.
 
 Verification per slice:
 

@@ -1110,3 +1110,11 @@ reaching the wire."
 
 (defmethod wp-drm-lease-v1.finished ((object wp-drm-lease-v1))
   (send-event object +wp-drm-lease-v1-finished+))
+
+;;; ---------------------------------------------------------------------------
+;;; Background effect
+;;; ---------------------------------------------------------------------------
+
+(defmethod ext-background-effect-manager-v1.capabilities
+    ((manager ext-background-effect-manager-v1) flags)
+  (send-event manager +ext-background-effect-manager-v1-capabilities+ flags))

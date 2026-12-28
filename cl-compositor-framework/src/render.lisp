@@ -853,10 +853,91 @@ blur"."
         (values (loop for k from -4 to 4 collect (* k step))
                 +blur-kernel-weights+))))
 
-(defun blur-padding (radius)
-  "How many device pixels a blur of RADIUS reaches beyond the shape it samples."
+(defun blur-padding (radius &optional (passes 1))
+  "How many device pixels a blur of RADIUS reaches beyond the shape it samples.
+
+PASSES is how many times the kernel is applied; each pass reaches another four
+steps beyond the shape, so the footprint grows with it (D317)."
   (let ((step (blur-step radius)))
-    (* 4 step)))
+    (if (<= passes 0)
+        0
+        (* 4 step passes))))
+
+(defun blur-options-passes (options)
+  "The number of kernel passes in OPTIONS, defaulting to one.
+
+OPTIONS is a plist or NIL; zero means no blur even with a positive radius."
+  (max 0 (getf options :passes 1)))
+
+(defun blur-options-noise (options)
+  "The deterministic noise amount in OPTIONS, defaulting to zero."
+  (let ((value (getf options :noise 0)))
+    (max 0.0 (min 1.0 (float value 1d0)))))
+
+(defun blur-options-brightness (options)
+  "The brightness multiplier in OPTIONS, defaulting to one."
+  (let ((value (getf options :brightness 1)))
+    (max 0.0 (min 2.0 (float value 1d0)))))
+
+(defun blur-options-contrast (options)
+  "The contrast multiplier in OPTIONS, defaulting to one."
+  (let ((value (getf options :contrast 1)))
+    (max 0.0 (min 2.0 (float value 1d0)))))
+
+(defun blur-options-saturation (options)
+  "The saturation multiplier in OPTIONS, defaulting to one."
+  (let ((value (getf options :saturation 1)))
+    (max 0.0 (min 2.0 (float value 1d0)))))
+
+(defun blur-options-optimized (options)
+  "Whether OPTIONS asks for the shared cached blur path, defaulting to true."
+  (getf options :optimized t))
+
+(defun blur-noise-sample (x y)
+  "A deterministic value in -1..1 for device pixel (X, Y).
+
+The same low-discrepancy arithmetic the GLES2 blur composite shader evaluates,
+so a noise scale produces the same texture of grain on both renderers without a
+per-frame random table (D317)."
+  (let* ((value (- (* x 0.7548776662466927d0) (* y 0.5698402909980532d0)))
+         (fractional (- value (floor value))))
+    (- (* 2.0d0 fractional) 1.0d0)))
+
+(defun adjust-blur-word (word x y options)
+  "Apply OPTIONS' colour adjustments and noise to premultiplied ARGB WORD at X, Y.
+
+The colour is kept premultiplied: BRIGHTNESS scales the channels, CONTRAST pivots
+around half the alpha, SATURATION mixes around the premultiplied luma, and NOISE
+adds a deterministic signed grain, all clamped to the alpha.  The identity
+settings return WORD unchanged, so a caller that passes no options keeps the
+previous blur bit for bit."
+  (let ((brightness (blur-options-brightness options))
+        (contrast (blur-options-contrast options))
+        (saturation (blur-options-saturation options))
+        (noise (blur-options-noise options)))
+    (if (and (= brightness 1d0) (= contrast 1d0) (= saturation 1d0) (= noise 0d0))
+        word
+        (let* ((alpha (float (ldb (byte 8 24) word) 1d0))
+               (red (* (float (ldb (byte 8 16) word) 1d0) brightness))
+               (green (* (float (ldb (byte 8 8) word) 1d0) brightness))
+               (blue (* (float (ldb (byte 8 0) word) 1d0) brightness)))
+          (setf red (+ (* (- red (* 0.5d0 alpha)) contrast) (* 0.5d0 alpha))
+                green (+ (* (- green (* 0.5d0 alpha)) contrast) (* 0.5d0 alpha))
+                blue (+ (* (- blue (* 0.5d0 alpha)) contrast) (* 0.5d0 alpha)))
+          (let ((luma (+ (* 0.2126d0 red) (* 0.7152d0 green) (* 0.0722d0 blue))))
+            (setf red (+ luma (* (- red luma) saturation))
+                  green (+ luma (* (- green luma) saturation))
+                  blue (+ luma (* (- blue luma) saturation))))
+          (let ((delta (* noise 255.0d0 (blur-noise-sample x y))))
+            (incf red delta)
+            (incf green delta)
+            (incf blue delta))
+          (flet ((channel (value)
+                   (max 0 (min (round alpha) (round value)))))
+            (logior (ash (round alpha) 24)
+                    (ash (channel red) 16)
+                    (ash (channel green) 8)
+                    (channel blue)))))))
 
 (defun scale-colour-opacity (argb opacity)
   "ARGB premultiplied by OPACITY, a number from 0 to 1.
@@ -1089,20 +1170,23 @@ as for FILL-RECT.
 Returns true when it drew."))
 
 (defgeneric blur-backdrop (target x y width height radius blur
-                           &key corner-shape)
+                           &key corner-shape options)
   (:documentation
    "Blur what is already drawn under the shape X, Y, WIDTH, HEIGHT of TARGET.
 
 RADIUS is the shape's rounded-corner radius and BLUR the blur radius, both in device
 pixels, and CORNER-SHAPE selects plain arcs or smooth corners as for
-FILL-ROUNDED-RECT.  The pixels inside the rounded shape are replaced by a blurred
-copy of the
+FILL-ROUNDED-RECT.  OPTIONS is a plist carrying :PASSES (default 1, zero disables
+blur), :NOISE, :BRIGHTNESS, :CONTRAST and :SATURATION, and :OPTIMIZED; the default
+identity values preserve the single-pass blur (D317).  The pixels inside the rounded
+shape are replaced by a blurred copy of the
 target as it stood before the call, and pixels outside it are left alone.  The caller
 has already set TARGET's clip, so a damaged or covered region is not written outside its
 clip.  A renderer without an offscreen pass does nothing, which leaves the backdrop sharp
 rather than refusing to draw the window on top of it.")
-  (:method (target x y width height radius blur &key (corner-shape :circular))
-    (declare (ignore target x y width height radius blur corner-shape))
+  (:method (target x y width height radius blur
+            &key (corner-shape :circular) options)
+    (declare (ignore target x y width height radius blur corner-shape options))
     nil))
 
 (defgeneric fill-shadow-rect (target x y width height radius blur argb

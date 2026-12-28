@@ -66,6 +66,7 @@
     wayland.test.output-management
     wayland.test.color-management
     wayland.test.tearing-control
+    wayland.test.background-effect
     wayland.test.pointer-constraints
     wayland.test.pointer-gestures
     wayland.test.touch

@@ -442,9 +442,17 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 
 ;;; Blur is a session policy: ENABLED is a master switch for every backdrop blur, and
 ;;; RADIUS is the radius a frame uses when its decoration does not name :blur (so
-;;; SET-DECORATION :blur is still the per-frame override).  The other Umbriel blur keys
-;;; -- passes, noise and colour adjustments -- are not supported yet (D299).
+;;; SET-DECORATION :blur is still the per-frame override).  CLIENT-REQUESTS honors
+;;; ext_background_effect_v1 regions, OPTIMIZED asks for the shared cached path,
+;;; PASSES (0..8) is the separable kernel pass count, NOISE (0..1) adds deterministic
+;;; grain, and BRIGHTNESS, CONTRAST and SATURATION (0..2) adjust the blurred colour.
+;;; The defaults preserve the previous single-pass unadjusted blur:
+;;;   :client-requests t :optimized t :passes 1 :noise 0
+;;;   :brightness 1 :contrast 1 :saturation 1
 (set-blur :enabled t :radius 12)
+;;; Tune the renderer or ignore client blur requests:
+;;; (set-blur :passes 2 :noise 0.02 :brightness 0.9 :contrast 0.9 :saturation 1.1)
+;;; (set-blur :client-requests nil)
 
 ;;; Motion: every event has its own table, inheriting :duration and :curve from the
 ;;; top level.  Curves are a built-in name, a cubic Bézier (four numbers), a spring

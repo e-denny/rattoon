@@ -61,6 +61,7 @@ Not a libwayland-server binding: the wire format and the object model are ours."
                (:file "src/cursor-shape")
                (:file "src/color-management")
                (:file "src/tearing-control")
+               (:file "src/background-effect")
                (:file "src/sync-drm")
                ;; DRM lease protocol: one lease device per DRM node, connectors
                ;; offered for lease, the request and lease objects.  The DRM calls

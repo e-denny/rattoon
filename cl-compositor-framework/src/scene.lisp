@@ -133,7 +133,14 @@ node."))
    ;; :CIRCULAR (the default) or :SMOOTH for those corner arcs; the frame's
    ;; decoration decides it so a clipped client corner matches its border (D303).
    (clip-corner-shape :initarg :clip-corner-shape :initform :circular
-                      :accessor buffer-node-clip-corner-shape))
+                      :accessor buffer-node-clip-corner-shape)
+   ;; A client-requested backdrop blur radius in layout pixels and the renderer
+   ;; options that go with it.  Zero (the default) leaves the backdrop sharp; a
+   ;; positive radius blurs the surface's committed ext_background_effect_v1
+   ;; region before the client's pixels are composited (D317).
+   (blur :initarg :blur :initform 0 :accessor buffer-node-blur)
+   (blur-options :initarg :blur-options :initform nil
+                 :accessor buffer-node-blur-options))
   (:documentation
    "A mapped wl_surface, drawn from whatever buffer it currently has.
 
@@ -162,6 +169,10 @@ around it belongs to the client's decoration and not to the window."))
    ;; pixels already drawn under its shape are blurred.  Zero leaves the backdrop
    ;; sharp, which is the default and costs a renderer with no blur path nothing.
    (blur :initarg :blur :initform 0 :accessor rect-node-blur)
+   ;; The blur's passes, noise and colour adjustments; NIL is the identity settings
+   ;; (one pass, no noise, unit brightness/contrast/saturation).
+   (blur-options :initarg :blur-options :initform nil
+                 :accessor rect-node-blur-options)
    ;; A mesh, when set, bends the shape over its grid the same way a snapshot's
    ;; mesh bends its pixels.  Drag physics gives a frame's background and border
    ;; the client's lattice so the chrome deforms with the window it surrounds
@@ -321,6 +332,7 @@ Returns the node."
 
 (defun make-rect-node (width height color &key (radius 0) (thickness 0)
                                                     (blur 0)
+                                                    (blur-options nil)
                                                     (corner-shape :circular))
   "Return a RECT-NODE: a WIDTH x HEIGHT shape in COLOR.
 
@@ -332,6 +344,7 @@ it, which is a border.  BLUR, when positive, blurs the backdrop under the shape 
 filling it, in layout pixels.  Returns the node."
   (make-instance 'rect-node :width width :height height :color color
                             :radius radius :thickness thickness :blur blur
+                            :blur-options blur-options
                             :corner-shape corner-shape))
 
 (defun make-shadow-node (width height color &key (radius 0) (blur 0)
@@ -992,6 +1005,10 @@ treats it as \"no surface takes this input\" rather than as a window."
   (corner-shape :circular)
   ;; A backdrop blur radius in device pixels, or a shadow's soft falloff.
   (blur 0)
+  ;; The blur's passes/noise/colour-adjustment options and, for a buffer item, the
+  ;; device rectangles of the surface's client-requested blur region.
+  (blur-options nil)
+  (blur-region nil)
   ;; The node's effective opacity for this frame, from 0 to 1.
   (opacity 1.0)
   ;; A named effect for this item's picture and how strongly to apply it, or NIL
@@ -1054,6 +1071,8 @@ bitmap, which colour."
         (draw-item-thickness item)
         (draw-item-corner-shape item)
         (draw-item-blur item)
+        (draw-item-blur-options item)
+        (draw-item-blur-region item)
         (draw-item-opacity item)
         (draw-item-effect item)
         (draw-item-effect-progress item)
@@ -1324,7 +1343,31 @@ the destination's coordinates."
                                            (scale-length layout-height scale)))))
                        (append base device-radii)))))
                (clip-bounds (or clip (and rounded-clip (subseq rounded-clip 0 4))))
-               (viewport-clip clip-bounds))
+               (viewport-clip clip-bounds)
+               (blur-radius (scale-radius (buffer-node-blur node) scale))
+               (blur-options (buffer-node-blur-options node))
+               (blur-region
+                 (when (and (plusp blur-radius)
+                            (srv:surface-background-effect-region surface))
+                   (let* ((rects
+                            (loop for rect in (srv:surface-background-effect-region surface)
+                                  for mapped = (surface-local-rect-to-device
+                                                rect origin-x origin-y scale
+                                                layout-width layout-height)
+                                  when (and (plusp (third mapped))
+                                            (plusp (fourth mapped)))
+                                    collect mapped))
+                          (clipped
+                            (if clip-bounds
+                                (loop for rect in rects
+                                      for overlap = (rect-overlap rect clip-bounds)
+                                      when (and (plusp (third overlap))
+                                                (plusp (fourth overlap)))
+                                        collect overlap)
+                                rects)))
+                     (if rounded-clip
+                         (rounded-clip-opaque-rects clipped rounded-clip corner-shape)
+                         clipped)))))
           (when source
             (destructuring-bind (source-x source-y source-width source-height) source
               (let ((x-scale (/ layout-width source-width))
@@ -1368,6 +1411,9 @@ the destination's coordinates."
            :viewport-clip viewport-clip
            :clip-rounded rounded-clip
            :corner-shape corner-shape
+           :blur blur-radius
+           :blur-options blur-options
+           :blur-region blur-region
            :color-transform color-transform
            :opaque (if (and (>= opacity 1) (= scale-x 1.0) (= scale-y 1.0))
                        (let ((rects (opaque-rects-from-surface surface origin-x origin-y scale)))
@@ -1672,6 +1718,7 @@ a window on another workspace is exactly what an overlay is for."
                 (thickness (scale-radius (rect-node-thickness node) scale))
                 (corner-shape (rect-node-corner-shape node))
                 (blur (scale-radius (rect-node-blur node) scale))
+                (blur-options (rect-node-blur-options node))
                 (x0 (scale-coordinate x scale))
                 (y0 (scale-coordinate y scale))
                 (w (max 1 (round (* (scale-length (node-width node) scale) node-sx))))
@@ -1690,6 +1737,7 @@ a window on another workspace is exactly what an overlay is for."
                           :x bx :y by :width bw :height bh
                           :source-width w :source-height h
                           :colour colour :radius radius :thickness thickness :blur blur
+                          :blur-options blur-options
                           :corner-shape corner-shape
                           :opacity effective-opacity
                           :mesh transformed
@@ -1700,6 +1748,7 @@ a window on another workspace is exactly what an overlay is for."
                       :kind :rect
                       :x x0 :y y0 :width w :height h
                       :colour colour :radius radius :thickness thickness :blur blur
+                      :blur-options blur-options
                       :corner-shape corner-shape
                       :opacity effective-opacity
                       ;; A rectangle with a translucent colour hides nothing; an
@@ -1837,6 +1886,9 @@ is the single-output case and allocates nothing."
             (draw-item-damage item) (mapcar #'shift (draw-item-damage item))
             (draw-item-viewport-clip item) (let ((clip (draw-item-viewport-clip item)))
                                             (and clip (shift clip)))
+            (draw-item-blur-region item)
+            (let ((rects (draw-item-blur-region item)))
+              (and rects (mapcar #'shift rects)))
             (draw-item-clip-rounded item)
             (let ((clip (draw-item-clip-rounded item)))
               (and clip
@@ -1943,18 +1995,24 @@ fresh pixels rather than the previous frame's blurred result.  Returns INTO."
       (let ((before (render:region-area into))
             (changed nil))
         (dolist (item items)
-          (when (and (eq (draw-item-kind item) :rect)
-                     (plusp (draw-item-blur item)))
-            (let* ((pad (render:blur-padding (draw-item-blur item)))
-                   (x (- (draw-item-x item) pad))
-                   (y (- (draw-item-y item) pad))
-                   (w (+ (draw-item-width item) (* 2 pad)))
-                   (h (+ (draw-item-height item) (* 2 pad))))
-              (render:region-copy scratch into)
-              (render:region-intersect-rect scratch scratch x y w h)
-              (unless (render:region-empty-p scratch)
-                (render:region-add-box into (list x y w h))
-                (setf changed t)))))
+          (when (and (member (draw-item-kind item) '(:rect :buffer))
+                     (plusp (draw-item-blur item))
+                     (plusp (render:blur-options-passes (draw-item-blur-options item))))
+            (let* ((passes (render:blur-options-passes (draw-item-blur-options item)))
+                   (pad (render:blur-padding (draw-item-blur item) passes))
+                   (shapes (if (eq (draw-item-kind item) :rect)
+                               (list (list (draw-item-x item) (draw-item-y item)
+                                           (draw-item-width item) (draw-item-height item)))
+                               (draw-item-blur-region item))))
+              (dolist (shape shapes)
+                (destructuring-bind (sx sy sw sh) shape
+                  (let ((x (- sx pad)) (y (- sy pad))
+                        (w (+ sw (* 2 pad))) (h (+ sh (* 2 pad))))
+                    (render:region-copy scratch into)
+                    (render:region-intersect-rect scratch scratch x y w h)
+                    (unless (render:region-empty-p scratch)
+                      (render:region-add-box into (list x y w h))
+                      (setf changed t))))))))
         (when (or (not changed)
                   (= before (render:region-area into)))
           (return into))))))
@@ -2171,6 +2229,12 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
     (when (plusp opacity)
       (let ((drew (ecase (draw-item-kind item)
         (:buffer
+         (let ((blur (draw-item-blur item)))
+           (when (plusp blur)
+             (dolist (rect (draw-item-blur-region item))
+               (destructuring-bind (x y width height) rect
+                 (render:blur-backdrop target x y width height 0 blur
+                                       :options (draw-item-blur-options item))))))
          (render:composite-buffer target (draw-item-buffer item)
                                   :x (draw-item-x item)
                                   :y (draw-item-y item)
@@ -2190,7 +2254,8 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
                                    (draw-item-width item) (draw-item-height item)
                                    (draw-item-radius item)
                                    (draw-item-blur item)
-                                   :corner-shape (draw-item-corner-shape item)))
+                                   :corner-shape (draw-item-corner-shape item)
+                                   :options (draw-item-blur-options item)))
            (if mesh
                (render:fill-rounded-rect-mesh
                 target

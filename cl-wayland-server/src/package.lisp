@@ -577,6 +577,18 @@ transitions and error replies the protocol requires.")
                 #:+wp-tearing-control-manager-v1-error-tearing-control-exists+
                 #:+wp-tearing-control-v1-presentation-hint-vsync+
                 #:+wp-tearing-control-v1-presentation-hint-async+)
+  ;; Client-requested background blur (ext_background_effect_v1): one manager per
+  ;; connection and one double-buffered region per surface.  The state machine
+  ;; lives in BACKGROUND-EFFECT.LISP.
+  (:import-from #:ext-background-effect-v1
+                #:ext-background-effect-manager-v1.destroy
+                #:ext-background-effect-manager-v1.get-background-effect
+                #:ext-background-effect-manager-v1.capabilities
+                #:ext-background-effect-surface-v1.destroy
+                #:ext-background-effect-surface-v1.set-blur-region
+                #:+ext-background-effect-manager-v1-capabilities+
+                #:+ext-background-effect-manager-v1-error-background-effect-exists+
+                #:+ext-background-effect-surface-v1-error-surface-destroyed+)
   ;; DRM leasing: the lease device, connector offers, requests and leases.  The
   ;; protocol state machine lives in DRM-LEASE.LISP.
   ;; Client security contexts: sandbox listener setup and metadata.  The state
@@ -2117,6 +2129,25 @@ transitions and error replies the protocol requires.")
    #:surface-tearing-commit
    #:forget-surface-tearing-control
    #:+tearing-control-version+
+   ;; Background effect: the manager, its per-surface objects, the committed blur
+   ;; region a compositor reads, and the capability bits it advertises.
+   #:ext-background-effect-manager-v1
+   #:ext-background-effect-surface-v1
+   #:ext-background-effect-manager-v1-objects
+   #:ext-background-effect-surface-v1-manager
+   #:ext-background-effect-surface-v1-surface
+   #:surface-background-effect
+   #:surface-background-effect-region
+   #:surface-pending-background-effect-region
+   #:surface-background-effect-region-pending-p
+   #:display-background-effect-managers
+   #:display-background-effect-capabilities
+   #:add-background-effect-manager-global
+   #:set-background-effect-capabilities
+   #:surface-background-effect-commit
+   #:forget-surface-background-effect
+   #:+background-effect-version+
+   #:+background-effect-capability-blur+
    ;; Client security contexts: the manager global, the context record and
    ;; the metadata accessors a compositor or log line reads.
    #:+security-context-version+

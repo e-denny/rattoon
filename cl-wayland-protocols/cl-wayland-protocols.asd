@@ -39,6 +39,8 @@ system is written by hand."
           :components ((:wayland-protocol "fractional-scale-v1")))
          (:module "ext-session-lock"
           :components ((:wayland-protocol "ext-session-lock-v1")))
+         (:module "ext-background-effect"
+          :components ((:wayland-protocol "ext-background-effect-v1")))
          (:module "xdg-activation"
           :components ((:wayland-protocol "xdg-activation-v1")))
          (:module "color-management"

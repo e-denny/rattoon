@@ -232,6 +232,14 @@ it came from.  NIL disables the watchdog log.")
    ;; The zwlr_output_manager_v1 resources bound to this display, so an output
    ;; change made by the compositor reaches every display configuration client.
    (output-managers :initform nil :accessor display-output-managers)
+   ;; The ext_background_effect_manager_v1 resources bound to this display and
+   ;; the blur capability bits they are told about.  The capability is
+   ;; compositor policy, not protocol state, so the display holds it where a
+   ;; policy change can reach every bound manager (D317).
+   (background-effect-managers :initform nil
+                               :accessor display-background-effect-managers)
+   (background-effect-capabilities :initform 0
+                                   :accessor display-background-effect-capabilities)
    ;; The compositor serving this display, when there is one.  A display is
    ;; created before the compositor object that drives it, so the link is filled
    ;; in afterwards; it exists so a protocol request that names no surface -- a
@@ -550,6 +558,18 @@ output can change while a client is bound to it."))
                               :accessor surface-pending-presentation-hint)
    (presentation-hint-pending-p :initform nil
                                 :accessor surface-presentation-hint-pending-p)
+   ;; Background effect (ext_background_effect_surface_v1): the one object this
+   ;; surface may have, the committed blur region (a list of surface-local
+   ;; rectangles or NIL), and the pending copy that the next commit applies.
+   ;; The region is snapshotted when set, because the client may destroy its
+   ;; wl_region immediately (D317).
+   (background-effect :initform nil :accessor surface-background-effect)
+   (background-effect-region :initform nil
+                             :accessor surface-background-effect-region)
+   (pending-background-effect-region :initform nil
+                                     :accessor surface-pending-background-effect-region)
+   (background-effect-region-pending-p :initform nil
+                                       :accessor surface-background-effect-region-pending-p)
    ;; Explicit synchronization (wp_linux_drm_syncobj_v1): the one surface object
    ;; this surface may have, its double-buffered acquire and release points,
    ;; and the points belonging to the current commit.  A point is a timeline
@@ -2038,6 +2058,33 @@ get_image_description turns one back into a wp_image_description_v1."))
 ;;; ---------------------------------------------------------------------------
 ;;; Tearing control
 ;;;
+;;; ext_background_effect_manager_v1 and ext_background_effect_surface_v1.  The
+;;; protocol state machine lives in BACKGROUND-EFFECT.LISP; the surface owns the
+;;; blur region because it is double-buffered with the surface's other state.
+;;; ---------------------------------------------------------------------------
+
+(defclass ext-background-effect-manager-v1 (resource)
+  ((objects :initform nil
+            :accessor ext-background-effect-manager-v1-objects))
+  (:documentation
+   "ext_background_effect_manager_v1: the global that makes per-surface blur objects.
+
+The manager remembers the objects it made so destroying it can unlink them; the
+objects and their blur regions survive, as the protocol requires."))
+
+(defclass ext-background-effect-surface-v1 (resource)
+  ((manager :initarg :manager :initform nil
+            :accessor ext-background-effect-surface-v1-manager)
+   (surface :initarg :surface :initform nil
+            :accessor ext-background-effect-surface-v1-surface))
+  (:documentation
+   "ext_background_effect_surface_v1: one surface's requested blur region.
+
+SURFACE is NIL once the wl_surface dies or the object is destroyed, which makes
+the object inert; the region itself lives on the surface's double-buffered
+slots."))
+
+;;; ---------------------------------------------------------------------------
 ;;; wp_tearing_control_manager_v1 and wp_tearing_control_v1.  The protocol state
 ;;; machine lives in TEARING-CONTROL.LISP; the surface owns the hint because it
 ;;; is double-buffered with the surface's other state.

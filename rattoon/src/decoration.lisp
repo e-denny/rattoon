@@ -457,21 +457,45 @@ one key changes that key and leaves the rest of the frame's chrome as the (decor
 ;;; ---------------------------------------------------------------------------
 
 (defstruct (blur-settings (:constructor %make-blur-settings))
-  "The session's blur policy: its master switch and the fallback radius.
+  "The session's blur policy: the master switch, radius, renderer controls and
+client-request switch.
 
 ENABLED is the master switch: NIL turns every backdrop blur off, including one a
-decoration names explicitly.  RADIUS is the radius in layout pixels a frame draws its
-backdrop blur with when its decoration does not set :blur; zero leaves the backdrop
-sharp.  The remaining Umbriel blur controls -- passes, noise, colour adjustments and
-client-requested blur -- need renderer or protocol work and are refused by SET-BLUR
-until those seams exist."
+decoration names explicitly and one a client requested.  RADIUS is the radius in
+layout pixels a frame draws its backdrop blur with when its decoration does not set
+:blur.  CLIENT-REQUESTS controls whether ext_background_effect_v1 requests are
+honored, OPTIMIZED selects the shared cached blur path the renderer will use when it
+has one, PASSES is how many separable kernel passes run, and NOISE, BRIGHTNESS,
+CONTRAST and SATURATION are the blurred backdrop's post-processing controls.  The
+defaults reproduce rattoon's previous single-pass, unadjusted blur (D317)."
   (enabled t)
-  (radius 0))
+  (radius 0)
+  (client-requests t)
+  (optimized t)
+  (passes 1)
+  (noise 0.0d0)
+  (brightness 1.0d0)
+  (contrast 1.0d0)
+  (saturation 1.0d0))
 
 (setf (documentation 'blur-settings-enabled 'function)
       "Whether the session's blur policy lets backdrop blur draw."
       (documentation 'blur-settings-radius 'function)
-      "The radius in layout pixels a frame draws its backdrop blur with when its decoration names none.")
+      "The radius in layout pixels a frame draws its backdrop blur with when its decoration names none."
+      (documentation 'blur-settings-client-requests 'function)
+      "Whether client-requested ext_background_effect_v1 blur regions are honored."
+      (documentation 'blur-settings-optimized 'function)
+      "Whether the session asks for the renderer's shared cached blur path."
+      (documentation 'blur-settings-passes 'function)
+      "How many separable kernel passes the blur runs, from 0 to 8."
+      (documentation 'blur-settings-noise 'function)
+      "The deterministic noise overlay amount in the blurred backdrop, 0 to 1."
+      (documentation 'blur-settings-brightness 'function)
+      "The blurred backdrop's brightness multiplier, 0 to 2."
+      (documentation 'blur-settings-contrast 'function)
+      "The blurred backdrop's contrast multiplier, 0 to 2."
+      (documentation 'blur-settings-saturation 'function)
+      "The blurred backdrop's saturation multiplier, 0 to 2.")
 
 (defun blur-settings-of (compositor)
   "COMPOSITOR's BLUR-SETTINGS, creating the defaults on first use.
@@ -492,10 +516,92 @@ the policy enabled; only an explicit :ENABLED NIL turns it off."
     (if settings (blur-settings-enabled settings) t)))
 
 (defun check-blur-radius (value option)
-  "VALUE as a non-negative blur radius in layout pixels, or an error naming OPTION."
-  (unless (and (realp value) (not (minusp value)))
-    (error "~A must be a non-negative number of layout pixels, not ~S" option value))
+  "VALUE as a blur radius in layout pixels from 0 to 100, or an error naming OPTION."
+  (unless (and (realp value) (<= 0 value 100))
+    (error "~A must be a number of layout pixels from 0 to 100, not ~S" option value))
   value)
+
+(defun check-blur-range (value low high option)
+  "VALUE as a real number from LOW to HIGH inclusive, or an error naming OPTION."
+  (unless (and (realp value) (<= low value high))
+    (error "~A must be a number from ~A to ~A, not ~S" option low high value))
+  (float value 1d0))
+
+(defun check-blur-passes (value option)
+  "VALUE as an integer from 0 to 8 blur passes, or an error naming OPTION."
+  (unless (and (integerp value) (<= 0 value 8))
+    (error "~A must be an integer from 0 to 8, not ~S" option value))
+  value)
+
+(defun blur-render-options (compositor)
+  "COMPOSITOR's blur renderer controls as the plist CF.RENDER reads.
+
+The values come from the session blur policy, or its defaults when SET-BLUR was
+never called.  Sharing one plist between the frame background, the scratchpad
+backdrop and a client-requested region is what makes all three draw the same blur
+for a given session (D317)."
+  (let ((settings (blur-settings-of compositor)))
+    (if settings
+        (list :passes (blur-settings-passes settings)
+              :noise (blur-settings-noise settings)
+              :brightness (blur-settings-brightness settings)
+              :contrast (blur-settings-contrast settings)
+              :saturation (blur-settings-saturation settings)
+              :optimized (blur-settings-optimized settings))
+        (list :passes 1 :noise 0.0d0 :brightness 1.0d0 :contrast 1.0d0
+              :saturation 1.0d0 :optimized t))))
+
+(defun blur-client-capabilities (compositor)
+  "The ext_background_effect capability bits COMPOSITOR's policy advertises.
+
+The blur capability is offered only while the master switch is on and
+:CLIENT-REQUESTS allows honoring client regions (D317)."
+  (let ((settings (blur-settings-of compositor)))
+    (if (and settings
+             (blur-settings-enabled settings)
+             (blur-settings-client-requests settings))
+        srv:+background-effect-capability-blur+
+        0)))
+
+(defun sync-blur-capabilities (compositor)
+  "Tell COMPOSITOR's display whether client-requested blur is currently allowed."
+  (when (and compositor (typep compositor 'cf:compositor))
+    (let ((display (cf:compositor-display compositor)))
+      (when display
+        (srv:set-background-effect-capabilities display
+                                                 (blur-client-capabilities compositor)))))
+  compositor)
+
+(defun sync-surface-client-blur (compositor surface)
+  "Apply COMPOSITOR's blur policy to SURFACE's scene node for client requests.
+
+The server owns the surface's committed ext_background_effect_v1 region; this
+puts the session radius and renderer options on the buffer node when both the
+master switch and :CLIENT-REQUESTS allow it, and zero otherwise.  A surface with
+no node yet is left alone.  Returns SURFACE."
+  (let ((node (and surface (cf:surface-scene-node surface))))
+    (when (typep node 'scene:buffer-node)
+      (let ((settings (blur-settings-of compositor)))
+        (if (and settings
+                 (blur-settings-enabled settings)
+                 (blur-settings-client-requests settings))
+            (let ((radius (max 0 (blur-settings-radius settings))))
+              (setf (scene:buffer-node-blur node) radius
+                    (scene:buffer-node-blur-options node)
+                    (and (plusp radius) (blur-render-options compositor))))
+            (setf (scene:buffer-node-blur node) 0
+                  (scene:buffer-node-blur-options node) nil)))))
+  surface)
+
+(defun sync-all-surface-client-blur (compositor)
+  "Refresh every surface's client blur state from COMPOSITOR's current policy.
+
+Called from APPLY-LAYOUT so a SET-BLUR change or a reload re-evaluates regions
+already committed by clients, not only future commits (D317)."
+  (when (and compositor (typep compositor 'cf:compositor))
+    (dolist (surface (cf:compositor-surfaces compositor))
+      (sync-surface-client-blur compositor surface)))
+  compositor)
 
 (defun effective-blur-radius (compositor decoration)
   "The backdrop blur radius COMPOSITOR draws DECORATION's frame background with.
@@ -1558,14 +1664,15 @@ what the person sees.  Returns NODES."
 (defun set-decoration-rect (node x y width height colour visible &key (radius 0)
                                                                       (thickness 0)
                                                                       (blur 0)
+                                                                      (blur-options nil)
                                                                       (corner-shape :circular))
   "Draw NODE as a shape at X, Y, WIDTH, HEIGHT in COLOUR, or hide it.
 
 RADIUS rounds the corners, CORNER-SHAPE makes them :CIRCULAR or :SMOOTH, THICKNESS
 strokes the outline rather than filling it, and BLUR frosts the backdrop under the
-shape before it is filled.  The same function draws a frame's background and its
-border.  WIDTH and HEIGHT are at least one pixel, because a node with no size has
-nothing to draw.  Returns NODE."
+shape before it is filled, with BLUR-OPTIONS carrying the passes and adjustments.
+The same function draws a frame's background and its border.  WIDTH and HEIGHT are
+at least one pixel, because a node with no size has nothing to draw.  Returns NODE."
   (scene:set-node-position node x y)
   (scene:set-node-size node (max 1 width) (max 1 height))
   (setf (scene:rect-node-color node) colour
@@ -1573,6 +1680,7 @@ nothing to draw.  Returns NODE."
         (scene:rect-node-corner-shape node) corner-shape
         (scene:rect-node-thickness node) thickness
         (scene:rect-node-blur node) blur
+        (scene:rect-node-blur-options node) blur-options
         (scene:node-visible-p node) (and visible t))
   node)
 
@@ -1884,7 +1992,9 @@ FRAME."
                          (and on-screen-p background-visible)
                          :radius radius
                          :corner-shape corner-shape
-                         :blur background-blur)
+                         :blur background-blur
+                         :blur-options (and (plusp background-blur)
+                                            (blur-render-options compositor)))
     (let* ((outside (decoration-bar-outside-p decoration))
            (bar-gap-colour (decoration-tab-bar-gap decoration))
            (bar-fill-colour (if (and tabs bar-gap-colour)
@@ -2278,35 +2388,61 @@ converted to the renderer's premultiplied value here."
 (defun set-blur (&rest options)
   "Set the session's blur policy and return the plist now in force.
 
-OPTIONS are :ENABLED, a master switch that NIL turns every backdrop blur off (default
-true), and :RADIUS, the non-negative radius in layout pixels a frame draws its
-backdrop blur with when its decoration does not name :BLUR (default zero, no blur).
-SET-DECORATION :BLUR and a window rule's :DECORATION :BLUR remain the per-frame
-override and :BLUR 0 turns blur off for that frame.  An omitted key keeps its previous
-value; BEGIN-CONFIGURATION resets both before a reload.
+OPTIONS are :ENABLED (master switch, default true), :RADIUS (0 to 100 layout
+pixels a frame draws its backdrop blur with when its decoration does not name
+:BLUR, default zero), (:CLIENT-REQUESTS (honor ext_background_effect_v1 regions,
+default true), :OPTIMIZED (ask the renderer for its shared cached blur path,
+default true; the current single-scene renderer takes the live path for either
+value), :PASSES (0 to 8 separable kernel passes, default 1), :NOISE (0 to 1
+deterministic grain, default 0) and :BRIGHTNESS, :CONTRAST and :SATURATION (0 to
+2 multipliers, default 1).  SET-DECORATION :BLUR and a window rule's
+:DECORATION :BLUR remain the per-frame override and :BLUR 0 turns blur off for
+that frame.  An omitted key keeps its previous value; BEGIN-CONFIGURATION resets
+every option before a reload.
 
-Umbriel's other blur keys -- :CLIENT-REQUESTS, :OPTIMIZED, :PASSES, :NOISE,
-:BRIGHTNESS, :CONTRAST and :SATURATION -- need renderer or protocol support rattoon
-does not have yet, so they are refused rather than accepted and ignored.
-
-    (set-blur :enabled t :radius 12)"
+    (set-blur :enabled t :radius 12 :passes 2 :noise 0.02)"
   (let* ((compositor (config-compositor))
          (settings (blur-settings-of compositor))
          (enabled (blur-settings-enabled settings))
          (radius (blur-settings-radius settings))
+         (client-requests (blur-settings-client-requests settings))
+         (optimized (blur-settings-optimized settings))
+         (passes (blur-settings-passes settings))
+         (noise (blur-settings-noise settings))
+         (brightness (blur-settings-brightness settings))
+         (contrast (blur-settings-contrast settings))
+         (saturation (blur-settings-saturation settings))
          (unknown '()))
     (loop for (key value) on options by #'cddr
           do (case key
                (:enabled (setf enabled (and value t)))
                (:radius (setf radius (check-blur-radius value ":radius")))
+               (:client-requests (setf client-requests (and value t)))
+               (:optimized (setf optimized (and value t)))
+               (:passes (setf passes (check-blur-passes value ":passes")))
+               (:noise (setf noise (check-blur-range value 0 1 ":noise")))
+               (:brightness (setf brightness
+                                  (check-blur-range value 0 2 ":brightness")))
+               (:contrast (setf contrast (check-blur-range value 0 2 ":contrast")))
+               (:saturation (setf saturation
+                                  (check-blur-range value 0 2 ":saturation")))
                (otherwise (push key unknown))))
     (when unknown
-      (error "unknown or unsupported blur option~P ~S; SET-BLUR takes :enabled and :radius"
+      (error "unknown blur option~P ~S; SET-BLUR takes :enabled, :radius, :client-requests, :optimized, :passes, :noise, :brightness, :contrast and :saturation"
              (length unknown) (nreverse unknown)))
     (setf (blur-settings-enabled settings) enabled
-          (blur-settings-radius settings) radius)
+          (blur-settings-radius settings) radius
+          (blur-settings-client-requests settings) client-requests
+          (blur-settings-optimized settings) optimized
+          (blur-settings-passes settings) passes
+          (blur-settings-noise settings) noise
+          (blur-settings-brightness settings) brightness
+          (blur-settings-contrast settings) contrast
+          (blur-settings-saturation settings) saturation)
     (apply-layout compositor)
-    (list :enabled enabled :radius radius)))
+    (list :enabled enabled :radius radius :client-requests client-requests
+          :optimized optimized :passes passes :noise noise
+          :brightness brightness :contrast contrast :saturation saturation)))
 
 (defun config-colour-value (value key &key optional)
   "VALUE as a palette colour for KEY, or an error naming the option.

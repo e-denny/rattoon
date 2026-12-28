@@ -370,6 +370,8 @@ instead of recomputing the geometry.  COMPOSITOR defaults to *COMPOSITOR*.  Retu
 COMPOSITOR and the arrangement."
   (when *animate-layout-changes*
     (cancel-layout-animations compositor))
+  (sync-blur-capabilities compositor)
+  (sync-all-surface-client-blur compositor)
   (let ((before (and *animate-layout-changes* (capture-visible-frame-rects compositor))))
     (let ((arrangement (settle-screen compositor)))
       (when before

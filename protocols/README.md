@@ -40,7 +40,7 @@ protocols/
 └── wlr-protocols/unstable/          layer-shell, screencopy, foreign-toplevel, …
 ```
 
-69 XML files, 214 interfaces.
+70 XML files, 216 interfaces.
 
 ## How they are consumed
 

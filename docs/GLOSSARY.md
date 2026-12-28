@@ -491,8 +491,12 @@ The `:drag-opacity` factor between 0 and 1 that multiplies a **Window**'s restin
 _Avoid_: move opacity, drag alpha
 
 **Blur policy**:
-The session-wide blur settings `SET-BLUR` owns — the `:enabled` master switch and the `:radius` a **Frame** draws its backdrop blur with when its **Decoration** does not name `:blur`; the decoration's own value overrides the radius, zero included.
+The session-wide blur settings `SET-BLUR` owns — the `:enabled` master switch, the `:radius` a **Frame** draws its backdrop blur with when its **Decoration** does not name `:blur` (the decoration's own value overrides the radius, zero included), the `:client-requests` switch that gates **Background effect** regions, the `:optimized` request for the renderer's shared cached path, and the `:passes`, `:noise`, `:brightness`, `:contrast` and `:saturation` renderer controls (D299, D317).
 _Avoid_: blur config, blur table
+
+**Background effect**:
+A client's `ext_background_effect_v1` request naming a surface-local region whose backdrop should be blurred; the server double-buffers the region with the surface's commit, and the compositor applies the session blur radius and renderer controls only while the policy allows client requests (D317).
+_Avoid_: client blur config, blur protocol (unqualified)
 
 **Title bar mode**:
 The `:bar` setting that decides when a **Frame** draws a title bar: `:auto` (`:on`) follows the client's decoration preference and draws when none is known, `:negotiated` draws only after server-side decoration negotiation, `:always` (`:forced`) draws regardless of the client, and `:never` (`:off`) hides it.

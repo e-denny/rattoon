@@ -183,6 +183,13 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:compositor-blur-settings
    #:blur-settings-enabled
    #:blur-settings-radius
+   #:blur-settings-client-requests
+   #:blur-settings-optimized
+   #:blur-settings-passes
+   #:blur-settings-noise
+   #:blur-settings-brightness
+   #:blur-settings-contrast
+   #:blur-settings-saturation
    #:set-animations
    #:define-curve
    #:define-effect

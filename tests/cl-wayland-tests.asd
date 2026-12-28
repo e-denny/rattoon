@@ -80,6 +80,7 @@
                              (:file "output-management")
                              (:file "color-management")
                              (:file "tearing-control")
+                             (:file "background-effect")
                              (:file "pointer-constraints")
                              (:file "pointer-gestures")
                              (:file "touch")

@@ -505,13 +505,18 @@ minimum keeps an event that asked for :BLUR t visible when no radius was configu
          (dim (event-dim compositor :scratchpad)))
     (when (plusp dim)
       (cancel-animation compositor :scratchpad-backdrop)
-      (unless existing
-        (setf existing (scene:make-rect-node (region-width region) (region-height region)
-                                             (scratchpad-backdrop-colour compositor)
-                                             :blur (scratchpad-backdrop-blur compositor)))
-        (setf (scene:node-hit-test-p existing) nil))
-      (setf (scene:rect-node-color existing) (scratchpad-backdrop-colour compositor)
-            (scene:rect-node-blur existing) (scratchpad-backdrop-blur compositor))
+      (let ((blur (scratchpad-backdrop-blur compositor)))
+        (unless existing
+          (setf existing (scene:make-rect-node (region-width region) (region-height region)
+                                               (scratchpad-backdrop-colour compositor)
+                                               :blur blur
+                                               :blur-options (and (plusp blur)
+                                                                  (blur-render-options compositor)))
+                (scene:node-hit-test-p existing) nil))
+        (setf (scene:rect-node-color existing) (scratchpad-backdrop-colour compositor)
+              (scene:rect-node-blur existing) blur
+              (scene:rect-node-blur-options existing)
+              (and (plusp blur) (blur-render-options compositor))))
       (let ((anchor (cf:surface-scene-node window)))
         (scene:scene-place-node-below scene existing :below anchor
                                       :x (region-x region) :y (region-y region))

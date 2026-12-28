@@ -458,6 +458,7 @@ Makes COMPOSITOR *COMPOSITOR* and returns it."
     (when (and state-file restore-workspace)
       (restore-state compositor))
     (install-keybindings compositor)
+    (sync-blur-capabilities compositor)
     (setf *compositor* compositor)))
 
 (defun make-rattoon (&key (width 1280) (height 800) (scale 1) (workspace-count 9)
@@ -2634,7 +2635,9 @@ wears the active colours and, in a scrolling strip, the columns are laid out aro
   (let* ((seat (cf:compositor-seat compositor))
          (keyboard (and seat (srv:seat-keyboard-focus seat)))
          (front (first (cf:compositor-focus-stack compositor)))
-         (result (call-next-method))
+         (result (progn
+                   (sync-surface-client-blur compositor surface)
+                   (call-next-method)))
          (frame (window-frame surface compositor))
          (group (and frame (frame-workspace frame compositor)))
          (nodes (and frame (frame-decoration-nodes frame)))

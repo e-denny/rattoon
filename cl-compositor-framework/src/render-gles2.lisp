@@ -924,9 +924,31 @@ uniform float radius;
 uniform float opacity;
 uniform vec2 uv_origin;
 uniform vec2 uv_scale;
+uniform float blur_brightness;
+uniform float blur_contrast;
+uniform float blur_saturation;
+uniform float blur_noise;
+uniform vec2 blur_origin;
+
+float blur_noise_sample(vec2 p) {
+    float v = p.x * 0.7548776662 - p.y * 0.5698402910;
+    return fract(v) * 2.0 - 1.0;
+}
+
+vec4 apply_blur_effects(vec4 colour, vec2 pixel) {
+    float a = colour.a;
+    vec3 c = colour.rgb * blur_brightness;
+    c = (c - vec3(0.5 * a)) * blur_contrast + vec3(0.5 * a);
+    float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = vec3(luma) + (c - vec3(luma)) * blur_saturation;
+    c += vec3(blur_noise_sample(pixel) * blur_noise);
+    return vec4(clamp(c, vec3(0.0), vec3(a)), a);
+}
+
 void main() {
     vec2 uv = uv_origin + v_texcoord * uv_scale;
     vec4 colour = texture2D(texture_sampler, uv);
+    colour = apply_blur_effects(colour, floor(v_texcoord) + blur_origin);
     float r = min(max(radius, 0.0), min(size.x, size.y) * 0.5);
     float distance_inside = -rounded_shape_distance(v_texcoord - size * 0.5,
                                                     size * 0.5, r);
@@ -1013,6 +1035,11 @@ void main() {
   (uv-origin -1 :type fixnum)
   (uv-scale -1 :type fixnum)
   (blur -1 :type fixnum)
+  (blur-brightness -1 :type fixnum)
+  (blur-contrast -1 :type fixnum)
+  (blur-saturation -1 :type fixnum)
+  (blur-noise -1 :type fixnum)
+  (blur-origin -1 :type fixnum)
   ;; A named effect shader's 0..1 progress and the rectangle's logical size.
   (progress -1 :type fixnum)
   ;; The clipped texture program's destination local position attribute and rounded
@@ -1124,6 +1151,16 @@ signals GLES2-ERROR."
                    (program-uv-origin result) (%gl-get-uniform-location program "uv_origin")
                    (program-uv-scale result) (%gl-get-uniform-location program "uv_scale")
                    (program-blur result) (%gl-get-uniform-location program "blur")
+                   (program-blur-brightness result)
+                   (%gl-get-uniform-location program "blur_brightness")
+                   (program-blur-contrast result)
+                   (%gl-get-uniform-location program "blur_contrast")
+                   (program-blur-saturation result)
+                   (%gl-get-uniform-location program "blur_saturation")
+                   (program-blur-noise result)
+                   (%gl-get-uniform-location program "blur_noise")
+                   (program-blur-origin result)
+                   (%gl-get-uniform-location program "blur_origin")
                    (program-progress result)
                    (%gl-get-uniform-location program "progress")
                    (program-pixel-position result)
@@ -2855,7 +2892,8 @@ so the source rectangle and destination rectangle usually share coordinates."
     dest))
 
 (defun draw-blurred-backdrop (renderer target source left top width height
-                              dx dy radius &key (corner-shape :circular))
+                              dx dy radius &key (corner-shape :circular)
+                                                   options)
   "Composite SOURCE's rectangle into TARGET through a rounded mask.
 
 LEFT, TOP, WIDTH and HEIGHT are in SOURCE's device space, DX, DY the destination's
@@ -2893,6 +2931,21 @@ blended OVER so the antialiased edge keeps the pixels outside the shape."
       (%gl-uniform-2f (program-uv-scale program)
                       (/ 1.0 tw)
                       (if flip (- (/ 1.0 th)) (/ 1.0 th))))
+    (when (>= (program-blur-brightness program) 0)
+      (%gl-uniform-1f (program-blur-brightness program)
+                      (coerce (blur-options-brightness options) 'single-float)))
+    (when (>= (program-blur-contrast program) 0)
+      (%gl-uniform-1f (program-blur-contrast program)
+                      (coerce (blur-options-contrast options) 'single-float)))
+    (when (>= (program-blur-saturation program) 0)
+      (%gl-uniform-1f (program-blur-saturation program)
+                      (coerce (blur-options-saturation options) 'single-float)))
+    (when (>= (program-blur-noise program) 0)
+      (%gl-uniform-1f (program-blur-noise program)
+                      (coerce (blur-options-noise options) 'single-float)))
+    (when (>= (program-blur-origin program) 0)
+      (%gl-uniform-2f (program-blur-origin program)
+                      (coerce dx 'single-float) (coerce dy 'single-float)))
     (unwind-protect
          (call-with-clip
           target
@@ -2910,17 +2963,18 @@ blended OVER so the antialiased edge keeps the pixels outside the shape."
     target))
 
 (defmethod blur-backdrop ((target gles2-target) x y width height radius blur
-                          &key (corner-shape :circular))
+                          &key (corner-shape :circular) options)
   "Blur TARGET's pixels under the rounded shape X, Y, WIDTH, HEIGHT with BLUR.
 
-The backdrop is copied into an offscreen target, blurred horizontally and vertically
-with the seam's nine-tap kernel, and blended back through the rounded mask, so only
-the shape's pixels change and the caller's clip still bounds them.  Returns true when
-it drew."
-  (let ((step (blur-step blur)))
-    (when (and (plusp step) (plusp width) (plusp height))
+The backdrop is copied into an offscreen target and passed through OPTIONS' number
+of separable nine-tap passes, then adjusted and composited back through the rounded
+mask, so only the shape's pixels change and the caller's clip still bounds them.
+Returns true when it drew."
+  (let ((step (blur-step blur))
+        (passes (blur-options-passes options)))
+    (when (and (plusp step) (plusp passes) (plusp width) (plusp height))
       (let* ((renderer (target-renderer target))
-             (pad (* 4 step))
+             (pad (* 4 step passes))
              (tw (target-width target))
              (th (target-height target))
              (left (max 0 (- x pad)))
@@ -2935,24 +2989,20 @@ it drew."
                  (out-x (max 0 ix))
                  (out-y (max 0 iy))
                  (out-x2 (min cw (+ ix width)))
-                 (out-y2 (min ch (+ iy height)))
-                 (h-x out-x)
-                 (h-y (max 0 (- iy pad)))
-                 (h-x2 out-x2)
-                 (h-y2 (min ch (+ iy height pad))))
-            (when (and (< out-x out-x2) (< out-y out-y2)
-                       (< h-x h-x2) (< h-y h-y2))
+                 (out-y2 (min ch (+ iy height))))
+            (when (and (< out-x out-x2) (< out-y out-y2))
               (multiple-value-bind (a b) (ensure-blur-targets renderer cw ch)
                 (copy-target-rect-to-target renderer a target left top cw ch 0 0)
-                (draw-blur-pass renderer b a h-x h-y (- h-x2 h-x) (- h-y2 h-y)
-                                h-x h-y step 1.0 0.0)
-                (draw-blur-pass renderer a b out-x out-y (- out-x2 out-x)
-                                (- out-y2 out-y) out-x out-y step 0.0 1.0)
+                (dotimes (pass passes)
+                  (declare (ignore pass))
+                  (draw-blur-pass renderer b a 0 0 cw ch 0 0 step 1.0 0.0)
+                  (draw-blur-pass renderer a b 0 0 cw ch 0 0 step 0.0 1.0))
                 (draw-blurred-backdrop renderer target a out-x out-y
                                        (- out-x2 out-x) (- out-y2 out-y)
                                        (+ left out-x) (+ top out-y)
                                        (or radius 0)
-                                       :corner-shape corner-shape)
+                                       :corner-shape corner-shape
+                                       :options options)
                 t))))))))
 
 (defmethod fill-shadow-rect ((target gles2-target) x y width height radius blur argb

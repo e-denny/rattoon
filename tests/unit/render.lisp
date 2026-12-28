@@ -1374,6 +1374,72 @@ GUARD-LENGTH): GUARD names the page in front of the target and GUARD-LENGTH its 
                "the black strip inside the shape is softened"))
       (render:destroy-target target))))
 
+(deftest blur-passes-repeat-the-kernel-and-respect-the-pass-count
+  (let ((one (render:make-target 64 16))
+        (two (render:make-target 64 16)))
+    (unwind-protect
+         (progn
+           (dolist (target (list one two))
+             (render:fill-target target #xFF000000)
+             (render:fill-rect target 0 0 32 16 #xFFFFFFFF))
+           (ok (render:blur-backdrop one 0 0 64 16 0 8 :options '(:passes 1))
+               "a one-pass blur drew")
+           (ok (render:blur-backdrop two 0 0 64 16 0 8 :options '(:passes 2))
+               "a two-pass blur drew")
+           (ok (not (equal (render:target-pixel one 20 8)
+                           (render:target-pixel two 20 8)))
+               "a second pass spreads the edge farther than the first")
+           (ok (equal (render:target-pixel one 20 8) #xFFFFFFFF)
+               "one pass does not reach a pixel twelve away at radius eight")
+           (ok (not (equal (render:target-pixel two 20 8) #xFFFFFFFF))
+               "two passes do reach it")
+           (ok (= 16 (render:blur-padding 8 2))
+               "the padding covers both passes for damage expansion")
+           (ok (zerop (render:blur-padding 8 0))
+               "zero passes reaches nowhere")
+           (let ((before (render:target-pixel one 32 8)))
+             (ok (null (render:blur-backdrop one 0 0 64 16 0 8
+                                             :options '(:passes 0)))
+                 "zero passes draws no blur")
+             (ok (= before (render:target-pixel one 32 8))
+                 "and leaves the target unchanged")))
+      (render:destroy-target one)
+      (render:destroy-target two))))
+
+(deftest blur-adjustments-and-noise-change-the-blurred-colour-deterministically
+  (let ((target (render:make-target 16 16))
+        (second (render:make-target 16 16)))
+    (unwind-protect
+         (flet ((draw (destination options)
+                  (render:fill-target destination #xFF404040)
+                  (render:blur-backdrop destination 0 0 16 16 0 4 :options options)
+                  (render:target-pixel destination 8 8)))
+           (let ((plain (draw target nil)))
+             (ok (= #xFF404040 plain)
+                 "the identity options keep a uniform background bit for bit")
+             (ok (> (ldb (byte 8 16) (draw target '(:brightness 1.5)))
+                    (ldb (byte 8 16) plain))
+                 "brightness above one brightens the blurred colour")
+             (ok (< (ldb (byte 8 16) (draw target '(:contrast 2)))
+                    (ldb (byte 8 16) plain))
+                 "contrast above one pushes a dark blurred colour darker")
+             (let ((grey (draw target '(:saturation 0))))
+               (ok (and (= (ldb (byte 8 16) grey) (ldb (byte 8 8) grey))
+                        (= (ldb (byte 8 8) grey) (ldb (byte 8 0) grey)))
+                   (format nil "zero saturation makes the three channels equal, got ~8,'0X"
+                           grey)))
+             (let ((first (draw target '(:noise 0.5)))
+                   (again (draw second '(:noise 0.5))))
+               (ok (= first again)
+                   (format nil "noise is deterministic for the same pixel: ~8,'0X vs ~8,'0X"
+                           first again))
+               (ok (not (= first plain))
+                   "and a positive noise amount changes the colour")
+               (ok (= 255 (ldb (byte 8 24) first))
+                   "while keeping premultiplied alpha" ))))
+      (render:destroy-target target)
+      (render:destroy-target second))))
+
 (deftest a-shadow-is-soft-outside-the-shape-and-fades-to-nothing
   (let ((target (render:make-target 64 64)))
     (unwind-protect

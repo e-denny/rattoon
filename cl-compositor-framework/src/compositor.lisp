@@ -1115,6 +1115,10 @@ global stays at version 3 rather than naming a device that does not exist."
     ;; presentation, and the renderer/backend honours it when the surface's frame
     ;; fills the output and the card allows an async flip.
     (srv:add-tearing-control-manager-global display)
+    ;; Client-requested background blur: the manager is always offered, with its
+    ;; blur capability driven by the compositor's policy (D317).  A compositor with
+    ;; no blur policy leaves the capability at zero, so clients ask for nothing.
+    (srv:add-background-effect-manager-global display)
     ;; Pointer constraints: a client locks its pointer or confines it to a region of
     ;; one of its surfaces, and the state machine is the server's.  The framework's
     ;; pointer path freezes or clamps the scene cursor; relative motion shares the

@@ -1457,7 +1457,14 @@ windows show each window's own chrome and border (D249).
             :tab-bar-active-unfocused-text "#e8e8ea" ; its label
             :tab-bar-gap "#0d0d10")           ; between slots in a joined or framed bar
 
-(set-blur :enabled t :radius 12)        ; master switch and fallback frame radius
+(set-blur :enabled t :radius 12         ; master switch and fallback frame radius
+          :client-requests t            ; honor ext_background_effect_v1 regions
+          :optimized t                  ; request the shared cached path (currently live)
+          :passes 2                     ; 0..8 separable kernel passes
+          :noise 0.02                   ; 0..1 deterministic grain
+          :brightness 0.9               ; 0..2 colour multipliers
+          :contrast 0.9
+          :saturation 1.1)
 (set-colors :overview-background-tint "#101010"
             :overview-workspace-background "#1c1c1c"
             :overview-frame "#4a4a4a"
@@ -1651,19 +1658,29 @@ windows show each window's own chrome and border (D249).
   any other chrome key.  The frame needs a translucent background for the blur to be
   visible, and a translucent client multiplies its own alpha with the frame's: the
   shipped file uses `#1e1e1e33` so a kitty with `background_opacity 0.70` still shows
-  the wallpaper through both layers.  The GLES2 renderer blurs in two offscreen passes
-  and the reference renderer uses the same nine-tap kernel on the CPU, so a blur is
-  defined in pixels rather than per renderer.
-- **Blur policy.** `SET-BLUR` owns the session-wide switch and fallback radius:
-  `:enabled` (default true) is a master switch that NIL turns every backdrop blur off,
-  including one a frame's decoration names and the scratchpad backdrop, and `:radius`
-  (default 0, off) is the layout-pixel radius a frame uses when its decoration does not
-  name `:blur` (D299).  An explicit `:blur` on `SET-DECORATION` or a rule overrides the
-  radius, including zero.  A reload that omits `SET-BLUR` restores the defaults.
-  Umbriel's other blur keys — `:client-requests`, `:optimized`, `:passes`, `:noise`,
-  `:brightness`, `:contrast` and `:saturation` — are refused with an error naming the
-  key until the renderer and client blur protocol grow support; they are not accepted
-  and ignored.
+  the wallpaper through both layers.  Both renderers run the same separable nine-tap
+  kernel on the CPU and in GLES2, so a blur is defined in pixels rather than per
+  renderer; the kernel can be repeated `:passes` times and the result adjusted before
+  compositing (D317).
+- **Blur policy.** `SET-BLUR` owns the session-wide settings: `:enabled` (default
+  true) is a master switch that NIL turns every backdrop blur off, including one a
+  frame's decoration names, the scratchpad backdrop and client requests, and `:radius`
+  (default 0, off; 0..100) is the layout-pixel radius a frame uses when its decoration
+  does not name `:blur` (D299).  `:client-requests` (default true) honors
+  `ext_background_effect_v1` regions; the manager global is always advertised and its
+  blur capability is sent only while both `:enabled` and `:client-requests` allow it,
+  and reloads or `SET-BLUR` updates the capability for bound managers (D317).
+  `:passes` (0..8, default 1; zero disables blur), `:noise` (0..1, default 0),
+  `:brightness`, `:contrast` and `:saturation` (0..2, default 1) are the renderer
+  controls shared by frame backgrounds, the scratchpad backdrop and client-requested
+  regions; identity defaults reproduce the previous single-pass blur (D317).
+  `:optimized` (default true) is accepted and stored as the shared-cached-path request;
+  the current single-scene renderer draws the live backdrop for either value, because
+  it has no separate wallpaper-only source.  An explicit `:blur` on `SET-DECORATION` or
+  a rule still overrides the radius, including zero.  A reload that omits `SET-BLUR`
+  restores every default.  A client's blur region is clipped to its surface and rounded
+  clip, and a region removed with a null wl_region or by destroying the effect object
+  takes effect at the next commit.
 - **`:shadow-enabled`, `:shadow-blur` (`:shadow-softness`), `:shadow-colour`,
   `:shadow-x`, `:shadow-y`** draw a soft shadow under a frame that has a shown client,
   following the frame's rectangle and corner radius (D251).  `:shadow-enabled` defaults

@@ -85,6 +85,14 @@ a difference between two frames of one scene is a renderer's own bug.")
    #:blur-kernel
    #:blur-padding
    #:blur-step
+   #:blur-options-passes
+   #:blur-options-noise
+   #:blur-options-brightness
+   #:blur-options-contrast
+   #:blur-options-saturation
+   #:blur-options-optimized
+   #:blur-noise-sample
+   #:adjust-blur-word
    #:scale-colour-opacity
    #:renderer-begin-pass
    ;; Named effects: the shader/pixel registry and the post-processing pass
@@ -226,6 +234,8 @@ a difference between two frames of one scene is a renderer's own bug.")
                 #:blur-kernel
                 #:blur-padding
                 #:blur-step
+                #:blur-options-passes
+                #:adjust-blur-word
                 #:scale-colour-opacity
                 #:apply-effect
                 #:find-effect
@@ -319,6 +329,11 @@ picture is shown at.")
                 #:blur-kernel
                 #:blur-padding
                 #:blur-step
+                #:blur-options-passes
+                #:blur-options-noise
+                #:blur-options-brightness
+                #:blur-options-contrast
+                #:blur-options-saturation
                 #:scale-colour-opacity
                 #:renderer-begin-pass
                 #:apply-effect
@@ -671,6 +686,7 @@ the host's fonts.")
                 #:surface-image-description
                 #:color-description-srgb
                 #:surface-damage-since-frame
+                #:surface-background-effect-region
                 #:resource-destroyed-p)
   (:documentation
    "The scene graph: a retained node tree per output, hit testing, and the draw list
@@ -743,6 +759,8 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:draw-item-thickness
    #:draw-item-corner-shape
    #:draw-item-blur
+   #:draw-item-blur-options
+   #:draw-item-blur-region
    #:draw-item-opacity
    #:draw-item-buffer
    ;; The sampler this item uses (:nearest or :bilinear), chosen for the output scale
@@ -781,6 +799,8 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:buffer-node-clip
    #:buffer-node-clip-radii
    #:buffer-node-clip-corner-shape
+   #:buffer-node-blur
+   #:buffer-node-blur-options
    #:rect-node
    #:make-rect-node
    #:rect-node-color
@@ -788,6 +808,7 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:rect-node-corner-shape
    #:rect-node-thickness
    #:rect-node-blur
+   #:rect-node-blur-options
    #:shadow-node
    #:make-shadow-node
    #:shadow-node-colour

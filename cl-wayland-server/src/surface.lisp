@@ -67,6 +67,17 @@ that never spoke the colour management protocol.  Returns NIL.")
     (declare (ignore surface))
     nil))
 
+(defgeneric surface-background-effect-commit (surface)
+  (:documentation
+   "Apply SURFACE's pending ext_background_effect_v1 blur region, if any.
+
+Called from wl_surface.commit after the new buffer is current and before
+SURFACE-COMMITTED, so the next frame reads the region the client just committed.
+The default returns NIL.")
+  (:method (surface)
+    (declare (ignore surface))
+    nil))
+
 (defgeneric surface-tearing-commit (surface)
   (:documentation
    "Apply SURFACE's pending wp_tearing_control_v1 presentation hint, if any.
@@ -696,6 +707,7 @@ SURFACE."
       (surface-shell-committed shell surface damage))
     (surface-viewport-commit surface)
     (surface-color-commit surface)
+    (surface-background-effect-commit surface)
     (surface-tearing-commit surface)
     (surface-pointer-constraint-commit surface)
     ;; Text-input version 2 applies a committed cursor rectangle on the focused

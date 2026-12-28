@@ -1449,80 +1449,114 @@ falls off over BLUR pixels outside the outline.  Returns true when it drew."
                                 (round blue divisor)))))
 
 (defmethod blur-backdrop ((target pixman-target) x y width height radius blur
-                          &key (corner-shape :circular))
+                          &key (corner-shape :circular) options)
   "Blur the pixels already in TARGET under the shape X, Y, WIDTH, HEIGHT.
 
 The shape's rounded corners follow RADIUS and CORNER-SHAPE and the blur follows BLUR,
-both in device pixels.  The kernel is the seam's nine-tap separable one, so a frosted
-frame computes the same shadow and blur the GPU renderer does.  The result is
-composited through the shape's mask with OVER, which replaces opaque screen pixels
-exactly and keeps the target's clip.  Returns true when it drew."
-  (let ((step (blur-step blur)))
-    (when (and (plusp step) (plusp width) (plusp height))
-      (let* ((pad (* 4 step))
+both in device pixels.  OPTIONS carries the kernel pass count, noise and colour
+multipliers; the identity defaults reproduce the single-pass blur.  Each pass applies
+the seam's nine-tap separable kernel, and the adjusted result is composited through
+the shape's mask with OVER, which replaces opaque screen pixels exactly and keeps the
+target's clip.  Returns true when it drew."
+  (let ((step (blur-step blur))
+        (passes (blur-options-passes options)))
+    (when (and (plusp step) (plusp passes) (plusp width) (plusp height))
+      (let* ((pad (* 4 step passes))
+             (region-width (+ width (* 2 pad)))
+             (region-height (+ height (* 2 pad)))
+             (current (make-array (* region-width region-height)
+                                  :element-type '(unsigned-byte 32)
+                                  :initial-element 0))
+             (scratch (make-array (* region-width region-height)
+                                  :element-type '(unsigned-byte 32)
+                                  :initial-element 0))
              (offsets (loop for k from -4 to 4 collect (* k step)))
              (weights '(1 8 28 56 70 56 28 8 1))
+             (left (- x pad))
+             (top (- y pad))
              (target-width (target-width target))
              (target-height (target-height target))
-             ;; Horizontal results need one row per output row plus the padding on
-             ;; either side, because the vertical pass reads across it.
-             (horizontal (make-array (* width (+ height (* 2 pad)))
-                                     :element-type '(unsigned-byte 32)
-                                     :initial-element 0))
              (result (make-array (* 4 width height)
                                  :element-type '(unsigned-byte 8)
-                                 :initial-element 0))
-             )
-        (flet ((clamp-x (xx) (max 0 (min (1- target-width) xx)))
-               (clamp-y (yy) (max 0 (min (1- target-height) yy))))
-          (loop for row from 0 below (+ height (* 2 pad))
-                for sy = (clamp-y (+ y (- row pad)))
-                do (loop for px from 0 below width
-                         for sx = (clamp-x (+ px x))
-                         do (setf (aref horizontal (+ (* row width) px))
-                                  (blend-weighted-words
-                                   (loop for offset in offsets
-                                         collect (target-word target
-                                                              (clamp-x (+ sx offset)) sy))
-                                   weights 256))))
-          (loop for row from 0 below height
-                do (loop for px from 0 below width
-                         for word = (blend-weighted-words
+                                 :initial-element 0)))
+        (labels ((clamp-target-x (xx) (max 0 (min (1- target-width) xx)))
+                 (clamp-target-y (yy) (max 0 (min (1- target-height) yy)))
+                 (clamp-region-x (xx)
+                   (max 0 (min (1- region-width) xx)))
+                 (clamp-region-y (yy)
+                   (max 0 (min (1- region-height) yy))))
+          (loop for row below region-height
+                for sy = (clamp-target-y (+ top row))
+                for row-base = (* row region-width)
+                do (loop for column below region-width
+                         for sx = (clamp-target-x (+ left column))
+                         do (setf (aref current (+ row-base column))
+                                  (target-word target sx sy))))
+          (dotimes (pass passes)
+            (declare (ignore pass))
+            (loop for row below region-height
+                  for row-base = (* row region-width)
+                  do (loop for column below region-width
+                           do (setf (aref scratch (+ row-base column))
+                                    (blend-weighted-words
                                      (loop for offset in offsets
-                                           collect (aref horizontal
-                                                         (+ (* (+ row offset pad) width)
-                                                            px)))
-                                     weights 256)
-                         for base = (* 4 (+ (* row width) px))
+                                           for index = (clamp-region-x
+                                                        (+ column offset))
+                                           collect (aref current
+                                                         (+ row-base index)))
+                                     weights 256))))
+            (loop for row below region-height
+                  for row-base = (* row region-width)
+                  do (loop for column below region-width
+                           for word = (blend-weighted-words
+                                       (loop for offset in offsets
+                                             for index = (clamp-region-y
+                                                          (+ row offset))
+                                             collect (aref scratch
+                                                           (+ (* index region-width)
+                                                              column)))
+                                       weights 256)
+                           do (setf (aref current (+ row-base column)) word))))
+          (loop for row below height
+                for src-row = (+ pad row)
+                for global-y = (+ y row)
+                for row-base = (* src-row region-width)
+                do (loop for column below width
+                         for src-column = (+ pad column)
+                         for global-x = (+ x column)
+                         for word = (adjust-blur-word
+                                     (aref current (+ row-base src-column))
+                                     global-x global-y options)
+                         for base = (* 4 (+ (* row width) column))
                          do (setf (aref result base) (blur-channel word 0)
                                   (aref result (+ base 1)) (blur-channel word 8)
                                   (aref result (+ base 2)) (blur-channel word 16)
-                                  (aref result (+ base 3)) (blur-channel word 24)))))
-        (cffi:with-pointer-to-vector-data (blurred result)
-          (let ((source (%create-bits +format-a8r8g8b8+ width height blurred
-                                      (* 4 width))))
-            (when (cffi:null-pointer-p source)
-              (return-from blur-backdrop nil))
-            (unwind-protect
-                 (if (and radius (plusp radius))
-                     (cffi:with-pointer-to-vector-data (mask-octets
-                                                        (rounded-mask
-                                                         (target-renderer target)
-                                                         width height radius 0
-                                                         corner-shape))
-                       (let ((mask (%create-bits +format-a8+ width height mask-octets
-                                                 (mask-stride width))))
-                         (when (cffi:null-pointer-p mask)
-                           (return-from blur-backdrop nil))
-                         (unwind-protect
-                              (%composite32 +op-over+ source mask
-                                            (target-image target)
-                                            0 0 0 0 x y width height)
-                           (%image-unref mask))))
-                     (%composite32 +op-over+ source (cffi:null-pointer)
-                                   (target-image target)
-                                   0 0 0 0 x y width height))
-              (%image-unref source))))
+                                  (aref result (+ base 3)) (blur-channel word 24))))
+          (cffi:with-pointer-to-vector-data (blurred result)
+            (let ((source (%create-bits +format-a8r8g8b8+ width height blurred
+                                        (* 4 width))))
+              (when (cffi:null-pointer-p source)
+                (return-from blur-backdrop nil))
+              (unwind-protect
+                   (if (and radius (plusp radius))
+                       (cffi:with-pointer-to-vector-data (mask-octets
+                                                          (rounded-mask
+                                                           (target-renderer target)
+                                                           width height radius 0
+                                                           corner-shape))
+                         (let ((mask (%create-bits +format-a8+ width height mask-octets
+                                                   (mask-stride width))))
+                           (when (cffi:null-pointer-p mask)
+                             (return-from blur-backdrop nil))
+                           (unwind-protect
+                                (%composite32 +op-over+ source mask
+                                              (target-image target)
+                                              0 0 0 0 x y width height)
+                             (%image-unref mask))))
+                       (%composite32 +op-over+ source (cffi:null-pointer)
+                                     (target-image target)
+                                     0 0 0 0 x y width height))
+                (%image-unref source)))))
         t))))
 
 ;;; ---------------------------------------------------------------------------
