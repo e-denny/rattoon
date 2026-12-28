@@ -37,7 +37,11 @@
 ;; :tearing gates a client's async presentation request (default t); :direct-scanout nil
 ;; makes the VT backend composite fullscreen clients instead of scanning them directly.
 ;; (configure-output "eDP-1" :vrr :fullscreen :tearing nil)
+;; The keyboard's XKB names are :rules, :model, :layout, :variant and :options (a list
+;; or a comma-separated string); :repeat-rate is keys per second and :repeat-delay the
+;; milliseconds before the first repeat.
 ;; (set-keyboard :layout "us" :variant "colemak" :repeat-rate 25 :repeat-delay 600)
+;; (set-keyboard :layout "us" :options '("compose:ralt" "caps:escape"))
 
 ;;; The pointer's picture.  The built-in shapes are 16 pixels; a bigger size is crisper on
 ;;; a large screen, and a theme draws the names X toolkits ask for from the files under
@@ -48,8 +52,9 @@
 
 ;;; The mouse.  Also commented out, because each device knows its own speed and direction:
 ;;; a touchpad scrolls with the content and a wheel keeps the wheel's direction unless this
-;;; says otherwise.  :accel-speed is libinput's -1 to 1 with 0 the device's own, and
-;;; :focus-delay is how long the pointer must rest before the keyboard follows it.
+;;; says otherwise.  :accel-speed is libinput's -1 to 1 with 0 the device's own,
+;;; :accel-profile is :adaptive or :flat, :natural-scroll chooses the scroll direction,
+;;; and :focus-delay is how long the pointer must rest before the keyboard follows it.
 ;;
 ;; (set-pointer :accel-speed 0.2 :accel-profile :adaptive :natural-scroll t
 ;;          :focus-follows-mouse t :focus-delay 0.15)
@@ -236,6 +241,8 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; to the environment the session inherited.
 (when (program-found-p "xwayland-satellite")
   (set-xwayland :enabled t))
+;; :command replaces the satellite program and its arguments.
+;; (set-xwayland :enabled t :command '("/usr/local/bin/xwayland-satellite"))
 
 ;;; The pointer gesture.  A modifier and the left button drag a floating window, resize it
 ;;; from an edge or corner, or move a region split's line; Super is the default, and a
@@ -273,17 +280,54 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; that does not say otherwise, and SET-WORKSPACE-LAYOUT gives one group its own rule.
 ;;; The gaps are the session's, so one line spaces every group that names none; a region
 ;;; or a group that wants its own says :gaps and :margin on its layout instead.
+;;; The six layouts are :master (:master-stack), :dwindle, :scrolling, :monocle,
+;;; :stacking (:tabbed) and :floating.  Every policy takes :gaps and :margin; master
+;;; also takes :master-count, :master-ratio, :position (:left, :right or :center),
+;;; :new-on-top and :new-becomes-master; dwindle takes :preserve-split and
+;;; :new-toward-cursor; scrolling takes :column-width, :extent-presets, :default-extent
+;;; (alias :default-extent-fraction), :center-underfull-strip, :center-focused
+;;; (:never, :always or :on-overflow), :center-on-overview-select and :scroll-step;
+;;; stacking takes :step.
 (set-gaps :width 8 :margin 8)
 (set-default-layout :master :master-count 1 :master-ratio 0.6)
+;; The options above, and the session-wide layout policy keys that ride on
+;; SET-DEFAULT-LAYOUT whatever layout a group runs: :new-exits-fullscreen (:tiled,
+;; :floating or :all, or a list of them, with nil off), :client-maximize (:column keeps
+;; the layout maximize, :edges fills the output's usable area) and :struts (signed
+;; :left :right :top :bottom logical pixels inside the layer-shell exclusive zones).
+;; (set-default-layout :master :position :center :new-on-top t :new-becomes-master t)
+;; (set-default-layout :dwindle :preserve-split t :new-toward-cursor t)
+;; (set-default-layout :scrolling :center-underfull-strip t :center-focused :on-overflow
+;;                     :center-on-overview-select t :scroll-step 60)
+;; (set-default-layout :master :new-exits-fullscreen :all :client-maximize :edges
+;;                     :struts '(:top 4 :bottom 4))
 ;;; Group 4 is a strip: a new column takes half the screen, and Super+r steps the
 ;;; focused one through a third, a half, two thirds and the whole of it.  A fixed
 ;;; :column-width in pixels is the other way to say how wide a column is.
 (set-workspace-layout "4" :scrolling :extent-presets '(1/3 1/2 2/3 1) :default-extent 1/2)
 (set-workspace-layout "5" :monocle)
-;;; Tab behaviour: :default-display :tabbed makes a new window join the active frame as
-;;; a tab instead of opening another column; :new-tab-position chooses where a joined
-;;; window sits in the stack; :wrap-focus nil stops tab cycling at the ends; and the two
-;;; pointer keys enable wheel-over-bar cycling and middle-click closing.
+;;; SET-WORKSPACE-LAYOUT accepts the same policy options for the one group it names.
+;; (set-workspace-layout "1" :master :position :right :new-on-top t)
+;; (set-workspace-layout "2" :dwindle :preserve-split t :new-toward-cursor t)
+;; (set-workspace-layout "3" :scrolling :center-focused :always :scroll-step 80)
+;; (set-workspace-layout "6" :stacking :step 32)
+;;; A screen can also be divided into regions.  DEFINE-REGION describes a leaf,
+;;; DEFINE-SPLIT joins two (nesting SPLIT for three or more), and SET-GROUP-LAYOUT
+;;; overrides one group's layout; the keys are :output, :grouping (:desktops or :tags),
+;;; :lifecycle (:fixed or :dynamic), :minimum, :groups, :workspace-count and :layout,
+;;; with layout options beside it.  One region is the whole screen, so these are omitted.
+;; (define-region "left"  :grouping :desktops :lifecycle :fixed :workspace-count 5
+;;                :layout :master :master-count 1)
+;; (define-region "right" :grouping :tags :lifecycle :dynamic :minimum 1
+;;                :groups '("code" "web" "chat" "media") :layout :dwindle)
+;; (define-split :row 1/2 "left" "right")
+;; (set-group-layout "left" "web" :layout :master :master-count 2)
+;;; Tab behaviour: :default-display :normal (the default) opens each window in its own
+;;; frame, :tabbed joins the focused frame as a tab; :new-tab-position :end (the default)
+;;; or :after-active places a joined tab in the stack; :wrap-focus defaults t and nil
+;;; stops tab cycling at the ends; :scroll-switches-tabs (default nil) cycles tabs with
+;;; a wheel notch over a frame's drawn bar; :middle-click-closes (default nil) asks a
+;;; tab's client to close when its slot is middle-clicked.
 ;; (set-tabs :default-display :tabbed :new-tab-position :after-active
 ;;           :wrap-focus nil :scroll-switches-tabs t :middle-click-closes t)
 
@@ -295,21 +339,35 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; wants.  :drag-opacity is the opacity while a move grab drags a floating window (one,
 ;;; the default, leaves it unchanged).
 (set-decoration :border-width 2
+            ;; :outer-border-width 2            ; second ring outside the border, part of the inset
+            ;; :outer-border-colour "#2a2a2a"   ; its colour for focused and unfocused frames
             :radius 6
-            ;; :corner-shape :smooth        ; smooth corners; :circular is the default
-            ;; :opaque-fullscreen t         ; fullscreen backdrop + ignore rule opacity
+            ;; :corner-shape :smooth            ; smooth corners; :circular is the default
+            ;; :opaque-fullscreen t             ; fullscreen backdrop + ignore rule opacity
+            ;; :client-side t                   ; expect clients to draw their own decorations
+            ;; :prefer-no-csd t                 ; ask clients to leave decorations to the compositor
             :border-active "#4c7899"
             :border-inactive "#2f343f"
             :background-active "#1e1e1e33"   ; translucent enough for the wallpaper to show
             :background-inactive "#18181833"
+            ;; :blur 12                         ; per-frame radius; nil follows SET-BLUR, 0 turns off
+            ;; :drag-opacity 0.75               ; opacity while a move grab drags a floating window
+            ;; :shadow-enabled t                ; nil hides the shadow (default t)
             :shadow-blur 20                   ; soft shadow under a frame with a client
+            ;; :shadow-softness 20              ; alias for :shadow-blur; :shadow-blur wins
             :shadow-colour "#00000080"
             :shadow-x 0
             :shadow-y 4
             ;; :title-format "{index}: {title}"  ; tab labels: {title}, {app_id}, {index}
+            ;; :title-align :left                ; :left, :center or :right
+            ;; :title-colour-active "#ffffff"
+            ;; :title-colour-inactive "#a0a0a0"
+            ;; :bar-font "Inter 10"              ; a Pango font description
             ;; :bar-position :top                ; :top, :bottom, :left or :right
             ;; :tab-bar-padding 4                ; label space at either end of a slot
             ;; :tab-bar-corner-radius -1         ; detached slot radius; -1 follows :radius
+            ;; :tab-max-width 220                ; widest a tab slot gets
+            ;; :tab-gap 2                        ; space between tab slots
             ;; :max-tabs 0                       ; scrolling strip shows at most N tabs
             ;; :overflow :shrink                 ; :shrink narrows slots, :scroll cycles
             ;; :visible nil                      ; hide every bar; tabs keep switching
@@ -330,13 +388,26 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; title-bar and tab-bar entries are the defaults SET-DECORATION starts from (an
 ;;; explicit key or a window rule still wins); the overview reads its colours from it;
 ;;; and :backdrop paints behind an opaque fullscreen window.  Values are colour strings
-;;; (CSS order: #RRGGBB or #RRGGBBAA) and the tab-bar table and :backdrop take nil.
-;;; Unknown keys and the urgent/button colours are refused by name (D309).
-;; (set-colors :text-primary "#e8e8ea" :text-muted "#8a8a92"
+;;; (CSS order: #RRGGBB or #RRGGBBAA); :backdrop and the tab-bar entries also take nil.
+;;; :background, :accent-primary and :accent-secondary are kept for surfaces rattoon
+;;; does not draw yet.  Unknown keys and the urgent/button colours are refused by name.
+;; (set-colors :background "#101014" :text-primary "#e8e8ea" :text-muted "#8a8a92"
+;;             :accent-primary "#7aa3ff" :accent-secondary "#4c7899"
+;;             :warning "#ffb000" :error "#ff5555" :insert-hint "#7aa3ff"
+;;             :backdrop "#00000080" :shadow "#00000080"
 ;;             :border-focused "#7aa3ff" :border-unfocused "#292933"
+;;             :border-outer "#2a2a2a"
 ;;             :overview-background-tint "#101010"
 ;;             :overview-workspace-background "#1c1c1c"
-;;             :overview-frame "#4a4a4a" :overview-badge "#3a5f8a")
+;;             :overview-frame "#4a4a4a" :overview-badge "#3a5f8a"
+;;             :title-bar-background "#1e1e24" :title-bar-text "#e8e8ea"
+;;             :title-bar-background-unfocused "#18181d"
+;;             :title-bar-text-unfocused "#8a8a92"
+;;             :tab-bar-background "#1a1a1f" :tab-bar-text "#8a8a92"
+;;             :tab-bar-active "#7aa3ff" :tab-bar-active-text "#141419"
+;;             :tab-bar-active-unfocused "#292933"
+;;             :tab-bar-active-unfocused-text "#e8e8ea"
+;;             :tab-bar-gap "#0d0d10")
 
 ;;; Blur is a session policy: ENABLED is a master switch for every backdrop blur, and
 ;;; RADIUS is the radius a frame uses when its decoration does not name :blur (so
@@ -347,7 +418,12 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; Motion: every event has its own table, inheriting :duration and :curve from the
 ;;; top level.  Curves are a built-in name, a cubic Bézier (four numbers), a spring
 ;;; (:spring damping stiffness), or a name DEFINE-CURVE registered.  Built-in
-;;; defaults are instant; this block is the starting point for a desktop.
+;;; defaults are instant; this block is the starting point for a desktop.  Every event
+;;; table takes :enabled, :duration and :curve plus its own extras: :style (:popin,
+;;; :zoom, :slide, :fade or :none; :workspaces also :reveal), :scale for :windows-in
+;;; and :windows-out, :workspace-curve for :overview, :dim and :blur for :scratchpad
+;;; and :dialogs, and :effect.  :easing is an alias for :curve; :workspace-duration
+;;; and :overview-duration are shortcuts for those tables' :duration.
 ;;;
 ;;; A transition can also name a shader effect with :effect on its table.  The shipped
 ;;; presets are :pixelate, :wave, :ripple and :swirl; a custom one is a GLES2
@@ -367,6 +443,9 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 (set-animations :enabled t
                 :duration 0.25
                 :curve :ease-out
+                ;; :easing :ease-out                 ; alias for :curve
+                ;; :workspace-duration 0.2           ; shortcut for :workspaces :duration
+                ;; :overview-duration 0.2            ; shortcut for :overview :duration
                 :windows-in '(:enabled t :style :popin :scale 0.5
                               :curve (:spring 1.0 900.0))
                 :windows-out '(:enabled t :style :popin :scale 0.8
@@ -392,11 +471,19 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 
 ;;; Where a few known programs belong.  A rule matches the application id or the title,
 ;;; the first match wins, and a rule is about the next window unless it says :reapply t.
+;;; A rule takes :app-id, :title, :output, :region, :workspace, :float, :size, :reapply,
+;;; :decoration, :layout (a layout name or a list with options), :opacity and any layout
+;;; option.  :size is "800x600" or (800 600) and belongs with :float t; :reapply t moves
+;;; the windows the rule already matches.
 ;;; A toolkit window that draws its own header bar and never negotiates
 ;;; zxdg_decoration_manager_v1 -- GTK does not -- shows that bar *and* this file's bar.
 ;;; :bar :never gives it the frame's border alone, so the window wears one title bar.
 ;;
 ;; (add-window-rule :app-id "pavucontrol" :decoration '(:bar :never))
+;; (add-window-rule :app-id "firefox" :workspace "2" :layout :master)
+;; (add-window-rule :title "Picture-in-Picture" :float t :size '(640 360))
+;; (add-window-rule :app-id "mpv" :output "HDMI-A-1" :opacity 0.9)
+;; (add-window-rule :app-id "spotify" :workspace "3" :reapply t)
 
 ;; kitty's translucent background comes from background_opacity in kitty.conf; the rule
 ;; frosts the wallpaper more strongly behind it than SET-BLUR's fallback radius does.
@@ -418,9 +505,12 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 (add-window-rule :app-id "gcr-prompter" :float t)
 
 ;;; Layers: the bar on top and smart-hidden for a fullscreen window, the wallpaper behind
-;;; everything.
+;;; everything.  A layer rule takes :namespace, :layer (:background, :bottom, :top or
+;;; :overlay), :output (a connector name, or omitted/"*" for every output), :exclusive
+;;; (:client honours the client's zone, :ignore draws over the layout) and :hide t.
 (add-layer-rule :namespace "waybar" :layer :top :hide t)
 (add-layer-rule :namespace "swaybg" :layer :background)
+;; (add-layer-rule :namespace "waybar" :layer :top :output "eDP-1" :exclusive :client)
 
 ;;; The idle policy: ask for a lock after five minutes and blank the screen after ten,
 ;;; the delays measured from the last input.  The lock program is an ext-session-lock
