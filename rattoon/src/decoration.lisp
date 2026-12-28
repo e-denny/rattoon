@@ -89,6 +89,16 @@ hides it -- and BAR-HEIGHT its height in layout pixels; BAR-FONT is the font des
 a shaped-text renderer reads, and the bitmap font draws the bar until one is present.
 TITLE-COLOUR-ACTIVE and TITLE-COLOUR-INACTIVE colour the text, and TITLE-ALIGN places
 it in its bar or tab slot, from :LEFT (the default), :CENTER or :RIGHT.
+BUTTON-POSITION puts the window buttons on the :RIGHT (the default) or :LEFT of a
+single-client bar; BUTTONS lists the kinds from the title outward (:MINIMIZE,
+:MAXIMIZE, :CLOSE) and defaults to NIL, preserving rattoon's previous buttonless bar
+where Umbriel draws all three.  BUTTON-SIZE (-1 follows the bar's thickness),
+BUTTON-GAP, BUTTON-PADDING (-1 matches the vertical centring space), and
+BUTTON-CORNER-RADIUS (-1 follows RADIUS) shape the buttons; BUTTON-GLYPH is :ALWAYS,
+:HOVER (the default, shown while hovered or pressed) or :NEVER, BUTTON-GLYPH-SIZE and
+BUTTON-GLYPH-STROKE shape the drawn symbol (-1 uses half the button and a twelfth of
+it), and BUTTON-BACKGROUND NIL leaves only the symbols.  The TITLE-BAR-* button colours
+paint the three button fills and their resting and hover symbols.
 TAB-MAX-WIDTH and TAB-GAP are the extent a tab strip uses, TAB-BAR-PADDING the space a
 label keeps from either end of its slot, TITLE-FORMAT is the template
 for a tab's label, MAX-TABS caps a scrolling strip (0 shows every tab) and OVERFLOW
@@ -137,6 +147,29 @@ opacity."
   (title-colour-active #xFFFFFFFF)
   (title-colour-inactive #xFFA0A0A0)
   (title-align :left)
+  ;; Title-bar buttons on a single-client frame.  BUTTONS is NIL by default so an omitted
+  ;; setting keeps rattoon's previous buttonless bar; Umbriel draws all three by default.
+  (button-position :right)
+  (buttons nil)
+  (button-size -1)
+  (button-gap 8)
+  (button-padding -1)
+  (button-corner-radius -1)
+  (button-glyph :hover)
+  (button-glyph-size -1)
+  (button-glyph-stroke -1)
+  (button-background t)
+  ;; [colors.title_bar] button and symbol colours; defaults are Umbriel's, used only
+  ;; once :BUTTONS puts a button on the bar.
+  (title-bar-close #xFFFF6B6B)
+  (title-bar-close-glyph #xFF141419)
+  (title-bar-close-glyph-hover #xFF141419)
+  (title-bar-maximize #xFF7AA3FF)
+  (title-bar-maximize-glyph #xFF141419)
+  (title-bar-maximize-glyph-hover #xFF141419)
+  (title-bar-minimize #xFFFFD166)
+  (title-bar-minimize-glyph #xFF141419)
+  (title-bar-minimize-glyph-hover #xFF141419)
   ;; The label template for each tab of a multi-client frame; {title}, {app_id} and
   ;; {index} are replaced, and an empty template draws the slots alone (D305).
   (title-format "{title}")
@@ -224,6 +257,44 @@ opacity."
       "The title text colour of a frame without the keyboard."
       (documentation 'decoration-title-align 'function)
       "How the bar title sits in its slot: :LEFT, :CENTER or :RIGHT."
+      (documentation 'decoration-button-position 'function)
+      "Which end of a single-client bar holds the window buttons: :RIGHT or :LEFT."
+      (documentation 'decoration-buttons 'function)
+      "The title-bar button kinds from the title outward, a list of :MINIMIZE, :MAXIMIZE and :CLOSE; NIL draws none."
+      (documentation 'decoration-button-size 'function)
+      "Button side in layout pixels; -1 derives it from the bar's thickness."
+      (documentation 'decoration-button-gap 'function)
+      "Space between neighbouring title-bar buttons, in layout pixels."
+      (documentation 'decoration-button-padding 'function)
+      "Space between the button row and the bar's outer edge; -1 matches the space above and below the buttons."
+      (documentation 'decoration-button-corner-radius 'function)
+      "Corner rounding of a title-bar button fill; -1 follows the frame's RADIUS."
+      (documentation 'decoration-button-glyph 'function)
+      "When title-bar button symbols draw: :ALWAYS, :HOVER (hovered or pressed) or :NEVER."
+      (documentation 'decoration-button-glyph-size 'function)
+      "Symbol side in layout pixels; -1 is half the button."
+      (documentation 'decoration-button-glyph-stroke 'function)
+      "Symbol stroke width in layout pixels; -1 is a twelfth of the button."
+      (documentation 'decoration-button-background 'function)
+      "Whether title-bar buttons draw their coloured fills; NIL leaves only the symbols."
+      (documentation 'decoration-title-bar-close 'function)
+      "The close button fill colour, premultiplied 0xAARRGGBB."
+      (documentation 'decoration-title-bar-close-glyph 'function)
+      "The close button symbol's resting colour."
+      (documentation 'decoration-title-bar-close-glyph-hover 'function)
+      "The close button symbol's colour while hovered or pressed."
+      (documentation 'decoration-title-bar-maximize 'function)
+      "The maximize button fill colour."
+      (documentation 'decoration-title-bar-maximize-glyph 'function)
+      "The maximize button symbol's resting colour."
+      (documentation 'decoration-title-bar-maximize-glyph-hover 'function)
+      "The maximize button symbol's colour while hovered or pressed."
+      (documentation 'decoration-title-bar-minimize 'function)
+      "The minimize button fill colour."
+      (documentation 'decoration-title-bar-minimize-glyph 'function)
+      "The minimize button symbol's resting colour."
+      (documentation 'decoration-title-bar-minimize-glyph-hover 'function)
+      "The minimize button symbol's colour while hovered or pressed."
       (documentation 'decoration-title-format 'function)
       "The template for each tab's label, with {title}, {app_id} and {index} replaced."
       (documentation 'decoration-tab-max-width 'function)
@@ -319,6 +390,27 @@ into a base without a second vocabulary.  Returns the list."
         :title-colour-active (decoration-title-colour-active decoration)
         :title-colour-inactive (decoration-title-colour-inactive decoration)
         :title-align (decoration-title-align decoration)
+        :button-position (decoration-button-position decoration)
+        :buttons (decoration-buttons decoration)
+        :button-size (decoration-button-size decoration)
+        :button-gap (decoration-button-gap decoration)
+        :button-padding (decoration-button-padding decoration)
+        :button-corner-radius (decoration-button-corner-radius decoration)
+        :button-glyph (decoration-button-glyph decoration)
+        :button-glyph-size (decoration-button-glyph-size decoration)
+        :button-glyph-stroke (decoration-button-glyph-stroke decoration)
+        :button-background (decoration-button-background decoration)
+        :title-bar-close (decoration-title-bar-close decoration)
+        :title-bar-close-glyph (decoration-title-bar-close-glyph decoration)
+        :title-bar-close-glyph-hover (decoration-title-bar-close-glyph-hover decoration)
+        :title-bar-maximize (decoration-title-bar-maximize decoration)
+        :title-bar-maximize-glyph (decoration-title-bar-maximize-glyph decoration)
+        :title-bar-maximize-glyph-hover
+        (decoration-title-bar-maximize-glyph-hover decoration)
+        :title-bar-minimize (decoration-title-bar-minimize decoration)
+        :title-bar-minimize-glyph (decoration-title-bar-minimize-glyph decoration)
+        :title-bar-minimize-glyph-hover
+        (decoration-title-bar-minimize-glyph-hover decoration)
         :title-format (decoration-title-format decoration)
         :tab-max-width (decoration-tab-max-width decoration)
         :tab-gap (decoration-tab-gap decoration)
@@ -453,11 +545,21 @@ picture rattoon drew before the palette existed."
   (overview-workspace-background #xFF1C1C1C)
   (overview-badge #xFF3A5F8A)
   (overview-frame #xFF4A4A4A)
-  ;; [colors.title_bar]; the button and glyph colours wait on title-bar buttons.
+  ;; [colors.title_bar]; the button fill and symbol colours are used once :BUTTONS asks
+  ;; for buttons, and their defaults are Umbriel's.
   (title-bar-background #xFF1E1E1E)
   (title-bar-background-unfocused #xFF181818)
   (title-bar-text #xFFFFFFFF)
   (title-bar-text-unfocused #xFFA0A0A0)
+  (title-bar-close #xFFFF6B6B)
+  (title-bar-close-glyph #xFF141419)
+  (title-bar-close-glyph-hover #xFF141419)
+  (title-bar-maximize #xFF7AA3FF)
+  (title-bar-maximize-glyph #xFF141419)
+  (title-bar-maximize-glyph-hover #xFF141419)
+  (title-bar-minimize #xFFFFD166)
+  (title-bar-minimize-glyph #xFF141419)
+  (title-bar-minimize-glyph-hover #xFF141419)
   ;; [colors.tab_bar]; NIL keeps the frame or title colour showing, as DECORATION does.
   (tab-bar-background nil)
   (tab-bar-text nil)
@@ -509,6 +611,24 @@ picture rattoon drew before the palette existed."
       "The default title text colour of a focused frame."
       (documentation 'colour-palette-title-bar-text-unfocused 'function)
       "The default title text colour of an unfocused frame."
+      (documentation 'colour-palette-title-bar-close 'function)
+      "The default close-button fill colour of a title bar."
+      (documentation 'colour-palette-title-bar-close-glyph 'function)
+      "The default resting colour of a title bar's close symbol."
+      (documentation 'colour-palette-title-bar-close-glyph-hover 'function)
+      "The default hovered or pressed colour of a title bar's close symbol."
+      (documentation 'colour-palette-title-bar-maximize 'function)
+      "The default maximize-button fill colour of a title bar."
+      (documentation 'colour-palette-title-bar-maximize-glyph 'function)
+      "The default resting colour of a title bar's maximize symbol."
+      (documentation 'colour-palette-title-bar-maximize-glyph-hover 'function)
+      "The default hovered or pressed colour of a title bar's maximize symbol."
+      (documentation 'colour-palette-title-bar-minimize 'function)
+      "The default minimize-button fill colour of a title bar."
+      (documentation 'colour-palette-title-bar-minimize-glyph 'function)
+      "The default resting colour of a title bar's minimize symbol."
+      (documentation 'colour-palette-title-bar-minimize-glyph-hover 'function)
+      "The default hovered or pressed colour of a title bar's minimize symbol."
       (documentation 'colour-palette-tab-bar-background 'function)
       "The default slot fill of a tab that is not shown."
       (documentation 'colour-palette-tab-bar-text 'function)
@@ -562,6 +682,18 @@ answers a fresh default palette."
         :title-bar-text (colour-palette-title-bar-text palette)
         :title-bar-text-unfocused
         (colour-palette-title-bar-text-unfocused palette)
+        :title-bar-close (colour-palette-title-bar-close palette)
+        :title-bar-close-glyph (colour-palette-title-bar-close-glyph palette)
+        :title-bar-close-glyph-hover
+        (colour-palette-title-bar-close-glyph-hover palette)
+        :title-bar-maximize (colour-palette-title-bar-maximize palette)
+        :title-bar-maximize-glyph (colour-palette-title-bar-maximize-glyph palette)
+        :title-bar-maximize-glyph-hover
+        (colour-palette-title-bar-maximize-glyph-hover palette)
+        :title-bar-minimize (colour-palette-title-bar-minimize palette)
+        :title-bar-minimize-glyph (colour-palette-title-bar-minimize-glyph palette)
+        :title-bar-minimize-glyph-hover
+        (colour-palette-title-bar-minimize-glyph-hover palette)
         :tab-bar-background (colour-palette-tab-bar-background palette)
         :tab-bar-text (colour-palette-tab-bar-text palette)
         :tab-bar-active (colour-palette-tab-bar-active palette)
@@ -588,6 +720,18 @@ previous decoration values."
         :title-colour-active (colour-palette-title-bar-text palette)
         :title-colour-inactive
         (colour-palette-title-bar-text-unfocused palette)
+        :title-bar-close (colour-palette-title-bar-close palette)
+        :title-bar-close-glyph (colour-palette-title-bar-close-glyph palette)
+        :title-bar-close-glyph-hover
+        (colour-palette-title-bar-close-glyph-hover palette)
+        :title-bar-maximize (colour-palette-title-bar-maximize palette)
+        :title-bar-maximize-glyph (colour-palette-title-bar-maximize-glyph palette)
+        :title-bar-maximize-glyph-hover
+        (colour-palette-title-bar-maximize-glyph-hover palette)
+        :title-bar-minimize (colour-palette-title-bar-minimize palette)
+        :title-bar-minimize-glyph (colour-palette-title-bar-minimize-glyph palette)
+        :title-bar-minimize-glyph-hover
+        (colour-palette-title-bar-minimize-glyph-hover palette)
         :tab-bar-background (colour-palette-tab-bar-background palette)
         :tab-bar-text (colour-palette-tab-bar-text palette)
         :tab-bar-active (colour-palette-tab-bar-active palette)
@@ -1031,6 +1175,179 @@ button is at the top and the next at the bottom, as thick as the bar is wide."
                       (list :next (- (+ bar-x bar-width) button) bar-y
                             button bar-height)))))))))
 
+(defun resolved-button-size (decoration thickness)
+  "The side of a title-bar button in DECORATION for a bar THICKNESS pixels thick.
+
+A positive :BUTTON-SIZE is clamped to the bar's thickness; the default -1 derives a
+button inset from the bar's edge, preserving the space above and below it."
+  (let ((size (decoration-button-size decoration)))
+    (if (and (integerp size) (plusp size))
+        (max 1 (min size (max 1 thickness)))
+        (max 1 (- thickness 8)))))
+
+(defun resolved-button-padding (decoration size thickness)
+  "The edge padding of the title-bar button row in DECORATION.
+
+A negative :BUTTON-PADDING follows the vertical space around a button of SIZE in a bar
+of THICKNESS; an explicit value is kept non-negative."
+  (let ((padding (decoration-button-padding decoration)))
+    (if (and (integerp padding) (not (minusp padding)))
+        padding
+        (max 0 (floor (- thickness size) 2)))))
+
+(defun resolved-button-corner-radius (decoration width height)
+  "The corner rounding of a title-bar button fill in DECORATION.
+
+A negative :BUTTON-CORNER-RADIUS follows the frame's :RADIUS, and any value is clamped
+to half the button's smaller side so a button stays a rounded shape."
+  (let ((value (decoration-button-corner-radius decoration)))
+    (min (if (and (integerp value) (not (minusp value)))
+             value
+             (max 0 (decoration-radius decoration)))
+         (floor (max 0 (min width height)) 2))))
+
+(defun resolved-button-glyph-size (decoration button-size)
+  "The side of a button's drawn symbol in DECORATION, in layout pixels.
+
+:Button-GLYPH-SIZE -1 is half the BUTTON-SIZE; an explicit value is kept as given."
+  (let ((value (decoration-button-glyph-size decoration)))
+    (if (and (integerp value) (plusp value))
+        value
+        (max 1 (floor (max 1 button-size) 2)))))
+
+(defun resolved-button-glyph-stroke (decoration button-size)
+  "The stroke width of a button's drawn symbol in DECORATION, in layout pixels.
+
+:Button-GLYPH-STROKE -1 is a twelfth of the BUTTON-SIZE."
+  (let ((value (decoration-button-glyph-stroke decoration)))
+    (if (and (realp value) (plusp value))
+        value
+        (max 0.5d0 (/ (max 1 button-size) 12.0d0)))))
+
+(defun title-bar-button-colour (decoration kind)
+  "The fill colour of title-bar button KIND in DECORATION."
+  (case kind
+    (:close (decoration-title-bar-close decoration))
+    (:maximize (decoration-title-bar-maximize decoration))
+    (:minimize (decoration-title-bar-minimize decoration))))
+
+(defun title-bar-button-glyph-colour (decoration kind hover)
+  "The symbol colour of title-bar button KIND in DECORATION, hovered when HOVER."
+  (case kind
+    (:close (if hover
+                (decoration-title-bar-close-glyph-hover decoration)
+                (decoration-title-bar-close-glyph decoration)))
+    (:maximize (if hover
+                   (decoration-title-bar-maximize-glyph-hover decoration)
+                   (decoration-title-bar-maximize-glyph decoration)))
+    (:minimize (if hover
+                   (decoration-title-bar-minimize-glyph-hover decoration)
+                   (decoration-title-bar-minimize-glyph decoration)))))
+
+(defun frame-bar-button-layout (frame decoration x y width height)
+  "The title-bar buttons FRAME draws, as a list of (KIND X Y WIDTH HEIGHT) and BLOCK-WIDTH.
+
+A single-client frame with a horizontal bar draws the configured :BUTTONS ordered from
+the title outward; the last list entry sits at the bar's outer edge.  A tab group
+shows its tab strip instead and draws no window buttons.  On a narrow bar the edge
+padding shrinks first, then the gap, and the innermost buttons that still do not fit
+are left out, as Umbriel does.  A bar whose background and symbols are both hidden
+reserves no button space.  Returns two values: the buttons and the width the row takes
+from its edge."
+  (let ((kinds (copy-list (decoration-buttons decoration))))
+    (when (and kinds
+               (frame-shown-client frame)
+               (null (frame-tab-clients frame))
+               (decoration-bar-drawn-p decoration)
+               (not (decoration-bar-vertical-p decoration))
+               (not (and (null (decoration-button-background decoration))
+                         (eq (decoration-button-glyph decoration) :never))))
+      (let* ((bar (frame-bar-rect decoration x y width height))
+             (bar-x (first bar))
+             (bar-y (second bar))
+             (bar-width (third bar))
+             (bar-height (fourth bar))
+             (size (resolved-button-size decoration bar-height))
+             (configured-gap (max 0 (decoration-button-gap decoration)))
+             (configured-padding
+               (resolved-button-padding decoration size bar-height)))
+        ;; Buttons that cannot fit even with no padding or gap are the first to go:
+        ;; those are the innermost ones, at the head of the title-outward list.
+        (loop while (and kinds (> (* (length kinds) size) bar-width))
+              do (pop kinds))
+        (when kinds
+          (let* ((count (length kinds))
+                 (gap (if (> count 1)
+                          (max 0 (min configured-gap
+                                      (floor (- bar-width (* count size))
+                                             (1- count))))
+                          configured-gap))
+                 (required (+ (* count size) (* (1- count) gap)))
+                 (padding (max 0 (min configured-padding
+                                      (- bar-width required))))
+                 (left-p (eq (decoration-button-position decoration) :left))
+                 (placed '()))
+            (loop for kind in (reverse kinds)
+                  for index from 0
+                  for offset = (+ padding (* index (+ size gap)))
+                  do (push (list kind
+                                 (if left-p
+                                     (+ bar-x offset)
+                                     (- (+ bar-x bar-width) offset size))
+                                 (+ bar-y (max 0 (floor (- bar-height size) 2)))
+                                 size size)
+                           placed))
+            ;; Pushing in reverse order leaves PLACED in the configured title-outward
+            ;; order, which is the order the drawing and hit tests read.
+            (values placed (+ padding required))))))))
+
+(defun frame-title-area (frame decoration x y width height)
+  "The horizontal room FRAME's bar gives its title, as X and WIDTH.
+
+A single-client bar with buttons reserves the button row and its block width, so an
+aligned title never runs under the buttons; a tab strip or a buttonless bar keeps the
+bar's label padding alone.  A side bar stacks its slots vertically and keeps the bar's
+full thickness for the title (its buttons are not drawn there)."
+  (let* ((bar (frame-bar-rect decoration x y width height))
+         (bar-x (first bar))
+         (bar-width (third bar))
+         (padding (max 0 (decoration-tab-bar-padding decoration))))
+    (if (decoration-bar-vertical-p decoration)
+        (values (+ bar-x padding)
+                (max 0 (- bar-width (* 2 padding))))
+        (multiple-value-bind (buttons block-width)
+            (frame-bar-button-layout frame decoration x y width height)
+          (declare (ignore buttons))
+          (let ((block (if (and block-width (eq (decoration-button-position decoration)
+                                               :left))
+                           block-width
+                           0))
+                (right-block (if (and block-width (not (eq (decoration-button-position decoration)
+                                                           :left)))
+                                 block-width
+                                 0)))
+            (values (+ bar-x padding block)
+                    (max 0 (- bar-width (* 2 padding) block right-block))))))))
+
+(defun frame-title-bar-button-at (frame x y)
+  "The title-bar button kind of FRAME under (X, Y), or NIL.
+
+The answer is computed from the rectangle and decoration the last drawing used, so
+an undrawn frame or a hidden bar has no buttons to press.  The geometry is the same
+list the drawing reads, so a button cannot look one size and be hit at another."
+  (let* ((nodes (frame-decoration-nodes frame))
+         (rect (and nodes (frame-decoration-nodes-rect nodes)))
+         (decoration (and nodes (frame-decoration-nodes-decoration nodes))))
+    (when (and nodes rect decoration (frame-decoration-nodes-visible nodes))
+      (destructuring-bind (rx ry rw rh) rect
+        (multiple-value-bind (buttons block-width)
+            (frame-bar-button-layout frame decoration rx ry rw rh)
+          (declare (ignore block-width))
+          (dolist (button buttons)
+            (destructuring-bind (kind bx by bw bh) button
+              (when (and (<= bx x) (< x (+ bx bw))
+                         (<= by y) (< y (+ by bh)))
+                (return-from frame-title-bar-button-at kind)))))))))
 ;;; ---------------------------------------------------------------------------
 ;;; The nodes a frame draws
 ;;; ---------------------------------------------------------------------------
@@ -1046,7 +1363,11 @@ inner ring stroked inside it, the window's visible edge; TITLE is the text node 
 one-client bar draws; TABS is an alist from client to that client's text node, used when
 the frame holds several, and TAB-FILLS the matching alist of slot fill rectangles;
 PREVIOUS-BUTTON and NEXT-BUTTON are the cycle glyphs a scrolling strip draws; HIGHLIGHT
-is the accent under the shown tab.  TAB-STRIP-FIRST remembers where the last scrolling
+is the accent under the shown tab.  BUTTON-FILLS and BUTTON-GLYPHS are alists from a
+title-bar button kind to its fill rectangle and symbol image; BUTTON-GLYPH-KEYS caches
+the last raster parameters so a unchanged sync does not allocate a new image.
+HOVERED-BUTTON and PRESSED-BUTTON are the kinds the pointer is over or holding so the
+symbol can appear and recolour while :BUTTON-GLYPH is :HOVER.  TAB-STRIP-FIRST remembers where the last scrolling
 strip started so a step through tabs moves the run one slot at a time.  ANCHOR is the
 client node the block is placed beneath, so the block follows the tab the frame shows.
 RECT, ACTIVE, VISIBLE and DECORATION are the values the last drawing used, which is what
@@ -1063,6 +1384,11 @@ scene the nodes belong to."
   (tab-fills nil)
   (previous-button nil)
   (next-button nil)
+  (button-fills nil)
+  (button-glyphs nil)
+  (button-glyph-keys nil)
+  (hovered-button nil)
+  (pressed-button nil)
   (tab-strip-first 0)
   (highlight nil)
   ;; The unfocused-window shade and the rule-opacity target the animation
@@ -1088,29 +1414,43 @@ created as the frame's stack grows.  None of them is hit-testable: the chrome is
 for its frame, not for the pointer, and the border is drawn above its client, so a node
 that took the pointer would swallow every press on the window it surrounds.  Returns the
 node record."
-  (let ((nodes
-          (%make-frame-decoration-nodes
-           :scene scene
-           :shadow (scene:make-shadow-node 1 1 0)
-           :background (scene:make-rect-node 1 1 0)
-           :bar-fill (scene:make-rect-node 1 1 0)
-           :outer-border (scene:make-rect-node 1 1 0 :thickness 1)
-           :border (scene:make-rect-node 1 1 0 :thickness 1)
-           :title (scene:make-text-node "")
-           :previous-button (scene:make-text-node "")
-           :next-button (scene:make-text-node "")
-           :highlight (scene:make-rect-node 1 1 0)
-           :shade (scene:make-rect-node 1 1 0))))
-    (dolist (node (list (frame-decoration-nodes-shadow nodes)
-                        (frame-decoration-nodes-background nodes)
-                        (frame-decoration-nodes-bar-fill nodes)
-                        (frame-decoration-nodes-outer-border nodes)
-                        (frame-decoration-nodes-border nodes)
-                        (frame-decoration-nodes-title nodes)
-                        (frame-decoration-nodes-previous-button nodes)
-                        (frame-decoration-nodes-next-button nodes)
-                        (frame-decoration-nodes-highlight nodes)
-                        (frame-decoration-nodes-shade nodes)))
+  (let* ((button-fills
+           (loop for kind in '(:minimize :maximize :close)
+                 collect (cons kind (scene:make-rect-node 1 1 0))))
+         (button-glyphs
+           (loop for kind in '(:minimize :maximize :close)
+                 collect (cons kind
+                               (scene:make-image-node
+                                (make-array 4 :element-type '(unsigned-byte 8)
+                                              :initial-element 0)
+                                1 1))))
+         (nodes
+           (%make-frame-decoration-nodes
+            :scene scene
+            :shadow (scene:make-shadow-node 1 1 0)
+            :background (scene:make-rect-node 1 1 0)
+            :bar-fill (scene:make-rect-node 1 1 0)
+            :outer-border (scene:make-rect-node 1 1 0 :thickness 1)
+            :border (scene:make-rect-node 1 1 0 :thickness 1)
+            :title (scene:make-text-node "")
+            :previous-button (scene:make-text-node "")
+            :next-button (scene:make-text-node "")
+            :button-fills button-fills
+            :button-glyphs button-glyphs
+            :highlight (scene:make-rect-node 1 1 0)
+            :shade (scene:make-rect-node 1 1 0))))
+    (dolist (node (append (list (frame-decoration-nodes-shadow nodes)
+                                (frame-decoration-nodes-background nodes)
+                                (frame-decoration-nodes-bar-fill nodes)
+                                (frame-decoration-nodes-outer-border nodes)
+                                (frame-decoration-nodes-border nodes)
+                                (frame-decoration-nodes-title nodes)
+                                (frame-decoration-nodes-previous-button nodes)
+                                (frame-decoration-nodes-next-button nodes)
+                                (frame-decoration-nodes-highlight nodes)
+                                (frame-decoration-nodes-shade nodes))
+                        (mapcar #'cdr button-fills)
+                        (mapcar #'cdr button-glyphs)))
       (setf (scene:node-hit-test-p node) nil))
     (setf (scene:node-visible-p (frame-decoration-nodes-shadow nodes)) nil
           (scene:node-visible-p (frame-decoration-nodes-bar-fill nodes)) nil
@@ -1119,6 +1459,8 @@ node record."
           (scene:node-visible-p (frame-decoration-nodes-next-button nodes)) nil
           (scene:node-visible-p (frame-decoration-nodes-shade nodes)) nil
           (scene:node-opacity (frame-decoration-nodes-shade nodes)) 0d0)
+    (dolist (node (append (mapcar #'cdr button-fills) (mapcar #'cdr button-glyphs)))
+      (setf (scene:node-visible-p node) nil))
     nodes))
 
 (defun frame-decoration-node-list (frame)
@@ -1139,7 +1481,9 @@ to the decoration cannot be left behind by one of those paths."
                     (frame-decoration-nodes-highlight nodes)
                     (frame-decoration-nodes-shade nodes))
               (mapcar #'cdr (frame-decoration-nodes-tabs nodes))
-              (mapcar #'cdr (frame-decoration-nodes-tab-fills nodes))))))
+              (mapcar #'cdr (frame-decoration-nodes-tab-fills nodes))
+              (mapcar #'cdr (frame-decoration-nodes-button-fills nodes))
+              (mapcar #'cdr (frame-decoration-nodes-button-glyphs nodes))))))
 
 (defun decoration-nodes (frame scene)
   "FRAME's decoration nodes in SCENE, creating them on first use."
@@ -1173,15 +1517,19 @@ what the person sees.  Returns NODES."
          (previous-button (frame-decoration-nodes-previous-button nodes))
          (next-button (frame-decoration-nodes-next-button nodes))
          (highlight (frame-decoration-nodes-highlight nodes))
+         (button-fills (mapcar #'cdr (frame-decoration-nodes-button-fills nodes)))
+         (button-glyphs (mapcar #'cdr (frame-decoration-nodes-button-glyphs nodes)))
          (decoration (or (frame-decoration-nodes-decoration nodes)
                          +plain-decoration+))
          (under (if (decoration-bar-outside-p decoration)
                     (append (list shadow bar-fill background) tab-fills
                             (list title) tabs
-                            (list previous-button next-button highlight))
+                            (list previous-button next-button highlight)
+                            button-fills button-glyphs)
                     (append (list shadow background bar-fill) tab-fills
                             (list title) tabs
-                            (list previous-button next-button highlight)))))
+                            (list previous-button next-button highlight)
+                            button-fills button-glyphs))))
     (cond
       (anchor
        ;; Beneath a node is inserted immediately before it, so the order of insertion is
@@ -1201,7 +1549,8 @@ what the person sees.  Returns NODES."
                        (list shadow background bar-fill))))
          (dolist (node (reverse (append base (list outer-border border)
                                         tab-fills (list title) tabs
-                                        (list previous-button next-button highlight))))
+                                        (list previous-button next-button highlight)
+                                        button-fills button-glyphs)))
            (scene:scene-place-node-below scene node)))))
     (setf (frame-decoration-nodes-anchor nodes) anchor))
   nodes)
@@ -1275,6 +1624,111 @@ Returns true when one was removed, which means the block has to be placed again.
           (frame-decoration-nodes-tab-fills nodes) (nreverse kept-fills))
     removed))
 
+(defun button-glyph-segment-distance (x1 y1 x2 y2 px py)
+  "The distance from (PX, PY) to the segment (X1, Y1)-(X2, Y2)."
+  (let* ((dx (- x2 x1))
+         (dy (- y2 y1))
+         (length-squared (+ (* dx dx) (* dy dy))))
+    (if (zerop length-squared)
+        (sqrt (+ (expt (- px x1) 2) (expt (- py y1) 2)))
+        (let ((u (max 0.0d0 (min 1.0d0
+                                 (/ (+ (* (- px x1) dx) (* (- py y1) dy))
+                                    length-squared)))))
+          (sqrt (+ (expt (- px (+ x1 (* u dx))) 2)
+                   (expt (- py (+ y1 (* u dy))) 2)))))))
+
+(defun button-glyph-distance (kind px py width height stroke)
+  "The distance from (PX, PY) to the centre line of button symbol KIND.
+
+WIDTH and HEIGHT are the symbol box and STROKE the line width.  Close draws two
+diagonals, maximize an outlined square and minimize an underscore near the bottom.
+Returns the distance in layout pixels; a pixel whose centre is within half the
+stroke is inside the symbol."
+  (let ((half (/ stroke 2.0d0))
+        (w (float width 1.0d0))
+        (h (float height 1.0d0)))
+    (case kind
+      (:close
+       (let ((margin (min (* w 0.2d0) (* h 0.2d0))))
+         (min (button-glyph-segment-distance margin margin
+                                              (- w margin) (- h margin)
+                                              px py)
+              (button-glyph-segment-distance (- w margin) margin
+                                              margin (- h margin)
+                                              px py))))
+      (:maximize
+       (let* ((inset (max (* w 0.18d0) (* h 0.18d0)))
+              (cx (/ w 2.0d0))
+              (cy (/ h 2.0d0))
+              (half-extent (- (min (/ w 2.0d0) (/ h 2.0d0)) inset))
+              (dx (- (abs (- px cx)) half-extent))
+              (dy (- (abs (- py cy)) half-extent)))
+         (if (and (<= dx 0.0d0) (<= dy 0.0d0))
+             (abs (max dx dy))
+             (sqrt (+ (expt (max dx 0.0d0) 2) (expt (max dy 0.0d0) 2))))))
+      (:minimize
+       (let ((y (* h 0.72d0))
+             (x1 (* w 0.22d0))
+             (x2 (* w 0.78d0)))
+         (button-glyph-segment-distance x1 y x2 y px py)))
+      (t (+ half 1.0d0)))))
+
+(defun rasterize-button-glyph (kind width height stroke colour)
+  "KIND's symbol as premultiplied ARGB8888 octets, WIDTH x HEIGHT pixels.
+
+STROKE is the line width in layout pixels and COLOUR a premultiplied 0xAARRGGBB
+value.  The image is written in the little-endian B, G, R, A order the scene's
+bitmap nodes and renderer expect, with antialiased coverage on the symbol's edge."
+  (let ((octets (make-array (* 4 width height)
+                            :element-type '(unsigned-byte 8) :initial-element 0))
+        (alpha (ldb (byte 8 24) colour))
+        (red (ldb (byte 8 16) colour))
+        (green (ldb (byte 8 8) colour))
+        (blue (ldb (byte 8 0) colour))
+        (half (/ stroke 2.0d0)))
+    (dotimes (py height)
+      (dotimes (px width)
+        (let* ((distance (button-glyph-distance kind (+ px 0.5d0) (+ py 0.5d0)
+                                                width height stroke))
+               (coverage (max 0.0d0 (min 1.0d0 (+ 0.5d0 (- half distance))))))
+          (when (plusp coverage)
+            (let ((offset (* 4 (+ px (* width py)))))
+              (setf (aref octets offset) (round (* blue coverage))
+                    (aref octets (+ offset 1)) (round (* green coverage))
+                    (aref octets (+ offset 2)) (round (* red coverage))
+                    (aref octets (+ offset 3)) (round (* alpha coverage))))))))
+    octets))
+
+(defun draw-title-bar-glyph (nodes kind glyph decoration button-width hovered-p)
+  "Draw KIND's symbol in GLYPH over its button, or hide it when the mode says not."
+  (let* ((mode (decoration-button-glyph decoration))
+         (shown (case mode
+                  (:always (plusp button-width))
+                  (:hover (and hovered-p (plusp button-width)))
+                  (t nil))))
+    (if (not shown)
+        (setf (scene:node-visible-p glyph) nil)
+        (let* ((size (resolved-button-glyph-size decoration button-width))
+               (stroke (resolved-button-glyph-stroke decoration button-width))
+               (colour (title-bar-button-glyph-colour decoration kind hovered-p))
+               (key (list kind size stroke colour))
+               (cached (cdr (assoc kind (frame-decoration-nodes-button-glyph-keys nodes)))))
+          (unless (equal key cached)
+            (let* ((width (max 1 (min 128 size)))
+                   (height width)
+                   (octets (rasterize-button-glyph kind width height stroke colour)))
+              (setf (scene:bitmap-node-octets glyph) octets
+                    (scene:bitmap-node-source-width glyph) width
+                    (scene:bitmap-node-source-height glyph) height)
+              (scene:set-node-size glyph width height))
+            (let ((entry (assoc kind (frame-decoration-nodes-button-glyph-keys nodes))))
+              (if entry
+                  (setf (cdr entry) key)
+                  (push (cons kind key)
+                        (frame-decoration-nodes-button-glyph-keys nodes)))))
+          (setf (scene:node-visible-p glyph) t)
+          glyph))))
+
 (defun sync-frame-decoration (scene frame x y width height
                               &key (decoration (or (frame-decoration frame)
                                                    +plain-decoration+))
@@ -1336,6 +1790,7 @@ FRAME."
                                    :strip-first strip-first)))
          (controls (frame-tab-controls frame decoration x y width height
                                        strip-first))
+         (button-layout (frame-bar-button-layout frame decoration x y width height))
          (shown (frame-shown-client frame))
          (fullscreen (frame-fullscreen-p frame))
          (opaque-fullscreen (and fullscreen
@@ -1577,6 +2032,37 @@ FRAME."
               (progn
                 (setf (scene:text-node-text node) ""
                       (scene:node-visible-p node) nil))))))
+    (let ((hovered (frame-decoration-nodes-hovered-button nodes))
+          (pressed (frame-decoration-nodes-pressed-button nodes)))
+      (dolist (kind '(:minimize :maximize :close))
+        (let* ((fill (cdr (assoc kind (frame-decoration-nodes-button-fills nodes))))
+               (glyph (cdr (assoc kind (frame-decoration-nodes-button-glyphs nodes))))
+               (button (find kind button-layout :key #'first)))
+          (if (and on-screen-p button)
+              (destructuring-bind (button-kind button-x button-y button-width button-height)
+                  button
+                (declare (ignore button-kind))
+                (let* ((hovered-p (or (eq kind hovered) (eq kind pressed))))
+                  (if (decoration-button-background decoration)
+                      (set-decoration-rect
+                       fill button-x button-y button-width button-height
+                       (title-bar-button-colour decoration kind) t
+                       :radius (resolved-button-corner-radius
+                                decoration button-width button-height)
+                       :corner-shape corner-shape)
+                      (setf (scene:node-visible-p fill) nil))
+                  (draw-title-bar-glyph nodes kind glyph decoration
+                                        button-width hovered-p)
+                  (when (scene:node-visible-p glyph)
+                    (scene:set-node-position
+                     glyph
+                     (+ button-x
+                        (floor (- button-width (scene:node-width glyph)) 2))
+                     (+ button-y
+                        (floor (- button-height (scene:node-height glyph)) 2))))))
+              (progn
+                (setf (scene:node-visible-p fill) nil
+                      (scene:node-visible-p glyph) nil))))))
     (let* ((shown-tab (find shown tabs :key #'first :test #'eq))
            (shown-fill (and shown (tab-slot-colour decoration shown shown active))))
       (if (and on-screen-p bar shown-tab (null shown-fill))
@@ -1592,25 +2078,25 @@ FRAME."
     (if tabs
         (setf (scene:node-visible-p title) nil)
         (if (and on-screen-p bar)
-            (let* ((padding (max 0 (decoration-tab-bar-padding decoration)))
-                   (room (max 0 (- (third bar) (* 2 padding))))
-                   (colour (if active
-                               (decoration-title-colour-active decoration)
-                               (decoration-title-colour-inactive decoration))))
-              (setf (scene:text-node-text title) (frame-title-text frame)
-                    (scene:text-node-font title) (decoration-text-font decoration)
-                    (scene:text-node-max-width title) room
-                    (scene:text-node-colour title) colour)
-              (scene:set-node-position
-               title
-               (+ (first bar) padding
-                  (aligned-title-offset (decoration-title-align decoration)
-                                        room (scene:node-width title)))
-               (+ (second bar) (max 0 (floor (- (fourth bar)
-                                                (scene:node-height title))
-                                             2))))
-              (setf (scene:node-visible-p title)
-                    (and (plusp (length (frame-title-text frame))) t)))
+            (multiple-value-bind (title-x room)
+                (frame-title-area frame decoration x y width height)
+              (let ((colour (if active
+                                (decoration-title-colour-active decoration)
+                                (decoration-title-colour-inactive decoration))))
+                (setf (scene:text-node-text title) (frame-title-text frame)
+                      (scene:text-node-font title) (decoration-text-font decoration)
+                      (scene:text-node-max-width title) room
+                      (scene:text-node-colour title) colour)
+                (scene:set-node-position
+                 title
+                 (+ title-x
+                    (aligned-title-offset (decoration-title-align decoration)
+                                          room (scene:node-width title)))
+                 (+ (second bar) (max 0 (floor (- (fourth bar)
+                                                  (scene:node-height title))
+                                               2))))
+                (setf (scene:node-visible-p title)
+                      (and (plusp (length (frame-title-text frame))) t))))
             (progn
               (setf (scene:text-node-text title) ""
                     (scene:node-visible-p title) nil))))
@@ -1762,7 +2248,15 @@ or :smooth, and the :TAB-BAR-BACKGROUND, :TAB-BAR-TEXT, :TAB-BAR-ACTIVE,
 :TAB-BAR-ACTIVE-TEXT, :TAB-BAR-ACTIVE-UNFOCUSED, :TAB-BAR-ACTIVE-UNFOCUSED-TEXT and
 :TAB-BAR-GAP colours colour the tab slots and labels by state (NIL keeps the previous
 frame or title colour, and the urgent colours are refused until urgency is tracked).
-A colour string is converted to the renderer's premultiplied value here."
+:BUTTON-POSITION is :left or :right, :BUTTONS is a duplicate-free list of :minimize,
+:maximize and :close from the title outward (NIL, the default, draws none; Umbriel
+draws all three), :BUTTON-SIZE is -1 or 1..128 (-1 derives it from the bar), :BUTTON-GAP
+is 0..100, :BUTTON-PADDING and :BUTTON-CORNER-RADIUS are -1 or 0..100,
+:BUTTON-GLYPH is :always, :hover (the default) or :never, :BUTTON-GLYPH-SIZE is -1 or
+1..128, :BUTTON-GLYPH-STROKE is -1 or 0.5..16, :BUTTON-BACKGROUND false leaves only the
+symbols, and the :TITLE-BAR-CLOSE, :TITLE-BAR-MAXIMIZE and :TITLE-BAR-MINIMIZE entries
+and their -GLYPH and -GLYPH-HOVER colours paint the buttons.  A colour string is
+converted to the renderer's premultiplied value here."
   (let* ((compositor (config-compositor))
          (client-side (getf options :client-side))
          (prefer-no-csd (getf options :prefer-no-csd))
@@ -1835,10 +2329,13 @@ entries are :BACKGROUND, :TEXT-PRIMARY, :TEXT-MUTED, :ACCENT-PRIMARY,
 entries :BORDER-FOCUSED, :BORDER-UNFOCUSED and :BORDER-OUTER; the overview entries
 :OVERVIEW-BACKGROUND-TINT, :OVERVIEW-WORKSPACE-BACKGROUND, :OVERVIEW-BADGE and
 rattoon's own :OVERVIEW-FRAME; the title-bar entries :TITLE-BAR-BACKGROUND,
-:TITLE-BAR-BACKGROUND-UNFOCUSED, :TITLE-BAR-TEXT and :TITLE-BAR-TEXT-UNFOCUSED; and the
-tab-bar entries :TAB-BAR-BACKGROUND, :TAB-BAR-TEXT, :TAB-BAR-ACTIVE,
-:TAB-BAR-ACTIVE-TEXT, :TAB-BAR-ACTIVE-UNFOCUSED, :TAB-BAR-ACTIVE-UNFOCUSED-TEXT and
-:TAB-BAR-GAP.
+:TITLE-BAR-BACKGROUND-UNFOCUSED, :TITLE-BAR-TEXT, :TITLE-BAR-TEXT-UNFOCUSED and the
+button colours :TITLE-BAR-CLOSE, :TITLE-BAR-CLOSE-GLYPH,
+:TITLE-BAR-CLOSE-GLYPH-HOVER, :TITLE-BAR-MAXIMIZE, :TITLE-BAR-MAXIMIZE-GLYPH,
+:TITLE-BAR-MAXIMIZE-GLYPH-HOVER, :TITLE-BAR-MINIMIZE, :TITLE-BAR-MINIMIZE-GLYPH and
+:TITLE-BAR-MINIMIZE-GLYPH-HOVER; and the tab-bar entries :TAB-BAR-BACKGROUND,
+:TAB-BAR-TEXT, :TAB-BAR-ACTIVE, :TAB-BAR-ACTIVE-TEXT,
+:TAB-BAR-ACTIVE-UNFOCUSED, :TAB-BAR-ACTIVE-UNFOCUSED-TEXT and :TAB-BAR-GAP.
 
 The border, shadow and title-bar entries are the defaults a frame's decoration starts
 from, so SET-DECORATION and a window rule's :DECORATION plist still win over the
@@ -1851,8 +2348,7 @@ every other key needs a colour string or premultiplied integer.  An omitted key 
 its previous value; BEGIN-CONFIGURATION restores the defaults before a reload.
 
 :TAB-BAR-URGENT and :TAB-BAR-URGENT-TEXT are refused by name until rattoon tracks
-urgency for hidden tabs, and the title-bar button and glyph colours are refused by name
-until the decoration node model draws title-bar buttons.
+urgency for hidden tabs.
 
     (set-colors :text-primary \"#e8e8ea\" :border-focused \"#7aa3ff\")"
   (let* ((compositor (config-compositor))
@@ -1862,14 +2358,6 @@ until the decoration node model draws title-bar buttons.
           do (case key
                ((:tab-bar-urgent :tab-bar-urgent-text)
                 (error "~S is not supported yet: rattoon has no urgency state for hidden tabs"
-                       key))
-               ((:title-bar-close :title-bar-close-glyph
-                 :title-bar-close-glyph-hover
-                 :title-bar-maximize :title-bar-maximize-glyph
-                 :title-bar-maximize-glyph-hover
-                 :title-bar-minimize :title-bar-minimize-glyph
-                 :title-bar-minimize-glyph-hover)
-                (error "~S is not supported yet: rattoon does not draw title-bar buttons"
                        key))
                ((:backdrop :tab-bar-background :tab-bar-text :tab-bar-active
                  :tab-bar-active-text :tab-bar-active-unfocused
@@ -1882,7 +2370,13 @@ until the decoration node model draws title-bar buttons.
                  :overview-background-tint :overview-workspace-background
                  :overview-badge :overview-frame
                  :title-bar-background :title-bar-background-unfocused
-                 :title-bar-text :title-bar-text-unfocused)
+                 :title-bar-text :title-bar-text-unfocused
+                 :title-bar-close :title-bar-close-glyph
+                 :title-bar-close-glyph-hover
+                 :title-bar-maximize :title-bar-maximize-glyph
+                 :title-bar-maximize-glyph-hover
+                 :title-bar-minimize :title-bar-minimize-glyph
+                 :title-bar-minimize-glyph-hover)
                 (push (cons key (config-colour-value value key)) updates))
                (otherwise
                 (error "unknown colour option ~S; SET-COLORS takes the shared palette keys"
@@ -1917,6 +2411,24 @@ until the decoration node model draws title-bar buttons.
           (:title-bar-text (setf (colour-palette-title-bar-text palette) value))
           (:title-bar-text-unfocused
            (setf (colour-palette-title-bar-text-unfocused palette) value))
+          (:title-bar-close
+           (setf (colour-palette-title-bar-close palette) value))
+          (:title-bar-close-glyph
+           (setf (colour-palette-title-bar-close-glyph palette) value))
+          (:title-bar-close-glyph-hover
+           (setf (colour-palette-title-bar-close-glyph-hover palette) value))
+          (:title-bar-maximize
+           (setf (colour-palette-title-bar-maximize palette) value))
+          (:title-bar-maximize-glyph
+           (setf (colour-palette-title-bar-maximize-glyph palette) value))
+          (:title-bar-maximize-glyph-hover
+           (setf (colour-palette-title-bar-maximize-glyph-hover palette) value))
+          (:title-bar-minimize
+           (setf (colour-palette-title-bar-minimize palette) value))
+          (:title-bar-minimize-glyph
+           (setf (colour-palette-title-bar-minimize-glyph palette) value))
+          (:title-bar-minimize-glyph-hover
+           (setf (colour-palette-title-bar-minimize-glyph-hover palette) value))
           (:tab-bar-background
            (setf (colour-palette-tab-bar-background palette) value))
           (:tab-bar-text (setf (colour-palette-tab-bar-text palette) value))

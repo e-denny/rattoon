@@ -1377,7 +1377,7 @@ with an optional `:group` and both no-ops where there is nothing to merge or spl
 scrolling column is not animated; workspace switches crossfade and the overview animates,
 which is `SET-ANIMATIONS` (D251).
 
-### 5.8 Decorations: borders, titles and tabs (D163, D164, D298, D299, D302, D303, D304, D305, D306, D307, D308, D309)
+### 5.8 Decorations: borders, titles and tabs (D163, D164, D298, D299, D302, D303, D304, D305, D306, D307, D308, D309, D316)
 
 **Status:** design accepted and implemented.  `SET-DECORATION` and `ADD-WINDOW-RULE`'s
 `:decoration` plist are the chrome and its per-window overrides; the content inset, the rounded
@@ -1428,6 +1428,16 @@ windows show each window's own chrome and border (D249).
             :title-colour-active "#ffffff"
             :title-colour-inactive "#a0a0a0"
             :title-align :left              ; :left, :center or :right
+            :button-position :right         ; :right or :left; horizontal bars only
+            :buttons '(:minimize :maximize :close) ; nil (default) draws none
+            :button-size -1                 ; -1 derives from the bar; 1..128
+            :button-gap 8                   ; 0..100
+            :button-padding -1              ; -1 matches centring space; 0..100
+            :button-corner-radius -1        ; -1 follows :radius; 0..100
+            :button-glyph :hover            ; :always, :hover or :never
+            :button-glyph-size -1           ; -1 is half the button; 1..128
+            :button-glyph-stroke -1         ; -1 is a twelfth of the button; 0.5..16
+            :button-background t            ; nil leaves only the symbols
             :title-format "{title}"         ; tab label: {title}, {app_id}, {index}
             :tab-max-width 220
             :tab-gap 2
@@ -1477,7 +1487,32 @@ windows show each window's own chrome and border (D249).
 - **`:title-align`** places a bar's title -- or each tab's title -- within its slot:
   `:left` (the default, preserving rattoon's previous drawing), `:center` or `:right`.
   Umbriel's tab bar defaults to center alignment; rattoon keeps `:left` when the key is
-  omitted and the docs call out the difference.
+  omitted and the docs call out the difference.  On a single-client bar with buttons the
+  title area clears the button row, and a centered title centers in the remaining room.
+- **Title-bar buttons (D316).** `:button-position` puts window buttons on the `:right`
+  (the default) or `:left` of a single-client horizontal bar; `:buttons` lists the
+  kinds from the title outward (`:minimize`, `:maximize`, `:close`; strings accepted,
+  no duplicates, `[]` for none) and defaults to NIL so an omitted setting keeps
+  rattoon's previous buttonless bar, where Umbriel draws all three; the shipped
+  `rattoon/config/init.lisp` enables all three explicitly.  The last list entry sits at
+  the bar's outer edge.  `:button-size` (-1 derives from the bar's thickness;
+  1..128), `:button-gap` (0..100), `:button-padding` (-1 matches the vertical centring
+  space; 0..100) and `:button-corner-radius` (-1 follows `:radius`; 0..100) shape the row.
+  On a narrow bar the padding shrinks first, then the gap, and the innermost buttons that
+  still do not fit are left out.  `:button-glyph` draws the symbols `:always`, on
+  `:hover` (the default; while hovered or pressed) or `:never`; `:button-glyph-size` (-1
+  is half the button; 1..128) and `:button-glyph-stroke` (-1 is a twelfth of the button;
+  0.5..16) size the drawn X, outlined square and underscore; `:button-background NIL`
+  leaves only the symbols, and `:never` with no background hides the buttons and returns
+  their space to the title.  A press on a button is consumed; its action runs on release
+  over the same button (close, minimize, or maximize/restore, with maximize disabled for
+  a fixed-size window).  A tab group draws its tab strip instead, and side bars draw no
+  window buttons.  The nine `SET-COLORS` keys `:title-bar-close`, `:title-bar-close-glyph`,
+  `:title-bar-close-glyph-hover`, `:title-bar-maximize`, `:title-bar-maximize-glyph`,
+  `:title-bar-maximize-glyph-hover`, `:title-bar-minimize`, `:title-bar-minimize-glyph`
+  and `:title-bar-minimize-glyph-hover` colour the fills and resting/hover symbols; they
+  are decoration defaults that `SET-DECORATION` and window rules can override.  Every
+  key is a decoration key a window rule can override and a reload restores the defaults.
 - **`:title-format`** composes the label of each tab on a frame with several clients.
   `{title}` is the client's title, falling back to its application id when it has none;
   `{app_id}` is the application id and `{index}` the tab's 1-based position.  The
@@ -1646,11 +1681,15 @@ windows show each window's own chrome and border (D249).
   border keys `:border-focused`, `:border-unfocused` and `:border-outer`; overview keys
   `:overview-background-tint`, `:overview-workspace-background`, `:overview-badge` and
   rattoon's own `:overview-frame`; title-bar keys `:title-bar-background`,
-  `:title-bar-background-unfocused`, `:title-bar-text` and
-  `:title-bar-text-unfocused`; and tab-bar keys `:tab-bar-background`, `:tab-bar-text`,
-  `:tab-bar-active`, `:tab-bar-active-text`, `:tab-bar-active-unfocused`,
-  `:tab-bar-active-unfocused-text` and `:tab-bar-gap`.  A colour is a CSS-order string or
-  a premultiplied integer; `:backdrop` and the tab-bar keys also accept NIL.  The border,
+  `:title-bar-background-unfocused`, `:title-bar-text`, `:title-bar-text-unfocused`,
+  the button fills `:title-bar-close`, `:title-bar-maximize`, `:title-bar-minimize`,
+  and their symbol colours `:title-bar-close-glyph`, `:title-bar-close-glyph-hover`,
+  `:title-bar-maximize-glyph`, `:title-bar-maximize-glyph-hover`,
+  `:title-bar-minimize-glyph` and `:title-bar-minimize-glyph-hover`; and tab-bar keys
+  `:tab-bar-background`, `:tab-bar-text`, `:tab-bar-active`, `:tab-bar-active-text`,
+  `:tab-bar-active-unfocused`, `:tab-bar-active-unfocused-text` and `:tab-bar-gap`.  A
+  colour is a CSS-order string or a premultiplied integer; `:backdrop` and the tab-bar
+  keys also accept NIL.  The border,
   shadow, title-bar and tab-bar entries are the defaults `SET-DECORATION` starts from, so
   an explicit `SET-DECORATION` key wins over the palette and a window rule's `:decoration`
   plist wins over both, whatever order the file calls `SET-COLORS` and `SET-DECORATION`;
@@ -1660,14 +1699,12 @@ windows show each window's own chrome and border (D249).
   `:backdrop`, when set, paints behind an opaque fullscreen window instead of
   `cf:compositor-background`.  `:background`, `:accent-primary` and `:accent-secondary`
   are stored for panels and emphasis rattoon does not draw yet.  A malformed colour,
-  NIL on a required key, an unknown key, the urgent tab-bar colours and the title-bar
-  button/glyph colours are all refused by name; an omitted key keeps its previous value,
-  a `SET-COLORS` while the overview is open refreshes it, and a reload restores every
-  default (D309).
+  NIL on a required key, an unknown key and the urgent tab-bar colours are all refused by
+  name; an omitted key keeps its previous value, a `SET-COLORS` while the overview is
+  open refreshes it, and a reload restores every default (D309, D316).
 
-What is not in the slice: window buttons and their hit regions, the urgent tab-bar
-colours (until hidden tabs can be urgent), dragging a tab out of a frame, and rich text
-in a title.
+What is not in the slice: the urgent tab-bar colours (until hidden tabs can be urgent),
+dragging a tab out of a frame, and rich text in a title.
 
 ### 5.8.1 Motion: curves, event tables, window transitions and drag physics (D251, D252, D253, D254, D258)
 

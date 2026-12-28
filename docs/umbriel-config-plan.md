@@ -16,12 +16,12 @@ border ring, D303
 for fullscreen layout and `:opaque-fullscreen`. Phase 2.2 is partially implemented
 and verified in D299 (`docs/adr/0299-blur-is-a-session-policy-with-a-master-switch.md`)
 for the global blur policy's `:enabled` and `:radius`; the other Umbriel blur keys remain
-deferred until the renderer and client blur protocol support them. Phase 2.3 is partially
-implemented and verified in D301
-(`docs/adr/0301-shadow-switch-title-bar-modes-and-alignment.md`) for the shadow
-`:enabled` switch and `:shadow-softness` alias, the `:bar` `:negotiated` mode with
-Umbriel's `:on`/`:forced`/`:off` names, and `:title-align`; title-bar buttons and their
-colour set remain deferred until the decoration node model supports them. Phase 2.4 is
+deferred until the renderer and client blur protocol support them. Phase 2.3 is
+complete in D301 (`docs/adr/0301-shadow-switch-title-bar-modes-and-alignment.md`) for
+the shadow `:enabled` switch and `:shadow-softness` alias, the `:bar` `:negotiated` mode
+with Umbriel's `:on`/`:forced`/`:off` names, and `:title-align`, and in D316
+(`docs/adr/0316-title-bar-buttons-layout-hit-and-colours.md`) for the title-bar button
+parameters, hit-tested actions and the full title-bar button/glyph colour set. Phase 2.4 is
 complete through D308: `:title-align` landed in D301, `:title-format`, `:visible` and
 `:hide-when-single` in D305
 (`docs/adr/0305-tab-label-format-and-bar-visibility.md`), `:max-tabs` and `:overflow`
@@ -33,8 +33,8 @@ in D306 (`docs/adr/0306-tab-overflow-scrolls-or-shrinks-the-strip.md`), `:attach
 tab-bar colours are refused until rattoon tracks urgency for hidden tabs. Phase 2.5
 (the shared colour setter) is implemented and verified in D309
 (`docs/adr/0309-one-palette-colours-chrome-the-overview-and-the-backdrop.md`); the
-remaining Phase 2 work is the blur renderer/protocol keys (2.2) and title-bar buttons
-with their colours (2.3); D310 and D311 also landed the placeholder-chrome fix and the
+remaining Phase 2 work is the blur renderer/protocol keys (2.2); D310 and D311 also
+landed the placeholder-chrome fix and the
 wallpaper-showing shipped frame backgrounds. Phase 3.1 (layout option extensions) is
 implemented through D313
 (`docs/adr/0313-global-layout-policy-fullscreen-exit-maximize-to-edges-struts-and-strip-panning.md`):
@@ -100,9 +100,15 @@ Rat-toon's current config surface (for reference):
   :corner-shape :border-active :border-inactive :blur :drag-opacity :opaque-fullscreen
   :shadow-enabled :shadow-blur :shadow-colour :shadow-x :shadow-y
   :background-active :background-inactive :bar :bar-height :bar-font
-  :title-colour-active :title-colour-inactive :title-align :title-format
-  :tab-max-width :tab-gap :tab-bar-padding :tab-bar-corner-radius :max-tabs :overflow
-  :visible :hide-when-single :bar-position (:top :bottom :left :right) :attach :gap
+  :title-colour-active :title-colour-inactive :title-align :button-position :buttons
+  (:minimize :maximize :close) :button-size :button-gap :button-padding
+  :button-corner-radius :button-glyph (:always :hover :never) :button-glyph-size
+  :button-glyph-stroke :button-background :title-bar-close :title-bar-close-glyph
+  :title-bar-close-glyph-hover :title-bar-maximize :title-bar-maximize-glyph
+  :title-bar-maximize-glyph-hover :title-bar-minimize :title-bar-minimize-glyph
+  :title-bar-minimize-glyph-hover :title-format :tab-max-width :tab-gap
+  :tab-bar-padding :tab-bar-corner-radius :max-tabs :overflow :visible
+  :hide-when-single :bar-position (:top :bottom :left :right) :attach :gap
   :tab-bar-background :tab-bar-text :tab-bar-active :tab-bar-active-text
   :tab-bar-active-unfocused :tab-bar-active-unfocused-text :tab-bar-gap :client-side
   :prefer-no-csd.
@@ -111,9 +117,12 @@ Rat-toon's current config surface (for reference):
   :border-focused :border-unfocused :border-outer
   :overview-background-tint :overview-workspace-background :overview-badge
   :overview-frame :title-bar-background :title-bar-background-unfocused
-  :title-bar-text :title-bar-text-unfocused :tab-bar-background :tab-bar-text
-  :tab-bar-active :tab-bar-active-text :tab-bar-active-unfocused
-  :tab-bar-active-unfocused-text :tab-bar-gap (D309).
+  :title-bar-text :title-bar-text-unfocused :title-bar-close :title-bar-close-glyph
+  :title-bar-close-glyph-hover :title-bar-maximize :title-bar-maximize-glyph
+  :title-bar-maximize-glyph-hover :title-bar-minimize :title-bar-minimize-glyph
+  :title-bar-minimize-glyph-hover :tab-bar-background :tab-bar-text :tab-bar-active
+  :tab-bar-active-text :tab-bar-active-unfocused :tab-bar-active-unfocused-text
+  :tab-bar-gap (D309, D316).
 - `set-default-layout`, `set-workspace-layout`, `set-group-layout`, `define-region`
   (`:output :grouping :lifecycle :minimum :groups :workspace-count :layout`),
   `define-split`, `set-gaps` (`:width :margin`); layout options:
@@ -241,8 +250,8 @@ rattoon does not have yet.
 | `appearance.title_bar.mode` (`off`/`negotiated`/`on`/`forced`) | `:bar` `:auto` (`:on`), `:negotiated`, `:always` (`:forced`), `:never` (`:off`) | yes (D301) |
 | `appearance.title_bar.height/font` | `:bar-height :bar-font` | yes |
 | `appearance.title_bar.title_align` | `:title-align` (`:left`/`:center`/`:right`, also applied to tab titles) | yes (D301; default `:left`, unlike Umbriel's tab-bar center) |
-| `appearance.title_bar.button_position`, `buttons`, `button_size`, `button_gap`, `button_padding`, `button_corner_radius`, `button_glyph`, `button_glyph_size`, `button_glyph_stroke`, `button_background` | — | **no**: rattoon draws no title-bar buttons |
-| `colors.title_bar.*` (background/text/close/maximize/minimize + glyph/hover) | active/inactive background + title colours only | partial; button/glyph colours missing |
+| `appearance.title_bar.button_position`, `buttons`, `button_size`, `button_gap`, `button_padding`, `button_corner_radius`, `button_glyph`, `button_glyph_size`, `button_glyph_stroke`, `button_background` | `:button-position` (`:left`/`:right`), `:buttons` (`:minimize`/`:maximize`/`:close` from title outward), `:button-size :button-gap :button-padding :button-corner-radius :button-glyph` (`:always`/`:hover`/`:never`), `:button-glyph-size :button-glyph-stroke :button-background` on `set-decoration` and rules; drawn, hover-tested and clickable on single-client horizontal bars (D316) | yes; `:buttons` defaults NIL (buttonless bar) where Umbriel defaults to all three, and side bars draw no window buttons |
+| `colors.title_bar.*` (background/text/close/maximize/minimize + glyph/hover) | active/inactive background and title colours plus `set-colors :title-bar-close :title-bar-close-glyph :title-bar-close-glyph-hover :title-bar-maximize :title-bar-maximize-glyph :title-bar-maximize-glyph-hover :title-bar-minimize :title-bar-minimize-glyph :title-bar-minimize-glyph-hover` (D316) | yes |
 | `appearance.tab_bar.*` (`position`, `attach`, `height`, `font`, `padding`, `tab_gap`, `gap`, `corner_radius`, `title_format`, `title_align`, `visible`, `hide_when_single`, `max_tabs`, `overflow`) | `:bar-position` (top/bottom/left/right), `:bar-height`, `:bar-font`, `:tab-max-width`, `:tab-gap`, `:tab-bar-padding`, `:tab-bar-corner-radius`, `:title-align`, `:title-format`, `:visible`, `:hide-when-single`, `:max-tabs`, `:overflow`, `:attach`, `:gap` (D301, D305, D306, D307, D308); tab-bar colours | yes |
 | `colors.tab_bar.*` | `:tab-bar-background`, `:tab-bar-text`, `:tab-bar-active`, `:tab-bar-active-text`, `:tab-bar-active-unfocused`, `:tab-bar-active-unfocused-text`, `:tab-bar-gap` (D307); `set-colors` tab-bar defaults (D309) | partial; urgent colours refused until rattoon tracks urgency for hidden tabs |
 | `colors` top-level (`background`, `text_primary`, `text_muted`, `accent_primary`, `accent_secondary`, `warning`, `error`, `insert_hint`, `backdrop`, `shadow`) | `set-colors` (`:background :text-primary :text-muted :accent-primary :accent-secondary :warning :error :insert-hint :backdrop :shadow`) (D309) | yes; background and accents are stored for panels rattoon does not draw yet, the rest wire decoration/overview/backdrop defaults |
@@ -496,7 +505,7 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
    - [ ] `:client-requests`, `:optimized`, `:passes`, `:noise`, `:brightness`, `:contrast`
      and `:saturation` once renderer support exists (fixed kernel passes/noise and
      colour adjustments; `ext-background-effect-v1` for client requests).
-3. [ ] **Shadow and title bar — PARTIAL (D301 for the shadow switch/softness alias and title-bar modes/alignment).**
+3. [x] **Shadow and title bar — DONE (D301 for the shadow switch/softness alias and title-bar modes/alignment; D316 for buttons and their colour set).**
    - [x] **Shadow `:enabled` toggle and softness alias — DONE (D301, verified; ADR 0301).**
      `:shadow-enabled` (default true; NIL hides a shadow whose blur is positive) and
      `:shadow-softness` as an alias for `:shadow-blur` (canonical `:shadow-blur` wins
@@ -509,15 +518,24 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      with the string spellings accepted too. `:title-align` accepts `:left` (default,
      preserving the previous drawing), `:center` and `:right`, and places both a
      single-client bar title and each tab's title within its slot.
-   - [ ] Buttons/params (`:button-position`, `:buttons`, `:button-size`,
-     `:button-gap`, `:button-padding`, `:button-corner-radius`, `:button-glyph`,
-     `:button-glyph-size`, `:button-glyph-stroke`, `:button-background`) after the
-     decoration node model supports buttons; full title-bar colour set (focused and
-     unfocused background and title colours already exist as `:background-*` and
-     `:title-colour-*`; button/glyph/hover colours wait on buttons).
+   - [x] **Buttons/params and the full title-bar colour set — DONE (D316, verified; ADR 0316).**
+     `:button-position` (`:left`/`:right`), `:buttons` (duplicate-free list of
+     `:minimize`/`:maximize`/`:close` from the title outward; default NIL keeps the
+     buttonless bar), `:button-size` (-1 or 1..128), `:button-gap` (0..100),
+     `:button-padding` (-1 or 0..100), `:button-corner-radius` (-1 or 0..100),
+     `:button-glyph` (`:always`/`:hover`/`:never`), `:button-glyph-size` (-1 or
+     1..128), `:button-glyph-stroke` (-1 or 0.5..16) and `:button-background` are
+     decoration keys a rule can override. Single-client horizontal bars draw the row on
+     the title-outward side, shrink padding then gap and drop innermost buttons on a
+     narrow bar, reserve its width from the title area, and hit-test the same geometry;
+     buttons act on release over the same button (close, minimize, maximize/restore;
+     fixed-size windows disable maximize). A tab group draws its tab strip instead.
+     `set-colors` accepts the nine title-bar button fill/glyph/hover keys and feeds
+     them into decoration defaults.
    - [x] Tests added by D301: 1 in `wayland.test.config` and 3 in
      `wayland.test.rattoon`; targeted run 2 suites, 386 tests, 0 failed, 0 skipped. Full
-     suite and load/purity/check-config evidence are in ADR 0301.
+     suite and load/purity/check-config evidence are in ADR 0301.  D316 adds 1 config
+     test and 3 rattoon tests; see ADR 0316 for its evidence.
 4. [x] **Tab bar — DONE (D301 for `:title-align`; D305 for `:title-format`, `:visible` and `:hide-when-single`; D306 for `:max-tabs` and `:overflow`; D307 for `:attach`, `:gap` and the tab-bar colour table; D308 for `:bar-position` side bars, `:tab-bar-padding` and `:tab-bar-corner-radius`; urgent colours deferred until urgency is tracked).**
    - [x] **`:title-align` — DONE (D301, verified; ADR 0301).** Shared with the bar title:
      `:left` (default), `:center` or `:right`, applied per tab slot.
@@ -580,9 +598,10 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      tab-bar entries are the defaults a decoration starts from, with explicit
      `SET-DECORATION` keys and window rules winning over them; the hard-coded overview
      constants now read the palette; `:backdrop` paints behind an opaque fullscreen
-     window; unknown keys, malformed/required-empty values, urgent tab-bar colours and
-     title-bar button/glyph colours are refused by name. `:background`, accents and
-     backdrop-unset are stored for future surfaces; a reload restores defaults.
+     window; unknown keys, malformed/required-empty values and urgent tab-bar colours
+     are refused by name (the title-bar button/glyph colours D309 refused were added in
+     D316). `:background`, accents and backdrop-unset are stored for future surfaces; a
+     reload restores defaults.
    - [x] Tests: colour parsing, alpha premultiplication, per-rule decoration override
      precedence, explicit-decoration precedence, reset on reload, overview node and
      pixel colours, live repaint and opaque fullscreen backdrop. Tests added by D309: 1
@@ -792,7 +811,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0315-workspace-behaviour-and-named-workspace-declarations.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0316-title-bar-buttons-layout-hit-and-colours.md`
+   for the Phase 2.3 title-bar buttons and colour set; `docs/adr/0315-workspace-behaviour-and-named-workspace-declarations.md`
    for the Phase 3.3 workspace options and named declarations; `docs/adr/0314-tab-options-join-order-wrap-switch-and-middle-click.md`
    for the Phase 3.2 tabs options; `0313-global-layout-policy-fullscreen-exit-maximize-to-edges-struts-and-strip-panning.md`
    for the global layout policy and scrolling pan actions; `0312-layout-policy-options-place-new-frames-and-centre-the-strip.md`
@@ -810,14 +830,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D315 and this plan document are
-   committed; at the time of writing D315 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D316 and this plan document are
+   committed; at the time of writing D316 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D315 is the latest existing number; the next is
-   D316), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D316 is the latest existing number; the next is
+   D317), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -830,8 +850,6 @@ Suggested next slices (small, testable, high value):
    exists and the scrolling extent range above 1 remains open.
 2. Phase 2.2 remaining renderer work: blur passes/noise/colour adjustments and
    `ext-background-effect-v1` client requests, only after the renderer seams are chosen.
-3. Phase 2.3 title-bar buttons and their colour set, once the decoration node model
-   supports buttons.
 
 Verification per slice:
 

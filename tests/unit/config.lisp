@@ -731,6 +731,15 @@
                   :title-bar-background-unfocused \"#223344\"
                   :title-bar-text \"#ffffff\"
                   :title-bar-text-unfocused \"#aabbcc\"
+                  :title-bar-close \"#ff6b6b\"
+                  :title-bar-close-glyph \"#141419\"
+                  :title-bar-close-glyph-hover \"#aa0000\"
+                  :title-bar-maximize \"#7aa3ff\"
+                  :title-bar-maximize-glyph \"#141419\"
+                  :title-bar-maximize-glyph-hover \"#0055aa\"
+                  :title-bar-minimize \"#ffd166\"
+                  :title-bar-minimize-glyph \"#141419\"
+                  :title-bar-minimize-glyph-hover \"#aa8800\"
                   :tab-bar-background \"#101010\" :tab-bar-text \"#00ff00\"
                   :tab-bar-active \"#0000ff\" :tab-bar-active-text \"#ffff00\"
                   :tab-bar-active-unfocused \"#333333\"
@@ -781,6 +790,24 @@
           "the focused title-bar text colour")
       (ok (= #xFFAABBCC (rattoon:colour-palette-title-bar-text-unfocused palette))
           "the unfocused title-bar text colour")
+      (ok (= #xFFFF6B6B (rattoon:colour-palette-title-bar-close palette))
+          "the close button fill colour")
+      (ok (= #xFF141419 (rattoon:colour-palette-title-bar-close-glyph palette))
+          "the close button resting symbol colour")
+      (ok (= #xFFAA0000 (rattoon:colour-palette-title-bar-close-glyph-hover palette))
+          "the close button hover symbol colour")
+      (ok (= #xFF7AA3FF (rattoon:colour-palette-title-bar-maximize palette))
+          "the maximize button fill colour")
+      (ok (= #xFF141419 (rattoon:colour-palette-title-bar-maximize-glyph palette))
+          "the maximize button resting symbol colour")
+      (ok (= #xFF0055AA (rattoon:colour-palette-title-bar-maximize-glyph-hover palette))
+          "the maximize button hover symbol colour")
+      (ok (= #xFFFFD166 (rattoon:colour-palette-title-bar-minimize palette))
+          "the minimize button fill colour")
+      (ok (= #xFF141419 (rattoon:colour-palette-title-bar-minimize-glyph palette))
+          "the minimize button resting symbol colour")
+      (ok (= #xFFAA8800 (rattoon:colour-palette-title-bar-minimize-glyph-hover palette))
+          "the minimize button hover symbol colour")
       (ok (= #xFF101010 (rattoon:colour-palette-tab-bar-background palette))
           "the tab-bar background colour")
       (ok (= #xFF00FF00 (rattoon:colour-palette-tab-bar-text palette))
@@ -848,10 +875,10 @@
                   :test #'char-equal)
           "urgent tab-bar colours are refused by name"))
     (let ((condition
-            (load-fails compositor "(set-colors :title-bar-close \"#ff0000\")")))
+            (load-fails compositor "(set-colors :title-bar-close \"#12345\")")))
       (ok (search "title-bar-close" (rattoon:config-error-detail condition)
                   :test #'char-equal)
-          "title-bar button colours are refused by name until buttons exist"))
+          "a malformed title-bar button colour is refused naming the option"))
     (load-text compositor "(set-decoration :border-width 1)")
     (let ((palette (rattoon:compositor-colours compositor))
           (decoration (rattoon:compositor-decoration compositor)))
@@ -865,6 +892,112 @@
           "and the backdrop override")
       (ok (= #xFF4A90D9 (rattoon:decoration-border-active decoration))
           "and the frame decoration follows the restored palette"))))
+
+(deftest title-bar-buttons-and-colours-are-validated-and-reset
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-decoration :bar :always :bar-height 30
+                  :button-position \"left\"
+                  :buttons '(:minimize \"maximize\" :close)
+                  :button-size 20 :button-gap 6 :button-padding 4
+                  :button-corner-radius 7 :button-glyph :always
+                  :button-glyph-size 10 :button-glyph-stroke 1.5
+                  :button-background nil
+                  :title-bar-close \"#ff0000\"
+                  :title-bar-maximize \"#00ff00\"
+                  :title-bar-minimize \"#0000ff\")")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (eq :left (rattoon:decoration-button-position decoration))
+          "the button side is kept on the decoration")
+      (ok (equal '(:minimize :maximize :close)
+                 (rattoon:decoration-buttons decoration))
+          "the button list is normalized to keywords in title-outward order")
+      (ok (= 20 (rattoon:decoration-button-size decoration))
+          "the button size is kept")
+      (ok (= 6 (rattoon:decoration-button-gap decoration))
+          "the button gap is kept")
+      (ok (= 4 (rattoon:decoration-button-padding decoration))
+          "the button padding is kept")
+      (ok (= 7 (rattoon:decoration-button-corner-radius decoration))
+          "the button corner radius is kept")
+      (ok (eq :always (rattoon:decoration-button-glyph decoration))
+          "the glyph mode is kept")
+      (ok (= 10 (rattoon:decoration-button-glyph-size decoration))
+          "the glyph size is kept")
+      (ok (= 1.5d0 (rattoon:decoration-button-glyph-stroke decoration))
+          "the glyph stroke is kept")
+      (ok (eq nil (rattoon:decoration-button-background decoration))
+          "the background switch is kept")
+      (ok (= #xFFFF0000 (rattoon:decoration-title-bar-close decoration))
+          "the close fill colour is kept")
+      (ok (= #xFF00FF00 (rattoon:decoration-title-bar-maximize decoration))
+          "the maximize fill colour is kept")
+      (ok (= #xFF0000FF (rattoon:decoration-title-bar-minimize decoration))
+          "the minimize fill colour is kept"))
+    (load-text compositor
+               "(add-window-rule :app-id \"demo\"
+                  :decoration '(:buttons (:close) :button-position :right
+                                :button-glyph :hover :button-background t))")
+    (let ((decoration (getf (first (rattoon:compositor-rules compositor))
+                            :decoration)))
+      (ok (equal '(:close) (getf decoration :buttons))
+          "a window rule can replace the title-bar button list")
+      (ok (eq :right (getf decoration :button-position))
+          "and the button side")
+      (ok (eq :hover (getf decoration :button-glyph))
+          "and the glyph mode"))
+    (dolist (entry '(("(set-decoration :buttons '(:minimize :minimize))" "buttons")
+                     ("(set-decoration :buttons '(:unknown))" "buttons")
+                     ("(set-decoration :buttons :close)" "buttons")
+                     ("(set-decoration :button-position :middle)" "button-position")
+                     ("(set-decoration :button-size 0)" "button-size")
+                     ("(set-decoration :button-size 129)" "button-size")
+                     ("(set-decoration :button-gap 101)" "button-gap")
+                     ("(set-decoration :button-padding -2)" "button-padding")
+                     ("(set-decoration :button-corner-radius 101)" "button-corner-radius")
+                     ("(set-decoration :button-glyph :sometimes)" "button-glyph")
+                     ("(set-decoration :button-glyph-size 0)" "button-glyph-size")
+                     ("(set-decoration :button-glyph-stroke 0.4)" "button-glyph-stroke")
+                     ("(set-decoration :button-glyph-stroke 17)" "button-glyph-stroke")
+                     ("(set-decoration :title-bar-close nil)" "title-bar-close")))
+      (destructuring-bind (form option) entry
+        (let ((condition (load-fails compositor form)))
+          (ok (search option (rattoon:config-error-detail condition)
+                      :test #'char-equal)
+              (format nil "~A is refused naming the option" form)))))
+    (load-text compositor
+               "(set-colors :title-bar-close \"#abcdef\"
+                            :title-bar-maximize-glyph \"#123456\")
+                (set-decoration :border-width 1)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (= #xFFABCDEF (rattoon:decoration-title-bar-close decoration))
+          "a palette button colour feeds the decoration default")
+      (ok (= #xFF123456 (rattoon:decoration-title-bar-maximize-glyph decoration))
+          "including a resting symbol colour"))
+    (load-text compositor "(set-decoration :border-width 1)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (null (rattoon:decoration-buttons decoration))
+          "a reload restores the default buttonless bar")
+      (ok (eq :right (rattoon:decoration-button-position decoration))
+          "and the default button side")
+      (ok (= -1 (rattoon:decoration-button-size decoration))
+          "and the derived button size")
+      (ok (= 8 (rattoon:decoration-button-gap decoration))
+          "and the default gap")
+      (ok (= -1 (rattoon:decoration-button-padding decoration))
+          "and the matched padding")
+      (ok (= -1 (rattoon:decoration-button-corner-radius decoration))
+          "and the follow-radius default")
+      (ok (eq :hover (rattoon:decoration-button-glyph decoration))
+          "and the hover-only glyph default")
+      (ok (= -1 (rattoon:decoration-button-glyph-size decoration))
+          "and the derived glyph size")
+      (ok (= -1 (rattoon:decoration-button-glyph-stroke decoration))
+          "and the derived glyph stroke")
+      (ok (eq t (rattoon:decoration-button-background decoration))
+          "and the default background switch")
+      (ok (= #xFFFF6B6B (rattoon:decoration-title-bar-close decoration))
+          "and the default button colours"))))
 
 (deftest opaque-fullscreen-is-stored-and-reset
   (with-compositor (compositor)

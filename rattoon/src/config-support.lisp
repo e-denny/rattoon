@@ -243,6 +243,58 @@ configuration might use."
         ((string= name "right") :right)
         (t nil)))))
 
+(defun parse-button-position-value (value)
+  "VALUE as :LEFT or :RIGHT, or NIL when it is not one.
+
+Accepts the keywords and the lowercase string spellings a TOML-shaped
+configuration might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "left") :left)
+        ((string= name "right") :right)
+        (t nil)))))
+
+(defun parse-button-glyph-value (value)
+  "VALUE as :ALWAYS, :HOVER or :NEVER, or NIL when it is not one.
+
+Accepts the keywords and the lowercase string spellings a TOML-shaped
+configuration might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "always") :always)
+        ((string= name "hover") :hover)
+        ((string= name "never") :never)
+        (t nil)))))
+
+(defun parse-title-bar-buttons-value (value)
+  "VALUE as a list of button kinds, and true when it is a valid list.
+
+A button list is ordered from the title outward: each entry is :MINIMIZE,
+:MAXIMIZE or :CLOSE, as a keyword or a string.  The empty list, including NIL,
+is valid and draws no buttons.  Duplicates and unknown kinds make the list
+invalid, which the second value reports so the caller can name the option."
+  (if (not (listp value))
+      (values nil nil)
+      (let ((kinds '())
+            (valid t))
+        (dolist (entry value)
+          (let ((kind (and (or (symbolp entry) (stringp entry))
+                           (let ((name (string-downcase
+                                        (substitute #\- #\_
+                                                    (config-name-string entry)))))
+                             (cond
+                               ((string= name "minimize") :minimize)
+                               ((string= name "maximize") :maximize)
+                               ((string= name "close") :close)
+                               (t nil))))))
+            (cond
+              ((null kind) (setf valid nil))
+              ((member kind kinds :test #'eq) (setf valid nil))
+              (t (push kind kinds)))))
+        (values (and valid (nreverse kinds)) valid))))
+
 (defun parse-master-position-value (value)
   "VALUE as :LEFT, :CENTER or :RIGHT, or NIL when it is not one.
 

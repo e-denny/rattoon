@@ -377,6 +377,16 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
             ;; :title-align :left                ; :left, :center or :right
             ;; :title-colour-active "#ffffff"
             ;; :title-colour-inactive "#a0a0a0"
+            ;; :button-position :right           ; :right or :left on horizontal bars
+            :buttons '(:minimize :maximize :close) ; from title outward; nil draws none
+            ;; :button-size -1                   ; -1 derives from the bar height
+            ;; :button-gap 8                     ; space between buttons
+            ;; :button-padding -1                ; -1 matches the centring space
+            ;; :button-corner-radius -1          ; -1 follows :radius
+            ;; :button-glyph :hover              ; :always, :hover or :never
+            ;; :button-glyph-size -1             ; -1 is half the button
+            ;; :button-glyph-stroke -1           ; -1 is a twelfth of the button
+            ;; :button-background t              ; nil leaves only the symbols
             ;; :bar-font "Inter 10"              ; a Pango font description
             ;; :bar-position :top                ; :top, :bottom, :left or :right
             ;; :tab-bar-padding 4                ; label space at either end of a slot
@@ -405,7 +415,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; and :backdrop paints behind an opaque fullscreen window.  Values are colour strings
 ;;; (CSS order: #RRGGBB or #RRGGBBAA); :backdrop and the tab-bar entries also take nil.
 ;;; :background, :accent-primary and :accent-secondary are kept for surfaces rattoon
-;;; does not draw yet.  Unknown keys and the urgent/button colours are refused by name.
+;;; does not draw yet.  Unknown keys and the urgent colours are refused by name.
 ;; (set-colors :background "#101014" :text-primary "#e8e8ea" :text-muted "#8a8a92"
 ;;             :accent-primary "#7aa3ff" :accent-secondary "#4c7899"
 ;;             :warning "#ffb000" :error "#ff5555" :insert-hint "#7aa3ff"
@@ -418,6 +428,12 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;             :title-bar-background "#1e1e24" :title-bar-text "#e8e8ea"
 ;;             :title-bar-background-unfocused "#18181d"
 ;;             :title-bar-text-unfocused "#8a8a92"
+;;             :title-bar-close "#ff6b6b" :title-bar-close-glyph "#141419"
+;;             :title-bar-close-glyph-hover "#141419"
+;;             :title-bar-maximize "#7aa3ff" :title-bar-maximize-glyph "#141419"
+;;             :title-bar-maximize-glyph-hover "#141419"
+;;             :title-bar-minimize "#ffd166" :title-bar-minimize-glyph "#141419"
+;;             :title-bar-minimize-glyph-hover "#141419""
 ;;             :tab-bar-background "#1a1a1f" :tab-bar-text "#8a8a92"
 ;;             :tab-bar-active "#7aa3ff" :tab-bar-active-text "#141419"
 ;;             :tab-bar-active-unfocused "#292933"

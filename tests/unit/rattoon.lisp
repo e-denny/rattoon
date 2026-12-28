@@ -2167,21 +2167,24 @@ the group and the frame of each column."
                    (let* ((deco (rattoon::frame-decoration-nodes frame))
                           (client (rattoon::frame-shown-client frame)))
                      (mapcar (lambda (node) (position node children))
-                             (list (rattoon::frame-decoration-nodes-background deco)
-                                   (rattoon::frame-decoration-nodes-bar-fill deco)
-                                   (rattoon::frame-decoration-nodes-title deco)
-                                   (rattoon::frame-decoration-nodes-previous-button deco)
-                                   (rattoon::frame-decoration-nodes-next-button deco)
-                                   (rattoon::frame-decoration-nodes-highlight deco)
-                                   (cf:surface-scene-node client)
-                                   (rattoon::frame-decoration-nodes-outer-border deco)
-                                   (rattoon::frame-decoration-nodes-border deco)))))))
+                             (append
+                              (list (rattoon::frame-decoration-nodes-background deco)
+                                    (rattoon::frame-decoration-nodes-bar-fill deco)
+                                    (rattoon::frame-decoration-nodes-title deco)
+                                    (rattoon::frame-decoration-nodes-previous-button deco)
+                                    (rattoon::frame-decoration-nodes-next-button deco)
+                                    (rattoon::frame-decoration-nodes-highlight deco))
+                              (mapcar #'cdr (rattoon::frame-decoration-nodes-button-fills deco))
+                              (mapcar #'cdr (rattoon::frame-decoration-nodes-button-glyphs deco))
+                              (list (cf:surface-scene-node client)
+                                    (rattoon::frame-decoration-nodes-outer-border deco)
+                                    (rattoon::frame-decoration-nodes-border deco))))))))
           (dolist (frame (rattoon:container-frames
                           (rattoon:workspace-frames group)))
             (let ((block (funcall block-of frame)))
               (ok (and (every #'identity block)
                        (equal block
-                              (loop for i from (first block) below (+ (first block) 9)
+                              (loop for i from (first block) below (+ (first block) 15)
                                     collect i)))
                   "every frame's chrome and both border rings surround its client in the stack")))
           (let ((middle-client (cf:surface-scene-node middle)))
@@ -6209,6 +6212,216 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
           (ok (= (+ (scene:node-x node) (scene:node-width node))
                  (- (+ tab-x tab-width) 4))
               "a right-aligned tab title ends at the tab's right padding"))))))
+
+(defun title-bar-button-rect (frame kind)
+  "FRAME's drawn title-bar button KIND as (KIND X Y WIDTH HEIGHT), or NIL."
+  (let* ((nodes (rattoon::frame-decoration-nodes frame))
+         (rect (and nodes (rattoon::frame-decoration-nodes-rect nodes)))
+         (decoration (and nodes (rattoon::frame-decoration-nodes-decoration nodes))))
+    (when (and rect decoration)
+      (destructuring-bind (rx ry rw rh) rect
+        (find kind (rattoon::frame-bar-button-layout
+                    frame decoration rx ry rw rh)
+              :key #'first)))))
+
+(defun click-title-bar-button (compositor frame kind)
+  "Press and release the title-bar button KIND of FRAME through COMPOSITOR."
+  (let ((button (title-bar-button-rect frame kind)))
+    (unless button (error "no title-bar button ~S on frame" kind))
+    (destructuring-bind (button-kind button-x button-y button-width button-height)
+        button
+      (declare (ignore button-kind))
+      (let ((x (+ button-x (floor button-width 2)))
+            (y (+ button-y (floor button-height 2))))
+        (cf:inject-pointer-motion compositor x y)
+        (cf:inject-pointer-button compositor :left :pressed)
+        (cf:inject-pointer-button compositor :left :released)))))
+
+(deftest title-bar-buttons-lay-out-fit-and-yield-to-tab-strips
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :radius 8 :bar :always
+  :bar-height 30 :buttons '(:minimize :maximize :close)
+  :button-position :right :button-size 20 :button-gap 4 :button-padding 5
+  :button-corner-radius -1)")
+    (multiple-value-bind (surface) (fake-window compositor :title "demo")
+      (rattoon:apply-layout compositor)
+      (let* ((frame (rattoon:window-frame surface compositor))
+             (decoration (rattoon:frame-drawing-decoration frame))
+             (buttons (rattoon::frame-bar-button-layout
+                       frame decoration 0 0 400 300))
+             (title (find-title-node frame)))
+        (ok (equal '((:minimize 327 5 20 20)
+                     (:maximize 351 5 20 20)
+                     (:close 375 5 20 20))
+                   buttons)
+            (format nil "the buttons sit from the title outward at the right edge, got ~S"
+                    buttons))
+        (ok (= 319 (scene:text-node-max-width title))
+            "the title keeps the room clear of the buttons")
+        (ok (= 4 (scene:node-x title))
+            "and starts at its left padding")
+        (apply-rule-config compositor
+                          "(set-decoration :border-width 0 :bar :always :bar-height 30
+  :buttons '(:minimize :maximize :close) :button-position :left
+  :button-size 20 :button-gap 4 :button-padding 5)")
+        (let ((left-buttons (rattoon::frame-bar-button-layout
+                             frame (rattoon:frame-drawing-decoration frame)
+                             0 0 400 300)))
+          (ok (equal '((:minimize 53 5 20 20)
+                       (:maximize 29 5 20 20)
+                       (:close 5 5 20 20))
+                     left-buttons)
+              (format nil "on the left the last button sits at the left edge, got ~S"
+                      left-buttons))
+          ;; At ten pixels from the title side, the title still clears the row.
+          (ok (= 77 (scene:node-x title))
+              "the left-aligned title clears the button block")
+          (ok (= 319 (scene:text-node-max-width title))
+              "with the button block taken from its room")))))
+  (with-rattoon (compositor :width 40 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 30
+  :buttons '(:minimize :maximize :close) :button-position :right
+  :button-size 20 :button-gap 4 :button-padding 5)")
+    (multiple-value-bind (surface) (fake-window compositor :title "narrow")
+      (rattoon:apply-layout compositor)
+      (let* ((frame (rattoon:window-frame surface compositor))
+             (decoration (rattoon:frame-drawing-decoration frame))
+             (buttons (rattoon::frame-bar-button-layout
+                       frame decoration 0 0 40 300)))
+        (ok (equal '((:maximize 0 5 20 20) (:close 20 5 20 20)) buttons)
+            (format nil "a narrow bar shrinks padding and gap and drops the innermost button, got ~S"
+                    buttons)))))
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 20
+  :buttons '(:minimize :maximize :close) :button-glyph :always)")
+    (let ((frame (two-tabs-in-one-frame compositor)))
+      (rattoon:apply-layout compositor)
+      (ok (null (rattoon::frame-bar-button-layout
+                 frame (rattoon:frame-drawing-decoration frame) 0 0 400 300))
+          "a tab group draws its tab strip instead of window buttons")))
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 20
+  :buttons '(:close) :button-glyph :never :button-background nil)")
+    (multiple-value-bind (surface) (fake-window compositor :title "hidden")
+      (rattoon:apply-layout compositor)
+      (let* ((frame (rattoon:window-frame surface compositor))
+             (title (find-title-node frame)))
+        (ok (null (rattoon::frame-bar-button-layout
+                   frame (rattoon:frame-drawing-decoration frame) 0 0 400 300))
+            "hidden symbols and no background leave no button row")
+        (ok (= 392 (scene:text-node-max-width title))
+            "and give the title its whole room")))))
+
+(deftest title-bar-buttons-draw-hover-colours-and-palette
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :radius 8 :bar :always
+  :bar-height 30 :buttons '(:minimize :maximize :close)
+  :button-size 20 :button-gap 4 :button-padding 5
+  :button-glyph :hover :button-glyph-size 10 :button-glyph-stroke 2
+  :button-background t
+  :title-bar-close \"#ff0000\" :title-bar-close-glyph \"#00ff00\"
+  :title-bar-close-glyph-hover \"#0000ff\")
+  (set-colors :title-bar-maximize \"#123456\")")
+    (multiple-value-bind (surface) (fake-window compositor :title "demo")
+      (rattoon:apply-layout compositor)
+      (let* ((frame (rattoon:window-frame surface compositor))
+             (nodes (rattoon::frame-decoration-nodes frame))
+             (close-fill (cdr (assoc :close (rattoon::frame-decoration-nodes-button-fills nodes))))
+             (maximize-fill (cdr (assoc :maximize (rattoon::frame-decoration-nodes-button-fills nodes))))
+             (close-glyph (cdr (assoc :close (rattoon::frame-decoration-nodes-button-glyphs nodes)))))
+        (ok (scene:node-visible-p close-fill)
+            "a button with a background fill is drawn")
+        (ok (= #xFFFF0000 (scene:rect-node-color close-fill))
+            "the close fill uses its configured colour")
+        (ok (= #xFF123456 (scene:rect-node-color maximize-fill))
+            "and the palette feeds a button fill the decoration did not name")
+        (ok (= 8 (scene:rect-node-radius close-fill))
+            "a -1 corner radius follows the frame's radius")
+        (ok (not (scene:node-visible-p close-glyph))
+            ":button-glyph :hover hides the symbol while the pointer is elsewhere")
+        (cf:inject-pointer-motion compositor 385 15)
+        (ok (scene:node-visible-p close-glyph)
+            "hovering the button shows its symbol")
+        (let ((octets (scene:bitmap-node-octets close-glyph)))
+          (ok (loop for offset from 0 below (length octets) by 4
+                    thereis (and (plusp (aref octets (+ offset 3)))
+                                 (= 255 (aref octets offset))
+                                 (zerop (aref octets (+ offset 1)))
+                                 (zerop (aref octets (+ offset 2)))))
+              "the hovered symbol uses the hover symbol colour"))
+        (cf:inject-pointer-motion compositor 350 15)
+        (ok (not (scene:node-visible-p close-glyph))
+            "moving off the button hides a hover-only symbol again")
+        (cf:inject-pointer-motion compositor 385 15)
+        (cf:render-frame compositor)
+        (ok (= #xFFFF0000 (cf:frame-pixel compositor 379 15))
+            "the button fill paints its colour on screen")))))
+
+(deftest title-bar-buttons-maximize-minimize-close-and-cancel
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 30
+  :buttons '(:minimize :maximize :close) :button-position :right
+  :button-size 20 :button-gap 4 :button-padding 5 :button-glyph :always)")
+    (multiple-value-bind (surface) (fake-window compositor :title "actions")
+      (rattoon:apply-layout compositor)
+      (let ((frame (rattoon:window-frame surface compositor)))
+        (click-title-bar-button compositor frame :maximize)
+        (ok (eq t (rattoon:frame-maximized-p frame))
+            "the maximize button maximizes the frame")
+        (rattoon:apply-layout compositor)
+        (click-title-bar-button compositor frame :maximize)
+        (ok (eq nil (rattoon:frame-maximized-p frame))
+            "clicking it again restores the frame")
+        (let ((button (title-bar-button-rect frame :maximize)))
+          (destructuring-bind (kind bx by bw bh) button
+            (declare (ignore kind))
+            (cf:inject-pointer-motion compositor (+ bx (floor bw 2))
+                                      (+ by (floor bh 2)))
+            (ok (eq t (cf:inject-pointer-button compositor :left :pressed))
+                "a press on a button is consumed")
+            (cf:inject-pointer-motion compositor 390 280)
+            (ok (eq t (cf:inject-pointer-button compositor :left :released))
+                "a release after leaving the button is consumed too")
+            (ok (eq nil (rattoon:frame-maximized-p frame))
+                "but does not run the action")))
+        (click-title-bar-button compositor frame :minimize)
+        (ok (member surface
+                    (rattoon:workspace-minimized (rattoon:current-workspace compositor))
+                    :test #'eq)
+            "the minimize button removes the window into the minimized list"))))
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 30
+  :buttons '(:minimize :maximize :close) :button-position :right
+  :button-size 20 :button-gap 4 :button-padding 5 :button-glyph :always)")
+    (multiple-value-bind (surface node toplevel) (fake-window compositor :title "closing")
+      (declare (ignore node))
+      (rattoon:apply-layout compositor)
+      (let ((frame (rattoon:window-frame surface compositor)))
+        (click-title-bar-button compositor frame :close)
+        (ok (eq t (recording-toplevel-closed toplevel))
+            "the close button asks the client to close"))))
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 30
+  :buttons '(:maximize :close) :button-position :right
+  :button-size 20 :button-gap 4 :button-padding 5 :button-glyph :always)")
+    (multiple-value-bind (surface node toplevel)
+        (fake-window compositor :title "fixed")
+      (declare (ignore node))
+      (setf (srv:xdg-toplevel-max-width toplevel) 100
+            (srv:xdg-toplevel-max-height toplevel) 100)
+      (rattoon:apply-layout compositor)
+      (let ((frame (rattoon:window-frame surface compositor)))
+        (click-title-bar-button compositor frame :maximize)
+        (ok (eq nil (rattoon:frame-maximized-p frame))
+            "a fixed-size window's maximize button is disabled")))))
 
 (deftest title-format-renders-tab-labels
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)

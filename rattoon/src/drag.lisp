@@ -1011,6 +1011,108 @@ caller's event."
               (cursor-shape-for-axis (getf boundary :axis))
               :arrow)))))
 
+(defun title-bar-button-at (compositor x y &key frames)
+  "The frame and kind of the title-bar button under (X, Y), or NIL.
+
+Only the Shown frames are tested, like TAB-AT, and the topmost frame whose drawn button
+contains the point wins.  The rectangles come from the last drawing's geometry, so a
+button cannot look one size and be hit at another.  Returns two values: FRAME and KIND."
+  (let* ((frames (or frames (shown-frames compositor)))
+         (record (topmost-shown-frame
+                  compositor frames
+                  (lambda (record)
+                    (frame-title-bar-button-at (getf record :frame) x y)))))
+    (when record
+      (let ((frame (getf record :frame)))
+        (values frame (frame-title-bar-button-at frame x y))))))
+
+(defun same-title-bar-button-p (a b)
+  "True when A and B name the same (FRAME . KIND) button, or are both NIL."
+  (or (and (null a) (null b))
+      (and a b (eq (car a) (car b)) (eq (cdr a) (cdr b)))))
+
+(defun set-frame-button-nodes (compositor frame hovered pressed)
+  "Record HOVERED and PRESSED button kinds on FRAME's decoration nodes and redraw.
+
+A frame that has never been drawn has no nodes to update; the next sync reads the
+state when it draws.  Redrawing uses the stored rectangle and decoration, so a hover
+change repaints the bar rather than laying the screen out again."
+  (let ((nodes (and frame (frame-decoration-nodes frame))))
+    (when nodes
+      (setf (frame-decoration-nodes-hovered-button nodes) hovered
+            (frame-decoration-nodes-pressed-button nodes) pressed)
+      (resync-frame-decoration frame compositor))))
+
+(defun update-title-bar-button-hover (compositor)
+  "Update COMPOSITOR's hovered title-bar button for the pointer and return it.
+
+Only a change in the (FRAME . KIND) under the pointer redraws the affected frames, so
+ordinary motion across a bar does not resync every decoration."
+  (let* ((x (cf:compositor-cursor-x compositor))
+         (y (cf:compositor-cursor-y compositor))
+         (hit (and x y (multiple-value-list (title-bar-button-at compositor x y))))
+         (new (and hit (cons (first hit) (second hit))))
+         (old (compositor-hovered-title-bar-button compositor)))
+    (unless (same-title-bar-button-p old new)
+      (setf (compositor-hovered-title-bar-button compositor) new)
+      (dolist (frame (remove-duplicates
+                      (remove nil (list (car old) (car new))) :test #'eq))
+        (let ((hovered (and (eq frame (car new)) (cdr new)))
+              (pressed (and (eq frame (car (compositor-pressed-title-bar-button
+                                           compositor)))
+                            (cdr (compositor-pressed-title-bar-button compositor)))))
+          (set-frame-button-nodes compositor frame hovered pressed))))
+    new))
+
+(defun set-title-bar-button-pressed (compositor value)
+  "Set COMPOSITOR's pressed title-bar button to VALUE, a (FRAME . KIND) or NIL.
+
+Updates the hover and pressed kinds on the frame's nodes so the symbol can appear and
+recolour while the button is held, and redraws the affected frame."
+  (let ((old (compositor-pressed-title-bar-button compositor)))
+    (unless (same-title-bar-button-p old value)
+      (setf (compositor-pressed-title-bar-button compositor) value)
+      (dolist (frame (remove-duplicates
+                      (remove nil (list (car old) (car value))) :test #'eq))
+        (let ((hovered (and (eq frame (car (compositor-hovered-title-bar-button
+                                           compositor)))
+                            (cdr (compositor-hovered-title-bar-button compositor))))
+              (pressed (and (eq frame (car value)) (cdr value))))
+          (set-frame-button-nodes compositor frame hovered pressed))))
+    value))
+
+(defun window-fixed-size-p (window)
+  "True when WINDOW's client gave both a maximum width and height.
+
+A fixed-size window has no maximized state to take, so its title-bar maximize button is
+disabled as Umbriel's is."
+  (multiple-value-bind (minimum-width minimum-height maximum-width maximum-height)
+      (window-size-hints window)
+    (declare (ignore minimum-width minimum-height))
+    (and (integerp maximum-width) (plusp maximum-width)
+         (integerp maximum-height) (plusp maximum-height))))
+
+(defun title-bar-button-enabled-p (frame kind)
+  "True when title-bar button KIND may act on FRAME's shown client."
+  (let ((client (frame-shown-client frame)))
+    (and client
+         (not (and (eq kind :maximize) (window-fixed-size-p client))))))
+
+(defun activate-title-bar-button (compositor frame kind)
+  "Run the action of title-bar button KIND on FRAME's shown client.
+
+Close asks the client to close, minimize takes it out of the arrangement and maximize
+toggles the frame's maximized state.  Disabled buttons do nothing and a frame whose
+client has gone is ignored.  Returns the action's answer, or NIL."
+  (let ((client (frame-shown-client frame)))
+    (when (and client (title-bar-button-enabled-p frame kind))
+      (case kind
+        (:close (close-window :window client :compositor compositor))
+        (:minimize (minimize-window client compositor))
+        (:maximize (if (frame-maximized-p frame)
+                       (unmaximize-window client compositor)
+                       (maximize-window client compositor)))))))
+
 (defun update-cursor-shape (compositor)
   "Show the shape the gesture under the pointer would use, and return it.
 
@@ -1018,19 +1120,22 @@ With the drag modifier held the shape is the one CURSOR-SHAPE-AT finds -- a floa
 window's body or edges, or a boundary line.  Without it only the chrome the compositor
 drew can promise a press: a floating frame's bar is the move arrow and its border or edge
 its resize arrow, while the client's own pixels stay the client's, so the arrow is the
-honest shape there (D159).  Nothing under the pointer is the arrow."
+honest shape there (D159).  A title-bar button keeps the arrow because it acts rather
+than dragging, and nothing under the pointer is the arrow."
   (let* ((x (cf:compositor-cursor-x compositor))
          (y (cf:compositor-cursor-y compositor))
          (frames (shown-frames compositor)))
     (set-cursor-shape
      (if (drag-modifier-p compositor)
          (cursor-shape-at compositor x y :frames frames)
-         (let ((chrome (frame-chrome-hit compositor x y :frames frames)))
-           (cond ((null chrome) :arrow)
-                 ((eq (getf chrome :mode) :resize)
-                  (cursor-shape-for-edges (getf chrome :edges)))
-                 ((eq (getf chrome :mode) :move) :move)
-                 (t :arrow))))
+         (if (and x y (title-bar-button-at compositor x y :frames frames))
+             :arrow
+             (let ((chrome (frame-chrome-hit compositor x y :frames frames)))
+               (cond ((null chrome) :arrow)
+                     ((eq (getf chrome :mode) :resize)
+                      (cursor-shape-for-edges (getf chrome :edges)))
+                     ((eq (getf chrome :mode) :move) :move)
+                     (t :arrow)))))
      compositor)))
 
 (defmethod cf:on-pointer-motion ((compositor rattoon-compositor))
@@ -1039,7 +1144,10 @@ honest shape there (D159).  Nothing under the pointer is the arrow."
 The shape is decided before the seat hears the motion, so the picture and the hit test
 that a press would use are the same arithmetic.  The keys decide the modifier, and a
 modifier pressed while the pointer rests does not reach here: the shape changes on the
-next motion, which is the event a person produces before pressing anyway."
+next motion, which is the event a person produces before pressing anyway.  The
+hovered title-bar button is updated first so a hover glyph is drawn with the same
+geometry the press will use."
+  (update-title-bar-button-hover compositor)
   (update-cursor-shape compositor))
 
 (defmethod cf.grab:grab-motion :before ((grab boundary-grab) x y)
@@ -1098,9 +1206,32 @@ instead of reaching the window underneath."
          (press-p (and (eq button :left) (eq state :pressed) (not drag-active)))
          (middle-press-p (and (eq button :middle) (eq state :pressed)
                               (not drag-active)))
-         (x (and (or press-p middle-press-p) (cf:compositor-cursor-x compositor)))
-         (y (and (or press-p middle-press-p) (cf:compositor-cursor-y compositor)))
-         (frames (and (or press-p middle-press-p) (shown-frames compositor))))
+         (button-release-p
+           (and (eq button :left) (eq state :released)
+                (compositor-pressed-title-bar-button compositor)))
+         (x (and (or press-p middle-press-p button-release-p)
+                 (cf:compositor-cursor-x compositor)))
+         (y (and (or press-p middle-press-p button-release-p)
+                 (cf:compositor-cursor-y compositor)))
+         (frames (and (or press-p middle-press-p button-release-p)
+                      (shown-frames compositor))))
+    (when button-release-p
+      (let* ((pressed (compositor-pressed-title-bar-button compositor))
+             (frame (car pressed))
+             (kind (cdr pressed)))
+        (set-title-bar-button-pressed compositor nil)
+        (multiple-value-bind (hit-frame hit-kind)
+            (title-bar-button-at compositor x y :frames frames)
+          (when (and (eq hit-frame frame) (eq hit-kind kind))
+            (activate-title-bar-button compositor frame kind)))
+        (update-title-bar-button-hover compositor)
+        (update-cursor-shape compositor)
+        (return-from cf:on-pointer-button t)))
+    (when press-p
+      (multiple-value-bind (frame kind) (title-bar-button-at compositor x y :frames frames)
+        (when (and frame kind)
+          (set-title-bar-button-pressed compositor (cons frame kind))
+          (return-from cf:on-pointer-button t))))
     (when middle-press-p
       (multiple-value-bind (frame client)
           (tab-at compositor x y :frames frames :slots-only t)

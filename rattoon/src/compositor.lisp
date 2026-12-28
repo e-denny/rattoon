@@ -281,6 +281,11 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    ;; backdrop, ignores their window-rule opacity and skips blur (D304).  NIL preserves
    ;; rattoon's previous fullscreen opacity/blur behaviour.
    (opaque-fullscreen :initform nil :accessor compositor-opaque-fullscreen)
+   ;; The title-bar button under the pointer and the one held by a press, each as
+   ;; (FRAME . KIND), or NIL.  The drawing reads them for :BUTTON-GLYPH :HOVER and the
+   ;; hover symbol colour, and a release over the same button runs its action (D316).
+   (hovered-title-bar-button :initform nil :accessor compositor-hovered-title-bar-button)
+   (pressed-title-bar-button :initform nil :accessor compositor-pressed-title-bar-button)
    ;; The session blur policy from SET-BLUR: the enabled master switch and the radius
    ;; a frame draws its backdrop blur with when its decoration does not name :BLUR
    ;; (DECORATION.lisp).  NIL means the defaults: enabled, radius zero.
@@ -3007,6 +3012,20 @@ and a string must be a CSS-order colour as PARSE-COLOUR reads it."
      (error "~A must be a colour string such as \"#RRGGBB\" or NIL, not ~S"
             option value))))
 
+(defun config-title-bar-buttons (value)
+  "VALUE as a validated title-bar button list, or an error naming :BUTTONS."
+  (multiple-value-bind (buttons valid)
+      (parse-title-bar-buttons-value value)
+    (if valid
+        buttons
+        (error ":buttons must be a list of :minimize, :maximize and :close without duplicates, not ~S"
+               value))))
+
+(defun config-decoration-required-colour (value key)
+  "VALUE as a required decoration colour for KEY, or an error naming KEY."
+  (or (config-decoration-colour value key)
+      (error ":~(~A~) must be a colour string such as \"#RRGGBB\", not ~S" key value)))
+
 (defun config-decoration-plist (plist)
   "PLIST with a colour written as a string converted to the renderer's value.
 
@@ -3016,13 +3035,18 @@ here, so SET-DECORATION and a window rule's :DECORATION plist both refuse a valu
 outside 0..1 before the frame draws with it.  A :BLUR value is a non-negative radius in
 layout pixels, or NIL to inherit SET-BLUR; a :SHADOW-BLUR is a non-negative softness; an
 :OUTER-BORDER-WIDTH is a non-negative integer; :BAR must be a known mode,
-:TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT, :TITLE-FORMAT a string, :MAX-TABS an
-integer from 0 to 64, :OVERFLOW :SHRINK or :SCROLL, :ATTACH :FRAMED, :JOINED or :NONE,
-:GAP an integer from -1 to 500, :BAR-POSITION :TOP, :BOTTOM, :LEFT or :RIGHT,
-:TAB-BAR-PADDING an integer from 0 to 64, :TAB-BAR-CORNER-RADIUS an integer from -1 to
-100, and :CORNER-SHAPE :SMOOTH or :CIRCULAR.  The :TAB-BAR-*
-colour table accepts a colour string, an integer or NIL; its urgent entries are refused
-until rattoon tracks an urgency state for hidden tabs."
+:TITLE-ALIGN one of :LEFT, :CENTER or :RIGHT, :BUTTON-POSITION :LEFT or :RIGHT,
+:BUTTONS a duplicate-free list of :MINIMIZE, :MAXIMIZE and :CLOSE,
+:BUTTON-SIZE -1 or 1..128, :BUTTON-GAP 0..100, :BUTTON-PADDING -1 or 0..100,
+:BUTTON-CORNER-RADIUS -1 or 0..100, :BUTTON-GLYPH :ALWAYS, :HOVER or :NEVER,
+:BUTTON-GLYPH-SIZE -1 or 1..128, :BUTTON-GLYPH-STROKE -1 or 0.5..16,
+:TITLE-FORMAT a string, :MAX-TABS an integer from 0 to 64, :OVERFLOW :SHRINK or :SCROLL,
+:ATTACH :FRAMED, :JOINED or :NONE, :GAP an integer from -1 to 500, :BAR-POSITION :TOP,
+:BOTTOM, :LEFT or :RIGHT, :TAB-BAR-PADDING an integer from 0 to 64,
+:TAB-BAR-CORNER-RADIUS an integer from -1 to 100, and :CORNER-SHAPE :SMOOTH or
+:CIRCULAR.  The :TAB-BAR-* colour table accepts a colour string, an integer or NIL; its
+urgent entries are refused until rattoon tracks an urgency state for hidden tabs.  The
+title-bar button colour keys accept colour strings or premultiplied integers."
   (let ((plist (canonical-decoration-plist plist)))
     (loop for (key value) on plist by #'cddr
           append (list key
@@ -3056,6 +3080,69 @@ until rattoon tracks an urgency state for hidden tabs."
                           (or (parse-title-align-value value)
                               (error ":title-align must be :left, :center or :right, not ~S"
                                      value)))
+                         (:button-position
+                          (or (parse-button-position-value value)
+                              (error ":button-position must be :left or :right, not ~S"
+                                     value)))
+                         (:buttons (config-title-bar-buttons value))
+                         (:button-size
+                          (if (and (integerp value)
+                                   (or (= value -1) (<= 1 value 128)))
+                              value
+                              (error ":button-size must be -1 or an integer from 1 to 128, not ~S"
+                                     value)))
+                         (:button-gap
+                          (if (and (integerp value) (<= 0 value 100))
+                              value
+                              (error ":button-gap must be an integer from 0 to 100, not ~S"
+                                     value)))
+                         (:button-padding
+                          (if (and (integerp value)
+                                   (or (= value -1) (<= 0 value 100)))
+                              value
+                              (error ":button-padding must be -1 or an integer from 0 to 100, not ~S"
+                                     value)))
+                         (:button-corner-radius
+                          (if (and (integerp value)
+                                   (or (= value -1) (<= 0 value 100)))
+                              value
+                              (error ":button-corner-radius must be -1 or an integer from 0 to 100, not ~S"
+                                     value)))
+                         (:button-glyph
+                          (or (parse-button-glyph-value value)
+                              (error ":button-glyph must be :always, :hover or :never, not ~S"
+                                     value)))
+                         (:button-glyph-size
+                          (if (and (integerp value)
+                                   (or (= value -1) (<= 1 value 128)))
+                              value
+                              (error ":button-glyph-size must be -1 or an integer from 1 to 128, not ~S"
+                                     value)))
+                         (:button-glyph-stroke
+                          (if (and (realp value)
+                                   (or (= value -1) (<= 0.5 value 16)))
+                              value
+                              (error ":button-glyph-stroke must be -1 or a number from 0.5 to 16, not ~S"
+                                     value)))
+                         (:button-background (and value t))
+                         (:title-bar-close
+                          (config-decoration-required-colour value :title-bar-close))
+                         (:title-bar-close-glyph
+                          (config-decoration-required-colour value :title-bar-close-glyph))
+                         (:title-bar-close-glyph-hover
+                          (config-decoration-required-colour value :title-bar-close-glyph-hover))
+                         (:title-bar-maximize
+                          (config-decoration-required-colour value :title-bar-maximize))
+                         (:title-bar-maximize-glyph
+                          (config-decoration-required-colour value :title-bar-maximize-glyph))
+                         (:title-bar-maximize-glyph-hover
+                          (config-decoration-required-colour value :title-bar-maximize-glyph-hover))
+                         (:title-bar-minimize
+                          (config-decoration-required-colour value :title-bar-minimize))
+                         (:title-bar-minimize-glyph
+                          (config-decoration-required-colour value :title-bar-minimize-glyph))
+                         (:title-bar-minimize-glyph-hover
+                          (config-decoration-required-colour value :title-bar-minimize-glyph-hover))
                          (:title-format
                           (if (stringp value)
                               value

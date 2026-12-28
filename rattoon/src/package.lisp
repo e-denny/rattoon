@@ -163,6 +163,15 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:colour-palette-title-bar-background-unfocused
    #:colour-palette-title-bar-text
    #:colour-palette-title-bar-text-unfocused
+   #:colour-palette-title-bar-close
+   #:colour-palette-title-bar-close-glyph
+   #:colour-palette-title-bar-close-glyph-hover
+   #:colour-palette-title-bar-maximize
+   #:colour-palette-title-bar-maximize-glyph
+   #:colour-palette-title-bar-maximize-glyph-hover
+   #:colour-palette-title-bar-minimize
+   #:colour-palette-title-bar-minimize-glyph
+   #:colour-palette-title-bar-minimize-glyph-hover
    #:colour-palette-tab-bar-background
    #:colour-palette-tab-bar-text
    #:colour-palette-tab-bar-active
@@ -543,6 +552,25 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:decoration-title-colour-active
    #:decoration-title-colour-inactive
    #:decoration-title-align
+   #:decoration-button-position
+   #:decoration-buttons
+   #:decoration-button-size
+   #:decoration-button-gap
+   #:decoration-button-padding
+   #:decoration-button-corner-radius
+   #:decoration-button-glyph
+   #:decoration-button-glyph-size
+   #:decoration-button-glyph-stroke
+   #:decoration-button-background
+   #:decoration-title-bar-close
+   #:decoration-title-bar-close-glyph
+   #:decoration-title-bar-close-glyph-hover
+   #:decoration-title-bar-maximize
+   #:decoration-title-bar-maximize-glyph
+   #:decoration-title-bar-maximize-glyph-hover
+   #:decoration-title-bar-minimize
+   #:decoration-title-bar-minimize-glyph
+   #:decoration-title-bar-minimize-glyph-hover
    #:decoration-title-format
    #:decoration-tab-max-width
    #:decoration-tab-gap

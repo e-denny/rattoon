@@ -498,6 +498,10 @@ _Avoid_: blur config, blur table
 The `:bar` setting that decides when a **Frame** draws a title bar: `:auto` (`:on`) follows the client's decoration preference and draws when none is known, `:negotiated` draws only after server-side decoration negotiation, `:always` (`:forced`) draws regardless of the client, and `:never` (`:off`) hides it.
 _Avoid_: bar policy, title mode
 
+**Title-bar buttons**:
+The window controls a single-client horizontal **Frame** draws on its bar, configured by `:button-position`, `:buttons` (from the title outward; `:minimize`, `:maximize`, `:close`, default NIL so an omitted setting keeps a buttonless bar), `:button-size`, `:button-gap`, `:button-padding`, `:button-corner-radius`, `:button-glyph`, `:button-glyph-size`, `:button-glyph-stroke` and `:button-background`; a press is consumed, the action runs on release over the same button, narrow bars shrink padding then gap and drop innermost buttons, and a tab group or side bar draws none (D316). The **Shared palette**'s `:title-bar-close`/`-maximize`/`-minimize` fills and their `-glyph`/`-glyph-hover` symbol colours feed the button colours.
+_Avoid_: window controls config, caption buttons
+
 **Tab bar**:
 The bar a **Frame** draws for a multi-client stack, with one slot per tab; rattoon draws it with the same bar that shows a single window's title. `:title-format` composes each tab's label from `{title}`, `{app_id}` and `{index}`, `:visible` gates every bar, `:hide-when-single` hides a frame's bar while it holds fewer than two clients, `:bar-position` puts it on the top, bottom, left or right edge (side bars stack their slots vertically), `:max-tabs` caps a scrolling strip, `:overflow` chooses `:shrink` or `:scroll` with cycle buttons, `:tab-bar-padding` spaces a label from either end of its slot, `:tab-bar-corner-radius` rounds a detached slot (`-1` follows the frame's radius), `:attach` chooses `:framed`, `:joined` or `:none` with `:gap` between a separated bar and its window, and the `:tab-bar-*` colour keys paint the slots, labels and gap by state.
 _Avoid_: tab strip config, tab style
@@ -515,7 +519,7 @@ The soft falloff a **Decoration** draws beneath a **Frame** with a shown client,
 _Avoid_: drop shadow config, frame glow
 
 **Shared palette**:
-The session's colour vocabulary set by `SET-COLORS` — top-level background, text, accent, warning, error, insert-hint, backdrop and shadow colours, border focused/unfocused/outer, overview sheet/tile/frame/badge, title-bar backgrounds and texts, and the tab-bar table. Border, shadow, title-bar and tab-bar entries are the defaults a **Decoration** starts from (a `SET-DECORATION` key and a **Window rule** override them), the overview reads its colours from it, and `:backdrop` paints behind an opaque fullscreen window.
+The session's colour vocabulary set by `SET-COLORS` — top-level background, text, accent, warning, error, insert-hint, backdrop and shadow colours, border focused/unfocused/outer, overview sheet/tile/frame/badge, title-bar backgrounds, texts and button/glyph/hover colours, and the tab-bar table. Border, shadow, title-bar and tab-bar entries are the defaults a **Decoration** starts from (a `SET-DECORATION` key and a **Window rule** override them), the overview reads its colours from it, and `:backdrop` paints behind an opaque fullscreen window.
 _Avoid_: colour scheme, theme, colour table (for the whole session)
 
 **Overview**:
