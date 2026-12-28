@@ -36,11 +36,15 @@ tab-bar colours are refused until rattoon tracks urgency for hidden tabs. Phase 
 remaining Phase 2 work is the blur renderer/protocol keys (2.2) and title-bar buttons
 with their colours (2.3); D310 and D311 also landed the placeholder-chrome fix and the
 wallpaper-showing shipped frame backgrounds. Phase 3.1 (layout option extensions) is
-partially implemented and verified in D312
-(`docs/adr/0312-layout-policy-options-place-new-frames-and-centre-the-strip.md`): master
-`:position`, `:new-on-top` and `:new-becomes-master`, dwindle `:preserve-split` and
-`:new-toward-cursor`, and scrolling `:center-underfull-strip`, `:center-focused` and the
-`:default-extent-fraction` alias. The remaining layout keys below are not started.
+implemented through D313
+(`docs/adr/0313-global-layout-policy-fullscreen-exit-maximize-to-edges-struts-and-strip-panning.md`):
+master `:position`, `:new-on-top` and `:new-becomes-master`, dwindle `:preserve-split`
+and `:new-toward-cursor`, scrolling `:center-underfull-strip`, `:center-focused`,
+`:center-on-overview-select`, `:scroll-step` (with `SCROLL-LAYOUT` pan actions) and the
+`:default-extent-fraction` alias (D312, D313), and the session-wide `:new-exits-fullscreen`,
+`:client-maximize` (`:column`/`:edges`) and per-edge `:struts` keys (D313). Stacking `:drop-zones`
+remains a feature gap until rattoon gains region placement, and the scrolling extent
+range stays capped at 1 because a column wider than the region is clamped.
 Phase 0's remaining decisions (rule merge semantics, workspace model mapping, `Mod`
 alias, and the scope of later phases) are still open; each slice needs explicit selection
 and design confirmation before implementation.
@@ -97,10 +101,14 @@ Rat-toon's current config surface (for reference):
 - `set-default-layout`, `set-workspace-layout`, `set-group-layout`, `define-region`
   (`:output :grouping :lifecycle :minimum :groups :workspace-count :layout`),
   `define-split`, `set-gaps` (`:width :margin`); layout options:
-  master `:master-count :master-ratio`; scrolling `:column-width :extent-presets
-  :default-extent`; stacking `:step`; monocle `:margin`; dwindle/floating `:gaps
-  :margin`; plus `:tabbed` alias. Six layouts: master/master-stack, scrolling, dwindle,
-  monocle, stacking, floating.
+  master `:master-count :master-ratio :position :new-on-top :new-becomes-master`;
+  dwindle `:preserve-split :new-toward-cursor`; scrolling `:column-width
+  :extent-presets :default-extent` (alias `:default-extent-fraction`)
+  `:center-underfull-strip :center-focused :center-on-overview-select :scroll-step`;
+  stacking `:step`; monocle `:margin`; dwindle/floating `:gaps :margin`; session-wide
+  keys on `set-default-layout`: `:new-exits-fullscreen :client-maximize :struts`; plus
+  `:tabbed` alias and the `scroll-layout` command. Six layouts: master/master-stack,
+  scrolling, dwindle, monocle, stacking, floating.
 - `add-window-rule` `:app-id :title :output :region :workspace :float :size :reapply
   :decoration :layout :opacity` plus layout options; first match wins.
 - `add-layer-rule` `:namespace :layer :output :exclusive :hide`; first match wins.
@@ -230,20 +238,20 @@ rattoon does not have yet.
 | `layout.mode` | `set-default-layout` | yes (session-wide) |
 | `layout.gap` | `set-gaps :width` (+ `:margin` extra) | yes, naming differs |
 | `layout.extent_presets` | scrolling `:extent-presets` | yes |
-| `layout.new_exits_fullscreen` | — | no |
-| `layout.client_maximize` (`column`/`edges`) | no edge-maximize mode? (check existing maximize) | no |
-| `layout.struts.left/right/top/bottom` | layer-exclusive area only | no; per-edge struts feature |
-| `layout.scrolling.default_extent_fraction` | `:default-extent` (fraction) | partial: option exists; name/range wider (up to 4.0) not supported |
-| `layout.scrolling.center_underfull_strip` | strip always left-aligned | no |
-| `layout.scrolling.center_focused` (`never`/`always`/`on_overflow`) | strip follows focus only as far as overflow | no |
-| `layout.scrolling.center_on_overview_select` | — | no |
-| `layout.scrolling.scroll_step` | — | no |
-| `layout.dwindle.preserve_split` | — | no |
-| `layout.dwindle.new_toward_cursor` | — | no |
-| `layout.master.position` (`left`/`right`/`center`) | master always left | no |
+| `layout.new_exits_fullscreen` | `set-default-layout :new-exits-fullscreen` (`:tiled`/`:floating`/`:all`) | yes; `:pinned` refused (no pinned state) |
+| `layout.client_maximize` (`column`/`edges`) | `:client-maximize` on `set-default-layout` (`:column`/`:edges`) | yes; edges fills usable area without struts/gaps/borders |
+| `layout.struts.left/right/top/bottom` | `:struts` plist on `set-default-layout`, applied inside layer-exclusive zones | yes |
+| `layout.scrolling.default_extent_fraction` | `:default-extent`/`:default-extent-fraction` (fraction) | partial: option exists; range above 1 (up to 4.0) not supported |
+| `layout.scrolling.center_underfull_strip` | scrolling `:center-underfull-strip` | yes (D312) |
+| `layout.scrolling.center_focused` (`never`/`always`/`on_overflow`) | scrolling `:center-focused` | yes (D312) |
+| `layout.scrolling.center_on_overview_select` | scrolling `:center-on-overview-select` | yes (D313) |
+| `layout.scrolling.scroll_step` | scrolling `:scroll-step` + `scroll-layout` command | yes (D313) |
+| `layout.dwindle.preserve_split` | dwindle `:preserve-split` | yes (D312) |
+| `layout.dwindle.new_toward_cursor` | dwindle `:new-toward-cursor` | yes (D312) |
+| `layout.master.position` (`left`/`right`/`center`) | master `:position` | yes (D312) |
 | `layout.master.default_width_fraction` | `:master-ratio` | yes |
-| `layout.master.new_on_top` | new stack windows? fixed order | no |
-| `layout.master.new_becomes_master` | — | no |
+| `layout.master.new_on_top` | master `:new-on-top` | yes (D312) |
+| `layout.master.new_becomes_master` | master `:new-becomes-master` | yes (D312) |
 | `layout.stacking.drop_zones`, `drop_zone_actions` | rattoon stacking is an ion3 pile, no drop zones | feature |
 | `layout.tabs.default_display`, `new_tab_position`, `wrap_focus`, `scroll_switches_tabs`, `middle_click_closes` | frames/tabs exist; option surface absent | no |
 | `[workspaces] back_and_forth`, `empty_above`, `skip_empty`, `cross_output_switch` | no equivalent settings | no |
@@ -564,23 +572,23 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
 
 ### Phase 3 — Layouts, tabs and workspaces
 
-1. [ ] **Layout option extensions — PARTIAL (D312 for master, dwindle and scrolling centring).**
-   - [ ] Global/every layout: `:new-exits-fullscreen`, `:client-maximize`
-     (`:column`/`:edges`), per-edge `:struts` (needs layout usable-area integration).
-   - [ ] Scrolling: `:default-extent-fraction` alias/range, `:center-underfull-strip`,
+1. [x] **Layout option extensions — DONE except stacking drop zones (feature gap); D312 and D313.**
+   - [x] Global/every layout: `:new-exits-fullscreen`, `:client-maximize`
+     (`:column`/`:edges`), per-edge `:struts` — DONE (D313, verified; ADR 0313).
+   - [x] Scrolling: `:default-extent-fraction` alias, `:center-underfull-strip`,
      `:center-focused` (`:never/:always/:on-overflow`), `:center-on-overview-select`,
-     `:scroll-step` (plus scroll actions if absent).
-     - [x] `:default-extent-fraction` alias, `:center-underfull-strip` and
-       `:center-focused` (`:never`/`:always`/`:on-overflow`) — DONE (D312, verified;
-       ADR 0312); the extent range stays capped at 1 because a column wider than the
-       region is clamped, and `:center-on-overview-select`/`:scroll-step` remain open.
+     `:scroll-step` (with `scroll-layout` pan actions) — DONE (D312/D313, verified;
+     ADR 0312/0313); the extent range stays capped at 1 because a column wider than the
+     region is clamped.
    - [x] Dwindle: `:preserve-split`, `:new-toward-cursor` — DONE (D312, verified; ADR 0312).
    - [x] Master: `:position` (`:left/:right/:center`), `:new-on-top`, `:new-becomes-master` —
      DONE (D312, verified; ADR 0312; `:center` splits the stack into two side columns).
    - [ ] Stacking: `:drop-zones`, `:drop-zone-actions` only if rattoon's stacking gains
      region placement; otherwise record as a feature gap, not an option.
    - [x] Tests added by D312: 2 in `wayland.test.config`, 5 in `wayland.test.windows` and
-     5 in `wayland.test.rattoon`; see ADR 0312 for exact counts and full-suite evidence.
+     5 in `wayland.test.rattoon`; by D313: 3 in `wayland.test.config`, 1 in
+     `wayland.test.windows` and 7 in `wayland.test.rattoon`; see ADR 0312/0313 for exact
+     counts and full-suite evidence.
 2. [ ] **Tabs options**
    - [ ] `:default-display` (`:normal`/`:tabbed`), `:new-tab-position` (`:end`/
      `:after-active`), `:wrap-focus`, `:scroll-switches-tabs`, `:middle-click-closes`.
@@ -752,7 +760,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0312-layout-policy-options-place-new-frames-and-centre-the-strip.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0313-global-layout-policy-fullscreen-exit-maximize-to-edges-struts-and-strip-panning.md`
+   for the global layout policy and scrolling pan actions; `0312-layout-policy-options-place-new-frames-and-centre-the-strip.md`
    for the Phase 3.1 layout policy options; `0309-one-palette-colours-chrome-the-overview-and-the-backdrop.md`
    for the Phase 2.5 shared palette setter; `0308-a-tab-bar-pads-rounds-and-runs-down-a-side.md`
    for the Phase 2.4 side bars/padding/corner radius; `0307-a-tab-bar-attaches-separates-and-colours-its-slots.md`
@@ -767,14 +776,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D312 and this plan document are
-   committed; at the time of writing D312 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D313 and this plan document are
+   committed; at the time of writing D313 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D312 is the latest existing number; the next is
-   D313), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D313 is the latest existing number; the next is
+   D314), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -782,9 +791,10 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 3.1 remaining layout options: global `:new-exits-fullscreen`,
-   `:client-maximize`, per-edge `:struts`; scrolling `:center-on-overview-select` and
-   `:scroll-step`; stacking `:drop-zones` is a feature gap until region placement exists.
+1. Phase 3.2 tabs options (`:default-display`, `:new-tab-position`, `:wrap-focus`,
+   `:scroll-switches-tabs`, `:middle-click-closes`); Phase 3.1's stacking `:drop-zones` is
+   a feature gap until region placement exists and the scrolling extent range above 1
+   remains open.
 2. Phase 4.1–4.2 window rule matching and placement keys (settle rule merge semantics
    first).
 3. Phase 2.2 remaining renderer work: blur passes/noise/colour adjustments and

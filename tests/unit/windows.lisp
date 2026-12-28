@@ -796,3 +796,30 @@ what a test compares against after a consume or an expel."
     (ok (null (rattoon:scrolling-expel-frame group))
         "a frame alone in its column is already a column")
     (ok (equal '((a) (b)) (column-clients group)) "and the strip is unchanged")))
+
+(deftest an-edges-maximized-frame-fills-the-region-without-the-margin
+  (let* ((group (rattoon:make-workspace :name "1"
+                                        :layout (rattoon:make-master-stack-layout
+                                                 :gap 8 :margin 10)))
+         (frame nil))
+    (rattoon:workspace-add-window group 'a)
+    (rattoon:workspace-add-window group 'b)
+    (setf frame (rattoon:workspace-frame-of group 'a)
+          (rattoon:frame-maximized-p frame) t
+          (rattoon:frame-maximize-to-edges-p frame) t)
+    (let ((rects (rattoon:workspace-frame-rects group 0 0 1000 600)))
+      (ok (equal '(0 0 1000 600) (rest (first rects)))
+          "edges maximize ignores the layout margin and fills the region")
+      (ok (not (equal (rest (first rects)) (rest (second rects))))
+          "the covered frame keeps the layout rectangle"))))
+
+(deftest scrolling-scroll-step-is-between-one-and-a-thousand
+  (ok (= 60 (rattoon:scrolling-scroll-step (rattoon:make-scrolling-layout)))
+      "a scrolling layout pans 60 logical pixels by default")
+  (ok (= 30 (rattoon:scrolling-scroll-step
+             (rattoon:make-scrolling-layout :scroll-step 30)))
+      "the step is configurable")
+  (ok (signals (rattoon:make-scrolling-layout :scroll-step 0))
+      "a step below one pixel is refused")
+  (ok (signals (rattoon:make-scrolling-layout :scroll-step 1001))
+      "a step above a thousand pixels is refused"))

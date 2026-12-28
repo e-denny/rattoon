@@ -49,6 +49,16 @@ shown tab, the seated Keyboard focus and the focused Output move together, then 
 Layout runs and the Decoration follows it (D215, D226, D247).  Raising a Window is not
 part of a Focus change (D45).  Returns the focused Window, or NIL."
   (when (and compositor group)
+    ;; A scrolling strip's overview pick and manual pan belong to the focused column;
+    ;; when the keyboard moves to a different column the strip follows the normal rule
+    ;; again so the new column's edge is revealed.  A tab switch inside the same column
+    ;; keeps the pick or pan, because the column is the same place.
+    (let* ((old-client (workspace-focused group))
+           (old-frame (and old-client (workspace-frame-of group old-client)))
+           (new-frame (and window (workspace-frame-of group window))))
+      (unless (eq old-frame new-frame)
+        (setf (workspace-layout-setting group :centered-frame) nil
+              (workspace-layout-setting group :scroll-offset) nil)))
     (let ((focused (if window
                       (workspace-focus-window group window)
                       nil)))

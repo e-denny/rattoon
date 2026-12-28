@@ -1104,3 +1104,57 @@
     (ok (reactor:stopped-p (srv:display-reactor
                             (cf:compositor-display compositor)))
         "and the reactor has been asked to stop")))
+
+(deftest global-layout-policy-options-reach-the-session
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-default-layout :master
+                                     :new-exits-fullscreen '(\"tiled\" :floating)
+                                     :client-maximize \"edges\"
+                                     :struts '(:left 4 :top -2))")
+    (ok (equal '(:tiled :floating) (rattoon:compositor-new-exits-fullscreen compositor))
+        "the kinds of arriving window that exit fullscreen are stored on the session")
+    (ok (eq :edges (rattoon:compositor-client-maximize compositor))
+        "the client maximize policy accepts Umbriel's string spelling")
+    (ok (equal '(:left 4 :right 0 :top -2 :bottom 0)
+               (rattoon:compositor-struts compositor))
+        "the per-edge struts are normalised with missing edges as zero")
+    (load-text compositor "(set-default-layout :master)")
+    (ok (null (rattoon:compositor-new-exits-fullscreen compositor))
+        "a new load resets the fullscreen-exit kinds")
+    (ok (eq :column (rattoon:compositor-client-maximize compositor))
+        "and the client maximize policy defaults to :column")
+    (ok (null (rattoon:compositor-struts compositor))
+        "and the struts are cleared")))
+
+(deftest scrolling-layout-accepts-overview-centring-and-scroll-step
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-workspace-layout \"3\" :scrolling
+                                     :center-on-overview-select t
+                                     :scroll-step 45)")
+    (let ((layout (rattoon:workspace-layout
+                   (rattoon:workspace-named "3" compositor))))
+      (ok (rattoon:scrolling-center-on-overview-select layout)
+          "a picked overview column can be centred")
+      (ok (= 45 (rattoon:scrolling-scroll-step layout))
+          "and the pan step is stored"))))
+
+(deftest global-layout-options-refuse-unknown-choices
+  (with-compositor (compositor)
+    (let ((condition (load-fails compositor
+                                 "(set-default-layout :master :client-maximize :middle)")))
+      (ok (search ":client-maximize" (rattoon:config-error-detail condition))
+          "an unknown client maximize policy is refused by name"))
+    (let ((condition (load-fails compositor
+                                 "(set-default-layout :master :new-exits-fullscreen '(:pinned))")))
+      (ok (search ":new-exits-fullscreen" (rattoon:config-error-detail condition))
+          "a pinned arrival is refused by name"))
+    (let ((condition (load-fails compositor
+                                 "(set-default-layout :master :struts '(:top 1.5))")))
+      (ok (search ":struts" (rattoon:config-error-detail condition))
+          "a non-integer strut edge is refused by name"))
+    (let ((condition (load-fails compositor
+                                 "(set-workspace-layout \"1\" :scrolling :scroll-step 1001)")))
+      (ok (search ":scroll-step" (rattoon:config-error-detail condition))
+          "a scroll step outside 1..1000 is refused by name"))))

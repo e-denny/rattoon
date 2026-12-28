@@ -245,6 +245,64 @@ configuration might use."
         ((string= name "on-overflow") :on-overflow)
         (t nil)))))
 
+(defun parse-client-maximize-value (value)
+  "VALUE as :COLUMN or :EDGES, or NIL when it is not one.
+
+Accepts the keywords and the lowercase string spellings a TOML-shaped
+configuration might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "column") :column)
+        ((string= name "edges") :edges)
+        (t nil)))))
+
+(defun parse-new-exits-fullscreen-value (value)
+  "VALUE as the list of window kinds :TILED, :FLOATING or :ALL.
+
+NIL and an empty list disable the behaviour.  A single kind or a list of kinds is
+accepted, each as a keyword or a lowercase string; :PINNED is refused because rattoon
+has no pinned windows, and any other kind is refused by name."
+  (labels ((kind (item)
+             (let ((name (and (or (keywordp item) (stringp item))
+                              (string-downcase
+                               (substitute #\- #\_ (config-name-string item))))))
+               (cond
+                 ((and name (string= name "tiled")) :tiled)
+                 ((and name (string= name "floating")) :floating)
+                 ((and name (string= name "all")) :all)
+                 ((and name (string= name "pinned"))
+                  (error ":new-exits-fullscreen cannot select :pinned: rattoon has no pinned windows"))
+                 (t (error ":new-exits-fullscreen accepts :tiled, :floating or :all, not ~S"
+                           item))))))
+    (let ((items (cond ((null value) nil)
+                       ((or (keywordp value) (stringp value)) (list value))
+                       ((config-proper-list-p value) value)
+                       (t (error ":new-exits-fullscreen accepts a kind or a list of kinds, not ~S"
+                                 value)))))
+      (remove-duplicates (mapcar #'kind items)))))
+
+(defun parse-layout-struts-value (value)
+  "VALUE as a canonical struts plist (:LEFT :RIGHT :TOP :BOTTOM).
+
+Each edge is a signed integer in logical pixels: positive reserves space inside the
+layer-shell exclusive zones, negative lets tiled windows extend beneath panels or
+beyond the output edge.  A missing edge is zero and an unknown edge is refused by name."
+  (unless (or (null value) (config-proper-list-p value))
+    (error ":struts must be a plist of :left, :right, :top and :bottom, not ~S" value))
+  (let ((left 0) (right 0) (top 0) (bottom 0))
+    (loop for (key edge) on value by #'cddr
+          do (unless (integerp edge)
+               (error ":struts ~S must be an integer, not ~S" key edge))
+             (case key
+               (:left (setf left edge))
+               (:right (setf right edge))
+               (:top (setf top edge))
+               (:bottom (setf bottom edge))
+               (otherwise
+                (error ":struts accepts :left, :right, :top and :bottom, not ~S" key))))
+    (list :left left :right right :top top :bottom bottom)))
+
 (defun output-mode-keyword (value)
   "VALUE as an output mode keyword, or NIL when it is not one.
 
@@ -305,6 +363,13 @@ spelling a TOML-shaped configuration might use ("disabled", "always", "fullscree
         ((string= name "fullscreen") :fullscreen)
         ((string= name "fullscreen-any") :fullscreen-any)
         (t nil)))))
+
+(defun parse-scroll-step-value (value)
+  "VALUE as a scrolling strip step in logical pixels, or NIL when it is not one.
+
+A scroll step is a real number from 1 to 1000; anything else answers NIL so the layout
+constructor can name :scroll-step in its refusal."
+  (and (realp value) (<= 1 value 1000) (round value)))
 
 (defun config-layout-spec (type options)
   "The layout spec TYPE and OPTIONS describe, or NIL when neither is given.

@@ -765,6 +765,23 @@ allow."
         tiled
         (remove nil (append tiled (workspace-floating-shown workspace))))))
 
+(defun workspace-edges-rect (workspace x y width height)
+  "The usable area an edges-maximized frame of WORKSPACE fills, as (X Y WIDTH HEIGHT).
+
+A frame maximized to the edges fills the output's usable area without the session's
+:STRUTS, gaps or borders, while the layer-shell exclusive zones still keep panels
+visible.  OUTPUT-USABLE-AREA keeps that pre-strut area, so it is the answer when the
+region is the whole output; a region inside a split, or a group with no output, keeps
+its own rectangle because the output's usable area is not its area.  X, Y, WIDTH and
+HEIGHT are the region's rectangle, used as the fallback."
+  (let* ((region (workspace-region workspace))
+         (output (and region (region-output region)))
+         (area (and output (output-usable-area output))))
+    (if (and area
+             (= 1 (length (region-leaves (first (output-regions output))))))
+        (copy-list area)
+        (list x y width height))))
+
 (defun workspace-frame-rects (workspace x y width height)
   "The rectangle every frame of WORKSPACE gets inside X, Y, WIDTH, HEIGHT.
 
@@ -772,9 +789,10 @@ Returns a list of (FRAME FRAME-X FRAME-Y FRAME-WIDTH FRAME-HEIGHT), the tiled fr
 layout order and the floating ones after them.  A floating frame is not in the tree, so
 no policy divides the space for it: it keeps its own rectangle, clamped inside the
 region, or is cascaded when it has none yet.  A maximized frame takes the region inside
-the layout's margin, and no policy is asked.  Empty frames are included, which is what
-lets one function draw the screen and another draw an overview of groups that are not
-on screen."
+the layout's margin, and no policy is asked; an edges-maximized frame takes the output's
+usable area without the session's struts or the layout's margin.  Empty frames are
+included, which is what lets one function draw the screen and another draw an overview
+of groups that are not on screen."
   (let* ((layout (workspace-effective-layout workspace))
          (fullscreen (workspace-fullscreen-frame workspace))
          (rects (layout-frame-rects layout workspace x y width height))
@@ -798,13 +816,17 @@ on screen."
     ;; same window larger (D227).
     (multiple-value-bind (area-x area-y area-width area-height)
         (inset-rect x y width height (layout-margin layout))
-      (loop for rect in (append rects floating)
-            collect (cond
-                      ((and fullscreen (eq (first rect) fullscreen))
-                       (list (first rect) x y width height))
-                      ((frame-maximized-p (first rect))
-                       (list (first rect) area-x area-y area-width area-height))
-                      (t rect))))))
+      (let ((edges-rect (workspace-edges-rect workspace x y width height)))
+        (loop for rect in (append rects floating)
+              collect (cond
+                        ((and fullscreen (eq (first rect) fullscreen))
+                         (list (first rect) x y width height))
+                        ((and (frame-maximized-p (first rect))
+                              (frame-maximize-to-edges-p (first rect)))
+                         (list* (first rect) edges-rect))
+                        ((frame-maximized-p (first rect))
+                         (list (first rect) area-x area-y area-width area-height))
+                        (t rect)))))))
 
 (defun window-toplevel (window)
   "WINDOW's xdg_toplevel role, or NIL for a surface that has none."

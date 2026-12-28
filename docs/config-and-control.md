@@ -236,7 +236,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 
 | Component | Setter |
 |---|---|
-| the default layout | `(set-default-layout TYPE &rest OPTIONS)` |
+| the default layout, and the session-wide layout policy | `(set-default-layout TYPE &rest OPTIONS)` |
 | a group's layout | `(set-workspace-layout NAME TYPE &rest OPTIONS)` |
 | a region | `(define-region NAME &rest OPTIONS)` |
 | a split | `(define-split DIRECTION RATIO FIRST SECOND &key OUTPUT)`; nest `(split ...)` |
@@ -258,6 +258,11 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | a window rule | `(add-window-rule &rest OPTIONS)` |
 | a layer rule | `(add-layer-rule &rest OPTIONS)` |
 | a key | `(define-key KEY &body BODY)` |
+
+`SET-DEFAULT-LAYOUT` also takes the session-wide layout keys `:new-exits-fullscreen`,
+`:client-maximize` and `:struts`, which apply to every layout and every group rather than
+to the policy object (D313); a later `SET-DEFAULT-LAYOUT` that omits one keeps its
+previous value, and a reload resets all three before the file runs.
 
 Every setter is an ordinary function except `DEFINE-KEY`, which is a macro because its body is code that runs when the key is pressed.  A binding's action is Lisp, so it can call any function the image has:
 
@@ -454,7 +459,7 @@ its setters and the layout protocol.  A plugin's package uses `CL`, `RATTOON.CON
 | define a layout | `layout` (the class), `layout-frame-rects`, `layout-insertion`, `layout-display`, `layout-boundaries`, `define-layout`, `register-layout`, `layout-types`, `layout-documentation`, `make-layout` | `rattoon` |
 | build geometry for a layout | `inset-rect`, `split-rects`, `tile-sizes`, `cascade-rect`, `centred-window-rect`, `clamp-frame-rect`, `pair-frames-with-rects` | `rattoon` |
 | read the model | `workspaces`, `workspace-name`, `workspace-windows`, `workspace-frames`, `workspace-shown-windows`, `workspace-layout-setting`, `workspace-focused`, `focused-window`, `window-context`, `compositor-config-file` | `rattoon` |
-| drive the session | `focus-window`, `move-window`, `switch-workspace`, `move-window-to-workspace`, `set-layout`, `cycle-layout`, `adjust-master-ratio`, `cycle-extent`, `maximize-window`, `minimize-window`, `close-window`, `overview-toggle` | `rattoon` |
+| drive the session | `focus-window`, `move-window`, `switch-workspace`, `move-window-to-workspace`, `set-layout`, `cycle-layout`, `adjust-master-ratio`, `cycle-extent`, `scroll-layout`, `maximize-window`, `minimize-window`, `close-window`, `overview-toggle` | `rattoon` |
 | change focus | `focus-change`, `reconcile-focus` | `rattoon` |
 | start a program | `spawn`, `spawn-command`, `program-found-p` | `rattoon.init` |
 
@@ -1003,7 +1008,7 @@ window (D160, D202).  The commands a binding may call are `quit`,
 `switch-workspace`, `focus-next-window`, `focus-previous-window`, `focus-window`,
 `move-window`, `move-window-to-workspace`, `create-workspace`, `delete-workspace`,
 `set-layout`, `cycle-layout`, `rotate-frame`, `split-region`, `resize-column`,
-`adjust-master-ratio`, `consume-frame`, `expel-frame`, `end-grab`, `move-floating`,
+`adjust-master-ratio`, `consume-frame`, `expel-frame`, `scroll-layout`, `end-grab`, `move-floating`,
 `resize-floating`, `overview-toggle`, `toggle-maximized`, `minimize`, `unminimize`,
 `close-window`, `kill-window`, `move-to-scratchpad`, `scratchpad-toggle` and `spawn`; each
 declares the arguments
@@ -1215,7 +1220,13 @@ the edge (D248).  `:center-underfull-strip t` centres a strip narrower than the 
 and `:center-focused` chooses the alignment around the focused column: `:never` (the
 default, the left-then-right-edge rule above), `:always` (centre the focused column even
 when the strip fits) or `:on-overflow` (centre it only once the strip is wider than the
-region, clamped so the strip still covers the region).  Because a scrolling
+region, clamped so the strip still covers the region).  `:center-on-overview-select t`
+centres the column picked in the overview whatever `:center-focused` says, until the
+focused column changes; `:scroll-step` is 1 to 1000 logical pixels (60 by default) and
+`(scroll-layout :direction :left)` or `:right` pans the strip by that much, stopping at
+the strip's edges and clearing the overview centring.  A strip no wider than the region
+has nowhere to pan, and a focus change to another column returns to the normal focus
+rule.  Because a scrolling
 strip lays its columns out from the focused one, a focus change runs the layout for every
 way the focus moves -- a key, a click, follow-the-mouse, an activation, a window taking
 the keyboard when it maps -- so the windows move with the strip and not only the chrome
@@ -1282,9 +1293,26 @@ knows and ignores the rest, which is what lets a user switch `:type` without edi
 rest of the call: `:master` reads `:master-count`, `:master-ratio`, `:position`,
 `:new-on-top` and `:new-becomes-master`; `:dwindle` reads `:preserve-split` and
 `:new-toward-cursor`; `:scrolling` reads `:column-width`, `:extent-presets`,
-`:default-extent` (alias `:default-extent-fraction`), `:center-underfull-strip` and
-`:center-focused`; `:stacking` reads `:step`.  `(layout-types)` lists what the image has, and
+`:default-extent` (alias `:default-extent-fraction`), `:center-underfull-strip`,
+`:center-focused`, `:center-on-overview-select` and `:scroll-step`; `:stacking` reads
+`:step`.  `(layout-types)` lists what the image has, and
 `(layout-documentation :centred)` is the docstring the file gave.
+
+Three session-wide layout keys ride on `(set-default-layout ...)` and apply whatever
+policy a group runs (D313).  `:new-exits-fullscreen` names the kinds of arriving window
+that make a workspace's fullscreen window leave fullscreen -- `:tiled`, `:floating` or
+`:all`, or a list of them, with `nil` (the default) disabling the behaviour; a tiled
+arrival in a scrolling strip never exits fullscreen, and `:pinned` is refused because
+rattoon has no pinned windows.  `:client-maximize` chooses what a client's own maximize
+request does: `:column` (the default) is the normal layout maximize inside the layout
+margin, and `:edges` fills the output's usable area without the session's struts, the
+layout margin, border, rounding or shadow while keeping an enabled title bar.  A floating
+window keeps normal floating maximize, and the compositor's own `(toggle-maximized-window)`
+key always does normal layout maximize.  `:struts` is a plist of signed `:left`, `:right`,
+`:top` and `:bottom` logical pixels applied inside the layer-shell exclusive zones:
+positive edges reserve space and negative edges let the layout extend beneath a panel or
+past the output edge; an omitted edge is zero, and a non-integer edge, an unknown edge, a
+pinned fullscreen-exit kind or an unknown client-maximize policy is refused by name.
 
 `LAYOUT-BOUNDARIES`, described above, is the fourth question; the classes in
 `src/layouts/` are the answers, and a policy that needs neither lines nor insertion can

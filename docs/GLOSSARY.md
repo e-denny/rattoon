@@ -305,8 +305,12 @@ The ratio of device pixels to **Layout coordinates** for an **Output**, whole or
 _Avoid_: DPI, zoom
 
 **Usable area**:
-The rectangle of an **Output** left after **Exclusive zone**s are reserved; layouts and fullscreen windows fill it.
+The rectangle of an **Output** left after **Exclusive zone**s are reserved; layouts and fullscreen windows fill it, and per-edge **Layout struts** then inset the layout area inside it (D313).
 _Avoid_: work area
+
+**Layout struts**:
+The signed per-edge `:left`, `:right`, `:top` and `:bottom` logical pixels from `SET-DEFAULT-LAYOUT`'s `:struts` key, applied inside the **Exclusive zone**s: positive edges reserve more space and negative edges let the layout extend beneath a panel or past the output edge (D313).
+_Avoid_: gap, margin
 
 **Exclusive zone**:
 The edge strip a **Layer surface** reserves so other content does not overlap it.
@@ -439,8 +443,16 @@ The `:master` **Layout** option `:position` placing the master column `:left` (t
 _Avoid_: master side, master alignment
 
 **Strip centring**:
-The `:scrolling` **Layout** options `:center-underfull-strip` (centre a strip that fits) and `:center-focused` (`:never`, `:always` or `:on-overflow`) that decide where the strip sits relative to its focused column.
+The `:scrolling` **Layout** options `:center-underfull-strip` (centre a strip that fits), `:center-focused` (`:never`, `:always` or `:on-overflow`) and `:center-on-overview-select` (centre a column picked in the overview whatever `:center-focused` says) that decide where the strip sits relative to its focused column.
 _Avoid_: scroll alignment, niri centring
+
+**Strip pan**:
+A scrolling layout's manual strip offset moved by `(scroll-layout :direction :left)` or `:right` in steps of its `:scroll-step` (1 to 1000 logical pixels, 60 by default), clamped to the strip's edges and cleared when focus moves to another column (D313).
+_Avoid_: scroll left, nudge strip
+
+**Maximize to edges**:
+A **Frame** maximized to the output's **Usable area** without struts, layout margin, border, rounding or shadow while keeping an enabled title bar; `:client-maximize :edges` makes a client's own maximize request use it (D313).
+_Avoid_: fullscreen, borderless maximize
 
 **Window rule**:
 A first-match rule, matched on app id or title, that assigns a new **Window** to a **Region**, **Group**, **Layout**, **Floating frame** or size on an **Output**; an optional reapply applies it to existing windows.

@@ -40,6 +40,10 @@ order and never needs to know the shape of the tree above them."))
    (decoration-nodes :initform nil :accessor frame-decoration-nodes)
    (extent :initarg :extent :initform nil :accessor frame-extent)
    (maximized-p :initform nil :accessor frame-maximized-p)
+   ;; Whether a maximized frame fills the output's usable area without struts, gaps or
+   ;; borders (the :edges client-maximize mode), rather than the group's area inside the
+   ;; layout margin.  Only meaningful while MAXIMIZED-P is true (D313).
+   (maximize-to-edges-p :initform nil :accessor frame-maximize-to-edges-p)
    ;; The size a configure has already been repeated for, as (WIDTH HEIGHT), or NIL.
    ;; A client may drop or clamp the configure that arrives with the map, and the one
    ;; repeat per size is what keeps a client that really cannot take the size from
@@ -70,7 +74,9 @@ the focus moves off it.  Both live with the frame, so hiding a group hides its c
 clients and a frame that is thrown away takes its nodes with it.  MAXIMIZED-P is the
 frame's own: a maximized frame is given the group's whole area and the other frames are
 hidden behind it, so every tab of the frame is maximized together and a layout pass
-restores the arrangement by recomputing it rather than by remembering it."))
+restores the arrangement by recomputing it rather than by remembering it.
+MAXIMIZE-TO-EDGES-P selects the edges variant: the frame fills the output's usable area
+without struts, gaps or borders.  It is cleared whenever the frame is restored."))
 
 (defclass frame-split (container)
   ((direction :initarg :direction :initform :row :accessor split-direction)

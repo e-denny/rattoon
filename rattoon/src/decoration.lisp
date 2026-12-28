@@ -782,7 +782,9 @@ compositor set, not a client request that was refused."
 
 A fullscreen frame draws no border, bar, outer ring, corner radius or shadow: the
 client fills the frame's area and the frame's background is the fullscreen backdrop
-policy's business (D304).  Otherwise a frame whose bar mode is :AUTO consults the
+policy's business (D304).  An edges-maximized frame draws no border, outer ring, corner
+radius or shadow, keeping only the title bar the decoration asked for (D313).  Otherwise
+a frame whose bar mode is :AUTO consults the
 client's decoration preference: a client that asked for client-side decorations draws
 its own title bar, so the frame draws the border and no bar, and the client gets the
 whole frame content.  A client that never asked has no preference, and a bar with a
@@ -797,6 +799,13 @@ drawing, which is why the layout asks this and not only the bar."
        (decoration-over decoration
                         (list :border-width 0 :outer-border-width 0
                               :bar :never :radius 0 :shadow-enabled nil)))
+      ((and (frame-maximized-p frame) (frame-maximize-to-edges-p frame))
+       ;; The edges variant fills the usable area without borders, rounding or shadow;
+       ;; an enabled title bar stays at the top of that area, reserving its height, so the
+       ;; restore control (or the title) remains where the person left it (D313).
+       (decoration-over decoration
+                        (list :border-width 0 :outer-border-width 0
+                              :radius 0 :shadow-enabled nil)))
       ((and (eq (decoration-bar decoration) :auto)
             (client-prefers-client-side-decoration-p (frame-shown-client frame)))
        (decoration-over decoration (list :bar :never)))

@@ -103,6 +103,7 @@ A floating frame because a scratchpad is outside the arrangement by definition: 
 tiles keep their slots and the palette is laid over them.  The frame's rectangle is the
 centred one, so a cascade's offset never moves it off the middle.  Returns WINDOW."
   (workspace-add-window group window :float t :focus t)
+  (maybe-exit-fullscreen-for-arrival group window compositor)
   (let ((frame (workspace-frame-of group window)))
     (when frame (setf (frame-rect frame) (scratchpad-rect window region))))
   (let ((node (cf:surface-scene-node window)))

@@ -390,18 +390,68 @@ are no trees here."))
   (setf (workspace-layout group)
         (layout-from-spec (or spec (list :type :master)) :compositor compositor)))
 
+(defun apply-global-layout-options (compositor options)
+  "Apply the session-wide layout keys in OPTIONS to COMPOSITOR and return the rest.
+
+:NEW-EXITS-FULLSCREEN, :CLIENT-MAXIMIZE and :STRUTS are layout.* keys that do not
+belong to a policy object: they change when a fullscreen window gives way to an arrival,
+what a client's own maximize request fills, and the area every layout divides.  They
+accept the values the configuration writes, are validated here so --check-config fails
+naming the option, and are removed from the plist so no layout constructor has to know
+them.  A key that is absent keeps its previous value; BEGIN-CONFIGURATION resets all
+three before a reload."
+  (let ((applied '()))
+    (loop for (key value) on options by #'cddr
+          do (case key
+               (:new-exits-fullscreen
+                (push key applied)
+                (setf (compositor-new-exits-fullscreen compositor)
+                      (parse-new-exits-fullscreen-value value)))
+               (:client-maximize
+                (push key applied)
+                (setf (compositor-client-maximize compositor)
+                      (or (parse-client-maximize-value value)
+                          (error ":client-maximize must be :column or :edges, not ~S"
+                                 value))))
+               (:struts
+                (push key applied)
+                (setf (compositor-struts compositor)
+                      (parse-layout-struts-value value)))))
+    (plist-without options applied)))
+
+(defun apply-layout-struts (x y width height struts)
+  "X, Y, WIDTH, HEIGHT inset by the signed per-edge STRUTS plist.
+
+Positive edges reserve space inside the layer-shell exclusive zones and negative
+edges let the layout extend beneath panels or past the output edge.  The answer keeps
+at least one pixel in each dimension, because a region is a rectangle a client can be
+configured for.  Returns four values X, Y, WIDTH and HEIGHT."
+  (let ((left (or (getf struts :left) 0))
+        (right (or (getf struts :right) 0))
+        (top (or (getf struts :top) 0))
+        (bottom (or (getf struts :bottom) 0)))
+    (values (+ x left)
+            (+ y top)
+            (max 1 (- width left right))
+            (max 1 (- height top bottom)))))
+
 (defun set-default-layout (type &rest options)
   "Make TYPE, with OPTIONS, the layout every group has now and every new group starts with.
 
     (set-default-layout :master :master-count 1 :master-ratio 0.6)
 
-A later `SET-WORKSPACE-LAYOUT` or `SET-GROUP-LAYOUT` overrides it for the group it
-names."
+OPTIONS are TYPE's own layout options plus the session-wide layout keys
+:new-exits-fullscreen, :client-maximize and :struts, which apply to every layout and
+every group rather than to this policy object.  A later `SET-WORKSPACE-LAYOUT` or
+`SET-GROUP-LAYOUT` overrides the policy for the group it names; the session-wide keys
+stay session-wide."
   (let* ((compositor (config-compositor))
+         (options (apply-global-layout-options compositor options))
          (spec (config-layout-spec type options)))
     (setf (compositor-default-layout-spec compositor) spec)
     (dolist (group (compositor-groups compositor))
       (set-group-layout-object group spec compositor))
+    (sync-usable-area compositor)
     (apply-layout compositor)
     spec))
 

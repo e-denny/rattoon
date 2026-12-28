@@ -53,31 +53,44 @@ knows both, so the two are updated together."
       (when toplevel (srv:notify-foreign-toplevel-state toplevel))))
   frame)
 
-(defun set-frame-maximized (frame maximized &optional (compositor *compositor*))
+(defun set-frame-maximized (frame maximized &optional (compositor *compositor*) edges)
   "Maximize FRAME, or restore it with MAXIMIZED NIL, and return FRAME.
 
 The frame's flag is the whole model change; the layout does the rest -- the area for the
 frame, hidden neighbours, and the configure that tells each client its new state with
-the size it occupies.  Restoring recomputes the arrangement, so a frame that was
-maximized while the output was one size comes back correctly at another.  Returns FRAME."
-  (unless (eq (frame-maximized-p frame) (and maximized t))
-    (setf (frame-maximized-p frame) (and maximized t))
-    (apply-layout compositor)
-    (notify-frame-state frame)
-    (cf:request-frame compositor))
+the size it occupies.  EDGES true selects the edges variant: the frame fills the
+output's usable area without struts, gaps or borders instead of the group's area inside
+the layout margin.  Restoring recomputes the arrangement, so a frame that was maximized
+while the output was one size comes back correctly at another.  Returns FRAME."
+  (let ((maximized (and maximized t))
+        (edges (and edges t)))
+    (unless (and (eq (frame-maximized-p frame) maximized)
+                 (eq (frame-maximize-to-edges-p frame) (and maximized edges)))
+      (setf (frame-maximized-p frame) maximized
+            (frame-maximize-to-edges-p frame) (and maximized edges))
+      (apply-layout compositor)
+      (notify-frame-state frame)
+      (cf:request-frame compositor)))
   frame)
 
 (defun maximize-window (window &optional (compositor *compositor*))
   "Maximize WINDOW's frame, focus it, and return the frame or NIL.
 
 The window's group must be in a region: the region is the area a maximized frame
-fills, and a group that belongs to no region has no answer to give.  Returns NIL for a
-window that is in no frame, which is a client that has just mapped or one that is
-minimized."
+fills, and a group that belongs to no region has no answer to give.  A client's own
+maximize request follows the session's :CLIENT-MAXIMIZE policy: :COLUMN (the default)
+maximizes inside the layout margin like window-toggle-maximize, and :EDGES fills the
+usable area without struts, gaps or borders for a tiled frame in a tiling or stacking
+layout; a floating window keeps its normal floating maximize.  Returns NIL for a window
+that is in no frame, which is a client that has just mapped or one that is minimized."
   (multiple-value-bind (group region frame) (window-context window compositor)
     (when (and group region frame)
       (unless (eq (frame-maximized-p frame) t)
-        (setf (frame-maximized-p frame) t)
+        (let ((edges (and (eq (compositor-client-maximize compositor) :edges)
+                          (not (workspace-floating-frame-p group frame))
+                          t)))
+          (setf (frame-maximized-p frame) t
+                (frame-maximize-to-edges-p frame) edges))
         (let ((client (frame-shown-client frame)))
           (if client
               (focus-change group client compositor)
@@ -174,6 +187,7 @@ the screen.  Returns WINDOW, or NIL when it was not in GROUP's minimized list."
           (toplevel (window-toplevel window)))
       (when node (setf (scene:node-visible-p node) t))
       (workspace-add-window group window :focus t)
+      (maybe-exit-fullscreen-for-arrival group window compositor)
       (when toplevel (srv:clear-toplevel-minimized toplevel)))
     (focus-change group window compositor)
     (let ((rect (frame-visual-rect (workspace-frame-of group window) compositor)))

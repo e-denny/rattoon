@@ -100,6 +100,9 @@ and the session keeps running."
           (compositor-animation-settings compositor) nil
           (compositor-gaps compositor) 0
           (compositor-margin compositor) 0
+          (compositor-new-exits-fullscreen compositor) nil
+          (compositor-client-maximize compositor) :column
+          (compositor-struts compositor) nil
           (compositor-environment compositor) nil
           (compositor-drag-modifier compositor) input:+modifier-mod4+
           (compositor-cursor-size compositor) +cursor-size+

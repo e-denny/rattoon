@@ -165,6 +165,47 @@ scrolling one answers NIL and changes nothing."
           (apply-layout compositor)
           extent)))))
 
+(defun scroll-layout (&key (direction :right) group (compositor *compositor*))
+  "Pan GROUP's scrolling strip one step in DIRECTION by the layout's :scroll-step.
+
+DIRECTION is :LEFT or :RIGHT and moves the strip's view that way: :RIGHT reveals columns
+to the right by shifting the strip left, and :LEFT reveals columns to the left.  The
+step is the layout's :scroll-step in logical pixels (60 by default) and the pan stops at
+the strip's own edges, so it never uncovers the region past the strip.  A strip no wider
+than the region has nowhere to pan and answers NIL.  GROUP defaults to the shown group of
+the focused region; a group whose layout is not scrolling answers NIL.  The pan is kept in
+the group's :SCROLL-OFFSET setting until the focused column changes, and returns the new
+offset in pixels."
+  (ecase direction (:left nil) (:right nil))
+  (multiple-value-bind (group layout) (scrolling-group group compositor)
+    (when (and group layout)
+      (let* ((region (workspace-region group))
+             (rect (or (and region (region-rect region)) '(0 0 1280 800))))
+        (multiple-value-bind (x y width height)
+            (inset-rect (first rect) (second rect) (third rect) (fourth rect)
+                        (layout-margin layout))
+          (declare (ignore x y height))
+          (let* ((columns (scrolling-columns (workspace-frames group)))
+                 (focus (scrolling-focus-column group columns))
+                 (gap (layout-gap layout))
+                 (widths (mapcar (lambda (column)
+                                   (scrolling-column-size layout group column
+                                                          width (length columns)))
+                                 columns))
+                 (total (scrolling-strip-width widths gap))
+                 (maximum (max 0 (- total width))))
+            (when (plusp maximum)
+              (let* ((current (max 0 (min maximum
+                                         (scrolling-effective-offset
+                                          layout group widths focus gap width))))
+                     (step (round (scrolling-scroll-step layout)))
+                     (delta (ecase direction (:left (- step)) (:right step)))
+                     (offset (max 0 (min maximum (+ current delta)))))
+                (setf (workspace-layout-setting group :scroll-offset) offset
+                      (workspace-layout-setting group :centered-frame) nil)
+                (apply-layout compositor)
+                offset))))))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Choosing the layout
 ;;; ---------------------------------------------------------------------------

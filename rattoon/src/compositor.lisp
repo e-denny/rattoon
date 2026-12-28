@@ -287,6 +287,14 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    ;; says "8 everywhere" once instead of in every region.
    (gaps :initform 0 :accessor compositor-gaps)
    (margin :initform 0 :accessor compositor-margin)
+   ;; The session-wide layout policy from SET-DEFAULT-LAYOUT's global keys: which kinds
+   ;; of arriving window make a fullscreen window leave fullscreen, what a client's own
+   ;; maximize request fills (:column inside the layout margin or :edges over the usable
+   ;; area without struts or gaps), and the signed per-edge struts the layout area leaves
+   ;; inside the layer-shell exclusive zones (LAYOUT.lisp, D313).
+   (new-exits-fullscreen :initform nil :accessor compositor-new-exits-fullscreen)
+   (client-maximize :initform :column :accessor compositor-client-maximize)
+   (struts :initform nil :accessor compositor-struts)
    ;; What the session asked of its pointer's picture: its side in layout pixels (16 when
    ;; it says nothing) and an X cursor theme name, or NIL for the built-in shapes
    ;; (CURSOR.lisp).
@@ -1088,6 +1096,46 @@ that, so a caller that changes the shown group settles it.  Returns WORKSPACE."
 ;; Where a window is lives in MEMBERSHIP.lisp; this section changes the memberships
 ;; and keeps the single-display invariant.
 
+(defun arriving-window-kind (group client)
+  "How CLIENT has arrived in GROUP for :NEW-EXITS-FULLSCREEN, or NIL when it never exits.
+
+Returns :FLOATING for a floating frame (including a group whose layout floats), :TILED
+for a tiled frame in a layout that tiles, and NIL for a tiled frame in a scrolling strip:
+in a scrolling layout a tile opens as a new column beside the fullscreen one, which is
+the one case Umbriel documents as never leaving fullscreen.  CLIENT must already be in
+GROUP."
+  (let* ((layout (workspace-effective-layout group))
+         (frame (workspace-frame-of group client)))
+    (cond
+      ((null frame) nil)
+      ((workspace-floating-frame-p group frame) :floating)
+      ((typep layout 'scrolling) nil)
+      (t :tiled))))
+
+(defun maybe-exit-fullscreen-for-arrival (group client compositor)
+  "Make GROUP's fullscreen window leave fullscreen for arriving CLIENT, when configured.
+
+COMPOSITOR's :NEW-EXITS-FULLSCREEN is the list of arriving-window kinds that end a
+fullscreen window on the workspace -- :TILED, :FLOATING or :ALL -- and NIL disables the
+behaviour.  The fullscreen client is taken out of fullscreen through the same protocol
+state and hook a client's unset_fullscreen request reaches, so the layout pass that
+follows puts it back in its tile and makes both windows visible.  Returns true when a
+fullscreen window was exited."
+  (when (and compositor group client)
+    (let ((kinds (compositor-new-exits-fullscreen compositor))
+          (kind (arriving-window-kind group client)))
+      (when (and kinds kind
+                 (or (member :all kinds) (member kind kinds)))
+        (let* ((fullscreen (workspace-fullscreen-frame group))
+               (frame (workspace-frame-of group client)))
+          (when (and fullscreen (not (eq fullscreen frame)))
+            (let* ((shown (frame-shown-client fullscreen))
+                   (toplevel (and shown (window-toplevel shown))))
+              (when (and toplevel (srv:xdg-toplevel-fullscreen-p toplevel))
+                (when (srv:unset-toplevel-fullscreen toplevel)
+                  (srv:toplevel-fullscreen-ended shown toplevel)
+                  t)))))))))
+
 (defun assign-client (&key client (region nil) group frame (focus t) float
                         (compositor *compositor*))
   "Put CLIENT into a frame of GROUP and keep the one-display rule.
@@ -1131,6 +1179,9 @@ the keyboard.  Returns CLIENT."
       (frame-add-client frame client))
     (unless (workspace-frame-of group client)
       (workspace-add-window group client :focus focus :float float))
+    ;; The arriving window is in its frame now, which is what tells a tiled arrival from
+    ;; a floating one and whether a scrolling strip is the place for it (D313).
+    (maybe-exit-fullscreen-for-arrival group client compositor)
     ;; A move empties the group it left as surely as a close does, so a dynamic region
     ;; prunes first and only then keeps an empty group ahead -- the other order would
     ;; prune away the group that was just created for the next launch.
@@ -1255,6 +1306,16 @@ An entry whose client has gone is a no-op answered with NIL."
             (region-select region group)
             (show-workspace group t)))
         (focus-change group client compositor)
+        ;; Centring the picked column is a scrolling-layout promise whatever
+        ;; :center-focused says; the group remembers the frame so a later layout pass
+        ;; while that column stays focused keeps it centred (D313).
+        (let* ((layout (workspace-effective-layout group))
+               (frame (workspace-frame-of group client)))
+          (when (and frame (typep layout 'scrolling)
+                     (scrolling-center-on-overview-select layout))
+            (setf (workspace-layout-setting group :centered-frame) frame
+                  (workspace-layout-setting group :scroll-offset) nil)
+            (apply-layout compositor)))
         client))))
 
 (defun overview-move (entry region &key group frame (compositor *compositor*))
@@ -1355,11 +1416,16 @@ usable area and a one-pixel region are the same fitted tree."
 
 The tree's root is the usable rectangle, so a bar's zone shrinks the layout instead of
 drawing over it, and every placement inside the tree -- tiling, floating, fullscreen --
-inherits the answer.  The comparison is against the region tree itself rather than the
-stored usable area, because the framework records its own answer before it notifies
+inherits the answer.  The session's per-edge :STRUTS are then applied inside that area:
+a positive edge reserves more space and a negative edge lets the layout extend beneath a
+panel or past the output edge.  OUTPUT-USABLE-AREA keeps the layer-shell area without
+the struts, which is what a maximize-to-edges window fills and what the framework's own
+record of the area expects.  The comparison is against the region tree itself rather than
+the stored usable area, because the framework records its own answer before it notifies
 policy of a change (D292).  Returns true when a region tree had to be resized, which is
 when the caller has to lay out again; an unchanged tree costs one comparison."
-  (let ((changed nil))
+  (let ((changed nil)
+        (struts (compositor-struts compositor)))
     (dolist (output (compositor-outputs compositor))
       (multiple-value-bind (x y width height)
           (if (output-framework output)
@@ -1367,12 +1433,15 @@ when the caller has to lay out again; an unchanged tree costs one comparison."
               (values (output-x output) (output-y output)
                       (output-width output) (output-height output)))
         (let ((area (list x y width height)))
-          (unless (output-regions-match-area-p output x y width height)
-            (dolist (region (output-regions output))
-              (region-resize region x y width height))
-            (setf changed t))
           (unless (equal area (output-usable-area output))
-            (setf (output-usable-area output) area)))))
+            (setf (output-usable-area output) area))
+          (multiple-value-bind (layout-x layout-y layout-width layout-height)
+              (apply-layout-struts x y width height struts)
+            (unless (output-regions-match-area-p output layout-x layout-y
+                                                 layout-width layout-height)
+              (dolist (region (output-regions output))
+                (region-resize region layout-x layout-y layout-width layout-height))
+              (setf changed t))))))
     changed))
 
 (defun layout-size-for-mode (width height scale)
