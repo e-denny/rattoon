@@ -1096,16 +1096,17 @@ instead of reaching the window underneath."
   ;; One shown-frame list answers every hit test in this press.
   (let* ((drag-active (srv:data-drag-active-p (cf:compositor-seat compositor)))
          (press-p (and (eq button :left) (eq state :pressed) (not drag-active)))
-         (middle-close-p (and (eq button :middle) (eq state :pressed)
-                              (not drag-active)
-                              (compositor-middle-click-closes compositor)))
-         (x (and (or press-p middle-close-p) (cf:compositor-cursor-x compositor)))
-         (y (and (or press-p middle-close-p) (cf:compositor-cursor-y compositor)))
-         (frames (and (or press-p middle-close-p) (shown-frames compositor))))
-    (when middle-close-p
+         (middle-press-p (and (eq button :middle) (eq state :pressed)
+                              (not drag-active)))
+         (x (and (or press-p middle-press-p) (cf:compositor-cursor-x compositor)))
+         (y (and (or press-p middle-press-p) (cf:compositor-cursor-y compositor)))
+         (frames (and (or press-p middle-press-p) (shown-frames compositor))))
+    (when middle-press-p
       (multiple-value-bind (frame client)
           (tab-at compositor x y :frames frames :slots-only t)
-        (when (and frame client)
+        (when (and frame client
+                   (workspace-tab-option (frame-workspace frame compositor)
+                                         :middle-click-closes compositor))
           (close-window :window client :compositor compositor)
           (return-from cf:on-pointer-button t))))
     (when press-p

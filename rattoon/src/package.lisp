@@ -195,6 +195,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:compositor-animation-easing
    #:set-gaps
    #:set-tabs
+   #:set-workspaces
+   #:define-workspace
    #:set-idle-policy
    #:set-xwayland
    #:set-keyboard
@@ -327,6 +329,12 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:make-workspace
    #:workspace-name
    #:workspace-layout
+   #:workspace-tab-options
+   #:workspace-persistent
+   #:workspace-persistent-declared-p
+   #:workspace-order
+   #:workspace-home-output
+   #:workspace-tab-option
    #:workspace-windows
    #:workspace-shown-windows
    #:workspace-tiled-frames
@@ -372,6 +380,11 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:compositor-wrap-focus
    #:compositor-scroll-switches-tabs
    #:compositor-middle-click-closes
+   #:compositor-back-and-forth
+   #:compositor-empty-above
+   #:compositor-skip-empty
+   #:compositor-cross-output-switch
+   #:compositor-workspace-rules
    #:set-focus-follows-mouse
    #:focus-under-pointer
    #:focus-follow-fired
@@ -448,6 +461,10 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:region-all-groups
    #:region-lifecycle
    #:region-minimum
+   #:region-cyclic-workspaces
+   #:region-cyclic-workspaces-explicit-p
+   #:region-workspace-axis
+   #:region-previous-selection
    #:region-group-count
    #:region-next-group-name
    #:region-add-group
@@ -672,6 +689,8 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:define-effect
                 #:set-gaps
                 #:set-tabs
+                #:set-workspaces
+                #:define-workspace
                 #:set-idle-policy
                 #:set-xwayland
                 #:set-keyboard
@@ -700,6 +719,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:define-effect
    #:set-gaps
    #:set-tabs
+   #:set-workspaces
+   #:define-workspace
    #:set-idle-policy
    #:set-xwayland
    #:set-keyboard

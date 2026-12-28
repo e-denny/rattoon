@@ -1212,3 +1212,203 @@
       (ok (search "wrap-focus-typo" (rattoon:config-error-detail condition)
                   :test #'char-equal)
           "an unknown tab option is refused by name"))))
+
+;;; ---------------------------------------------------------------------------
+;;; Workspace settings and declarations (D315)
+;;; ---------------------------------------------------------------------------
+
+(deftest workspace-settings-are-validated-and-reset
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-workspaces :back-and-forth t :empty-above t :skip-empty t
+                                 :cross-output-switch \"pull\")
+                (set-workspaces :skip-empty nil)")
+    (ok (eq t (rattoon:compositor-back-and-forth compositor))
+        "the back-and-forth switch is stored")
+    (ok (eq t (rattoon:compositor-empty-above compositor))
+        "the empty-above switch is stored")
+    (ok (eq nil (rattoon:compositor-skip-empty compositor))
+        "a later call in the same load updates only the key it names")
+    (ok (eq :pull (rattoon:compositor-cross-output-switch compositor))
+        "the cross-output policy accepts Umbriel's string spelling")
+    (load-text compositor "(set-workspaces)")
+    (ok (eq nil (rattoon:compositor-back-and-forth compositor))
+        "a reload restores the back-and-forth default")
+    (ok (eq nil (rattoon:compositor-empty-above compositor))
+        "the empty-above default")
+    (ok (eq nil (rattoon:compositor-skip-empty compositor))
+        "the skip-empty default")
+    (ok (eq :focus (rattoon:compositor-cross-output-switch compositor))
+        "and focus as the cross-output default")
+    (let ((condition (load-fails compositor
+                                 "(set-workspaces :cross-output-switch :sideways)")))
+      (ok (search ":cross-output-switch" (rattoon:config-error-detail condition))
+          "an unknown cross-output policy is refused by name"))
+    (let ((condition (load-fails compositor "(set-workspaces :skip-empties t)")))
+      (ok (search "skip-empties" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "an unknown workspace option is refused by name"))))
+
+(deftest define-workspace-declares-metadata-layout-and-tabs
+  (with-compositor (compositor)
+    (load-text compositor
+               "(define-workspace \"2\" :home-output \"output-1\" :persistent nil :order 5
+                    :layout :dwindle :preserve-split t
+                    :tabs '(:default-display :tabbed :wrap-focus nil))
+                (define-workspace :index 3 :output \"output-1\"
+                    :layout :scrolling :center-focused :always)
+                (define-workspace :index 9 :layout :monocle)")
+    (let* ((region (rattoon:output-primary-region (rattoon:focused-output compositor)))
+           (two (rattoon:region-group region "2"))
+           (three (rattoon:region-group region "3")))
+      (ok (string= "output-1" (rattoon:workspace-home-output two))
+          "the named workspace records its home output")
+      (ok (rattoon:workspace-persistent-declared-p two)
+          "the declaration records that persistence was declared")
+      (ok (null (rattoon:workspace-persistent two))
+          "with the persistent=false value it named")
+      (ok (= 5 (rattoon:workspace-order two))
+          "and its order")
+      (ok (eq :dwindle (rattoon:layout-name (rattoon:workspace-layout two)))
+          "the layout override reaches the group")
+      (ok (rattoon:dwindle-preserve-split (rattoon:workspace-layout two))
+          "with its layout option")
+      (ok (eq :tabbed (getf (rattoon:workspace-tab-options two) :default-display))
+          "the per-workspace tab override is stored")
+      (ok (eq nil (getf (rattoon:workspace-tab-options two) :wrap-focus))
+          "including a false override")
+      (ok (eq :scrolling (rattoon:layout-name (rattoon:workspace-layout three)))
+          "an index rule applies to the group at that one-based position")
+      (ok (eq :always
+              (rattoon:scrolling-center-focused (rattoon:workspace-layout three)))
+          "with its layout options")
+      (ok (= 3 (rattoon:region-group-count region))
+          "an index rule never creates a workspace")
+      (ok (eq two (first (coerce (rattoon:region-groups region) 'list)))
+          "the declared order places the ordered workspace first"))
+    ;; A reload updates the same group objects instead of recreating them.
+    (let ((before (rattoon:region-group
+                   (rattoon:output-primary-region (rattoon:focused-output compositor))
+                   "2")))
+      (load-text compositor
+                 "(define-workspace \"2\" :persistent t :order 1
+                      :layout :master :master-count 2
+                      :tabs '(:wrap-focus t))")
+      (let ((after (rattoon:region-group
+                    (rattoon:output-primary-region (rattoon:focused-output compositor))
+                    "2")))
+        (ok (eq before after) "a reload keeps the same workspace object")
+        (ok (eq t (rattoon:workspace-persistent after))
+            "and updates its persistence")
+        (ok (= 1 (rattoon:workspace-order after))
+            "its order")
+        (ok (eq :master (rattoon:layout-name (rattoon:workspace-layout after)))
+            "its layout")
+        (ok (= 2 (rattoon:master-count (rattoon:workspace-layout after)))
+            "with the new layout option")
+        (ok (equal '(:wrap-focus t) (rattoon:workspace-tab-options after))
+            "and its tab overrides, with the omitted home output cleared")
+        (ok (null (rattoon:workspace-home-output after))
+            "the home output a reload omits is cleared"))))
+  (with-compositor (compositor)
+    (let ((condition (load-fails compositor
+                                 "(define-workspace \"x\")
+                                  (define-workspace \"x\")")))
+      (ok (search "declared twice" (rattoon:config-error-detail condition))
+          "declaring the same name twice is refused"))
+    (let ((condition (load-fails compositor
+                                 "(define-workspace :index 2 :persistent t)")))
+      (ok (search ":persistent" (rattoon:config-error-detail condition))
+          "persistence belongs to a named workspace, not an index rule"))
+    (let ((condition (load-fails compositor "(define-workspace :index 0)")))
+      (ok (search ":index" (rattoon:config-error-detail condition))
+          "an index outside 1..64 is refused"))
+    (let ((condition (load-fails compositor
+                                 "(define-workspace \"x\" :tabs '(:default-display :floating))")))
+      (ok (search ":default-display" (rattoon:config-error-detail condition))
+          "an unknown per-workspace tab value is refused by name"))))
+
+(deftest per-output-workspace-options-are-validated-and-reset
+  (with-compositor (compositor)
+    (load-text compositor
+               "(configure-output \"output-1\" :min-workspaces 5
+                                 :cyclic-workspaces t :workspace-axis \"horizontal\")")
+    (let ((region (rattoon:output-primary-region
+                   (rattoon:focused-output compositor))))
+      (ok (eq :dynamic (rattoon:region-lifecycle region))
+          ":min-workspaces makes the output's leaves dynamic")
+      (ok (= 5 (rattoon:region-minimum region))
+          "with the floor it named")
+      (ok (= 5 (rattoon:region-group-count region))
+          "and the groups to match it")
+      (ok (eq t (rattoon:region-cyclic-workspaces region))
+          ":cyclic-workspaces is stored on the region")
+      (ok (rattoon:region-cyclic-workspaces-explicit-p region)
+          "as an explicit choice rather than the legacy default")
+      (ok (eq :horizontal (rattoon:region-workspace-axis region))
+          "and the workspace axis accepts its string spelling"))
+    (load-text compositor "(configure-output \"output-1\" :scale 1)")
+    (let ((region (rattoon:output-primary-region
+                   (rattoon:focused-output compositor))))
+      (ok (eq :fixed (rattoon:region-lifecycle region))
+          "a reload omitting :min-workspaces restores the region's own lifecycle")
+      (ok (= 1 (rattoon:region-minimum region))
+          "and minimum")
+      (ok (null (rattoon:region-cyclic-workspaces region))
+          "the cyclic default")
+      (ok (null (rattoon:region-cyclic-workspaces-explicit-p region))
+          "is unset again")
+      (ok (eq :unset (rattoon:region-workspace-axis region))
+          "and the axis is unset"))
+    (load-text compositor
+               "(configure-output \"output-1\" :min-workspaces 4 :workspace-axis :horizontal)
+                (define-region \"main\" :groups '(\"a\" \"b\" \"c\"))")
+    (let ((region (rattoon:region-named "main" compositor)))
+      (ok (eq :dynamic (rattoon:region-lifecycle region))
+          "a region installed after CONFIGURE-OUTPUT receives its policy")
+      (ok (= 4 (rattoon:region-minimum region))
+          "including the minimum floor")
+      (ok (eq :horizontal (rattoon:region-workspace-axis region))
+          "and the axis"))
+    (load-text compositor
+               "(define-region \"main\" :groups '(\"a\" \"b\" \"c\")
+                    :min-workspaces 2 :cyclic-workspaces t :workspace-axis :vertical)")
+    (let ((region (rattoon:region-named "main" compositor)))
+      (ok (eq :dynamic (rattoon:region-lifecycle region))
+          "DEFINE-REGION accepts :min-workspaces as a dynamic floor")
+      (ok (= 2 (rattoon:region-minimum region)))
+      (ok (eq t (rattoon:region-cyclic-workspaces region)))
+      (ok (eq :vertical (rattoon:region-workspace-axis region))))
+    (let ((condition (load-fails compositor
+                                 "(configure-output \"output-1\" :min-workspaces 0)")))
+      (ok (search ":min-workspaces" (rattoon:config-error-detail condition))
+          "min-workspaces outside 1..64 is refused by name"))
+    (let ((condition (load-fails compositor
+                                 "(configure-output \"output-1\" :workspace-axis :diagonal)")))
+      (ok (search ":workspace-axis" (rattoon:config-error-detail condition))
+          "an unknown workspace axis is refused by name"))))
+
+(deftest workspace-declaration-layout-precedence-follows-call-order
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-workspace-layout \"2\" :monocle)
+                (define-workspace \"2\" :layout :dwindle)")
+    (ok (eq :dwindle
+            (rattoon:layout-name
+             (rattoon:workspace-layout (rattoon:workspace-named "2" compositor))))
+        "a declaration after SET-WORKSPACE-LAYOUT wins")
+    (load-text compositor
+               "(define-workspace \"2\" :layout :dwindle)
+                (set-workspace-layout \"2\" :monocle)")
+    (ok (eq :monocle
+            (rattoon:layout-name
+             (rattoon:workspace-layout (rattoon:workspace-named "2" compositor))))
+        "a SET-WORKSPACE-LAYOUT after the declaration wins")
+    (load-text compositor
+               "(define-region \"main\" :groups '(\"1\" \"2\") :layout :scrolling)
+                (define-workspace \"2\" :layout :master)")
+    (ok (eq :master
+            (rattoon:layout-name
+             (rattoon:workspace-layout (rattoon:region-group
+                                        (rattoon:region-named "main" compositor) "2"))))
+        "a per-workspace declaration beats the region layout")))

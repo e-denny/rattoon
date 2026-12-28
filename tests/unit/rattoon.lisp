@@ -9361,3 +9361,150 @@ the point of the fake is that nobody has to remember to pass anything."
                 (cf:inject-pointer-button compositor :middle :released)
                 (ok (not (recording-toplevel-closed second-toplevel))
                     "without :middle-click-closes the tab's client is not asked to close")))))))))
+
+;;; ---------------------------------------------------------------------------
+;;; Workspace behaviour and declarations (D315)
+;;; ---------------------------------------------------------------------------
+
+(deftest workspace-stepping-honours-skip-back-and-forth-and-cyclic
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 3)
+    (let* ((region (rattoon:current-region compositor))
+           (one (rattoon:region-group region "1"))
+           (two (rattoon:region-group region "2"))
+           (three (rattoon:region-group region "3")))
+      (multiple-value-bind (first-window) (fake-window compositor :title "one")
+        (multiple-value-bind (third-window) (fake-window compositor :title "three")
+          (rattoon:assign-client :client first-window :region region :group one
+                                 :focus nil :compositor compositor)
+          (rattoon:assign-client :client third-window :region region :group three
+                                 :focus nil :compositor compositor)))
+      (apply-rule-config compositor
+                         "(set-workspaces :skip-empty t :back-and-forth t)")
+      (rattoon:switch-workspace "1" :compositor compositor)
+      (ok (eq three (rattoon:switch-workspace :next :compositor compositor))
+          "next skips the empty middle workspace")
+      (ok (eq one (rattoon:switch-workspace :next :compositor compositor))
+          "and wraps past the last occupied one")
+      (ok (eq two (rattoon:switch-workspace "2" :compositor compositor))
+          "a direct choice still reaches an empty workspace")
+      (rattoon:switch-workspace "1" :compositor compositor)
+      (ok (eq two (rattoon:switch-workspace "2" :compositor compositor)))
+      (ok (eq one (rattoon:switch-workspace "1" :compositor compositor))
+          "selecting the workspace already shown goes back to the previous one")))
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 3)
+    (let* ((region (rattoon:current-region compositor))
+           (three (rattoon:region-group region "3")))
+      (ok (eq (rattoon:region-group region "1")
+              (progn (rattoon:switch-workspace "3" :compositor compositor)
+                     (rattoon:switch-workspace :next :compositor compositor)))
+          "without :cyclic-workspaces a fixed region keeps rattoon's wrapping default")
+      (apply-rule-config compositor
+                         "(configure-output \"output-1\" :cyclic-workspaces nil)")
+      (rattoon:switch-workspace three :compositor compositor)
+      (ok (eq three (rattoon:switch-workspace :next :compositor compositor))
+          ":cyclic-workspaces nil clamps next at the last workspace")
+      (rattoon:switch-workspace "1" :compositor compositor)
+      (ok (eq (rattoon:region-group region "1")
+              (rattoon:switch-workspace :previous :compositor compositor))
+          "and previous clamps at the first"))))
+
+(deftest empty-above-keeps-a-leading-empty-dynamic-workspace
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 2
+                            :lifecycle :dynamic :minimum 1)
+    (apply-rule-config compositor "(set-workspaces :empty-above t)")
+    (let ((occupied (rattoon:current-workspace compositor)))
+      (fake-window compositor :title "one")
+      (let* ((region (rattoon:current-region compositor))
+             (groups (coerce (rattoon:region-groups region) 'list)))
+        (ok (member occupied groups)
+            "the occupied workspace the window joined is still there")
+        (ok (> (length groups) 1)
+            "the dynamic region has more than the occupied group")
+        (ok (null (rattoon:workspace-windows (first groups)))
+            "and the first group is an empty leader")
+        (ok (not (eq occupied (first groups)))
+            "which is a workspace of its own, before the occupied one")))))
+
+(deftest a-workspace-override-applies-only-to-its-group
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 2)
+    (apply-rule-config compositor
+                       "(define-workspace \"1\" :tabs '(:default-display :tabbed))")
+    (let ((one (rattoon:workspace-named "1" compositor)))
+      (fake-window compositor :title "one")
+      (fake-window compositor :title "two")
+      (ok (= 1 (length (rattoon:workspace-tiled-frames one)))
+          "the declared workspace tabs newcomers by default"))
+    (let ((two (rattoon:workspace-named "2" compositor)))
+      (rattoon:switch-workspace two :compositor compositor)
+      (fake-window compositor :title "three")
+      (fake-window compositor :title "four")
+      (ok (= 2 (length (rattoon:workspace-tiled-frames two)))
+          "another workspace keeps the session's default display"))))
+
+(deftest cross-output-switch-focuses-or-pulls-a-named-workspace
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 2)
+    (let* ((first (rattoon:focused-output compositor))
+           (second (rattoon:add-output :compositor compositor :name "SECOND-1"
+                                       :width 320 :height 240 :workspace-count 2)))
+      (apply-rule-config compositor
+                         "(define-region \"aux\" :output \"SECOND-1\"
+                              :groups '(\"chat\" \"music\"))
+                          (set-workspaces :cross-output-switch :focus)")
+      (let* ((second-region (rattoon:region-named "aux" compositor second))
+             (chat (rattoon:region-group second-region "chat")))
+        (multiple-value-bind (surface) (fake-window compositor :title "chat")
+          (rattoon:assign-client :client surface :region second-region :group chat
+                                 :compositor compositor))
+        (setf (rattoon:focused-output compositor) first)
+        (rattoon:switch-workspace "chat" :compositor compositor)
+        (ok (eq second (rattoon:focused-output compositor))
+            ":focus moves the focused output to the workspace's monitor")
+        (ok (string= "chat" (rattoon:workspace-name
+                             (rattoon:region-selection second-region)))
+            "and shows the workspace there"))
+      (apply-rule-config compositor
+                         "(define-region \"aux\" :output \"SECOND-1\"
+                              :groups '(\"chat\" \"music\"))
+                          (set-workspaces :cross-output-switch \"pull\")")
+      (let* ((second (rattoon:output-named "SECOND-1" compositor))
+             (second-region (rattoon:region-named "aux" compositor second))
+             (first-region (rattoon:output-primary-region first)))
+        (setf (rattoon:focused-output compositor) first)
+        (rattoon:switch-workspace "chat" :compositor compositor)
+        (ok (string= "chat" (rattoon:workspace-name
+                             (rattoon:region-selection first-region)))
+            ":pull moves the workspace onto the current monitor")
+        (ok (null (rattoon:region-group second-region "chat"))
+            "and leaves no copy behind on the other monitor")))))
+
+(deftest a-home-workspace-follows-its-output-when-it-leaves-and-returns
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 2)
+    (let* ((second (rattoon:add-output :compositor compositor :name "HDMI-1"
+                                       :width 320 :height 240 :workspace-count 2))
+           (second-region (rattoon:output-primary-region second)))
+      (apply-rule-config compositor
+                         "(define-workspace \"chat\" :home-output \"HDMI-1\"
+                              :layout :dwindle)")
+      (ok (rattoon:region-group second-region "chat")
+          "the declaration creates the workspace on its home output")
+      (multiple-value-bind (surface) (fake-window compositor :title "chat")
+        (rattoon:assign-client :client surface :region second-region
+                               :group (rattoon:region-group second-region "chat")
+                               :compositor compositor)
+        (rattoon:remove-output second compositor)
+        (let* ((first (first (rattoon:compositor-outputs compositor)))
+               (first-region (rattoon:output-primary-region first))
+               (carried (rattoon:region-group first-region "chat")))
+          (ok carried "the home workspace is carried to the remaining output")
+          (ok (member surface (rattoon:workspace-windows carried))
+              "with its window")
+          (let* ((returned (rattoon:add-output :compositor compositor :name "HDMI-1"
+                                               :width 320 :height 240
+                                               :workspace-count 2))
+                 (returned-region (rattoon:output-primary-region returned))
+                 (home (rattoon:region-group returned-region "chat")))
+            (ok home "the returning output gets its home workspace back")
+            (ok (member surface (rattoon:workspace-windows home))
+                "and its window with it")
+            (ok (null (rattoon:region-group first-region "chat"))
+                "the temporary copy on the other output is removed")))))))

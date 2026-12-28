@@ -48,9 +48,24 @@ and is referred to as the object."))
   ((grouping :initarg :grouping :initform :desktops :accessor region-grouping)
    (lifecycle :initarg :lifecycle :initform :fixed :accessor region-lifecycle)
    (minimum :initarg :minimum :initform 1 :accessor region-minimum)
+   ;; The lifecycle and minimum DEFINE-REGION (or the session) gave the region, kept so
+   ;; a reload that omits CONFIGURE-OUTPUT's :MIN-WORKSPACES restores them (D315).
+   (base-lifecycle :initarg :base-lifecycle :initform :fixed :accessor region-base-lifecycle)
+   (base-minimum :initarg :base-minimum :initform 1 :accessor region-base-minimum)
    (groups :initarg :groups :initform #() :accessor region-groups)
    (selection :initform nil :accessor region-selection)
-   (layout :initarg :layout :initform nil :accessor region-layout))
+   (previous-selection :initform nil :accessor region-previous-selection)
+   (layout :initarg :layout :initform nil :accessor region-layout)
+   ;; Per-output workspace policy from CONFIGURE-OUTPUT or DEFINE-REGION.  A NIL
+   ;; CYCLIC-WORKSPACES without the EXPLICIT flag preserves rattoon's previous stepping
+   ;; behaviour; an explicit NIL clamps at the ends (D315).
+   (cyclic-workspaces :initarg :cyclic-workspaces :initform nil
+                      :accessor region-cyclic-workspaces)
+   (cyclic-workspaces-explicit-p :initarg :cyclic-workspaces-explicit-p
+                                 :initform nil
+                                 :accessor region-cyclic-workspaces-explicit-p)
+   (workspace-axis :initarg :workspace-axis :initform :unset
+                   :accessor region-workspace-axis))
   (:documentation
    "A part of a screen that shows one of its groups at a time.
 
@@ -104,7 +119,9 @@ the user wants.  The split's own rectangle is the one its parent gave it."))
 
 (defun make-region (&key name (x 0) (y 0) (width 1280) (height 800)
                          (grouping :desktops) (lifecycle :fixed) (minimum 1) layout
-                         group-names (workspace-count 9))
+                         group-names (workspace-count 9)
+                         (cyclic-workspaces nil cyclic-workspaces-p)
+                         (workspace-axis :unset workspace-axis-p))
   "A leaf region at X, Y, WIDTH by HEIGHT, with its own grouping and groups.
 
 GROUPING is :DESKTOPS (the default) or :TAGS.  LIFECYCLE is :FIXED (the default) or
@@ -126,6 +143,9 @@ group is selected.  Returns the region."
   (unless (and (integerp minimum) (<= 1 minimum workspace-count))
     (error "MINIMUM must be between 1 and WORKSPACE-COUNT (~D), not ~S"
            workspace-count minimum))
+  (unless (member workspace-axis '(:unset :vertical :horizontal))
+    (error "WORKSPACE-AXIS must be :VERTICAL, :HORIZONTAL or :UNSET, not ~S"
+           workspace-axis))
   (let* ((names (or group-names
                     (loop for index below workspace-count
                           collect (format nil "~D" (1+ index)))))
@@ -133,7 +153,13 @@ group is selected.  Returns the region."
                                 :name name
                                 :x x :y y :width width :height height
                                 :grouping grouping :lifecycle lifecycle
-                                :minimum minimum :layout layout
+                                :minimum minimum
+                                :base-lifecycle lifecycle
+                                :base-minimum minimum
+                                :cyclic-workspaces cyclic-workspaces
+                                :cyclic-workspaces-explicit-p (and cyclic-workspaces-p t)
+                                :workspace-axis workspace-axis
+                                :layout layout
                                 :groups (make-groups names :layout layout))))
     (setf (region-selection region) (aref (region-groups region) 0))
     (dolist (group (coerce (region-groups region) 'list))
@@ -277,7 +303,9 @@ names a group on the wrong side of a split has made a mistake worth hearing abou
                              (error "no group named ~S in region ~S" group region))))))
     (unless (region-group-index region group)
       (error "the group ~S is not in region ~S" (workspace-name group) region))
-    (setf (region-selection region) group)
+    (unless (eq (region-selection region) group)
+      (setf (region-previous-selection region) (region-selection region))
+      (setf (region-selection region) group))
     group))
 
 (defun region-selected-p (region group)
@@ -347,21 +375,25 @@ neighbours a person sees."
                     return index)
             (length groups)))))
 
-(defun region-add-group (region &key name layout select)
+(defun region-add-group (region &key name layout select index)
   "Add a group to REGION and return it.
 
 NAME defaults to the smallest unused number (REGION-NEXT-GROUP-NAME), LAYOUT to the
 region's own, and SELECT says whether the new group becomes the shown one -- false by
 default, because a group created ahead of a launch must not steal the screen from the
 group the user is in.  The group is placed by REGION-GROUP-SLOT, so numbered groups stay
-in numeric order however often groups come and go.  Returns the group."
+in numeric order however often groups come and go; INDEX, when given, inserts it at
+that zero-based position instead, which is how EMPTY-ABOVE puts an empty group at the
+front.  Returns the group."
   (let* ((name (if (null name)
                    (region-next-group-name region)
                    (if (stringp name) name (string name))))
          (group (make-instance 'workspace
                                :name name
                                :layout (or layout (region-layout region))))
-         (slot (region-group-slot region name)))
+         (slot (if index
+                   (max 0 (min index (length (region-groups region))))
+                   (region-group-slot region name))))
     (setf (region-groups region)
           (concatenate 'vector
                        (subseq (region-groups region) 0 slot)
@@ -398,25 +430,61 @@ when it was the first."
               (aref (region-groups region) (max 0 (1- index)))))
       group)))
 
-(defun region-prune-groups (region)
-  "Remove the empty groups a :DYNAMIC region no longer needs, and return the count.
+(defun workspace-prunable-p (group region)
+  "Whether an empty GROUP in REGION represents a workspace that may be removed.
 
-Only :FIXED territory is untouched.  A group is removed when it is empty, is not the
-selected one -- a user sitting in an empty group is not surprised by it disappearing --
-and the region would still have at least MINIMUM groups without it.  A region therefore
-never shrinks below its minimum, never loses the group being shown, and never loses its
-last group.  Returns how many groups were removed."
-  (if (eq (region-lifecycle region) :dynamic)
-      (let ((removed 0)
-            (minimum (region-minimum region)))
-        (dolist (group (coerce (region-groups region) 'list))
-          (when (and (> (region-group-count region) minimum)
-                     (not (eq group (region-selection region)))
-                     (null (workspace-windows group)))
-            (when (region-remove-group region group)
-              (incf removed))))
-        removed)
-      0))
+A DEFINE-WORKSPACE declaration's :PERSISTENT beats the region's lifecycle both ways:
+persistent T keeps an empty group in a :dynamic region, and persistent NIL lets a
+:fixed region remove one once it is empty and no longer shown.  Without a declaration
+only :DYNAMIC regions prune, as before."
+  (if (workspace-persistent-declared-p group)
+      (not (workspace-persistent group))
+      (eq (region-lifecycle region) :dynamic)))
+
+(defun region-prune-groups (region &optional (compositor (and (boundp '*compositor*) *compositor*)))
+  "Remove the empty groups a region no longer needs, and return the count.
+
+A group is removed when it is empty, is not the selected one -- a user sitting in an
+empty group is not surprised by it disappearing -- and the region would still have at
+least MINIMUM groups without it.  A region never shrinks below its minimum, never loses
+the group being shown, and never loses its last group.  An undeclared group prunes only
+in a :DYNAMIC region; a DEFINE-WORKSPACE :PERSISTENT overrides that both ways, and a
+leading empty group kept by :EMPTY-ABOVE is protected.  Returns how many groups were
+removed."
+  (let ((removed 0)
+        (minimum (region-minimum region))
+        (empty-above (and compositor (compositor-empty-above compositor))))
+    (dolist (group (coerce (region-groups region) 'list))
+      (when (and (> (region-group-count region) minimum)
+                 (not (eq group (region-selection region)))
+                 (null (workspace-windows group))
+                 (workspace-prunable-p group region)
+                 (not (and empty-above
+                           (eq group (aref (region-groups region) 0)))))
+        (when (region-remove-group region group)
+          (incf removed))))
+    removed))
+
+(defun region-ensure-leading-empty (region &optional compositor)
+  "Make sure REGION has an empty group at the front when EMPTY-ABOVE is on.
+
+Only a :DYNAMIC region does anything, because the option is a workspace-inventory
+policy in Umbriel and rattoon's :FIXED regions are an explicit static count.  The
+leading group is empty and stays empty: if the first group holds clients a new empty
+group is inserted before it, and a later call sees the empty leader and does nothing.
+Returns the leading empty group, or NIL when none was needed."
+  (when (and (eq (region-lifecycle region) :dynamic)
+             (or (and compositor (compositor-empty-above compositor))
+                 (and (boundp '*compositor*) *compositor*
+                      (compositor-empty-above *compositor*)))
+             (plusp (region-group-count region)))
+    (let ((first (aref (region-groups region) 0)))
+      (if (null (workspace-windows first))
+          first
+          (let ((group (region-add-group region :index 0)))
+            (setf (workspace-persistent-declared-p group) t
+                  (workspace-persistent group) t)
+            group)))))
 
 (defun region-ensure-empty-ahead (region)
   "In a :DYNAMIC region, make sure there is an empty group after the selected one.
@@ -427,6 +495,7 @@ in, and the region puts an empty group after it, so the next launch or the next
 regions do nothing here -- their groups were decided when they were made.  Returns the
 empty group, whether it was created or already there, or NIL when nothing was needed."
   (when (eq (region-lifecycle region) :dynamic)
+    (region-ensure-leading-empty region)
     (let* ((groups (coerce (region-groups region) 'list))
            (selection (region-selection region))
            (index (or (position selection groups :test #'eq) 0))
@@ -604,8 +673,13 @@ shape with the region objects kept for DEFINE-SPLIT to place."
                               :grouping (getf description :grouping)
                               :lifecycle (getf description :lifecycle)
                               :minimum (or (getf description :minimum) 1)
+                              :cyclic-workspaces (getf description :cyclic-workspaces)
+                              :workspace-axis (or (getf description :workspace-axis)
+                                                  :unset)
                               :group-names group-names
                               :layout nil)))
+    (when (getf description :cyclic-configured-p)
+      (setf (region-cyclic-workspaces-explicit-p region) t))
     (when spec
       (setf (region-layout region) (layout-from-spec spec :compositor compositor)))
     (dolist (group (coerce (region-groups region) 'list))
@@ -651,8 +725,10 @@ is a layout's business (D143)."
                  :x 0 :y 0
                  :width (output-width output) :height (output-height output)
                  :grouping (and old (region-grouping old))
-                 :lifecycle (and old (region-lifecycle old))
-                 :minimum (and old (region-minimum old))
+                 :lifecycle (and old (region-base-lifecycle old))
+                 :minimum (and old (region-base-minimum old))
+                 :cyclic-workspaces (and old (region-cyclic-workspaces old))
+                 :workspace-axis (or (and old (region-workspace-axis old)) :unset)
                  :group-names (copy-list names))))
 
 (defun define-region (name &rest options)
@@ -664,6 +740,9 @@ OPTIONS are ordinary keyword arguments:
   :grouping :desktops   :desktops or :tags
   :lifecycle :fixed     :fixed or :dynamic
   :minimum N            the fewest groups a dynamic region keeps
+  :min-workspaces N     alias for :minimum that implies :lifecycle :dynamic
+  :cyclic-workspaces B  wrap next/previous at the ends instead of rattoon's default
+  :workspace-axis A     :vertical or :horizontal arrangement for the overview
   :groups (NAMES...)    the group names, in order
   :workspace-count N    how many numbered groups to make when :groups is omitted
   :layout TYPE          a layout name, or a list (TYPE :KEY VALUE ...)
@@ -672,12 +751,30 @@ OPTIONS are ordinary keyword arguments:
 The name and the group names may be strings or symbols.  A region is a leaf of the
 screen's tree; DEFINE-SPLIT joins regions into the tree.  A file with several regions
 on one output must call DEFINE-SPLIT; a single region is installed as that output's
-tree immediately."
+tree immediately.  :MIN-WORKSPACES and :CYCLIC-WORKSPACES are the per-output workspace
+policy Umbriel writes under [output]; :MINIMUM alone keeps the explicit lifecycle."
   (let* ((compositor (config-compositor))
          (output-option (and (getf options :output)
                              (config-name-string (getf options :output) :downcase t)))
          (region-name (config-name-string name :downcase t))
          (groups (getf options :groups))
+         (min-workspaces (and (member :min-workspaces options)
+                              (getf options :min-workspaces)))
+         (cyclic-given (member :cyclic-workspaces options))
+         (axis-given (member :workspace-axis options))
+         (axis (and axis-given
+                    (or (parse-workspace-axis-value (getf options :workspace-axis))
+                        (error ":workspace-axis must be :vertical or :horizontal, not ~S"
+                               (getf options :workspace-axis)))))
+         (lifecycle (cond
+                      ((getf options :lifecycle)
+                       (config-keyword (getf options :lifecycle)))
+                      (min-workspaces :dynamic)
+                      (t :fixed)))
+         (minimum (cond
+                    ((getf options :minimum) (getf options :minimum))
+                    (min-workspaces min-workspaces)
+                    (t 1)))
          (group-names (cond
                         (groups (mapcar #'config-group-name groups))
                         (t (loop for index below
@@ -685,15 +782,21 @@ tree immediately."
                                  collect (format nil "~D" (1+ index))))))
          (layout-options (plist-without-keys options
                                              '(:output :grouping :lifecycle :minimum
-                                               :groups :workspace-count :layout)))
+                                               :min-workspaces :cyclic-workspaces
+                                               :workspace-axis :groups :workspace-count
+                                               :layout)))
          (spec (config-layout-spec (getf options :layout) layout-options))
          (description (list :kind :region
                             :name region-name
                             :grouping (config-keyword (or (getf options :grouping)
                                                           :desktops))
-                            :lifecycle (config-keyword (or (getf options :lifecycle)
-                                                           :fixed))
-                            :minimum (or (getf options :minimum) 1)
+                            :lifecycle lifecycle
+                            :minimum minimum
+                            :cyclic-workspaces (and cyclic-given
+                                                    (and (getf options :cyclic-workspaces)
+                                                         t))
+                            :cyclic-configured-p (and cyclic-given t)
+                            :workspace-axis axis
                             :group-names group-names
                             :spec spec))
          (installed nil))
@@ -813,3 +916,341 @@ option.  A group that names no layout is still declared, so the region knows it 
                region-name output-option)))
     (apply-layout compositor)
     (list region-name group-name spec)))
+
+;;; ---------------------------------------------------------------------------
+;;; Named workspaces and per-workspace overrides
+;;;
+;; Named workspace declarations map onto rattoon's region/group model: a named
+;; workspace is a WORKSPACE object inside a REGION, carrying its metadata, layout and
+;; tab overrides.  The rules are remembered in file order so a screen plugged in later
+;; (or a region rebuilt on reload) gets the same names, layouts and policies without a
+;; separate output-level workspace inventory (D315).
+;;; ---------------------------------------------------------------------------
+
+(defvar *applying-workspace-rules* nil
+  "True while workspace declarations are being applied, so adding a group cannot
+recurse through APPLY-WORKSPACE-RULES-TO-REGION forever.")
+
+(defun region-apply-order (region)
+  "Reorder REGION's groups by their declared WORKSPACE-ORDER, stably.
+
+Groups with an order sort before unordered ones in ascending order; groups without an
+order keep their relative order.  Returns REGION."
+  (let ((groups (coerce (region-groups region) 'list)))
+    (when (some #'workspace-order groups)
+      (setf (region-groups region)
+            (coerce (stable-sort (copy-list groups)
+                                 #'<
+                                 :key (lambda (group)
+                                        (or (workspace-order group)
+                                            most-positive-fixnum)))
+                    'vector))))
+  region)
+
+(defun region-ensure-minimum-groups (region &optional compositor)
+  "Add groups to REGION until it holds its MINIMUM count, and return REGION.
+
+Used by CONFIGURE-OUTPUT's :MIN-WORKSPACES and :MIN-WORKSPACES's lifecycle change, so
+raising the floor makes the extra groups exist rather than merely promising not to prune
+below a count that was never reached."
+  (let ((compositor (or compositor (and (boundp '*compositor*) *compositor*))))
+    (when compositor
+      (let ((*compositor* compositor)
+            (*applying-workspace-rules* t))
+        (loop while (< (region-group-count region) (region-minimum region))
+              do (region-add-group region)))))
+  region)
+
+(defun workspace-declaration-for (name &optional (compositor *compositor*))
+  "The named workspace declaration for NAME on COMPOSITOR, or NIL."
+  (and compositor
+       (find (string name) (compositor-workspace-rules compositor)
+             :key (lambda (rule) (and (not (member :index rule))
+                                      (getf rule :name)))
+             :test #'string-equal)))
+
+(defun workspace-rule-matches-region-p (compositor rule region)
+  "Whether RULE applies to REGION in COMPOSITOR."
+  (declare (ignore compositor))
+  (let ((output (region-output region))
+        (wanted-region (getf rule :region))
+        (wanted-home (getf rule :home-output))
+        (wanted-output (getf rule :output)))
+    (and output
+         (or (null wanted-region)
+             (and (region-name region)
+                  (string-equal (region-name region) wanted-region)))
+         (or (null wanted-home)
+             (string-equal (output-name output) wanted-home))
+         (or (null wanted-output)
+             (string-equal (output-name output) wanted-output)))))
+
+(defun workspace-rule-default-region-p (compositor region)
+  "Whether REGION is the one a named declaration without a home output creates in."
+  (let* ((focused (focused-output compositor))
+         (output (or focused (first (compositor-outputs compositor)))))
+    (eq region (and output (output-primary-region output)))))
+
+(defun apply-workspace-rule-to-region (compositor rule region &key create)
+  "Apply RULE to REGION in COMPOSITOR, creating its group when CREATE and allowed.
+
+A named rule applies its metadata, layout and tab overrides to the group called its
+name, and an index rule applies its layout and tab overrides to whichever group sits at
+that one-based position.  An index rule never creates a group, and a named rule with
+:persistent NIL does not create one at declaration load.  Returns the group or NIL."
+  (when (workspace-rule-matches-region-p compositor rule region)
+    (let* ((index-rule (member :index rule))
+           (name (getf rule :name))
+           (wanted-index (getf rule :index))
+           (group (cond
+                    (index-rule
+                     (let ((position (1- wanted-index)))
+                       (and (<= 0 position (1- (region-group-count region)))
+                            (aref (region-groups region) position))))
+                    (t
+                     (or (region-group region name)
+                         (when (and create
+                                    (or (getf rule :persistent)
+                                        (and (not (member :persistent rule)))) ; index
+                                    (not (and (getf rule :output)
+                                              (null (output-named (getf rule :output)
+                                                                  compositor)))))
+                           (if (or (getf rule :home-output)
+                                   (getf rule :region)
+                                   (workspace-rule-default-region-p compositor region))
+                               (let ((*applying-workspace-rules* t))
+                                 (region-add-group region :name name))
+                               nil)))))))
+      (when group
+        (when (not index-rule)
+          (setf (workspace-persistent-declared-p group) t
+                (workspace-persistent group)
+                (and (getf rule :persistent) t))
+          (when (member :home-output rule)
+            (setf (workspace-home-output group) (getf rule :home-output)))
+          (when (member :order rule)
+            (setf (workspace-order group) (getf rule :order))))
+        (when (getf rule :layout-spec)
+          (setf (workspace-layout group)
+                (layout-from-spec (getf rule :layout-spec)
+                                   :compositor compositor)))
+        (when (member :tabs rule)
+          (setf (workspace-tab-options group)
+                (plist-merged (workspace-tab-options group)
+                              (getf rule :tabs))))
+        group))))
+
+(defun apply-workspace-rules-to-region (compositor region)
+  "Apply every remembered workspace declaration that matches REGION and return REGION."
+  (unless *applying-workspace-rules*
+    (let ((*applying-workspace-rules* t))
+      (dolist (rule (compositor-workspace-rules compositor))
+        (apply-workspace-rule-to-region compositor rule region :create nil))
+      (region-apply-order region)))
+  region)
+
+(defun apply-workspace-rules-to-tree (compositor tree)
+  "Apply every remembered workspace declaration to the leaves of TREE and return TREE."
+  (unless *applying-workspace-rules*
+    (let ((*applying-workspace-rules* t))
+      (dolist (region (region-leaves tree))
+        (dolist (rule (compositor-workspace-rules compositor))
+          (apply-workspace-rule-to-region compositor rule region :create t))
+        (region-apply-order region))))
+  tree)
+
+(defun workspace-rule-target-regions (compositor rule)
+  "The regions a new named declaration should touch on COMPOSITOR now."
+  (let* ((home (getf rule :home-output))
+         (wanted-output (getf rule :output))
+         (region-name (getf rule :region))
+         (index-rule (member :index rule)))
+    (cond
+      ((and index-rule wanted-output)
+       (let ((output (output-named wanted-output compositor)))
+         (when output
+           (loop for leaf in (region-leaves (first (output-regions output)))
+                 when (or (null region-name)
+                          (and (region-name leaf)
+                               (string-equal (region-name leaf) region-name)))
+                   collect leaf))))
+      ((and (not index-rule) home)
+       (let ((output (output-named home compositor)))
+         (when output
+           (let ((region (or (and region-name
+                                  (region-named region-name compositor output))
+                             (and (null region-name)
+                                  (output-primary-region output)))))
+             (when (and region-name (null region))
+               (error "there is no region named ~S on output ~S" region-name home))
+             (and region (list region))))))
+      (t
+       (let* ((outputs (if (and index-rule wanted-output)
+                           (let ((o (output-named wanted-output compositor)))
+                             (and o (list o)))
+                           (compositor-outputs compositor)))
+              (leaves (loop for output in outputs
+                            append (loop for leaf in (region-leaves
+                                                      (first (output-regions output)))
+                                         when (or (null region-name)
+                                                  (and (region-name leaf)
+                                                       (string-equal (region-name leaf)
+                                                                     region-name)))
+                                           collect leaf))))
+         (cond
+           (index-rule leaves)
+           (region-name
+            (or leaves
+                (error "there is no region named ~S" region-name)))
+           (t
+            (let ((existing (remove-if-not (lambda (leaf)
+                                             (region-group leaf (getf rule :name)))
+                                           leaves)))
+              (if existing
+                  existing
+                  (let ((output (or (focused-output compositor)
+                                    (first (compositor-outputs compositor)))))
+                    (and output (list (output-primary-region output)))))))))))))
+
+(defun apply-workspace-rule (compositor rule)
+  "Apply RULE to the regions it targets on COMPOSITOR and return those regions."
+  (let ((regions (workspace-rule-target-regions compositor rule))
+        (targets '()))
+    (let ((*applying-workspace-rules* t))
+      (dolist (region regions)
+        (let ((group (apply-workspace-rule-to-region compositor rule region
+                                                     :create t)))
+          (when group (push (list region group) targets))
+          (region-apply-order region))))
+    (nreverse targets)))
+
+(defun region-create-declared-workspace (region name compositor)
+  "Create the declared workspace NAME in REGION when a selector reaches it, or NIL.
+
+Only a name a DEFINE-WORKSPACE declaration introduced is created on demand; an
+undeclared name still fails as a typo.  The group is given the declaration's metadata,
+layout and tab overrides immediately.  Returns the new group."
+  (let ((rule (workspace-declaration-for name compositor)))
+    (when rule
+      (let ((*applying-workspace-rules* t))
+        (let ((group (region-add-group region :name name)))
+          (let ((*applying-workspace-rules* nil))
+            (apply-workspace-rule-to-region compositor rule region :create nil))
+          (region-apply-order region)
+          group)))))
+
+(defun define-workspace (&rest arguments)
+  "Declare a named workspace, or a layout rule for a position, and return its rule.
+
+The first argument is a name, or `:index N` for a positional rule.  Named options are:
+
+  :home-output NAME    tie the workspace to that output (hotplug and unplug move it)
+  :region NAME         the region that holds it
+  :persistent BOOL     keep it when empty (default true); NIL creates and prunes on use
+  :order N             place it before higher orders in its region's list
+  :layout TYPE ...     the layout policy and its options for this workspace
+  :tabs PLIST          per-workspace SET-TABS overrides
+
+A positional rule is `(define-workspace :index 4 :output \"DP-1\" :layout :master
+:gaps 0)`: it applies its layout and tab overrides to whichever group sits at that
+one-based position, optionally on one output, and never creates a group.  Named and
+positional rules apply in declaration order, so a later rule overrides an earlier one.
+Unknown keys and values are refused by name, and declaring the same name twice in one
+load is an error.  A reload clears the declarations and applies the new file's rules to
+the existing groups rather than recreating them."
+  (let* ((compositor (config-compositor)))
+    (when (null arguments)
+      (error "DEFINE-WORKSPACE needs a name or :index N"))
+    (multiple-value-bind (name index options)
+        (cond
+          ((eq (first arguments) :index)
+           (unless (and (integerp (second arguments))
+                        (<= 1 (second arguments) 64))
+             (error ":index must be an integer from 1 to 64, not ~S" (second arguments)))
+           (values nil (second arguments) (cddr arguments)))
+          ((eq (first arguments) :name)
+           (unless (second arguments)
+             (error "DEFINE-WORKSPACE :name needs a workspace name"))
+           (values (config-group-name (second arguments)) nil (cddr arguments)))
+          ((keywordp (first arguments))
+           (error "unknown DEFINE-WORKSPACE key ~S; write a name first or :index N"
+                  (first arguments)))
+          (t (values (config-group-name (first arguments)) nil (cdr arguments))))
+      (let ((index-rule (not (null index)))
+            (output-name nil)
+            (home-output nil)
+            (home-given nil)
+            (region-name nil)
+            (persistent-given nil)
+            (persistent nil)
+            (order-given nil)
+            (order nil)
+            (tabs-given nil)
+            (tabs nil))
+        (loop for (key value) on options by #'cddr
+              do (case key
+                   (:output
+                    (when (and (null index-rule) (not (member :output unknown)))
+                      (error ":output is only for an index rule; use :home-output for a named workspace"))
+                    (setf output-name (and value
+                                           (config-name-string value :downcase t))))
+                   (:home-output
+                    (when index-rule
+                      (error ":home-output belongs to a named workspace, not an index rule"))
+                    (setf home-given t
+                          home-output (and value
+                                           (config-name-string value :downcase t))))
+                   (:region
+                    (setf region-name (and value
+                                           (config-name-string value :downcase t))))
+                   (:persistent
+                    (when index-rule
+                      (error ":persistent belongs to a named workspace, not an index rule"))
+                    (setf persistent-given t
+                          persistent (and value t)))
+                   (:order
+                    (when index-rule
+                      (error ":order belongs to a named workspace, not an index rule"))
+                    (unless (integerp value)
+                      (error ":order must be an integer, not ~S" value))
+                    (setf order-given t
+                          order value))
+                   (:tabs
+                    (unless (config-proper-list-p value)
+                      (error ":tabs must be a plist of tab options, not ~S" value))
+                    (setf tabs-given t
+                          tabs (normalize-tab-options value)))
+                   (:layout nil)
+                   (otherwise nil)))
+        (when (and index-rule (or home-given persistent-given order-given))
+          (error "an index rule takes :output, :region, :layout and :tabs only"))
+        (let* ((layout-options (plist-without-keys options
+                                                   '(:output :home-output :region
+                                                     :persistent :order :tabs :layout)))
+               (spec (config-layout-spec (getf options :layout) layout-options)))
+          (when spec
+            ;; Build once so an unknown layout option fails the load here rather than
+            ;; waiting for a matching group.
+            (layout-from-spec spec :compositor compositor))
+          (when (and (not index-rule)
+                     (workspace-declaration-for name compositor))
+            (error "workspace ~S is declared twice" name))
+          (let ((rule
+                  (append
+                   (if index-rule
+                       (list :index index)
+                       (list :name name
+                             :persistent (if persistent-given
+                                             persistent
+                                             t)))
+                   (when output-name (list :output output-name))
+                   (when home-output (list :home-output home-output))
+                   (when region-name (list :region region-name))
+                   (when order-given (list :order order))
+                   (when spec (list :layout-spec spec))
+                   (when tabs-given (list :tabs tabs)))))
+            (setf (compositor-workspace-rules compositor)
+                  (append (compositor-workspace-rules compositor) (list rule)))
+            (apply-workspace-rule compositor rule)
+            (apply-layout compositor)
+            rule))))))

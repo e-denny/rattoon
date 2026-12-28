@@ -188,17 +188,18 @@ event, NIL when the pointer is not over one and the client should hear it."
          (y (cf:compositor-cursor-y compositor))
          (record (and x y (tab-bar-frame-at compositor x y))))
     (when record
-      (unless (scroll-binding-cooling-down-p compositor)
-        (let ((group (getf record :group))
-              (frame (getf record :frame))
-              (direction (if (plusp value) :next :previous)))
-          (let ((shown (workspace-rotate-frame
-                        group :frame frame :direction direction
-                        :wrap (compositor-wrap-focus compositor))))
-            (when shown
-              (focus-change group shown compositor))))
-        (note-scroll-binding compositor))
-      t)))
+      (let ((group (getf record :group)))
+        (when (workspace-tab-option group :scroll-switches-tabs compositor)
+          (unless (scroll-binding-cooling-down-p compositor)
+            (let ((frame (getf record :frame))
+                  (direction (if (plusp value) :next :previous)))
+              (let ((shown (workspace-rotate-frame
+                            group :frame frame :direction direction
+                            :wrap (workspace-tab-option group :wrap-focus compositor))))
+                (when shown
+                  (focus-change group shown compositor))))
+            (note-scroll-binding compositor))
+          t)))))
 
 (defmethod cf:on-pointer-axis ((compositor rattoon-compositor) axis value)
   "A scroll with a modifier held is a command; a wheel over a bar may switch tabs.
@@ -207,8 +208,9 @@ The name is looked up in the same table the keys use, with the modifier mask dep
 at that moment, so an unbound modifier+scroll is still ordinary scrolling.  A matched
 binding consumes the event whether or not the cooldown lets it run, because the picture
 and the command belong to the compositor once the modifier says so.  With no binding, a
-session that turned on SET-TABS :SCROLL-SWITCHES-TABS uses a scroll over a frame's drawn
-bar to step through its tabs (SWITCH-TABS-FROM-SCROLL) and consumes that event too.  Any
+session or workspace that turned on SET-TABS :SCROLL-SWITCHES-TABS uses a scroll over a
+frame's drawn bar to step through its tabs (SWITCH-TABS-FROM-SCROLL) and consumes that
+event too.  Any
 other scroll is the client's.  Returns true when the event was the compositor's."
   (let* ((name (scroll-binding-name axis value))
          (mask (input:modifiers-depressed (cf:compositor-modifiers compositor)))
@@ -220,8 +222,7 @@ other scroll is the client's.  Returns true when the event was the compositor's.
          (funcall (cf.keybindings:keybinding-function binding))
          (note-scroll-binding compositor))
        t)
-      ((and name (compositor-scroll-switches-tabs compositor)
-            (switch-tabs-from-scroll compositor value))
+      ((and name (switch-tabs-from-scroll compositor value))
        t)
       (t nil))))
 

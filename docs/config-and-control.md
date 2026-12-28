@@ -249,6 +249,8 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | motion: curve names, effect names, defaults and per-event tables | `(set-animations &rest OPTIONS)`, `(define-curve NAME SPEC)`, `(define-effect NAME &rest OPTIONS)` |
 | the session's spacing | `(set-gaps &rest OPTIONS)` |
 | the session's tab behaviour | `(set-tabs &rest OPTIONS)` |
+| the session's workspace behaviour | `(set-workspaces &rest OPTIONS)` |
+| a named workspace, or a positional layout rule | `(define-workspace NAME &rest OPTIONS)` or `(define-workspace :index N &rest OPTIONS)` |
 | the idle policy | `(set-idle-policy &rest OPTIONS)` |
 | managed Xwayland | `(set-xwayland &rest OPTIONS)` |
 | the keyboard | `(set-keyboard &rest OPTIONS)` |
@@ -266,7 +268,14 @@ to the policy object (D313); a later `SET-DEFAULT-LAYOUT` that omits one keeps i
 previous value, and a reload resets all three before the file runs.  `SET-TABS` takes the
 five session-wide tab choices `:default-display`, `:new-tab-position`, `:wrap-focus`,
 `:scroll-switches-tabs` and `:middle-click-closes`, which are reset before a reload too
-(D314).
+(D314).  `SET-WORKSPACES` takes the four session-wide workspace choices
+`:back-and-forth`, `:empty-above`, `:skip-empty` and `:cross-output-switch`
+(`:focus`, the default, or `:pull`), reset before a reload; `CONFIGURE-OUTPUT` and
+`DEFINE-REGION` take the per-output workspace keys `:min-workspaces`,
+`:cyclic-workspaces` and `:workspace-axis` (D315).  `DEFINE-WORKSPACE` declares a named
+workspace's home output, persistence, order, layout and per-workspace `:tabs` overrides,
+or applies layout and tab overrides to a one-based position without creating a group
+(D315).
 
 Every setter is an ordinary function except `DEFINE-KEY`, which is a macro because its body is code that runs when the key is pressed.  A binding's action is Lisp, so it can call any function the image has:
 
@@ -456,7 +465,7 @@ its setters and the layout protocol.  A plugin's package uses `CL`, `RATTOON.CON
 
 | To | Call | Package |
 |---|---|---|
-| set the session | `set-default-layout`, `set-workspace-layout`, `define-region`, `split`, `define-split`, `set-group-layout`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
+| set the session | `set-default-layout`, `set-workspace-layout`, `define-region`, `define-workspace`, `split`, `define-split`, `set-group-layout`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
 | react to an event | `add-hook`, `remove-hook`, `run-hooks`, and the six `*...-hook*` variables | `rattoon.init` |
 | change a function you do not own | `advise`, `unadvise`, `advised-p` | `rattoon.init` |
 | load another file | `load-plugin`, `plugin-unload`, `*plugin-path*` | `rattoon.init` |
@@ -545,8 +554,33 @@ buttons at the ends.  `:scroll-switches-tabs` defaults NIL (Umbriel defaults it 
 true uses a wheel notch over a frame's drawn bar to step through that frame's tabs, one
 step per gesture, and focus the shown client.  `:middle-click-closes` defaults NIL; true
 asks a tab's client to close on a middle click on its slot.  An omitted key keeps its
-previous value while a file loads, and a reload resets all five.  Per-workspace
-`layout.tabs` overrides wait for the per-workspace layout-options slice (D314).
+previous value while a file loads, and a reload resets all five.  A `DEFINE-WORKSPACE`
+`:tabs` plist overrides any of the five for that workspace's group only (D315).
+
+**Workspaces have their own policy.**  `SET-WORKSPACES` sets the session's workspace
+behaviour (D315): `:back-and-forth` (NIL by default) makes selecting the workspace
+already shown return to the previous one; `:empty-above` (NIL) makes a `:dynamic` region
+keep an empty group at the front as well as after the selected one; `:skip-empty` (NIL)
+skips empty groups with `:next`/`:previous` while a direct choice or a move still reaches
+one; and `:cross-output-switch` is `:focus` (the default) or `:pull`, which decides
+whether switching by name to a workspace on another output moves focus there or moves
+that workspace onto the current monitor.  Per output, `CONFIGURE-OUTPUT` (or
+`DEFINE-REGION`) takes `:min-workspaces` (a 1..64 floor that makes the leaves `:dynamic`),
+`:cyclic-workspaces` (an explicit NIL clamps at the ends, an explicit T wraps instead of
+growing, and omitting it keeps rattoon's previous fixed-wrap/dynamic-grow behaviour) and
+`:workspace-axis` (`:vertical` or `:horizontal` for the overview tile order).  A default
+that differs from Umbriel is deliberate and noted where it matters.
+
+**Named workspaces and per-workspace layouts are group metadata.**  `DEFINE-WORKSPACE`
+declares a named workspace onto rattoon's existing region/group model rather than adding
+a second inventory (D315): it records `:home-output`, `:persistent` (true by default; NIL
+creates the group on demand and prunes it when empty and left), `:order`, a `:layout`
+with its options and a `:tabs` plist of the five `SET-TABS` keys.  A positional rule
+`(define-workspace :index 4 :output "DP-1" :layout :master :gaps 0)` applies its layout
+and tab overrides to whichever group sits at that one-based position, never creates one,
+and later declarations override earlier ones.  A home workspace follows its output when
+it leaves and returns; a reload clears the declarations and reapplies the new file to the
+existing groups instead of recreating them.
 
 **A client is displayed once.**  Every client's memberships live in one region, and a region
 selects one group, so a client cannot appear twice across any number of outputs; the rule is

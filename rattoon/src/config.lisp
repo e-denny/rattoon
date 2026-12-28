@@ -108,6 +108,10 @@ and the session keeps running."
           (compositor-wrap-focus compositor) t
           (compositor-scroll-switches-tabs compositor) nil
           (compositor-middle-click-closes compositor) nil
+          (compositor-back-and-forth compositor) nil
+          (compositor-empty-above compositor) nil
+          (compositor-skip-empty compositor) nil
+          (compositor-cross-output-switch compositor) :focus
           (compositor-environment compositor) nil
           (compositor-drag-modifier compositor) input:+modifier-mod4+
           (compositor-cursor-size compositor) +cursor-size+
@@ -120,7 +124,8 @@ and the session keeps running."
           (compositor-region-splits compositor) nil
           (compositor-group-layout-specs compositor) nil
           (compositor-default-layout-spec compositor) nil
-          (compositor-workspace-layout-specs compositor) nil)
+          (compositor-workspace-layout-specs compositor) nil
+          (compositor-workspace-rules compositor) nil)
     ;; Display-feature policy is configuration state like enabled: a reload that drops
     ;; :VRR or names an output without :TEARING/:DIRECT-SCANOUT starts from the
     ;; framework defaults before the new file's CONFIGURE-OUTPUT forms run (D297).
@@ -157,7 +162,20 @@ and the session keeps running."
   (set-focus-follows-mouse compositor nil)
   (dolist (group (compositor-groups compositor))
     (setf (workspace-layout group)
-          (layout-from-spec (list :type :master) :compositor compositor)))
+          (layout-from-spec (list :type :master) :compositor compositor)
+          (workspace-tab-options group) nil
+          (workspace-persistent group) nil
+          (workspace-persistent-declared-p group) nil
+          (workspace-order group) nil
+          (workspace-home-output group) nil))
+  (dolist (output (compositor-outputs compositor))
+    (dolist (region (region-leaves (first (output-regions output))))
+      (setf (region-cyclic-workspaces region) nil
+            (region-cyclic-workspaces-explicit-p region) nil
+            (region-workspace-axis region) :unset
+            (region-lifecycle region) (region-base-lifecycle region)
+            (region-minimum region) (region-base-minimum region)
+            (region-previous-selection region) nil)))
   (answer-decoration-modes compositor)
   (refresh-cursor compositor)
   (refresh-layer-layout compositor)

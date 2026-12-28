@@ -187,8 +187,10 @@ the screen.  Returns WINDOW, or NIL when it was not in GROUP's minimized list."
           (toplevel (window-toplevel window)))
       (when node (setf (scene:node-visible-p node) t))
       (workspace-add-window group window :focus t
-                            :default-display (compositor-default-display compositor)
-                            :new-tab-position (compositor-new-tab-position compositor))
+                            :default-display (workspace-tab-option
+                                              group :default-display compositor)
+                            :new-tab-position (workspace-tab-option
+                                               group :new-tab-position compositor))
       (maybe-exit-fullscreen-for-arrival group window compositor)
       (when toplevel (srv:clear-toplevel-minimized toplevel)))
     (focus-change group window compositor)

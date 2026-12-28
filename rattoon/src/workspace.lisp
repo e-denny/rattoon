@@ -28,6 +28,17 @@
    (target-frame :initform nil :accessor workspace-target-frame)
    (layout-state :initform nil :accessor workspace-layout-state)
    (region :initform nil :accessor workspace-region)
+   ;; Per-workspace overrides for SET-TABS, as a canonical plist of the keys a
+   ;; DEFINE-WORKSPACE declaration named.  NIL falls back to the session's settings.
+   (tab-options :initform nil :accessor workspace-tab-options)
+   ;; Named-workspace metadata from DEFINE-WORKSPACE.  PERSISTENT-DECLARED-P says the
+   ;; declaration named a persistence policy, so an empty group is kept or pruned
+   ;; against it instead of the region's lifecycle; ORDER places the group in the
+   ;; region's list; HOME-OUTPUT is the output whose name the workspace belongs to.
+   (persistent :initform nil :accessor workspace-persistent)
+   (persistent-declared-p :initform nil :accessor workspace-persistent-declared-p)
+   (order :initform nil :accessor workspace-order)
+   (home-output :initform nil :accessor workspace-home-output)
    ;; Clients that were minimized out of the arrangement: still mapped, hidden, and
    ;; remembered so they can be put back.  They are not in any frame while here, which
    ;; is what makes them leave the layout rather than occupy a slot.
@@ -46,7 +57,10 @@ the frame a new client should join, set by focusing an empty frame, or NIL to le
 layout decide.  LAYOUT-STATE is a plist a layout may keep per-group settings in -- a
 scrolling group's column width, for instance -- because a region's layout object is
 shared by its groups and a policy's per-group state cannot live on it.  REGION is the
-region this group belongs to, or NIL for a group that has not been given one."))
+region this group belongs to, or NIL for a group that has not been given one.
+TAB-OPTIONS is the per-workspace SET-TABS override plist a declaration installed;
+PERSISTENT, PERSISTENT-DECLARED-P, ORDER and HOME-OUTPUT are the named-workspace
+metadata from DEFINE-WORKSPACE."))
 
 ;; The two questions a group asks about the region it lives in.  They are declared
 ;; here because this file asks them, and answered by REGION.lisp, which is where a
@@ -99,6 +113,30 @@ names."
 (defun (setf workspace-layout-setting) (value workspace key)
   "Store VALUE as WORKSPACE's per-group setting KEY and return VALUE."
   (setf (getf (workspace-layout-state workspace) key) value))
+
+(defun workspace-tab-option (workspace key compositor)
+  "The tab setting KEY in force for WORKSPACE in COMPOSITOR.
+
+A workspace declaration's :TABS plist wins for its own group; an omitted key falls
+back to the session's SET-TABS value on COMPOSITOR, or to rattoon's built-in default
+when COMPOSITOR is NIL.  KEY is one of :DEFAULT-DISPLAY, :NEW-TAB-POSITION,
+:WRAP-FOCUS, :SCROLL-SWITCHES-TABS and :MIDDLE-CLICK-CLOSES."
+  (let ((overrides (and workspace (workspace-tab-options workspace))))
+    (if (and overrides (member key overrides))
+        (getf overrides key)
+        (if compositor
+            (case key
+              (:default-display (compositor-default-display compositor))
+              (:new-tab-position (compositor-new-tab-position compositor))
+              (:wrap-focus (compositor-wrap-focus compositor))
+              (:scroll-switches-tabs (compositor-scroll-switches-tabs compositor))
+              (:middle-click-closes (compositor-middle-click-closes compositor)))
+            (case key
+              (:default-display :normal)
+              (:new-tab-position :end)
+              (:wrap-focus t)
+              (:scroll-switches-tabs nil)
+              (:middle-click-closes nil))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The clients of a group
@@ -544,49 +582,90 @@ frame's bar into cycling that frame's tabs, one step per gesture.  :MIDDLE-CLICK
 asks a tab's client to close when its slot is middle-clicked.
 
 An omitted key keeps its previous value; BEGIN-CONFIGURATION resets all five before a
-reload.  An unknown key or value is refused by name.
+reload.  An unknown key or value is refused by name.  A DEFINE-WORKSPACE :TABS plist
+overrides any of the five for that workspace's group.
 
     (set-tabs :default-display :tabbed
               :new-tab-position :after-active
               :middle-click-closes t)"
   (let* ((compositor (config-compositor))
-         (default-display (compositor-default-display compositor))
-         (new-tab-position (compositor-new-tab-position compositor))
-         (wrap-focus (compositor-wrap-focus compositor))
-         (scroll-switches-tabs (compositor-scroll-switches-tabs compositor))
-         (middle-click-closes (compositor-middle-click-closes compositor))
+         (changes (normalize-tab-options options)))
+    (loop for (key value) on changes by #'cddr
+          do (case key
+               (:default-display
+                (setf (compositor-default-display compositor) value))
+               (:new-tab-position
+                (setf (compositor-new-tab-position compositor) value))
+               (:wrap-focus
+                (setf (compositor-wrap-focus compositor) value))
+               (:scroll-switches-tabs
+                (setf (compositor-scroll-switches-tabs compositor) value))
+               (:middle-click-closes
+                (setf (compositor-middle-click-closes compositor) value))))
+    (list :default-display (compositor-default-display compositor)
+          :new-tab-position (compositor-new-tab-position compositor)
+          :wrap-focus (compositor-wrap-focus compositor)
+          :scroll-switches-tabs (compositor-scroll-switches-tabs compositor)
+          :middle-click-closes (compositor-middle-click-closes compositor))))
+
+;;; ---------------------------------------------------------------------------
+;;; Configuring workspace behaviour
+;;;
+;; These are the session-wide [workspaces] options.  They live on the compositor
+;; because they describe stepping, leaving and cross-output selection everywhere;
+;; BEGIN-CONFIGURATION resets all four before a reload, and a setter call that leaves
+;; one out keeps its previous value.
+;;; ---------------------------------------------------------------------------
+
+(defun set-workspaces (&rest options)
+  "Set the session's workspace behaviour and return the plist now in force.
+
+OPTIONS are :BACK-AND-FORTH (NIL by default; when true, selecting the workspace that
+is already shown returns to the one shown before), :EMPTY-ABOVE (NIL by default; a
+:dynamic region keeps an empty group at the front as well as after the selection),
+:SKIP-EMPTY (NIL by default; next and previous skip empty groups, while a direct
+choice or a move still reaches one) and :CROSS-OUTPUT-SWITCH (:focus by default, or
+:pull; switching to a named workspace on another monitor either moves focus there or
+brings the workspace to the monitor being used).
+
+Defaults preserve rattoon's previous behaviour, including a fixed region wrapping and
+a dynamic region growing when stepped past the end.  An omitted key keeps its previous
+value; a later call in the same load updates only the keys it names; an unknown key or
+value is refused by name.
+
+    (set-workspaces :back-and-forth t :skip-empty t :cross-output-switch :pull)"
+  (let* ((compositor (config-compositor))
+         (back-and-forth (compositor-back-and-forth compositor))
+         (empty-above (compositor-empty-above compositor))
+         (skip-empty (compositor-skip-empty compositor))
+         (cross-output-switch (compositor-cross-output-switch compositor))
          (unknown '()))
     (loop for (key value) on options by #'cddr
           do (case key
-               (:default-display
-                (setf default-display
-                      (or (parse-default-display-value value)
-                          (error ":default-display must be :normal or :tabbed, not ~S"
+               (:back-and-forth (setf back-and-forth (and value t)))
+               (:empty-above (setf empty-above (and value t)))
+               (:skip-empty (setf skip-empty (and value t)))
+               (:cross-output-switch
+                (setf cross-output-switch
+                      (or (parse-cross-output-switch-value value)
+                          (error ":cross-output-switch must be :focus or :pull, not ~S"
                                  value))))
-               (:new-tab-position
-                (setf new-tab-position
-                      (or (parse-new-tab-position-value value)
-                          (error ":new-tab-position must be :end or :after-active, not ~S"
-                                 value))))
-               (:wrap-focus (setf wrap-focus (and value t)))
-               (:scroll-switches-tabs
-                (setf scroll-switches-tabs (and value t)))
-               (:middle-click-closes
-                (setf middle-click-closes (and value t)))
                (otherwise (push key unknown))))
     (when unknown
-      (error "unknown tab option~P ~S; SET-TABS takes :default-display, :new-tab-position, :wrap-focus, :scroll-switches-tabs and :middle-click-closes"
+      (error "unknown workspace option~P ~S; SET-WORKSPACES takes :back-and-forth, :empty-above, :skip-empty and :cross-output-switch"
              (length unknown) (nreverse unknown)))
-    (setf (compositor-default-display compositor) default-display
-          (compositor-new-tab-position compositor) new-tab-position
-          (compositor-wrap-focus compositor) wrap-focus
-          (compositor-scroll-switches-tabs compositor) scroll-switches-tabs
-          (compositor-middle-click-closes compositor) middle-click-closes)
-    (list :default-display default-display
-          :new-tab-position new-tab-position
-          :wrap-focus wrap-focus
-          :scroll-switches-tabs scroll-switches-tabs
-          :middle-click-closes middle-click-closes)))
+    (setf (compositor-back-and-forth compositor) back-and-forth
+          (compositor-empty-above compositor) empty-above
+          (compositor-skip-empty compositor) skip-empty
+          (compositor-cross-output-switch compositor) cross-output-switch)
+    (when empty-above
+      (dolist (output (compositor-outputs compositor))
+        (dolist (region (region-leaves (first (output-regions output))))
+          (region-ensure-leading-empty region compositor))))
+    (list :back-and-forth back-and-forth
+          :empty-above empty-above
+          :skip-empty skip-empty
+          :cross-output-switch cross-output-switch)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Applying the geometry

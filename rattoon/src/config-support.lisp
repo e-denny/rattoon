@@ -395,6 +395,59 @@ A scroll step is a real number from 1 to 1000; anything else answers NIL so the 
 constructor can name :scroll-step in its refusal."
   (and (realp value) (<= 1 value 1000) (round value)))
 
+(defun parse-workspace-axis-value (value)
+  "VALUE as :VERTICAL or :HORIZONTAL, or NIL when it is not one.
+
+Accepts the keywords and the lowercase string spellings a TOML-shaped configuration
+might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "vertical") :vertical)
+        ((string= name "horizontal") :horizontal)
+        (t nil)))))
+
+(defun parse-cross-output-switch-value (value)
+  "VALUE as :FOCUS or :PULL, or NIL when it is not one.
+
+Accepts the keywords and the lowercase string spellings a TOML-shaped configuration
+might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "focus") :focus)
+        ((string= name "pull") :pull)
+        (t nil)))))
+
+(defun normalize-tab-options (options)
+  "OPTIONS as a canonical tab-options plist, refusing unknown keys and values.
+
+Used by SET-TABS and by a workspace declaration's :TABS plist so the two accept and
+validate the same five keys.  Every key present in OPTIONS is checked and returned in
+the order written; an unknown key or value is refused by name."
+  (let ((unknown '())
+        (result '()))
+    (flet ((add (key value)
+             (setf result (append result (list key value)))))
+      (loop for (key value) on options by #'cddr
+            do (case key
+                 (:default-display
+                  (add key (or (parse-default-display-value value)
+                               (error ":default-display must be :normal or :tabbed, not ~S"
+                                      value))))
+                 (:new-tab-position
+                  (add key (or (parse-new-tab-position-value value)
+                               (error ":new-tab-position must be :end or :after-active, not ~S"
+                                      value))))
+                 (:wrap-focus (add key (and value t)))
+                 (:scroll-switches-tabs (add key (and value t)))
+                 (:middle-click-closes (add key (and value t)))
+                 (otherwise (push key unknown)))))
+    (when unknown
+      (error "unknown tab option~P ~S; SET-TABS takes :default-display, :new-tab-position, :wrap-focus, :scroll-switches-tabs and :middle-click-closes"
+             (length unknown) (nreverse unknown)))
+    result))
+
 (defun config-layout-spec (type options)
   "The layout spec TYPE and OPTIONS describe, or NIL when neither is given.
 

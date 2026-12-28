@@ -100,24 +100,33 @@ have."
              (columns (max 1 (min count columns))))
         (values columns (ceiling count columns)))))
 
-(defun overview-tile-rects (count width height &key (gap +overview-gap+))
-  "COUNT equal tile rectangles filling WIDTH x HEIGHT, in row order, as (X Y WIDTH HEIGHT).
+(defun overview-tile-rects (count width height &key (gap +overview-gap+)
+                                             (axis :horizontal))
+  "COUNT equal tile rectangles filling WIDTH x HEIGHT, as (X Y WIDTH HEIGHT).
 
 The grid is centred by construction -- the margin is the same GAP on every side and
 between every pair -- and the tiles are as large as that leaves.  A remainder of a few
 pixels goes to the right and bottom margins rather than to one oversized tile, because a
-grid whose last tile is wider than the others reads as a mistake."
+grid whose last tile is wider than the others reads as a mistake.  AXIS is :HORIZONTAL
+(the default row-major order) or :VERTICAL, which fills a column top to bottom before
+moving to the next, following an output's WORKSPACE-AXIS."
   (multiple-value-bind (columns rows) (overview-grid count width height)
     (let* ((inner-width (max 1 (- width (* 2 gap) (* gap (1- columns)))))
            (inner-height (max 1 (- height (* 2 gap) (* gap (1- rows)))))
            (tile-width (max 1 (floor inner-width columns)))
-           (tile-height (max 1 (floor inner-height rows))))
-      (loop for index below count
-            for column = (mod index columns)
-            for row = (floor index columns)
-            collect (list (+ gap (* column (+ tile-width gap)))
-                          (+ gap (* row (+ tile-height gap)))
-                          tile-width tile-height)))))
+           (tile-height (max 1 (floor inner-height rows)))
+           (rects (loop for index below (* columns rows)
+                        for column = (mod index columns)
+                        for row = (floor index columns)
+                        collect (list (+ gap (* column (+ tile-width gap)))
+                                      (+ gap (* row (+ tile-height gap)))
+                                      tile-width tile-height))))
+      (if (eq axis :vertical)
+          (loop for index below count
+                for column = (floor index rows)
+                for row = (mod index rows)
+                collect (nth (+ (* row columns) column) rects))
+          (subseq rects 0 (min count (length rects)))))))
 
 (defun overview-fit (region-width region-height box-width box-height)
   "The scale and offset that fit REGION-WIDTH x REGION-HEIGHT inside a box, as three values.
@@ -314,7 +323,12 @@ keeps an overview from disagreeing with the screen (D146)."
                                                  (first (output-regions output)))
                                   nconc (loop for group across (region-groups region)
                                               collect (list output region group)))))
-         (rects (overview-tile-rects (length slots) width height))
+         (axis (let* ((output (or (focused-output compositor)
+                                  (first (compositor-outputs compositor))))
+                      (region (and output (output-primary-region output)))
+                      (axis (and region (region-workspace-axis region))))
+                 (if (member axis '(:vertical :horizontal)) axis :horizontal)))
+         (rects (overview-tile-rects (length slots) width height :axis axis))
          (multiple-output-p (rest (compositor-outputs compositor)))
          (tiles (loop for (output region group) in slots
                       for rect in rects

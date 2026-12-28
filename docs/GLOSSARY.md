@@ -398,6 +398,14 @@ _Avoid_: workspace mode
 Whether a **Region**'s **Group** set is fixed, pre-defined and kept even when empty, or dynamic, created on demand and pruned to a minimum.
 _Avoid_: workspace policy
 
+**Named workspace**:
+A `DEFINE-WORKSPACE` declaration that gives a **Group** metadata and overrides without introducing a separate workspace inventory: `:home-output` ties it to an **Output** through hotplug, `:persistent` overrides the region's lifecycle for emptying, `:order` places it in the region's order, `:layout` and its options set its **Layout**, and `:tabs` overrides the five **Tab behaviour** keys for that group only. A positional `:index` rule applies layout and tab overrides to whichever group sits at that one-based position and never creates one (D315).
+_Avoid_: global workspace, workspace object (for the declaration)
+
+**Workspace behaviour**:
+The four session-wide `SET-WORKSPACES` choices: `:back-and-forth` (selecting the shown workspace returns to the previous one), `:empty-above` (a dynamic **Region** keeps an empty leading group), `:skip-empty` (next/previous skips empty groups) and `:cross-output-switch` (`:focus` shows the other **Output**, `:pull` brings the group onto the current **Region**). The per-output keys `:min-workspaces`, `:cyclic-workspaces` and `:workspace-axis` live on `CONFIGURE-OUTPUT` and `DEFINE-REGION` (D315).
+_Avoid_: workspace policy, workspace mode
+
 **Frame**:
 The unit a **Group** arranges: a stack of zero or more **Window**s with one shown, either a leaf of the frame tree or a **Floating frame** outside it. One window is an ordinary window, several are a **Tab group**, zero is an **Empty slot**.
 _Avoid_: pane, tile
@@ -499,7 +507,7 @@ How a **Tab bar** meets its window: `:framed` (the default) draws it inside the 
 _Avoid_: tab bar mode, detached bar
 
 **Tab behaviour**:
-The five session-wide `SET-TABS` choices: `:default-display` (`:normal` starts a new frame for an arriving tiled window, `:tabbed` joins the active frame as a tab), `:new-tab-position` (`:end` or `:after-active`), `:wrap-focus` (tab cycling and cycle buttons wrap at the ends when true), `:scroll-switches-tabs` (the wheel over a bar steps through its tabs) and `:middle-click-closes` (a middle click on a tab slot asks its client to close) (D314).
+The five session-wide `SET-TABS` choices: `:default-display` (`:normal` starts a new frame for an arriving tiled window, `:tabbed` joins the active frame as a tab), `:new-tab-position` (`:end` or `:after-active`), `:wrap-focus` (tab cycling and cycle buttons wrap at the ends when true), `:scroll-switches-tabs` (the wheel over a bar steps through its tabs) and `:middle-click-closes` (a middle click on a tab slot asks its client to close) (D314); a **Named workspace**'s `:tabs` plist overrides any of the five for its group alone (D315).
 _Avoid_: tab config, tabs policy
 
 **Shadow**:

@@ -314,8 +314,9 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; A screen can also be divided into regions.  DEFINE-REGION describes a leaf,
 ;;; DEFINE-SPLIT joins two (nesting SPLIT for three or more), and SET-GROUP-LAYOUT
 ;;; overrides one group's layout; the keys are :output, :grouping (:desktops or :tags),
-;;; :lifecycle (:fixed or :dynamic), :minimum, :groups, :workspace-count and :layout,
-;;; with layout options beside it.  One region is the whole screen, so these are omitted.
+;;; :lifecycle (:fixed or :dynamic), :minimum (:min-workspaces is the dynamic alias),
+;;; :cyclic-workspaces, :workspace-axis, :groups, :workspace-count and :layout, with
+;;; layout options beside it.  One region is the whole screen, so these are omitted.
 ;; (define-region "left"  :grouping :desktops :lifecycle :fixed :workspace-count 5
 ;;                :layout :master :master-count 1)
 ;; (define-region "right" :grouping :tags :lifecycle :dynamic :minimum 1
@@ -330,6 +331,20 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; tab's client to close when its slot is middle-clicked.
 ;; (set-tabs :default-display :tabbed :new-tab-position :after-active
 ;;           :wrap-focus nil :scroll-switches-tabs t :middle-click-closes t)
+;;; Workspace policy: :back-and-forth returns to the previous workspace when the
+;;; current one is selected again, :empty-above keeps an empty dynamic workspace at the
+;;; front, :skip-empty skips empty ones when stepping, and :cross-output-switch is
+;;; :focus (show the other monitor) or :pull (bring the workspace here).
+;; (set-workspaces :back-and-forth t :skip-empty t :cross-output-switch :focus)
+;;; Per output: :min-workspaces makes the output dynamic with that floor,
+;;; :cyclic-workspaces wraps or clamps stepping, :workspace-axis orders the overview.
+;; (configure-output "eDP-1" :min-workspaces 4 :cyclic-workspaces t :workspace-axis :vertical)
+;;; Named workspaces map onto groups inside a region; a positional rule applies layout
+;;; and tab options to whichever group sits at that one-based position.
+;; (define-workspace "chat" :home-output "HDMI-A-1" :persistent nil :order 10
+;;                   :layout :master :master-count 2
+;;                   :tabs '(:default-display :tabbed :wrap-focus nil))
+;; (define-workspace :index 4 :output "eDP-1" :layout :master :gaps 0)
 
 ;;; Chrome: two-pixel rounded borders, a title bar that asks the client whether it draws
 ;;; its own, and the colours the active and inactive frames use.  :prefer-no-csd t asks
