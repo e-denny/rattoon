@@ -192,6 +192,30 @@ configuration might use."
         ((string= name "framed") :framed)
         (t nil)))))
 
+(defun parse-default-display-value (value)
+  "VALUE as :NORMAL or :TABBED, or NIL when it is not one.
+
+Accepts the keywords and the lowercase string spellings a TOML-shaped
+configuration might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "normal") :normal)
+        ((string= name "tabbed") :tabbed)
+        (t nil)))))
+
+(defun parse-new-tab-position-value (value)
+  "VALUE as :END or :AFTER-ACTIVE, or NIL when it is not one.
+
+Accepts the keywords and the lowercase or underscore string spellings a TOML-shaped
+configuration might use."
+  (when (or (symbolp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond
+        ((string= name "end") :end)
+        ((string= name "after-active") :after-active)
+        (t nil)))))
+
 (defun parse-bar-position-value (value)
   "VALUE as :TOP, :BOTTOM, :LEFT or :RIGHT, or NIL when it is not one.
 

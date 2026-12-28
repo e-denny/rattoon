@@ -248,6 +248,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | the session's blur policy | `(set-blur &rest OPTIONS)` |
 | motion: curve names, effect names, defaults and per-event tables | `(set-animations &rest OPTIONS)`, `(define-curve NAME SPEC)`, `(define-effect NAME &rest OPTIONS)` |
 | the session's spacing | `(set-gaps &rest OPTIONS)` |
+| the session's tab behaviour | `(set-tabs &rest OPTIONS)` |
 | the idle policy | `(set-idle-policy &rest OPTIONS)` |
 | managed Xwayland | `(set-xwayland &rest OPTIONS)` |
 | the keyboard | `(set-keyboard &rest OPTIONS)` |
@@ -262,7 +263,10 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 `SET-DEFAULT-LAYOUT` also takes the session-wide layout keys `:new-exits-fullscreen`,
 `:client-maximize` and `:struts`, which apply to every layout and every group rather than
 to the policy object (D313); a later `SET-DEFAULT-LAYOUT` that omits one keeps its
-previous value, and a reload resets all three before the file runs.
+previous value, and a reload resets all three before the file runs.  `SET-TABS` takes the
+five session-wide tab choices `:default-display`, `:new-tab-position`, `:wrap-focus`,
+`:scroll-switches-tabs` and `:middle-click-closes`, which are reset before a reload too
+(D314).
 
 Every setter is an ordinary function except `DEFINE-KEY`, which is a macro because its body is code that runs when the key is pressed.  A binding's action is Lisp, so it can call any function the image has:
 
@@ -529,6 +533,20 @@ wallpaper rather than a full-screen frame; empty leaves created by splitting kee
 chrome so the slots stay visible (D310).  Where a client goes with no
 chosen frame is the layout's answer -- appended in layout order for master/stack, split off
 the focused frame with alternating axis for dwindle, cascaded for floating.
+
+**Tabs join, order, wrap, switch and close.**  `SET-TABS` sets the session's tab
+behaviour.  `:default-display` is `:normal` (the default) or `:tabbed`, which makes an
+arriving tiled window join the target or focused frame as a tab instead of starting a new
+frame; an explicitly focused empty slot is still filled and a `:float` rule still makes a
+floating frame.  `:new-tab-position` is `:end` (the default) or `:after-active`, which
+inserts a window joining an existing frame's stack beside the shown tab rather than at the
+end.  `:wrap-focus` defaults true; NIL stops `ROTATE-FRAME` and a scrolling strip's cycle
+buttons at the ends.  `:scroll-switches-tabs` defaults NIL (Umbriel defaults it true);
+true uses a wheel notch over a frame's drawn bar to step through that frame's tabs, one
+step per gesture, and focus the shown client.  `:middle-click-closes` defaults NIL; true
+asks a tab's client to close on a middle click on its slot.  An omitted key keeps its
+previous value while a file loads, and a reload resets all five.  Per-workspace
+`layout.tabs` overrides wait for the per-workspace layout-options slice (D314).
 
 **A client is displayed once.**  Every client's memberships live in one region, and a region
 selects one group, so a client cannot appear twice across any number of outputs; the rule is
@@ -1439,9 +1457,9 @@ windows show each window's own chrome and border (D249).
   `:max-tabs` from 0 to 64 shows at most that many slots at once (0 shows every tab as
   before): the run follows the shown tab, moving one slot at a time as focus steps
   through tabs, and the bar draws `‹` and `›` cycle buttons at its ends that select the
-  previous and next tab, wrapping at the ends.  A press on a button cycles the tabs and
-  never reaches a client; the press hit test reads the same run geometry the drawing
-  used.  Both keys are decoration keys a rule can override; an out-of-range `:max-tabs`
+  previous and next tab, wrapping at the ends unless `SET-TABS` `:wrap-focus` is NIL.  A
+  press on a button cycles the tabs and never reaches a client; the press hit test reads
+  the same run geometry the drawing used.  Both keys are decoration keys a rule can override; an out-of-range `:max-tabs`
   or unknown `:overflow` is refused naming the option.  Umbriel defaults to `:scroll`;
   rattoon keeps `:shrink` when the key is omitted (D306).
 - **`:visible` and `:hide-when-single`** gate whether a frame draws its bar at all.

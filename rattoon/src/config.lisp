@@ -103,6 +103,11 @@ and the session keeps running."
           (compositor-new-exits-fullscreen compositor) nil
           (compositor-client-maximize compositor) :column
           (compositor-struts compositor) nil
+          (compositor-default-display compositor) :normal
+          (compositor-new-tab-position compositor) :end
+          (compositor-wrap-focus compositor) t
+          (compositor-scroll-switches-tabs compositor) nil
+          (compositor-middle-click-closes compositor) nil
           (compositor-environment compositor) nil
           (compositor-drag-modifier compositor) input:+modifier-mod4+
           (compositor-cursor-size compositor) +cursor-size+

@@ -280,6 +280,12 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; :column-width in pixels is the other way to say how wide a column is.
 (set-workspace-layout "4" :scrolling :extent-presets '(1/3 1/2 2/3 1) :default-extent 1/2)
 (set-workspace-layout "5" :monocle)
+;;; Tab behaviour: :default-display :tabbed makes a new window join the active frame as
+;;; a tab instead of opening another column; :new-tab-position chooses where a joined
+;;; window sits in the stack; :wrap-focus nil stops tab cycling at the ends; and the two
+;;; pointer keys enable wheel-over-bar cycling and middle-click closing.
+;; (set-tabs :default-display :tabbed :new-tab-position :after-active
+;;           :wrap-focus nil :scroll-switches-tabs t :middle-click-closes t)
 
 ;;; Chrome: two-pixel rounded borders, a title bar that asks the client whether it draws
 ;;; its own, and the colours the active and inactive frames use.  :prefer-no-csd t asks

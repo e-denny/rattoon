@@ -1087,15 +1087,27 @@ press that starts a drag is consumed, and so is the release: the grab owns the p
 until then, which is why a client never sees a press it should not act on.  A press on a
 client's pixels without the modifier takes the framework's path -- focus what is under the
 pointer and let the client hear the click.  A drag-and-drop in flight owns the pointer,
-so the press belongs to the drag that is carrying something."
+so the press belongs to the drag that is carrying something.  With SET-TABS
+:MIDDLE-CLICK-CLOSES, a middle press on a tab slot asks that tab's client to close
+instead of reaching the window underneath."
   ;; A press on a tab is chrome's, before any gesture: it chooses the tab the pointer
-  ;; names, the same operation a key does, and the client never sees the click.  One
-  ;; shown-frame list answers every hit test in this press.
-  (let* ((press-p (and (eq button :left) (eq state :pressed)
-                       (not (srv:data-drag-active-p (cf:compositor-seat compositor)))))
-         (x (and press-p (cf:compositor-cursor-x compositor)))
-         (y (and press-p (cf:compositor-cursor-y compositor)))
-         (frames (and press-p (shown-frames compositor))))
+  ;; names, the same operation a key does, and the client never sees the click.  A middle
+  ;; press on a slot is also chrome's when the session asked for close-on-middle-click.
+  ;; One shown-frame list answers every hit test in this press.
+  (let* ((drag-active (srv:data-drag-active-p (cf:compositor-seat compositor)))
+         (press-p (and (eq button :left) (eq state :pressed) (not drag-active)))
+         (middle-close-p (and (eq button :middle) (eq state :pressed)
+                              (not drag-active)
+                              (compositor-middle-click-closes compositor)))
+         (x (and (or press-p middle-close-p) (cf:compositor-cursor-x compositor)))
+         (y (and (or press-p middle-close-p) (cf:compositor-cursor-y compositor)))
+         (frames (and (or press-p middle-close-p) (shown-frames compositor))))
+    (when middle-close-p
+      (multiple-value-bind (frame client)
+          (tab-at compositor x y :frames frames :slots-only t)
+        (when (and frame client)
+          (close-window :window client :compositor compositor)
+          (return-from cf:on-pointer-button t))))
     (when press-p
       (multiple-value-bind (frame client) (tab-at compositor x y :frames frames)
         (when frame

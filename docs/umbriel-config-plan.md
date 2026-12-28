@@ -44,7 +44,13 @@ and `:new-toward-cursor`, scrolling `:center-underfull-strip`, `:center-focused`
 `:default-extent-fraction` alias (D312, D313), and the session-wide `:new-exits-fullscreen`,
 `:client-maximize` (`:column`/`:edges`) and per-edge `:struts` keys (D313). Stacking `:drop-zones`
 remains a feature gap until rattoon gains region placement, and the scrolling extent
-range stays capped at 1 because a column wider than the region is clamped.
+range stays capped at 1 because a column wider than the region is clamped. Phase 3.2
+(tabs options) is implemented and verified in D314
+(`docs/adr/0314-tab-options-join-order-wrap-switch-and-middle-click.md`): `SET-TABS`
+provides `:default-display` (`:normal`/`:tabbed`), `:new-tab-position` (`:end`/`:after-active`),
+`:wrap-focus`, `:scroll-switches-tabs` and `:middle-click-closes`. Per-workspace
+`layout.tabs` overrides wait for the workspaces slice, and `:scroll-switches-tabs`
+defaults to NIL to preserve rattoon's previous client-scroll behaviour.
 Phase 0's remaining decisions (rule merge semantics, workspace model mapping, `Mod`
 alias, and the scope of later phases) are still open; each slice needs explicit selection
 and design confirmation before implementation.
@@ -109,6 +115,8 @@ Rat-toon's current config surface (for reference):
   keys on `set-default-layout`: `:new-exits-fullscreen :client-maximize :struts`; plus
   `:tabbed` alias and the `scroll-layout` command. Six layouts: master/master-stack,
   scrolling, dwindle, monocle, stacking, floating.
+- `set-tabs` `:default-display (:normal :tabbed) :new-tab-position (:end :after-active)
+  :wrap-focus :scroll-switches-tabs :middle-click-closes` (D314).
 - `add-window-rule` `:app-id :title :output :region :workspace :float :size :reapply
   :decoration :layout :opacity` plus layout options; first match wins.
 - `add-layer-rule` `:namespace :layer :output :exclusive :hide`; first match wins.
@@ -253,7 +261,7 @@ rattoon does not have yet.
 | `layout.master.new_on_top` | master `:new-on-top` | yes (D312) |
 | `layout.master.new_becomes_master` | master `:new-becomes-master` | yes (D312) |
 | `layout.stacking.drop_zones`, `drop_zone_actions` | rattoon stacking is an ion3 pile, no drop zones | feature |
-| `layout.tabs.default_display`, `new_tab_position`, `wrap_focus`, `scroll_switches_tabs`, `middle_click_closes` | frames/tabs exist; option surface absent | no |
+| `layout.tabs.default_display`, `new_tab_position`, `wrap_focus`, `scroll_switches_tabs`, `middle_click_closes` | `set-tabs` (`:default-display`, `:new-tab-position`, `:wrap-focus`, `:scroll-switches-tabs`, `:middle-click-closes`) | yes (D314); per-workspace overrides deferred, `:scroll-switches-tabs` default NIL vs Umbriel true |
 | `[workspaces] back_and_forth`, `empty_above`, `skip_empty`, `cross_output_switch` | no equivalent settings | no |
 | `[[workspace]] name`, `home_output`, `persistent`, `order`, `index`, `output`, per-workspace `layout.*` | `define-region :groups`, `set-workspace-layout`; region `:lifecycle :minimum` | partial; no named-workspace declaration/metadata/per-index rules |
 | per-output `cyclic_workspaces`, `min_workspaces`, `workspace_axis` | region `:minimum`; switch wraps | partial |
@@ -589,9 +597,14 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      5 in `wayland.test.rattoon`; by D313: 3 in `wayland.test.config`, 1 in
      `wayland.test.windows` and 7 in `wayland.test.rattoon`; see ADR 0312/0313 for exact
      counts and full-suite evidence.
-2. [ ] **Tabs options**
-   - [ ] `:default-display` (`:normal`/`:tabbed`), `:new-tab-position` (`:end`/
-     `:after-active`), `:wrap-focus`, `:scroll-switches-tabs`, `:middle-click-closes`.
+2. [x] **Tabs options — DONE (D314, verified; ADR 0314).**
+   - [x] `:default-display` (`:normal`/`:tabbed`), `:new-tab-position` (`:end`/
+     `:after-active`), `:wrap-focus`, `:scroll-switches-tabs`, `:middle-click-closes` on
+     `set-tabs`; defaults preserve rattoon's previous behaviour (`:scroll-switches-tabs`
+     NIL unlike Umbriel), and a `[[workspace]]` `layout.tabs` override waits for the
+     workspaces slice.
+   - [x] Tests added by D314: 2 in `wayland.test.config` and 5 in `wayland.test.rattoon`;
+     see ADR 0314 for exact counts and full-suite evidence.
 3. [ ] **Workspaces**
    - [ ] Global settings setter (`set-workspaces`): `:back-and-forth`, `:empty-above`,
      `:skip-empty`, `:cross-output-switch` (`:focus`/`:pull`).
@@ -760,7 +773,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0313-global-layout-policy-fullscreen-exit-maximize-to-edges-struts-and-strip-panning.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0314-tab-options-join-order-wrap-switch-and-middle-click.md`
+   for the Phase 3.2 tabs options; `0313-global-layout-policy-fullscreen-exit-maximize-to-edges-struts-and-strip-panning.md`
    for the global layout policy and scrolling pan actions; `0312-layout-policy-options-place-new-frames-and-centre-the-strip.md`
    for the Phase 3.1 layout policy options; `0309-one-palette-colours-chrome-the-overview-and-the-backdrop.md`
    for the Phase 2.5 shared palette setter; `0308-a-tab-bar-pads-rounds-and-runs-down-a-side.md`
@@ -776,14 +790,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D313 and this plan document are
-   committed; at the time of writing D313 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D314 and this plan document are
+   committed; at the time of writing D314 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D313 is the latest existing number; the next is
-   D314), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D314 is the latest existing number; the next is
+   D315), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -791,10 +805,11 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 3.2 tabs options (`:default-display`, `:new-tab-position`, `:wrap-focus`,
-   `:scroll-switches-tabs`, `:middle-click-closes`); Phase 3.1's stacking `:drop-zones` is
-   a feature gap until region placement exists and the scrolling extent range above 1
-   remains open.
+1. Phase 3.3 workspaces options (`set-workspaces` `:back-and-forth`, `:empty-above`,
+   `:skip-empty`, `:cross-output-switch`, named workspace metadata and per-workspace
+   layout/layout.tabs overrides; settle the workspace-mapping decision first). Phase
+   3.1's stacking `:drop-zones` is a feature gap until region placement exists and the
+   scrolling extent range above 1 remains open.
 2. Phase 4.1–4.2 window rule matching and placement keys (settle rule merge semantics
    first).
 3. Phase 2.2 remaining renderer work: blur passes/noise/colour adjustments and

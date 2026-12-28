@@ -1621,13 +1621,15 @@ FRAME."
     ;; before it is filled.
     frame))
 
-(defun frame-tab-at (frame x y)
+(defun frame-tab-at (frame x y &key (wrap t) slots-only)
   "The client whose tab or cycle button in FRAME contains the point X, Y, or NIL.
 
 The bars that can be pressed are the ones that were drawn, so the answer is computed from
 the rectangle and decoration the last drawing used: an undrawn frame has no tabs to hit.
 A press on a scrolling strip's previous or next button answers the neighbour client the
-button cycles to, wrapping at the ends."
+button cycles to, wrapping at the ends when WRAP is true and answering the shown client
+when NIL reaches an end (SET-TABS :WRAP-FOCUS).  SLOTS-ONLY skips the cycle buttons so a
+middle click can tell a tab slot from a button."
   (let* ((nodes (frame-decoration-nodes frame))
          (rect (and nodes (frame-decoration-nodes-rect nodes)))
          (decoration (and nodes (frame-decoration-nodes-decoration nodes))))
@@ -1640,18 +1642,22 @@ button cycles to, wrapping at the ends."
               (declare (ignore text))
               (when (and (<= tx x) (< x (+ tx tw)) (<= ty y) (< y (+ ty th)))
                 (return-from frame-tab-at client))))
-          (dolist (control (frame-tab-controls frame decoration rx ry rw rh
-                                               strip-first))
-            (destructuring-bind (kind cx cy cw ch) control
-              (when (and (<= cx x) (< x (+ cx cw)) (<= cy y) (< y (+ cy ch)))
-                (let* ((clients (frame-tab-clients frame))
-                       (shown (frame-shown-client frame))
-                       (index (or (position shown clients :test #'eq) 0))
-                       (count (length clients))
-                       (delta (if (eq kind :previous) -1 1)))
-                  (return-from frame-tab-at
-                    (and clients (plusp count)
-                         (nth (mod (+ index delta) count) clients))))))))))))
+          (unless slots-only
+            (dolist (control (frame-tab-controls frame decoration rx ry rw rh
+                                                 strip-first))
+              (destructuring-bind (kind cx cy cw ch) control
+                (when (and (<= cx x) (< x (+ cx cw)) (<= cy y) (< y (+ cy ch)))
+                  (let* ((clients (frame-tab-clients frame))
+                         (shown (frame-shown-client frame))
+                         (index (or (position shown clients :test #'eq) 0))
+                         (count (length clients))
+                         (delta (if (eq kind :previous) -1 1)))
+                    (return-from frame-tab-at
+                      (and clients (plusp count)
+                           (nth (if wrap
+                                    (mod (+ index delta) count)
+                                    (max 0 (min (+ index delta) (1- count))))
+                                clients)))))))))))))
 
 (defun frame-decoration-title (frame)
   "The text node FRAME's bar draws, or NIL before the frame has been drawn.

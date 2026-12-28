@@ -1158,3 +1158,57 @@
                                  "(set-workspace-layout \"1\" :scrolling :scroll-step 1001)")))
       (ok (search ":scroll-step" (rattoon:config-error-detail condition))
           "a scroll step outside 1..1000 is refused by name"))))
+
+(deftest tab-behaviour-settings-are-validated-and-reset
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-tabs :default-display \"tabbed\"
+                          :new-tab-position \"after_active\"
+                          :wrap-focus nil
+                          :scroll-switches-tabs t
+                          :middle-click-closes t)")
+    (ok (eq :tabbed (rattoon:compositor-default-display compositor))
+        "the tabbed default display accepts Umbriel's string spelling")
+    (ok (eq :after-active (rattoon:compositor-new-tab-position compositor))
+        "the after-active tab position accepts the underscore spelling")
+    (ok (eq nil (rattoon:compositor-wrap-focus compositor))
+        "the wrap-focus switch is stored")
+    (ok (eq t (rattoon:compositor-scroll-switches-tabs compositor))
+        "the wheel-over-bar switch is stored")
+    (ok (eq t (rattoon:compositor-middle-click-closes compositor))
+        "the middle-click close switch is stored")
+    (load-text compositor
+               "(set-tabs :default-display :tabbed
+                          :new-tab-position :after-active
+                          :wrap-focus nil
+                          :scroll-switches-tabs t
+                          :middle-click-closes t)
+                (set-tabs :default-display :normal)")
+    (ok (eq :normal (rattoon:compositor-default-display compositor))
+        "a later call in the same load updates the key it names")
+    (ok (eq :after-active (rattoon:compositor-new-tab-position compositor))
+        "and keeps the previous value of the others")
+    (load-text compositor "(set-tabs)")
+    (ok (eq :normal (rattoon:compositor-default-display compositor))
+        "a reload restores the normal default display")
+    (ok (eq :end (rattoon:compositor-new-tab-position compositor))
+        "the end tab position")
+    (ok (eq t (rattoon:compositor-wrap-focus compositor))
+        "wrapping tab cycling on")
+    (ok (eq nil (rattoon:compositor-scroll-switches-tabs compositor))
+        "the wheel-over-bar switch off (rattoon's previous behaviour)")
+    (ok (eq nil (rattoon:compositor-middle-click-closes compositor))
+        "and middle-click closing off")))
+
+(deftest tab-behaviour-options-refuse-unknown-values-and-keys
+  (with-compositor (compositor)
+    (let ((condition (load-fails compositor "(set-tabs :default-display :floating)")))
+      (ok (search ":default-display" (rattoon:config-error-detail condition))
+          "an unknown default display is refused by name"))
+    (let ((condition (load-fails compositor "(set-tabs :new-tab-position :start)")))
+      (ok (search ":new-tab-position" (rattoon:config-error-detail condition))
+          "an unknown new-tab position is refused by name"))
+    (let ((condition (load-fails compositor "(set-tabs :wrap-focus-typo t)")))
+      (ok (search "wrap-focus-typo" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "an unknown tab option is refused by name"))))

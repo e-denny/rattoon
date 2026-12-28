@@ -313,7 +313,9 @@ Callers check that FRAME is empty; this only decides whether to keep it."
       (remove-frame-decoration frame))
     t))
 
-(defun workspace-add-window (workspace window &key frame (focus t) float)
+(defun workspace-add-window (workspace window &key frame (focus t) float
+                                             (default-display :normal)
+                                             (new-tab-position :end))
   "Add WINDOW to WORKSPACE and return WINDOW.
 
 WINDOW is a mapped toplevel client.  FRAME, when given, is the frame the client joins
@@ -326,17 +328,23 @@ the client goes where the group is set up to put it:
   that was chosen;
 - the group's only frame, when it is still empty, so the first client fills the group
   rather than sitting beside an empty slot;
+- a tab in the target or focused frame when DEFAULT-DISPLAY is :TABBED, so a window that
+  would have started a new column joins the active frame instead;
 - a new frame, by the layout's insertion rule: appended for MASTER-STACK, split off
   the focused frame for DWINDLE, cascaded for FLOATING.
 
-A client already in the group keeps its place, and a client added to a second frame of
-the same group is moved there.  FLOAT applies only to a client that is not in the group
-yet, because moving one out of the arrangement it was tiled in is a different request.
-FOCUS defaults to true and makes WINDOW the group's focused client; pass NIL to add
-without taking the keyboard."
-  (let ((existing (workspace-frame-of workspace window)))
+NEW-TAB-POSITION is :END (the default, append the newcomer to the frame's stack) or
+:AFTER-ACTIVE (insert it beside the shown tab); it only matters when the client joins a
+frame that already holds clients, including the :TABBED default-display case.  A client
+already in the group keeps its place, and a client added to a second frame of the same
+group is moved there.  FLOAT applies only to a client that is not in the group yet,
+because moving one out of the arrangement it was tiled in is a different request.  FOCUS
+defaults to true and makes WINDOW the group's focused client; pass NIL to add without
+taking the keyboard."
+  (let ((existing (workspace-frame-of workspace window))
+        (after-active (eq new-tab-position :after-active)))
     (cond
-      (frame (frame-add-client frame window))
+      (frame (frame-add-client frame window :after-active after-active))
       (existing (frame-show-client existing window))
       (float (workspace-add-floating-window workspace window))
       (t
@@ -349,6 +357,13 @@ without taking the keyboard."
             (frame-add-client target window))
            ((and (= 1 (length frames)) (frame-empty-p (first frames)))
             (frame-add-client (first frames) window))
+           ((eq default-display :tabbed)
+            (let ((anchor (or (and target (member target frames :test #'eq) target)
+                              (and (workspace-focused workspace)
+                                   (workspace-frame-of workspace
+                                                       (workspace-focused workspace)))
+                              (container-last-frame tree))))
+              (frame-add-client anchor window :after-active after-active)))
            (t
             (let* ((anchor (or (and target (member target frames :test #'eq) target)
                                (and (workspace-focused workspace)
@@ -481,17 +496,18 @@ client joins, so the user chooses which of the two to fill."
           (container-split-frame tree frame :direction direction))
     (workspace-frames workspace)))
 
-(defun workspace-rotate-frame (workspace &key frame (direction :next))
+(defun workspace-rotate-frame (workspace &key frame (direction :next) (wrap t))
   "Show the next (:NEXT) or previous (:PREVIOUS) tab of FRAME and return the client.
 
 FRAME defaults to the frame of the focused client; a client that is not in a frame of
-this group is refused with NIL.  The newly shown client takes the focus, so rotating a
-frame also moves the keyboard into it, which is what makes a tab click and a tab key
-do the same thing."
+this group is refused with NIL.  WRAP defaults to true, so the ends join up; NIL stops at
+the first or last tab (SET-TABS :WRAP-FOCUS).  The newly shown client takes the focus, so
+rotating a frame also moves the keyboard into it, which is what makes a tab click and a
+tab key do the same thing."
   (let* ((frame (or frame
                     (and (workspace-focused workspace)
                          (workspace-frame-of workspace (workspace-focused workspace)))))
-         (client (and frame (frame-rotate frame :direction direction))))
+         (client (and frame (frame-rotate frame :direction direction :wrap wrap))))
     (when client
       (workspace-note-focus workspace client))
     client))
@@ -500,6 +516,77 @@ do the same thing."
   "How many frames, empty ones included, WORKSPACE has: the tiled ones, then the floating."
   (+ (container-frame-count (workspace-frames workspace))
      (length (workspace-floating-frames workspace))))
+
+;;; ---------------------------------------------------------------------------
+;;; Configuring tab behaviour
+;;;
+;; These are the session-wide [layout.tabs] options.  They live on the compositor
+;; rather than on a layout object because they describe how frames join, order and
+;; cycle their clients under every layout; BEGIN-CONFIGURATION resets all five before
+;; a reload, and a setter call that leaves one out keeps its previous value.
+;;; ---------------------------------------------------------------------------
+
+(defun set-tabs (&rest options)
+  "Set the session's tab behaviour and return the plist now in force.
+
+OPTIONS are :DEFAULT-DISPLAY (:normal, the default, or :tabbed), :NEW-TAB-POSITION
+(:end, the default, or :after-active), :WRAP-FOCUS (true by default),
+:SCROLL-SWITCHES-TABS (NIL by default; Umbriel defaults to true) and
+:MIDDLE-CLICK-CLOSES (NIL by default).
+
+:DEFAULT-DISPLAY :tabbed makes a new tiled window join the target or focused frame as
+a tab instead of starting a new column or tile; an explicitly focused empty slot is
+still filled, and a :float rule still makes a floating frame.  :NEW-TAB-POSITION chooses
+where a window joins an existing frame's stack: at the end or beside the active tab.
+:WRAP-FOCUS makes ROTATE-FRAME and a scrolling strip's cycle buttons wrap at the ends
+when true and stop at them when NIL.  :SCROLL-SWITCHES-TABS turns a wheel notch over a
+frame's bar into cycling that frame's tabs, one step per gesture.  :MIDDLE-CLICK-CLOSES
+asks a tab's client to close when its slot is middle-clicked.
+
+An omitted key keeps its previous value; BEGIN-CONFIGURATION resets all five before a
+reload.  An unknown key or value is refused by name.
+
+    (set-tabs :default-display :tabbed
+              :new-tab-position :after-active
+              :middle-click-closes t)"
+  (let* ((compositor (config-compositor))
+         (default-display (compositor-default-display compositor))
+         (new-tab-position (compositor-new-tab-position compositor))
+         (wrap-focus (compositor-wrap-focus compositor))
+         (scroll-switches-tabs (compositor-scroll-switches-tabs compositor))
+         (middle-click-closes (compositor-middle-click-closes compositor))
+         (unknown '()))
+    (loop for (key value) on options by #'cddr
+          do (case key
+               (:default-display
+                (setf default-display
+                      (or (parse-default-display-value value)
+                          (error ":default-display must be :normal or :tabbed, not ~S"
+                                 value))))
+               (:new-tab-position
+                (setf new-tab-position
+                      (or (parse-new-tab-position-value value)
+                          (error ":new-tab-position must be :end or :after-active, not ~S"
+                                 value))))
+               (:wrap-focus (setf wrap-focus (and value t)))
+               (:scroll-switches-tabs
+                (setf scroll-switches-tabs (and value t)))
+               (:middle-click-closes
+                (setf middle-click-closes (and value t)))
+               (otherwise (push key unknown))))
+    (when unknown
+      (error "unknown tab option~P ~S; SET-TABS takes :default-display, :new-tab-position, :wrap-focus, :scroll-switches-tabs and :middle-click-closes"
+             (length unknown) (nreverse unknown)))
+    (setf (compositor-default-display compositor) default-display
+          (compositor-new-tab-position compositor) new-tab-position
+          (compositor-wrap-focus compositor) wrap-focus
+          (compositor-scroll-switches-tabs compositor) scroll-switches-tabs
+          (compositor-middle-click-closes compositor) middle-click-closes)
+    (list :default-display default-display
+          :new-tab-position new-tab-position
+          :wrap-focus wrap-focus
+          :scroll-switches-tabs scroll-switches-tabs
+          :middle-click-closes middle-click-closes)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Applying the geometry

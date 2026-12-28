@@ -190,16 +190,25 @@ frame of CONTAINER, not a client that lives in one."
   (let ((stack (frame-stack frame)))
     (and stack (nth (min (frame-shown frame) (1- (length stack))) stack))))
 
-(defun frame-add-client (frame client)
-  "Put CLIENT at the end of FRAME's stack, show it, and return CLIENT.
+(defun frame-add-client (frame client &key after-active)
+  "Put CLIENT in FRAME's stack, show it, and return CLIENT.
 
-A client already in the frame keeps its place and is shown rather than duplicated, so
+With AFTER-ACTIVE true and a frame that already holds clients, a new client goes
+immediately after the shown tab instead of at the end, which is where :AFTER-ACTIVE in
+SET-TABS places a window joining a tab group; either way the new client is shown.  A
+client already in the frame keeps its place and is shown rather than duplicated, so
 adding twice is harmless.  The shown index follows the client, which is what makes a
 new window the visible tab."
-  (let ((index (position client (frame-stack frame) :test #'eq)))
+  (let* ((stack (frame-stack frame))
+         (index (position client stack :test #'eq)))
     (unless index
-      (setf (frame-stack frame) (append (frame-stack frame) (list client))
-            index (1- (length (frame-stack frame)))))
+      (if (and after-active stack)
+          (let ((at (1+ (min (frame-shown frame) (1- (length stack))))))
+            (setf (frame-stack frame)
+                  (append (subseq stack 0 at) (list client) (subseq stack at))
+                  index at))
+          (setf (frame-stack frame) (append stack (list client))
+                index (1- (length (frame-stack frame))))))
     (setf (frame-shown frame) index)
     client))
 
@@ -229,17 +238,24 @@ nothing is reconfigured."
       (setf (frame-shown frame) index)
       client)))
 
-(defun frame-rotate (frame &key (direction :next))
+(defun frame-rotate (frame &key (direction :next) (wrap t))
   "Show the next (:NEXT) or previous (:PREVIOUS) client of FRAME and return it.
 
 A frame with one client rotates to itself.  DIRECTION must be :NEXT or :PREVIOUS.
-Returns the client now shown, or NIL for an empty frame."
+WRAP true (the default) walks past either end to the other tab; NIL stops at the end,
+leaving the shown client in place (SET-TABS :WRAP-FOCUS).  Returns the client now
+shown, or NIL for an empty frame."
   (let* ((stack (frame-stack frame))
          (count (length stack))
          (step (ecase direction (:next 1) (:previous -1))))
     (when (plusp count)
-      (setf (frame-shown frame) (mod (+ (frame-shown frame) step) count))
-      (frame-shown-client frame))))
+      (let* ((shown (min (frame-shown frame) (1- count)))
+             (next (+ shown step)))
+        (if (and (not wrap) (or (minusp next) (>= next count)))
+            (frame-shown-client frame)
+            (progn
+              (setf (frame-shown frame) (if wrap (mod next count) next))
+              (frame-shown-client frame)))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Splitting and pruning the tree

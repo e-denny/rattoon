@@ -194,6 +194,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:compositor-overview-duration
    #:compositor-animation-easing
    #:set-gaps
+   #:set-tabs
    #:set-idle-policy
    #:set-xwayland
    #:set-keyboard
@@ -366,6 +367,11 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:compositor-new-exits-fullscreen
    #:compositor-client-maximize
    #:compositor-struts
+   #:compositor-default-display
+   #:compositor-new-tab-position
+   #:compositor-wrap-focus
+   #:compositor-scroll-switches-tabs
+   #:compositor-middle-click-closes
    #:set-focus-follows-mouse
    #:focus-under-pointer
    #:focus-follow-fired
@@ -665,6 +671,7 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:define-curve
                 #:define-effect
                 #:set-gaps
+                #:set-tabs
                 #:set-idle-policy
                 #:set-xwayland
                 #:set-keyboard
@@ -692,6 +699,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:define-curve
    #:define-effect
    #:set-gaps
+   #:set-tabs
    #:set-idle-policy
    #:set-xwayland
    #:set-keyboard

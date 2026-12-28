@@ -498,6 +498,10 @@ _Avoid_: tab strip config, tab style
 How a **Tab bar** meets its window: `:framed` (the default) draws it inside the frame border with the window, `:joined` puts it against the border's outer edge and `:none` separates it from the window by `:gap` (where -1 follows the group layout's gap).
 _Avoid_: tab bar mode, detached bar
 
+**Tab behaviour**:
+The five session-wide `SET-TABS` choices: `:default-display` (`:normal` starts a new frame for an arriving tiled window, `:tabbed` joins the active frame as a tab), `:new-tab-position` (`:end` or `:after-active`), `:wrap-focus` (tab cycling and cycle buttons wrap at the ends when true), `:scroll-switches-tabs` (the wheel over a bar steps through its tabs) and `:middle-click-closes` (a middle click on a tab slot asks its client to close) (D314).
+_Avoid_: tab config, tabs policy
+
 **Shadow**:
 The soft falloff a **Decoration** draws beneath a **Frame** with a shown client, following the frame's rectangle and corner radius; `:shadow-enabled` gates it, `:shadow-blur` (or `:shadow-softness`) sets the falloff, and `:shadow-colour`, `:shadow-x` and `:shadow-y` place it.
 _Avoid_: drop shadow config, frame glow

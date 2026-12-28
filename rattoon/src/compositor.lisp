@@ -295,6 +295,16 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    (new-exits-fullscreen :initform nil :accessor compositor-new-exits-fullscreen)
    (client-maximize :initform :column :accessor compositor-client-maximize)
    (struts :initform nil :accessor compositor-struts)
+   ;; The session's tab behaviour from SET-TABS: how an arriving window joins the anchor
+   ;; frame (:NORMAL starts a new frame, :TABBED joins as a tab), where a tab goes in a
+   ;; frame's stack (:END or :AFTER-ACTIVE), whether tab cycling wraps at the ends,
+   ;; whether the wheel over a bar steps through its tabs, and whether a middle click on
+   ;; a tab slot asks that client to close (TABS, D314).
+   (default-display :initform :normal :accessor compositor-default-display)
+   (new-tab-position :initform :end :accessor compositor-new-tab-position)
+   (wrap-focus :initform t :accessor compositor-wrap-focus)
+   (scroll-switches-tabs :initform nil :accessor compositor-scroll-switches-tabs)
+   (middle-click-closes :initform nil :accessor compositor-middle-click-closes)
    ;; What the session asked of its pointer's picture: its side in layout pixels (16 when
    ;; it says nothing) and an X cursor theme name, or NIL for the built-in shapes
    ;; (CURSOR.lisp).
@@ -559,22 +569,29 @@ have changed.  Returns a DECORATION."
         (decoration-over base overrides)
         base)))
 
-(defun tab-at (compositor x y &key frames)
+(defun tab-at (compositor x y &key frames slots-only)
   "The frame and client whose tab in COMPOSITOR contains X, Y; two values or NIL.
 
 Only the Shown frames are tested, because a hidden group's bar is hidden and a press
 there is a press on whatever is actually drawn.  FRAMES, when given, is the list
 SHOWN-FRAMES returned for the caller's event so one press computes it once.  The tab
 rectangles are the ones the bar was drawn with, so a tab cannot look one width and be
-clicked at another; when frames overlap the topmost frame's tab wins (D249)."
+clicked at another; when frames overlap the topmost frame's tab wins (D249).
+SLOTS-ONLY skips a scrolling strip's cycle buttons, so a middle click can tell a tab
+slot from the button beside it.  The compositor's :WRAP-FOCUS setting reaches the cycle
+button's neighbour choice."
   (let* ((frames (or frames (shown-frames compositor)))
          (record (topmost-shown-frame
                   compositor frames
                   (lambda (record)
-                    (frame-tab-at (getf record :frame) x y)))))
+                    (frame-tab-at (getf record :frame) x y
+                                  :wrap (compositor-wrap-focus compositor)
+                                  :slots-only slots-only)))))
     (when record
       (let* ((frame (getf record :frame))
-             (client (frame-tab-at frame x y)))
+             (client (frame-tab-at frame x y
+                                   :wrap (compositor-wrap-focus compositor)
+                                   :slots-only slots-only)))
         (values frame client)))))
 
 (defun select-tab (frame client &optional (compositor *compositor*))
@@ -1176,9 +1193,13 @@ the keyboard.  Returns CLIENT."
         (when (and previous (not (eq previous frame)))
           (frame-remove-client previous client)
           (workspace-forget-empty-frame group previous)))
-      (frame-add-client frame client))
+      (frame-add-client frame client
+                        :after-active (eq (compositor-new-tab-position compositor)
+                                          :after-active)))
     (unless (workspace-frame-of group client)
-      (workspace-add-window group client :focus focus :float float))
+      (workspace-add-window group client :focus focus :float float
+                            :default-display (compositor-default-display compositor)
+                            :new-tab-position (compositor-new-tab-position compositor)))
     ;; The arriving window is in its frame now, which is what tells a tiled arrival from
     ;; a floating one and whether a scrolling strip is the place for it (D313).
     (maybe-exit-fullscreen-for-arrival group client compositor)
@@ -2124,7 +2145,8 @@ has no focused client."
          (workspace (and region (region-selection region)))
          (client (and workspace (workspace-focused workspace))))
     (when (and client workspace)
-      (let ((shown (workspace-rotate-frame workspace :direction direction)))
+      (let ((shown (workspace-rotate-frame workspace :direction direction
+                                          :wrap (compositor-wrap-focus compositor))))
         (when shown
           (focus-change workspace (and (live-window-p shown) shown) compositor)
           shown)))))

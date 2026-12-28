@@ -150,23 +150,80 @@ changes nothing."
         (+ (ffi:monotonic-seconds) (compositor-scroll-binding-interval compositor)))
   compositor)
 
+(defun tab-bar-frame-at (compositor x y)
+  "The topmost Shown frame whose drawn bar contains (X, Y), as a record, or NIL.
+
+The topmost frame covering the point is chosen first, so a lower frame's bar behind
+another window's client does not swallow the wheel.  The bar is the one FRAME-BAR-RECT
+gives for that frame's drawing decoration, so a hidden bar (via :VISIBLE or
+:HIDE-WHEN-SINGLE) is not a scroll target; higher scene nodes win when two frames
+overlap, the same order tab presses use (D249)."
+  (let ((record (topmost-shown-frame compositor (shown-frames compositor)
+                                      (lambda (record)
+                                        (shown-frame-contains-point-p record x y)))))
+    (when record
+      (let* ((frame (getf record :frame))
+             (rect (getf record :rect))
+             (decoration (frame-drawing-decoration frame))
+             (bar (frame-bar-rect decoration
+                                  (first rect) (second rect)
+                                  (third rect) (fourth rect))))
+        (when (and bar
+                   (destructuring-bind (bx by bw bh) bar
+                     (and (<= bx x (+ bx bw))
+                          (< x (+ bx bw))
+                          (<= by y (+ by bh))
+                          (< y (+ by bh)))))
+          record)))))
+
+(defun switch-tabs-from-scroll (compositor value)
+  "Step through the tabs of the bar under the pointer and return true when over one.
+
+A positive VALUE (wheel down or right) shows the next tab and a negative value the
+previous, using the same gesture cooldown as a scroll command so a touchpad flick is one
+step.  The frame's group focuses the newly shown client, as a click on its tab does;
+:WRAP-FOCUS decides whether the ends join.  Returns true when a drawn bar swallowed the
+event, NIL when the pointer is not over one and the client should hear it."
+  (let* ((x (cf:compositor-cursor-x compositor))
+         (y (cf:compositor-cursor-y compositor))
+         (record (and x y (tab-bar-frame-at compositor x y))))
+    (when record
+      (unless (scroll-binding-cooling-down-p compositor)
+        (let ((group (getf record :group))
+              (frame (getf record :frame))
+              (direction (if (plusp value) :next :previous)))
+          (let ((shown (workspace-rotate-frame
+                        group :frame frame :direction direction
+                        :wrap (compositor-wrap-focus compositor))))
+            (when shown
+              (focus-change group shown compositor))))
+        (note-scroll-binding compositor))
+      t)))
+
 (defmethod cf:on-pointer-axis ((compositor rattoon-compositor) axis value)
-  "A scroll with a modifier held is a command; anything else is the client's.
+  "A scroll with a modifier held is a command; a wheel over a bar may switch tabs.
 
 The name is looked up in the same table the keys use, with the modifier mask depressed
 at that moment, so an unbound modifier+scroll is still ordinary scrolling.  A matched
 binding consumes the event whether or not the cooldown lets it run, because the picture
-and the command belong to the compositor once the modifier says so.  Returns true when
-the event was the compositor's."
+and the command belong to the compositor once the modifier says so.  With no binding, a
+session that turned on SET-TABS :SCROLL-SWITCHES-TABS uses a scroll over a frame's drawn
+bar to step through its tabs (SWITCH-TABS-FROM-SCROLL) and consumes that event too.  Any
+other scroll is the client's.  Returns true when the event was the compositor's."
   (let* ((name (scroll-binding-name axis value))
          (mask (input:modifiers-depressed (cf:compositor-modifiers compositor)))
          (binding (and name (cf.keybindings:binding-for
                              (cf:compositor-keybindings compositor) name mask))))
-    (when binding
-      (unless (scroll-binding-cooling-down-p compositor)
-        (funcall (cf.keybindings:keybinding-function binding))
-        (note-scroll-binding compositor))
-      t)))
+    (cond
+      (binding
+       (unless (scroll-binding-cooling-down-p compositor)
+         (funcall (cf.keybindings:keybinding-function binding))
+         (note-scroll-binding compositor))
+       t)
+      ((and name (compositor-scroll-switches-tabs compositor)
+            (switch-tabs-from-scroll compositor value))
+       t)
+      (t nil))))
 
 (defmethod cf:on-pointer-motion :after ((compositor rattoon-compositor))
   "The pointer moved: the window under it takes the keys, at once or after the delay.
