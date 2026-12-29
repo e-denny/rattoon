@@ -134,6 +134,11 @@ opacity."
   ;; T requests the shared cached path and NIL the live path (D320).  A window rule's
   ;; :BLUR-OPTIMIZED sets it without changing the session policy.
   (blur-optimized :session)
+  ;; The client-content alpha threshold for the frame background blur, 0 to 1
+  ;; (D321): pixels whose client content is more transparent than this skip the
+  ;; backdrop blur.  Zero (the default) disables the mask and preserves the picture
+  ;; before the key existed; a window rule's :BLUR-IGNORE-ALPHA sets it live.
+  (blur-ignore-alpha 0.0d0)
   ;; How much this frame darkens everything below it on its output, 0 to 1 (D320).
   ;; Zero draws no dim rectangle; a positive value draws a full-output black rect under
   ;; the frame block, so content below it darkens while the frame and later windows do
@@ -242,6 +247,8 @@ opacity."
       "Backdrop blur radius for the frame background in layout pixels; NIL inherits SET-BLUR, 0 leaves it sharp."
       (documentation 'decoration-blur-optimized 'function)
       "Blur renderer path for the frame: :SESSION inherits SET-BLUR, T shared cached, NIL live."
+      (documentation 'decoration-blur-ignore-alpha 'function)
+      "Alpha threshold from 0 to 1 below which client content skips the frame backdrop blur; 0 disables the mask."
       (documentation 'decoration-dim-behind 'function)
       "How much the frame darkens content below it on its output, 0 to 1; 0 draws no dim shade."
       (documentation 'decoration-shadow-enabled 'function)
@@ -391,6 +398,7 @@ into a base without a second vocabulary.  Returns the list."
         :drag-opacity (decoration-drag-opacity decoration)
         :blur (decoration-blur decoration)
         :blur-optimized (decoration-blur-optimized decoration)
+        :blur-ignore-alpha (decoration-blur-ignore-alpha decoration)
         :dim-behind (decoration-dim-behind decoration)
         :shadow-enabled (decoration-shadow-enabled decoration)
         :shadow-blur (decoration-shadow-blur decoration)
@@ -1927,7 +1935,10 @@ FRAME."
          (window-x (first window))
          (window-y (second window))
          (window-width (third window))
-         (window-height (fourth window)))
+         (window-height (fourth window))
+         (content (or content-rect
+                      (multiple-value-list
+                       (frame-content-rect decoration x y width height)))))
     (when output-rect-p
       (setf (frame-decoration-nodes-output-rect nodes) output-rect))
     (when overview-p-p
@@ -2004,6 +2015,40 @@ FRAME."
                          :blur background-blur
                          :blur-options (and (plusp background-blur)
                                             (blur-render-options compositor decoration)))
+    ;; The background blur may be masked by the client content's alpha (D321): when
+    ;; the rule asks for a threshold and a shown client draws, the mask maps the
+    ;; client's whole buffer into the content rectangle and applies only there, so a
+    ;; title bar above the content keeps its blur.  The relative rectangles are in
+    ;; the background node's own layout coordinates, which the scene turns into
+    ;; device pixels when it builds the draw item.
+    (let* ((threshold (max 0d0 (min 1d0
+                                    (float (decoration-blur-ignore-alpha decoration) 1d0))))
+           (mask-p (and on-screen-p shown anchor (plusp background-blur)
+                        (plusp threshold)))
+           (geometry (and mask-p (window-geometry-clip shown)))
+           (content-x (first content))
+           (content-y (second content))
+           (content-width (third content))
+           (content-height (fourth content)))
+      (when mask-p
+        (multiple-value-bind (layout-width layout-height)
+            (scene:surface-layout-size shown)
+          (let ((gx (or (first geometry) 0))
+                (gy (or (second geometry) 0)))
+            (setf (scene:rect-node-blur-mask-rect background)
+                  (list (- (- content-x gx) window-x)
+                        (- (- content-y gy) window-y)
+                        layout-width layout-height)
+                  (scene:rect-node-blur-mask-clip background)
+                  (list (- content-x window-x)
+                        (- content-y window-y)
+                        content-width content-height)))))
+      (setf (scene:rect-node-blur-mask-surface background) (and mask-p shown)
+            (scene:rect-node-blur-mask-threshold background)
+            (if mask-p threshold 0.0d0))
+      (unless mask-p
+        (setf (scene:rect-node-blur-mask-rect background) nil
+              (scene:rect-node-blur-mask-clip background) nil)))
     (let* ((outside (decoration-bar-outside-p decoration))
            (bar-gap-colour (decoration-tab-bar-gap decoration))
            (bar-fill-colour (if (and tabs bar-gap-colour)

@@ -221,6 +221,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-drag-modifier
    #:set-environment-variables
    #:add-window-rule
+   #:cast-target-window-p
+   #:set-window-cast-target
    #:add-layer-rule
    #:define-key
    ;; outputs, regions and workspaces
@@ -508,6 +510,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:frame-extent
    #:frame-maximized-p
    #:frame-maximize-to-edges-p
+   #:frame-pinned-p
    #:frame-empty-p
    #:frame-client-count
    #:frame-shown-client

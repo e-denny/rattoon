@@ -641,6 +641,14 @@ rectangle.
   `buffer-node-blur-whole-p` makes it use the node's clipped surface rectangle instead
   (D320). Rattoon sets that flag on a popup covered by a window rule's `:blur-popups`,
   so the popup's whole rectangle blurs the live content behind it.
+- **A blur can be masked by client content alpha**: `BLUR-BACKDROP` takes an optional
+  `:mask` `BLUR-MASK` naming a client buffer, its destination rectangle and transform,
+  the clip where the mask applies, and an alpha threshold; both renderers skip the
+  blur where the sampled alpha is below the threshold (D321).  `BUFFER-NODE-BLUR-ALPHA-THRESHOLD`
+  masks a buffer's own blur, and a rect node's `RECT-NODE-BLUR-MASK-*` slots let a
+  frame background mask its blur by the shown client's content inside the content
+  rectangle while leaving a title bar above it unmasked.  A zero threshold or an
+  opaque/unusable buffer leaves the pre-mask path untouched.
 - **A sub-surface is a sibling root node, gathered around its parent's**: a
   `wl_subsurface` gives a second surface a place relative to its parent, and the framework
   keeps the two as separate root nodes because `surface-scene-node` is a buffer node

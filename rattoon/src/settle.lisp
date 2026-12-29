@@ -208,6 +208,27 @@ splitting, and those keep their chrome so the slots stay visible and chooseable.
 ;;; Settling one group
 ;;; ---------------------------------------------------------------------------
 
+(defun restack-pinned-entries (compositor scene entries)
+  "Raise every pinned frame in ENTRIES above normal frames and re-place its chrome.
+
+The client and its popups are raised with CF:RAISE-WINDOW-WITH-POPUPS, then the frame
+chrome is synced again so the border, bars and dim-behind move with the anchor rather
+than staying under the windows now beneath it (D321).  Returns COMPOSITOR."
+  (dolist (entry entries)
+    (let ((frame (getf entry :frame)))
+      (when (and (frame-pinned-p frame) (getf entry :visible))
+        (let ((client (frame-shown-client frame)))
+          (when client
+            (let ((node (cf:surface-scene-node client)))
+              (when node
+                (cf:raise-window-with-popups compositor node)
+                (destructuring-bind (fx fy fw fh) (getf entry :rect)
+                  (sync-frame-chrome compositor scene frame fx fy fw fh
+                                     (getf entry :active)
+                                     (getf entry :visible)
+                                     (getf entry :content))))))))))
+  compositor)
+
 (defun settle-group (compositor scene focused base group records)
   "Place and paint GROUP from its Shown-frame RECORDS; return its arrangement entries.
 
@@ -266,14 +287,17 @@ an ordered list of plists, one per Frame, as SETTLE-SCREEN documents."
                         :active active
                         :visible visible)
                   entries)))))
-    (nreverse entries)))
+    (let ((result (nreverse entries)))
+      (restack-pinned-entries compositor scene result)
+      result)))
 
 (defun refresh-group (compositor scene focused base region group)
   "Resolve and repaint the selected GROUP's chrome without placing its clients."
   (let* ((frames (group-frames group))
          (fullscreen (workspace-fullscreen-frame group))
          (maximized (and (null fullscreen)
-                         (group-maximized-frame group))))
+                         (group-maximized-frame group)))
+         (entries '()))
     (dolist (frame frames)
       (resolve-frame-decoration frame compositor base group))
     (dolist (rect (workspace-frame-rects group
@@ -295,7 +319,14 @@ an ordered list of plists, one per Frame, as SETTLE-SCREEN documents."
                                     (not (placeholder-frame-p group frame)))))
           (sync-frame-chrome compositor scene frame
                              frame-x frame-y frame-width frame-height
-                             active chrome-visible content))))))
+                             active chrome-visible content)
+          (push (list :frame frame
+                      :rect (list frame-x frame-y frame-width frame-height)
+                      :content content
+                      :active active
+                      :visible visible)
+                entries))))
+    (restack-pinned-entries compositor scene (nreverse entries))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The settle pass

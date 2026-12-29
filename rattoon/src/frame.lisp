@@ -48,6 +48,10 @@ order and never needs to know the shape of the tree above them."))
    (column-name :initform nil :accessor frame-column-name)
    (column-order :initform nil :accessor frame-column-order)
    (maximized-p :initform nil :accessor frame-maximized-p)
+   ;; Whether the frame is pinned above normal windows (D321).  A pinned frame floats
+   ;; and its client and chrome are raised above every normal frame after the settle
+   ;; pass, so focusing or raising another window cannot bury it.
+   (pinned-p :initform nil :accessor frame-pinned-p)
    ;; Whether a maximized frame fills the output's usable area without struts, gaps or
    ;; borders (the :edges client-maximize mode), rather than the group's area inside the
    ;; layout margin.  Only meaningful while MAXIMIZED-P is true (D313).
@@ -85,7 +89,9 @@ frame's own: a maximized frame is given the group's whole area and the other fra
 hidden behind it, so every tab of the frame is maximized together and a layout pass
 restores the arrangement by recomputing it rather than by remembering it.
 MAXIMIZE-TO-EDGES-P selects the edges variant: the frame fills the output's usable area
-without struts, gaps or borders.  It is cleared whenever the frame is restored."))
+without struts, gaps or borders.  It is cleared whenever the frame is restored.
+PINNED-P draws the frame above every normal frame: its client, popups and chrome are
+re-stacked above the others after the settle pass (D321)."))
 
 (defclass frame-split (container)
   ((direction :initarg :direction :initform :row :accessor split-direction)

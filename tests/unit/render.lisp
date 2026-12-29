@@ -1360,6 +1360,39 @@ GUARD-LENGTH): GUARD names the page in front of the target and GUARD-LENGTH its 
                "a pixel inside the shape but away from the edge keeps its source"))
       (render:destroy-target target))))
 
+(deftest a-blur-mask-skips-blur-where-client-content-is-transparent
+  (let ((target (render:make-target 24 8))
+        (surface (make-drawable-surface :width 24 :height 8)))
+    (unwind-protect
+         (progn
+           (render:fill-target target #xFF000000)
+           (render:fill-rect target 0 0 12 8 #xFF000000)
+           (render:fill-rect target 0 0 12 8 #xFFFFFFFF)
+           ;; Left half: translucent grey with alpha 64 (above a 0.2 threshold); right
+           ;; half stays fully transparent.
+           (let ((buffer (srv:surface-current-buffer surface))
+                 (pointer (srv:shm-buffer-pointer (srv:surface-current-buffer surface)))
+                 (stride (srv:shm-buffer-stride (srv:surface-current-buffer surface))))
+             (declare (ignore buffer))
+             (loop for y below 8
+                   do (loop for x below 12
+                            for offset = (+ (* y stride) (* x 4))
+                            do (setf (cffi:mem-aref pointer :unsigned-char offset) #x40
+                                     (cffi:mem-aref pointer :unsigned-char (+ offset 1)) #x40
+                                     (cffi:mem-aref pointer :unsigned-char (+ offset 2)) #x40
+                                     (cffi:mem-aref pointer :unsigned-char (+ offset 3)) #x40))))
+           (let* ((mask (render:make-blur-mask
+                         (srv:surface-current-buffer surface)
+                         0 0 24 8 '(0 0 24 8) 0.2d0)))
+             (ok mask "the blur mask was made from a drawable client buffer")
+             (ok (render:blur-backdrop target 0 0 24 8 0 4 :mask mask)
+                 "the masked blur drew")
+             (ok (not (= #xFFFFFFFF (render:target-pixel target 11 4)))
+                 "where the content alpha is above the threshold the edge blurs")
+             (ok (= #xFF000000 (render:target-pixel target 13 4))
+                 "where it is below the threshold the backdrop stays sharp")))
+      (render:destroy-target target))))
+
 (deftest a-blurred-backdrop-leaves-the-corners-outside-a-rounded-shape-alone
   (let ((target (render:make-target 24 24)))
     (unwind-protect

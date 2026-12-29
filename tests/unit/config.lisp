@@ -1184,18 +1184,21 @@
            :xdg-tag \"main\" :content-type :video :is-dialog t
            :at-startup t :output \"output-1\" :workspace 2 :layout :dwindle
            :is-focused t :is-floating nil :is-fullscreen t
-           :is-maximized t :is-maximized-to-edges nil :is-scratchpad nil
-           :is-alone t :is-only-window nil)
+           :is-maximized t :is-maximized-to-edges nil :is-pinned t
+           :is-scratchpad nil :is-alone t :is-only-window nil
+           :is-cast-target t)
   :size-fraction '(:width 1/2 :height 3/5)
   :position '(:anchor :bottom-left :x 32 :y 24)
   :fullscreen t :maximize t :maximize-to-edges nil :focused nil
-  :attach-to-parent t :scrolling-extent 1/2 :scrolling-extent-px 800
+  :pinned t :attach-to-parent t :scrolling-extent 1/2 :scrolling-extent-px 800
   :scrolling-column \"browsers\" :scrolling-column-order 10
   :column-display :tabbed :opacity 0.8
   :decoration '(:radius 0))
-(add-window-rule :app-id \"plain\" :workspace 3 :float t)")
+(add-window-rule :app-id \"plain\" :workspace 3 :float t)
+(add-window-rule :app-id \"wide\" :scrolling-extent 2 :pinned nil)")
     (let ((rule (first (rattoon:compositor-rules compositor)))
-          (plain (second (rattoon:compositor-rules compositor))))
+          (plain (second (rattoon:compositor-rules compositor)))
+          (wide (third (rattoon:compositor-rules compositor))))
       (ok (equal '((:regex "^firefox$" :case-insensitive nil) "chromium")
                  (getf rule :app-id))
           "an app id is an array of exact strings and regex forms")
@@ -1211,6 +1214,12 @@
           "an explicit :focused nil is preserved")
       (ok (eq t (getf rule :attach-to-parent))
           "and parent attachment is stored as a boolean")
+      (ok (eq t (getf rule :pinned))
+          "a pinned placement key is stored as a boolean")
+      (ok (eq t (getf (getf rule :match) :is-pinned))
+          "and the pinned selector is accepted")
+      (ok (eq t (getf (getf rule :match) :is-cast-target))
+          "and the cast-target selector is accepted")
       (ok (equal '(1/2) (list (getf rule :scrolling-extent)))
           "the scrolling extent fraction is kept")
       (ok (= 800 (getf rule :scrolling-extent-px)))
@@ -1218,18 +1227,20 @@
       (ok (= 10 (getf rule :scrolling-column-order)))
       (ok (eq :tabbed (getf rule :column-display)))
       (ok (string= "plain" (getf plain :app-id))
-          "a plain string app id stays a string"))
-    (dolist (text '("(add-window-rule :match '(:is-pinned t) :workspace \"2\")"
-                    "(add-window-rule :match '(:is-cast-target t) :workspace \"2\")"
-                    "(add-window-rule :app-id \"demo\" :pinned t)"
-                    "(add-window-rule :app-id '(:regex \"[\") :workspace \"2\")"
+          "a plain string app id stays a string")
+      (ok (= 2 (getf wide :scrolling-extent))
+          "a scrolling extent above one viewport is accepted")
+      (ok (and (member :pinned wide) (null (getf wide :pinned)))
+          "an explicit :pinned nil is preserved"))
+    (dolist (text '("(add-window-rule :app-id '(:regex \"[\") :workspace \"2\")"
                     "(add-window-rule :app-id \"demo\" :size-fraction '(0 1))"
                     "(add-window-rule :app-id \"demo\" :position '(:anchor :middle))"
                     "(add-window-rule :app-id \"demo\" :scrolling-column-order 2)"
                     "(add-window-rule :app-id \"demo\" :match '(:content-type :audio))"
                     "(add-window-rule :app-id \"demo\" :match '(:workspace 0))"
                     "(add-window-rule :app-id \"demo\" :match '(:app-id \"other\"))"
-                    "(add-window-rule :app-id \"demo\" :scrolling-extent 1.5)"
+                    "(add-window-rule :app-id \"demo\" :scrolling-extent 4.5)"
+                    "(add-window-rule :app-id \"demo\" :scrolling-extent 0.05)"
                     "(add-window-rule :app-id \"demo\" :match '(:unknown t))"))
       (let ((condition (load-fails compositor text)))
         (ok condition
@@ -1239,8 +1250,8 @@
   (with-compositor (compositor)
     (load-text compositor
                "(add-window-rule :app-id \"demo\"
-  :blur t :blur-popups t :blur-client-requests nil :blur-optimized nil
-  :dim-behind 1/2
+  :blur t :blur-popups t :blur-client-requests nil :blur-ignore-alpha 0.4
+  :blur-optimized nil :dim-behind 1/2
   :decoration '(:outer-border-width 3 :shadow-enabled t :shadow-blur 12
                 :shadow-colour \"#102030\" :radius 8 :blur 14
                 :bar :never :buttons (:close) :button-glyph :always))
@@ -1256,6 +1267,8 @@
       (ok (and (member :blur-optimized rule)
                (null (getf rule :blur-optimized)))
           "and so is :blur-optimized nil")
+      (ok (< (abs (- 0.4d0 (getf rule :blur-ignore-alpha))) 1d-6)
+          ":blur-ignore-alpha is an alpha threshold from 0 to 1")
       (ok (= 0.5d0 (getf rule :dim-behind))
           "a dim-behind fraction is kept as a real")
       (ok (= 3 (getf decoration :outer-border-width)))
@@ -1273,7 +1286,8 @@
     (let ((decoration (rattoon:compositor-decoration compositor)))
       (ok (eq nil (rattoon:decoration-blur-optimized decoration)))
       (ok (= 0.25d0 (rattoon:decoration-dim-behind decoration))))
-    (dolist (text '("(add-window-rule :app-id \"demo\" :blur-ignore-alpha 0.1)"
+    (dolist (text '("(add-window-rule :app-id \"demo\" :blur-ignore-alpha 1.5)"
+                    "(add-window-rule :app-id \"demo\" :blur-ignore-alpha :none)"
                     "(add-window-rule :app-id \"demo\" :backdrop-effect \"glow\")"
                     "(add-window-rule :app-id \"demo\" :border-effect \"off\")"
                     "(add-window-rule :app-id \"demo\" :window-effect \"scanlines\")"

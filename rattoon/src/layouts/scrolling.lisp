@@ -196,9 +196,11 @@ own :COLUMN-WIDTH setting, which a drag or resize-column writes."
 The most specific answer wins: the group's own pixel setting (a drag or a key wrote it),
 then the column's extent, then the layout's pixel width, then the layout's default
 extent, and finally the share of the region -- except that a lone column takes the whole
-width, because one window at half the screen scrolled to the edge looks like a bug.  The
-answer never exceeds the region's width and is never zero, because a client is asked for
-its size and zero is not one."
+width, because one window at half the screen scrolled to the edge looks like a bug.
+An extent may name up to four viewports (D321), so a wide column scrolls; the other
+layouts ignore frame extents and keep one viewport.  The answer never exceeds four
+viewports and is never zero, because a client is asked for its size and zero is not
+one."
   (let* ((setting (workspace-layout-setting group :column-width))
          (extent-pixels (scrolling-column-extent-pixels column))
          (extent (scrolling-column-extent column))
@@ -211,7 +213,7 @@ its size and zero is not one."
                  (default (round (* region-width default)))
                  ((<= column-count 1) region-width)
                  (t (floor (* region-width (scrolling-share layout)))))))
-    (max 1 (min region-width natural))))
+    (max 1 (min (* 4 region-width) natural))))
 
 (defun scrolling-strip-offset (widths focus gap region-width
                                &key center-underfull-strip (center-focused :never))

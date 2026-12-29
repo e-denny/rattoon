@@ -1448,8 +1448,82 @@ falls off over BLUR pixels outside the outline.  Returns true when it drew."
                                 (ash (round green divisor) 8)
                                 (round blue divisor)))))
 
+(defun blur-mask-coverage-octets (mask x y width height)
+  "A8 coverage bytes for MASK over the WIDTH x HEIGHT blur shape at X, Y, or NIL.
+
+A pixel inside MASK's clip whose client content alpha is below MASK's threshold gets
+zero, so the blur result is not composited there; a pixel outside the clip (a title
+bar, say) keeps 255.  Only a readable wl_shm buffer has client pixels this CPU
+renderer can sample; an opaque buffer has no alpha that matters, so either answers NIL
+and the caller draws the unmasked blur as before (D321)."
+  (let ((threshold (and mask (blur-mask-threshold mask))))
+    (when (and mask threshold (plusp threshold))
+      (let ((buffer (blur-mask-buffer mask)))
+        (when (and buffer
+                   (typep buffer 'wayland.server:shm-buffer)
+                   (buffer-drawable-p buffer)
+                   (not (buffer-opaque-p buffer)))
+          (let* ((stride (mask-stride width))
+                 (octets (make-array (* stride height)
+                                     :element-type '(unsigned-byte 8)
+                                     :initial-element 255))
+                 (pointer (wayland.server:shm-buffer-pointer buffer))
+                 (buffer-stride (wayland.server:shm-buffer-stride buffer))
+                 (buffer-width (max 1 (blur-mask-buffer-width mask)))
+                 (buffer-height (max 1 (blur-mask-buffer-height mask)))
+                 (clip (blur-mask-clip mask))
+                 (matrix (blur-mask-uv-matrix mask))
+                 (ua (nth 0 matrix)) (ub (nth 1 matrix)) (uc (nth 2 matrix))
+                 (va (nth 3 matrix)) (vb (nth 4 matrix)) (vc (nth 5 matrix)))
+            (dotimes (row height)
+              (let ((gy (+ y row)))
+                (dotimes (column width)
+                  (let ((gx (+ x column)))
+                    (when (or (null clip)
+                              (and (>= gx (first clip))
+                                   (< gx (+ (first clip) (third clip)))
+                                   (>= gy (second clip))
+                                   (< gy (+ (second clip) (fourth clip)))))
+                      (let* ((px (+ gx 0.5d0))
+                             (py (+ gy 0.5d0))
+                             (u (+ (* ua px) (* ub py) uc))
+                             (v (+ (* va px) (* vb py) vc)))
+                        (unless (and (<= 0.0d0 u 1.0d0) (<= 0.0d0 v 1.0d0))
+                          (setf (aref octets (+ (* row stride) column)) 0))
+                        (when (and (<= 0.0d0 u 1.0d0) (<= 0.0d0 v 1.0d0))
+                          (let* ((sx (max 0 (min (1- buffer-width)
+                                                (floor (* u buffer-width)))))
+                                 (sy (max 0 (min (1- buffer-height)
+                                                 (floor (* v buffer-height)))))
+                                 (word (cffi:mem-aref
+                                        pointer :uint32
+                                        (ash (+ (* sy buffer-stride) (* sx 4)) -2)))
+                                 (alpha (ldb (byte 8 24) word)))
+                            (when (< alpha (round (* 255.0d0 threshold)))
+                              (setf (aref octets (+ (* row stride) column)) 0))))))))))
+            octets))))))
+
+(defun combine-blur-masks (a b width height)
+  "The pixelwise minimum of A8 masks A and B for a WIDTH x HEIGHT shape.
+
+Either may be NIL, in which case the other is answered unchanged."
+  (cond
+    ((null a) b)
+    ((null b) a)
+    (t
+     (let ((stride (mask-stride width))
+           (result (make-array (* stride height)
+                               :element-type '(unsigned-byte 8)
+                               :initial-element 0)))
+       (dotimes (row height)
+         (let ((base (* row stride)))
+           (dotimes (column (* width))
+             (setf (aref result (+ base column))
+                   (min (aref a (+ base column)) (aref b (+ base column)))))))
+       result))))
+
 (defmethod blur-backdrop ((target pixman-target) x y width height radius blur
-                          &key (corner-shape :circular) options)
+                          &key (corner-shape :circular) options mask)
   "Blur the pixels already in TARGET under the shape X, Y, WIDTH, HEIGHT.
 
 The shape's rounded corners follow RADIUS and CORNER-SHAPE and the blur follows BLUR,
@@ -1533,18 +1607,22 @@ target's clip.  Returns true when it drew."
                                   (aref result (+ base 2)) (blur-channel word 16)
                                   (aref result (+ base 3)) (blur-channel word 24))))
           (cffi:with-pointer-to-vector-data (blurred result)
-            (let ((source (%create-bits +format-a8r8g8b8+ width height blurred
-                                        (* 4 width))))
+            (let* ((shape-mask (and radius (plusp radius)
+                                    (rounded-mask (target-renderer target)
+                                                  width height radius 0
+                                                  corner-shape)))
+                   (alpha-mask (blur-mask-coverage-octets mask x y width height))
+                   (mask-octets (and (or shape-mask alpha-mask)
+                                     (combine-blur-masks shape-mask alpha-mask
+                                                         width height)))
+                   (source (%create-bits +format-a8r8g8b8+ width height blurred
+                                         (* 4 width))))
               (when (cffi:null-pointer-p source)
                 (return-from blur-backdrop nil))
               (unwind-protect
-                   (if (and radius (plusp radius))
-                       (cffi:with-pointer-to-vector-data (mask-octets
-                                                          (rounded-mask
-                                                           (target-renderer target)
-                                                           width height radius 0
-                                                           corner-shape))
-                         (let ((mask (%create-bits +format-a8+ width height mask-octets
+                   (if mask-octets
+                       (cffi:with-pointer-to-vector-data (mask-pointer mask-octets)
+                         (let ((mask (%create-bits +format-a8+ width height mask-pointer
                                                    (mask-stride width))))
                            (when (cffi:null-pointer-p mask)
                              (return-from blur-backdrop nil))

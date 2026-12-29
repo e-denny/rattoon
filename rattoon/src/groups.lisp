@@ -149,18 +149,19 @@ default, or from the first preset when it has none either."
 (defun set-extent (extent &key group (compositor *compositor*))
   "Give the focused column EXTENT, a fraction of the region's width, and return it.
 
-EXTENT is a number greater than zero and at most one; anything else is an error, because
-a column wider than its region is a window the person cannot see the edge of.  GROUP
-defaults to the shown group of the focused region, and a group whose layout is not a
-scrolling one answers NIL and changes nothing."
-  (unless (and (realp extent) (< 0 extent 1.001))
+EXTENT is a number greater than zero and at most four viewports; anything else is an
+error.  An extent above one applies only to the scrolling layout, where the column is
+wider than the region and the strip scrolls across it (D321).  GROUP defaults to the
+shown group of the focused region, and a group whose layout is not a scrolling one
+answers NIL and changes nothing."
+  (unless (and (realp extent) (< 0 extent 4.001))
     (error "an extent must be a fraction of the region's width, not ~S" extent))
   (multiple-value-bind (group layout) (scrolling-group group compositor)
     (let* ((columns (and group (scrolling-columns (workspace-frames group))))
            (frame (and group (scrolling-focused-frame group)))
            (index (and frame (scrolling-column-of columns frame))))
       (when (and layout index)
-        (let ((extent (coerce (min 1 extent) 'single-float)))
+        (let ((extent (coerce extent 'single-float)))
           (setf (scrolling-column-extent (nth index columns)) extent)
           (apply-layout compositor)
           extent)))))

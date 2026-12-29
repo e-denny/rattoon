@@ -1169,8 +1169,63 @@ font rastered at 2x and shown at 1.5x -- needs interpolation to stay even.  OPAC
 as for FILL-RECT.
 Returns true when it drew."))
 
+(defstruct (blur-mask (:constructor %make-blur-mask))
+  "A client-content alpha mask for a backdrop blur (D321).
+
+BUFFER is the client buffer whose alpha decides where blur is skipped.  X, Y, WIDTH and
+HEIGHT place that buffer's whole destination rectangle in TARGET device pixels, with
+BUFFER-WIDTH, BUFFER-HEIGHT and TRANSFORM its source mapping.  CLIP is the target
+device rectangle in which the mask is applied, or NIL to apply it over the whole blur
+shape; outside CLIP a pixel keeps the blur.  THRESHOLD is the alpha fraction from 0 to
+1 below which blur is skipped, and zero disables the mask."
+  buffer
+  (x 0) (y 0) (width 0) (height 0)
+  (buffer-width 0) (buffer-height 0)
+  (transform 0)
+  clip
+  (threshold 0.0d0))
+
+(defun make-blur-mask (buffer x y width height clip threshold &key (transform 0))
+  "A BLUR-MASK for BUFFER drawn at X, Y, WIDTH, HEIGHT in target device pixels.
+
+CLIP is the target device rectangle where the mask applies, or NIL; THRESHOLD is the
+alpha fraction below which blur is skipped.  BUFFER's pixel dimensions and TRANSFORM
+are read here so both renderers and the scene agree on the mapping."
+  (unless (and buffer (buffer-drawable-p buffer))
+    (return-from make-blur-mask nil))
+  (%make-blur-mask :buffer buffer
+                   :x x :y y :width width :height height
+                   :buffer-width (buffer-pixel-width buffer)
+                   :buffer-height (buffer-pixel-height buffer)
+                   :transform transform
+                   :clip (and clip (copy-list clip))
+                   :threshold (float threshold 1d0)))
+
+(defun blur-mask-uv-matrix (mask)
+  "Six coefficients mapping a target device point to MASK's buffer UV.
+
+Returns `(A B C D E F)` for the affine map `u = A*x + B*y + C`,
+`v = D*x + E*y + F`, with x and y in target device pixels.  The mapping is the same
+TRANSFORM-MATRIX the buffer is drawn with, folded with the mask's destination
+rectangle and buffer size, so the alpha sample lines up with the pixels on screen."
+  (let* ((bw (max 1 (blur-mask-buffer-width mask)))
+         (bh (max 1 (blur-mask-buffer-height mask)))
+         (matrix (transform-matrix bw bh
+                                   (max 1 (blur-mask-width mask))
+                                   (max 1 (blur-mask-height mask))
+                                   (blur-mask-transform mask)))
+         (a (nth 0 matrix)) (b (nth 1 matrix)) (tx (nth 2 matrix))
+         (c (nth 3 matrix)) (d (nth 4 matrix)) (ty (nth 5 matrix))
+         (mx (blur-mask-x mask)) (my (blur-mask-y mask)))
+    (list (/ a bw)
+          (/ b bw)
+          (/ (- tx (* a mx) (* b my)) bw)
+          (/ c bw)
+          (/ d bh)
+          (/ (- ty (* c mx) (* d my)) bh))))
+
 (defgeneric blur-backdrop (target x y width height radius blur
-                           &key corner-shape options)
+                           &key corner-shape options mask)
   (:documentation
    "Blur what is already drawn under the shape X, Y, WIDTH, HEIGHT of TARGET.
 
@@ -1178,15 +1233,17 @@ RADIUS is the shape's rounded-corner radius and BLUR the blur radius, both in de
 pixels, and CORNER-SHAPE selects plain arcs or smooth corners as for
 FILL-ROUNDED-RECT.  OPTIONS is a plist carrying :PASSES (default 1, zero disables
 blur), :NOISE, :BRIGHTNESS, :CONTRAST and :SATURATION, and :OPTIMIZED; the default
-identity values preserve the single-pass blur (D317).  The pixels inside the rounded
-shape are replaced by a blurred copy of the
+identity values preserve the single-pass blur (D317).  MASK, when given, is a
+BLUR-MASK whose client-content alpha threshold skips blur where the content is more
+transparent than the threshold (D321).  The pixels inside the rounded shape are
+replaced by a blurred copy of the
 target as it stood before the call, and pixels outside it are left alone.  The caller
 has already set TARGET's clip, so a damaged or covered region is not written outside its
 clip.  A renderer without an offscreen pass does nothing, which leaves the backdrop sharp
 rather than refusing to draw the window on top of it.")
   (:method (target x y width height radius blur
-            &key (corner-shape :circular) options)
-    (declare (ignore target x y width height radius blur corner-shape options))
+            &key (corner-shape :circular) options mask)
+    (declare (ignore target x y width height radius blur corner-shape options mask))
     nil))
 
 (defgeneric fill-shadow-rect (target x y width height radius blur argb

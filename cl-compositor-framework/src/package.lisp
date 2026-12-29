@@ -77,6 +77,19 @@ a difference between two frames of one scene is a renderer's own bug.")
    #:composite-buffer
    #:composite-bitmap
    #:composite-bitmap-mesh
+   #:blur-mask
+   #:make-blur-mask
+   #:blur-mask-buffer
+   #:blur-mask-x
+   #:blur-mask-y
+   #:blur-mask-width
+   #:blur-mask-height
+   #:blur-mask-buffer-width
+   #:blur-mask-buffer-height
+   #:blur-mask-transform
+   #:blur-mask-clip
+   #:blur-mask-threshold
+   #:blur-mask-uv-matrix
    #:blur-backdrop
    #:fill-shadow-rect
    #:fill-shadow-mesh
@@ -227,6 +240,18 @@ a difference between two frames of one scene is a renderer's own bug.")
                 #:composite-bitmap
                 #:composite-bitmap-mesh
                 #:blur-backdrop
+                #:blur-mask-p
+                #:blur-mask-buffer
+                #:blur-mask-x
+                #:blur-mask-y
+                #:blur-mask-width
+                #:blur-mask-height
+                #:blur-mask-buffer-width
+                #:blur-mask-buffer-height
+                #:blur-mask-transform
+                #:blur-mask-clip
+                #:blur-mask-threshold
+                #:blur-mask-uv-matrix
                 #:fill-shadow-rect
                 #:fill-shadow-mesh
                 #:mesh-triangles
@@ -244,6 +269,7 @@ a difference between two frames of one scene is a renderer's own bug.")
                 #:transform-argb-pixel
                 #:buffer-pixel-width
                 #:buffer-opaque-p
+                #:buffer-drawable-p
                 #:buffer-pixel-height
                 #:dmabuf-buffer
                 #:dmabuf-buffer-fourcc
@@ -322,6 +348,18 @@ picture is shown at.")
                 #:composite-bitmap
                 #:composite-bitmap-mesh
                 #:blur-backdrop
+                #:blur-mask-p
+                #:blur-mask-buffer
+                #:blur-mask-x
+                #:blur-mask-y
+                #:blur-mask-width
+                #:blur-mask-height
+                #:blur-mask-buffer-width
+                #:blur-mask-buffer-height
+                #:blur-mask-transform
+                #:blur-mask-clip
+                #:blur-mask-threshold
+                #:blur-mask-uv-matrix
                 #:fill-shadow-rect
                 #:fill-shadow-mesh
                 #:mesh-triangles
@@ -761,6 +799,7 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:draw-item-blur
    #:draw-item-blur-options
    #:draw-item-blur-region
+   #:draw-item-blur-mask
    #:draw-item-opacity
    #:draw-item-buffer
    ;; The sampler this item uses (:nearest or :bilinear), chosen for the output scale
@@ -802,6 +841,7 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:buffer-node-blur
    #:buffer-node-blur-options
    #:buffer-node-blur-whole-p
+   #:buffer-node-blur-alpha-threshold
    #:rect-node
    #:make-rect-node
    #:rect-node-color
@@ -810,6 +850,10 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:rect-node-thickness
    #:rect-node-blur
    #:rect-node-blur-options
+   #:rect-node-blur-mask-surface
+   #:rect-node-blur-mask-threshold
+   #:rect-node-blur-mask-rect
+   #:rect-node-blur-mask-clip
    #:shadow-node
    #:make-shadow-node
    #:shadow-node-colour

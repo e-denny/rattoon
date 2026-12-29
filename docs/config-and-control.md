@@ -954,13 +954,17 @@ matches the layout name (`:master`, `:dwindle`, `:scrolling`, `:stacking`, `:mon
 `:game` from `content_type_v1` or a list of them), `:is-dialog` (the toplevel named a
 parent), and `:at-startup` (the session's first sixty seconds).
 - `:is-focused`, `:is-floating`, `:is-fullscreen`, `:is-maximized`,
-`:is-maximized-to-edges`, `:is-scratchpad`, `:is-alone` and `:is-only-window`.  The
-state selectors are read live: a window rule's `:decoration` and `:opacity` resolve
-again whenever focus, maximize/fullscreen, floating, scratchpad or workspace changes
-settle the screen.  `:is-alone` counts tiled windows (in a scrolling group, every
-window in the one column matches); `:is-only-window` includes floating windows.
-`:is-pinned` and `:is-cast-target` are refused by name until rattoon has pinned or
-cast-target state.
+`:is-maximized-to-edges`, `:is-pinned`, `:is-scratchpad`, `:is-alone`,
+`:is-only-window` and `:is-cast-target`.  The state selectors are read live: a window
+rule's `:decoration` and `:opacity` resolve again whenever focus,
+maximize/fullscreen, floating, pinned, scratchpad, capture or workspace changes settle
+the screen.  `:is-alone` counts tiled windows (in a scrolling group, every window in
+the one column matches); `:is-only-window` includes floating windows but excludes
+pinned and scratchpad windows.  `:is-cast-target` matches while a window share or
+window screenshot captures the window (not a whole-output or region screencopy); the
+tracking seam is `SET-WINDOW-CAST-TARGET` and `CAST-TARGET-WINDOW-P` (D321).  A rule
+cannot select the floating or pinned state its own placement key creates, because
+opening selectors see the preview before placement.
 
 For an opening window, the destination its placement keys would give it is previewed
 before `:output`, `:workspace` and `:layout` selectors are tested, so a rule that also
@@ -976,17 +980,21 @@ moves the window matches where it lands.  Placement keys are:
   `:top-left`, `:top-right`, `:bottom-left`, `:bottom-right`, `:top`, `:bottom`, `:left`
   and `:right`, and right/bottom anchors measure inward from those edges.  A size rule
   belongs with `:float t`: a tiled window's size is the arrangement's.
-- `:scrolling-extent` (0.1 to 1; the existing cap stays until a column wider than the
-  viewport is supported), `:scrolling-extent-px` (logical pixels, clamped by the layout
-  to the region), `:scrolling-column` (a name local to the group that stacks matching
-  windows in one column), `:scrolling-column-order` (sort key inside that column) and
-  `:column-display` (`:normal` or `:tabbed` for the column the window opens in).
+- `:scrolling-extent` (0.1 to 4 viewports; above one the scrolling layout lets the
+  column exceed the region and the strip scroll across it, while other layouts ignore
+  frame extents), `:scrolling-extent-px` (logical pixels, clamped by the layout),
+  `:scrolling-column` (a name local to the group that stacks matching windows in one
+  column), `:scrolling-column-order` (sort key inside that column) and `:column-display`
+  (`:normal` or `:tabbed` for the column the window opens in).  `SET-EXTENT` accepts
+  the same 0..4 range.
 - `:fullscreen t`, `:maximize t` and `:maximize-to-edges t` open the window in that state;
   `:focused nil` leaves the keyboard where it was; `:attach-to-parent t` puts a child
   with a live parent toplevel in its parent's group instead of the rule's destination
-  (rattoon's default is nil, preserving previous behaviour; it does not yet follow later
-  parent moves or treat modal/Xwayland tools specially).  `:pinned` is refused by name
-  because rattoon has no pinned windows.
+  and moves the child with the parent when the parent later changes region or group
+  (rattoon's default is nil, preserving previous behaviour; modal/Xwayland tool
+  attachment is still not distinguished).  `:pinned t` opens the window floating and
+  pinned above normal windows in a frame of its own; `:pinned nil` clears a pinned frame
+  on `:reapply` (D321).
 - `:reapply t` re-applies every placement key to the windows already on screen with the
   keyboard left where it was, exactly as a launch gets them (D157, D188, D207).
 
@@ -1010,6 +1018,12 @@ as `SET-DECORATION`.  The top-level appearance keys sit beside `:opacity`:
 - `:blur-optimized` (`t`/`nil`) overrides the `:optimized` entry of the blur renderer
   options for the window and its popups; as with `SET-BLUR`, the current single-scene
   renderer takes the live backdrop path for either value.
+- `:blur-ignore-alpha` (0 to 1, default 0) skips backdrop blur where the client
+  content is more transparent than this threshold.  Both pixman and GLES2 mask the
+  frame's background blur by the client content alpha inside the content rectangle
+  (a title bar keeps its blur) and mask a window or popup buffer's blur by its own
+  content alpha.  Zero disables the mask and preserves the pre-D321 picture; Umbriel
+  ships a default of 0.4 (D321).
 - `:dim-behind` (0 to 1, default 0) draws a black rectangle over the frame's output
   below everything the frame owns: content below the window darkens, several dimming
   windows stack, and the window, its popups and anything above it stay undimmed.  The
@@ -1017,10 +1031,9 @@ as `SET-DECORATION`.  The top-level appearance keys sit beside `:opacity`:
   frame's visual nodes, so window opacity, drag opacity and move/scale transitions do
   not fade or stretch it.
 
-`:blur-ignore-alpha` is refused by name because the renderer does not mask blur by
-client alpha yet; `:backdrop-effect`, `:border-effect`, `:window-effect` and
-`:border-effect-unfocused` are refused by name until rattoon has a shader-effect
-subsystem to name.
+`:backdrop-effect`, `:border-effect`, `:window-effect` and
+`:border-effect-unfocused` are still refused by name until rattoon has a shader-effect
+subsystem to name; `:blur-ignore-alpha` is implemented in D321.
 
 `:region` sends the window to a named side of a split even when another region has the
 keyboard, and `:output` sends it to another screen -- the region name is then looked up
@@ -1354,7 +1367,8 @@ column's own **extent** (a fraction of the region the column carries with it), t
 of the region a strip uses when a column has said nothing.  `:extent-presets` are the
 fractions `(cycle-extent)` steps a column through and `(set-extent 2/3)` picks one
 outright, so a strip can hold a window worth a third of the screen and another worth all
-of it.  A strip starts at the region's left edge while its columns fit -- the first
+of it; an extent up to four viewports (`(set-extent 2)`, a rule's `:scrolling-extent 2`)
+makes the column wider than the region and scrolls the strip across it (D321).  A strip starts at the region's left edge while its columns fit -- the first
 half-width window takes the left half and the second opens beside it on the right -- and
 is shifted left by the focused column's overflow once they do not fit, so a third
 half-width column puts the second on the left, takes the right, and pushes the first off
@@ -1444,8 +1458,8 @@ Three session-wide layout keys ride on `(set-default-layout ...)` and apply what
 policy a group runs (D313).  `:new-exits-fullscreen` names the kinds of arriving window
 that make a workspace's fullscreen window leave fullscreen -- `:tiled`, `:floating` or
 `:all`, or a list of them, with `nil` (the default) disabling the behaviour; a tiled
-arrival in a scrolling strip never exits fullscreen, and `:pinned` is refused because
-rattoon has no pinned windows.  `:client-maximize` chooses what a client's own maximize
+arrival in a scrolling strip never exits fullscreen, and `:pinned` is still refused
+because the pinned arrival policy is not implemented.  `:client-maximize` chooses what a client's own maximize
 request does: `:column` (the default) is the normal layout maximize inside the layout
 margin, and `:edges` fills the output's usable area without the session's struts, the
 layout margin, border, rounding or shadow while keeping an enabled title bar.  A floating
@@ -1772,8 +1786,8 @@ windows show each window's own chrome and border (D249).
   a rule still overrides the radius, including zero.  A rule can also override the
   client-request policy and optimized entry for its window and popups, turn popup blur
   on over their whole rectangle, and draw a dim-behind shade under its output rectangle
-  (D320); `:blur-ignore-alpha` remains refused until the renderer masks blur by client
-  alpha.  A reload that omits `SET-BLUR` restores every default.  A client's blur region
+  (D320); a rule's `:blur-ignore-alpha` threshold masks blur by client content alpha in
+  both renderers (D321).  A reload that omits `SET-BLUR` restores every default.  A client's blur region
   is clipped to its surface and rounded clip, and a region removed with a null wl_region
   or by destroying the effect object takes effect at the next commit.
 - **`:shadow-enabled`, `:shadow-blur` (`:shadow-softness`), `:shadow-colour`,

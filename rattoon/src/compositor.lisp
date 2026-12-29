@@ -257,6 +257,11 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    ;; naming a match and a destination; ON-NEW-TOPLEVEL is what reads them.  They live on
    ;; the compositor because placement is the compositor's question, not a file's.
    (rules :initform nil :accessor compositor-rules)
+   ;; Window surfaces currently captured by a window share or window screenshot,
+   ;; as a list of surfaces (D321).  Whole-output and region screencopy never add
+   ;; to it; a future window-capture protocol marks the window it captures through
+   ;; SET-WINDOW-CAST-TARGET, and :IS-CAST-TARGET reads this live.
+   (cast-targets :initform nil :accessor compositor-cast-targets)
    ;; The layer rules the configuration added, in file order: a namespace
    ;; matched against the layer a layer surface is drawn in.  EFFECTIVE-LAYER reads
    ;; them, so the stacking and the usable area follow the rule as well as the client's
@@ -564,6 +569,37 @@ to when a window has no title."
          (parent-shell (and parent (srv:xdg-toplevel-shell-surface parent))))
     (and parent-shell (srv:xdg-surface-surface parent-shell))))
 
+(defun cast-target-window-p (window &optional (compositor *compositor*))
+  "True when WINDOW is currently a cast target in COMPOSITOR.
+
+A window is a cast target while a window share or window screenshot captures it; a
+whole-output or region screencopy never marks one (D321).  This is the state the
+:IS-CAST-TARGET selector reads live; no protocol in rattoon reports window captures
+yet, so a future capture subsystem marks its frames through SET-WINDOW-CAST-TARGET."
+  (and window compositor
+       (member window (compositor-cast-targets compositor) :test #'eq)
+       t))
+
+(defun set-window-cast-target (window active &optional (compositor *compositor*))
+  "Mark WINDOW as a cast target while ACTIVE, and return WINDOW.
+
+Adding or removing the mark re-settles COMPOSITOR so a rule whose :IS-CAST-TARGET
+selector changed re-resolves its decoration and opacity live (D321).  A NIL window
+or compositor changes nothing."
+  (when (and window compositor)
+    (let* ((targets (compositor-cast-targets compositor))
+           (was (member window targets :test #'eq))
+           (now (and active t)))
+      (cond
+        ((and now (not was))
+         (setf (compositor-cast-targets compositor) (cons window targets))
+         (apply-layout compositor))
+        ((and (not now) was)
+         (setf (compositor-cast-targets compositor)
+               (remove window targets :test #'eq))
+         (apply-layout compositor))))
+    window))
+
 (defun rule-match-selectors (rule)
   "RULE's selector plist, combining top-level :APP-ID/:TITLE with :MATCH."
   (append (when (option-present-p rule :app-id)
@@ -678,6 +714,9 @@ helper runs; here only the rule's output/region/workspace keys decide."
        (and frame (frame-maximized-p frame)))
       (:is-maximized-to-edges
        (and frame (frame-maximized-p frame) (frame-maximize-to-edges-p frame)))
+      (:is-pinned
+       (and group frame (frame-pinned-p frame)))
+      (:is-cast-target (cast-target-window-p surface compositor))
       (:is-scratchpad (scratchpad-window-p surface compositor))
       (:is-alone
        (and group frame
@@ -688,7 +727,18 @@ helper runs; here only the rule's output/region/workspace keys decide."
                   (= 1 (loop for candidate in (container-frames (workspace-frames group))
                              sum (length (frame-stack candidate))))))))
       (:is-only-window
-       (and group (= 1 (length (workspace-windows group)))))
+       ;; A pinned or scratchpad window is chrome over the workspace rather than a
+       ;; window counted for "only window on its workspace" (D321).
+       (and group
+            (not (scratchpad-window-p surface compositor))
+            (not (and frame (frame-pinned-p frame)))
+            (= 1 (length
+                  (remove-if
+                   (lambda (window)
+                     (or (scratchpad-window-p window compositor)
+                         (let ((candidate-frame (workspace-frame-of group window)))
+                           (and candidate-frame (frame-pinned-p candidate-frame)))))
+                   (workspace-windows group))))))
       (otherwise nil))))
 
 (defun rule-selector-matches-p (key wanted surface compositor context)
@@ -737,8 +787,8 @@ helper runs; here only the rule's output/region/workspace keys decide."
        (cond ((null wanted) t)
              (t (member (or actual :none) wanted :test #'eq)))))
     ((:is-dialog :at-startup :is-focused :is-floating :is-fullscreen
-      :is-maximized :is-maximized-to-edges :is-scratchpad :is-alone
-      :is-only-window)
+      :is-maximized :is-maximized-to-edges :is-pinned :is-scratchpad :is-alone
+      :is-only-window :is-cast-target)
      (eq (and wanted t)
          (and (rule-live-state-p key surface compositor context) t)))
     (otherwise nil)))
@@ -803,6 +853,11 @@ have changed.  Returns a DECORATION."
         (setf decoration
               (decoration-over decoration
                                (list :blur-optimized (getf rule :blur-optimized)))))
+      (when (option-present-p rule :blur-ignore-alpha)
+        (setf decoration
+              (decoration-over decoration
+                               (list :blur-ignore-alpha
+                                     (getf rule :blur-ignore-alpha)))))
       (when (option-present-p rule :dim-behind)
         (setf decoration
               (decoration-over decoration
@@ -877,6 +932,15 @@ regions (D317, D320)."
                                                  (blur-client-capabilities compositor)))))
   compositor)
 
+(defun window-blur-alpha-threshold (rule)
+  "The alpha threshold RULE sets for blur, or 0 when it names none.
+
+A rule's :BLUR-IGNORE-ALPHA skips blur where the content is more transparent than its
+value; zero leaves every blur unmasked, preserving rattoon's pre-D321 picture (D321)."
+  (if (and rule (option-present-p rule :blur-ignore-alpha))
+      (getf rule :blur-ignore-alpha)
+      0.0d0))
+
 (defun sync-surface-client-blur (compositor surface)
   "Apply COMPOSITOR's blur policy and window rule to SURFACE's scene node.
 
@@ -897,33 +961,40 @@ SURFACE."
              (popup-blur (and popup-p rule
                               (option-present-p rule :blur-popups)
                               (getf rule :blur-popups)))
+             (threshold (window-blur-alpha-threshold rule))
              (options (and rule-surface
                            (window-blur-options compositor rule-surface :rule rule))))
         (cond
           ((not enabled)
            (setf (scene:buffer-node-blur node) 0
                  (scene:buffer-node-blur-options node) nil
-                 (scene:buffer-node-blur-whole-p node) nil))
+                 (scene:buffer-node-blur-whole-p node) nil
+                 (scene:buffer-node-blur-alpha-threshold node) 0.0d0))
           (popup-blur
            (let* ((decoration (decoration-for-window rule-surface compositor))
                   (radius (effective-blur-radius compositor decoration)))
              (if (plusp radius)
                  (setf (scene:buffer-node-blur node) radius
                        (scene:buffer-node-blur-options node) options
-                       (scene:buffer-node-blur-whole-p node) t)
+                       (scene:buffer-node-blur-whole-p node) t
+                       (scene:buffer-node-blur-alpha-threshold node) threshold)
                  (setf (scene:buffer-node-blur node) 0
                        (scene:buffer-node-blur-options node) nil
-                       (scene:buffer-node-blur-whole-p node) nil))))
+                       (scene:buffer-node-blur-whole-p node) nil
+                       (scene:buffer-node-blur-alpha-threshold node) 0.0d0))))
           ((window-client-blur-requests compositor rule)
            (let ((radius (max 0 (if settings (blur-settings-radius settings) 0))))
              (setf (scene:buffer-node-blur node) radius
                    (scene:buffer-node-blur-options node)
                    (and (plusp radius) options)
-                   (scene:buffer-node-blur-whole-p node) nil)))
+                   (scene:buffer-node-blur-whole-p node) nil
+                   (scene:buffer-node-blur-alpha-threshold node)
+                   (if (plusp radius) threshold 0.0d0))))
           (t
            (setf (scene:buffer-node-blur node) 0
                  (scene:buffer-node-blur-options node) nil
-                 (scene:buffer-node-blur-whole-p node) nil)))))
+                 (scene:buffer-node-blur-whole-p node) nil
+                 (scene:buffer-node-blur-alpha-threshold node) 0.0d0)))))
     surface))
 
 (defun sync-all-surface-client-blur (compositor)
@@ -1259,6 +1330,33 @@ column's first frame as a tab instead of stacking a new frame beside it."
         (srv:toplevel-fullscreen-requested client toplevel nil)
         t))))
 
+(defun apply-pinned-rule (client rule compositor)
+  "Apply RULE's :PINNED key to CLIENT and return true when the state changed.
+
+A pinned window floats in a frame of its own and draws above normal windows.  :PINNED
+true floats a tiled client out of its frame and marks the frame pinned; an explicit NIL
+clears the mark without unfloating it (D321)."
+  (when (and client rule (option-present-p rule :pinned))
+    (let ((wanted (and (getf rule :pinned) t)))
+      (multiple-value-bind (group region frame) (window-context client compositor)
+        (declare (ignore region))
+        (when (and group frame)
+          (if wanted
+              (let ((pinned-frame frame))
+                (when (or (not (workspace-floating-frame-p group frame))
+                          (> (length (frame-stack frame)) 1))
+                  (if (workspace-floating-frame-p group frame)
+                      (let ((previous frame))
+                        (frame-remove-client previous client)
+                        (setf pinned-frame (workspace-add-floating-window group client)))
+                      (setf pinned-frame (workspace-float-window group client))))
+                (unless (frame-pinned-p pinned-frame)
+                  (setf (frame-pinned-p pinned-frame) t)
+                  t))
+              (when (frame-pinned-p frame)
+                (setf (frame-pinned-p frame) nil)
+                t)))))))
+
 (defun apply-rule-placement-post (client rule compositor)
   "Apply RULE's non-destination placement keys to CLIENT and return true when changed."
   (when (and rule client (live-window-p client))
@@ -1274,6 +1372,8 @@ column's first frame as a tab instead of stacking a new frame beside it."
         (when (apply-maximize-rule frame rule)
           (setf changed t)))
       (when (apply-fullscreen-rule client rule)
+        (setf changed t))
+      (when (apply-pinned-rule client rule compositor)
         (setf changed t))
       changed)))
 
@@ -1299,7 +1399,8 @@ window the rule sends there is arranged the same way.  Returns SURFACE."
               (display (and rule (option-present-p rule :column-display)
                             (getf rule :column-display))))
           (assign-client :client surface :region region :group group
-                         :float (and rule (getf rule :float))
+                         :float (and rule (or (getf rule :float)
+                                              (getf rule :pinned)))
                          :focus focus
                          :default-display display
                          :compositor compositor)
@@ -1848,6 +1949,43 @@ fullscreen window was exited."
                   (srv:toplevel-fullscreen-ended shown toplevel)
                   t)))))))))
 
+(defun attached-child-windows (parent compositor)
+  "The live windows whose rule attaches them to PARENT in COMPOSITOR.
+
+A child follows when its own matching rule has :ATTACH-TO-PARENT true; the parent's
+rule is not inherited, preserving first-match-wins (D319, D321)."
+  (loop for window in (compositor-windows compositor)
+        when (and (not (eq window parent))
+                  (eq (surface-parent-window window) parent)
+                  (let ((rule (matching-rule window compositor)))
+                    (and rule (getf rule :attach-to-parent))))
+          collect window))
+
+(defun move-attached-children (parent region group compositor)
+  "Move PARENT's attached children into REGION and GROUP and return how many moved.
+
+A child that is already in the parent's region and group is left alone; a floating
+child keeps its floating frame rectangle and pinned flag when it moves (D321)."
+  (let ((moved 0))
+    (dolist (child (attached-child-windows parent compositor))
+      (when (live-window-p child)
+        (multiple-value-bind (child-group child-region child-frame)
+            (window-context child compositor)
+          (unless (and (eq child-group group) (eq child-region region))
+            (let* ((float (and child-group child-frame
+                               (workspace-floating-frame-p child-group child-frame)))
+                   (rect (and float (frame-rect child-frame)))
+                   (pinned (and child-frame (frame-pinned-p child-frame))))
+              (assign-client :client child :region region :group group
+                             :float float :focus nil :compositor compositor)
+              (let ((new-frame (workspace-frame-of group child)))
+                (when (and new-frame rect)
+                  (setf (frame-rect new-frame) rect))
+                (when (and new-frame pinned)
+                  (setf (frame-pinned-p new-frame) pinned)))
+              (incf moved))))))
+    moved))
+
 (defun assign-client (&key client (region nil) group frame (focus t) float
                         default-display (compositor *compositor*))
   "Put CLIENT into a frame of GROUP and keep the one-display rule.
@@ -1915,6 +2053,8 @@ the keyboard.  Returns CLIENT."
           (setf (focused-output compositor)
                 (or (region-output region) (focused-output compositor)))
           (apply-layout compositor)))
+    (when (plusp (move-attached-children client region group compositor))
+      (apply-layout compositor))
     client))
 
 (defun move-client (client region group &key frame (compositor *compositor*))
@@ -1931,9 +2071,12 @@ Returns CLIENT."
   "Remove CLIENT from every group it is a member of and return CLIENT.
 
 This is what an unmap does to the model: no region, group or frame keeps a slot for a
-client that is gone."
+client that is gone, and a cast-target mark for its surface is dropped with it."
   (dolist (slot (client-slots client compositor))
     (workspace-remove-window (second slot) client))
+  (when compositor
+    (setf (compositor-cast-targets compositor)
+          (remove client (compositor-cast-targets compositor) :test #'eq)))
   client)
 
 ;;; ---------------------------------------------------------------------------
@@ -3837,15 +3980,17 @@ title-bar button colour keys accept colour strings or premultiplied integers."
 OPTIONS take selectors -- :app-id, :title and a :match plist with the remaining
 selectors -- and placement keys :output, :region, :workspace, :float, :size,
 :size-fraction, :position, :layout, :fullscreen, :maximize, :maximize-to-edges,
-:focused, :attach-to-parent, :scrolling-extent, :scrolling-extent-px,
-:scrolling-column, :scrolling-column-order and :column-display; appearance keys
-:opacity, :decoration, :blur, :blur-popups, :blur-client-requests, :blur-optimized
-and :dim-behind; and :reapply; every other key is a layout option.  Rules are tried in
-the order they were added and the first match wins, so a specific rule belongs above a
-general one.  A rule with :reapply t re-applies its placement keys to windows already
-on screen now.  :blur-ignore-alpha and the shader-effect keys (:backdrop-effect,
-:border-effect, :window-effect, :border-effect-unfocused) are refused by name until
-the renderer and effects subsystems support them (D320).
+:focused, :pinned, :attach-to-parent, :scrolling-extent (0.1 to 4),
+:scrolling-extent-px, :scrolling-column, :scrolling-column-order and
+:column-display; appearance keys :opacity, :decoration, :blur, :blur-popups,
+:blur-client-requests, :blur-ignore-alpha (0 to 1), :blur-optimized and :dim-behind;
+and :reapply; every other key is a layout option.  Rules are tried in the order they
+were added and the first match wins, so a specific rule belongs above a general one.
+A rule with :reapply t re-applies its placement keys to windows already on screen now.
+A :pinned t window opens floating and pinned above normal windows; a child whose rule
+sets :attach-to-parent t follows later moves of its parent.  The shader-effect keys
+(:backdrop-effect, :border-effect, :window-effect, :border-effect-unfocused) are
+refused by name until the effects subsystem exists (D320).
 
     (add-window-rule :app-id \"firefox\" :workspace \"2\")
     (add-window-rule :title \"Picture-in-Picture\" :float t :size '(640 360))
@@ -3905,7 +4050,10 @@ windows were moved."
                   (setf (workspace-layout group)
                         (layout-from-spec spec :compositor compositor)))
                 (assign-client :client window :region region :group group
-                               :float (getf rule :float) :focus nil
+                               :float (or (getf rule :float)
+                                          (and (option-present-p rule :pinned)
+                                               (getf rule :pinned)))
+                               :focus nil
                                :default-display display
                                :compositor compositor)
                 ;; A rule that asks for a float and lands on a window that is already
@@ -3915,7 +4063,9 @@ windows were moved."
                 ;; file saying "do it to this window too", so the window leaves the
                 ;; tile here, before the size and position keys measure the frame it
                 ;; will get.
-                (when (getf rule :float)
+                (when (or (getf rule :float)
+                          (and (option-present-p rule :pinned)
+                               (getf rule :pinned)))
                   (workspace-float-window group window))
                 (when (apply-rule-placement-post window rule compositor)
                   (apply-layout compositor))

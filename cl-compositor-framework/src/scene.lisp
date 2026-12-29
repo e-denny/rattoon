@@ -145,7 +145,12 @@ node."))
    ;; only the committed ext_background_effect_v1 region; a compositor sets it to
    ;; blur the live backdrop behind a popup under a window rule (D320).
    (blur-whole-p :initarg :blur-whole-p :initform nil
-                 :accessor buffer-node-blur-whole-p))
+                 :accessor buffer-node-blur-whole-p)
+   ;; Alpha threshold from 0 to 1 below which the surface's own content skips the
+   ;; backdrop blur; zero disables the mask and preserves the pre-D321 picture
+   ;; (D321).
+   (blur-alpha-threshold :initarg :blur-alpha-threshold :initform 0.0d0
+                         :accessor buffer-node-blur-alpha-threshold))
   (:documentation
    "A mapped wl_surface, drawn from whatever buffer it currently has.
 
@@ -178,6 +183,14 @@ around it belongs to the client's decoration and not to the window."))
    ;; (one pass, no noise, unit brightness/contrast/saturation).
    (blur-options :initarg :blur-options :initform nil
                  :accessor rect-node-blur-options)
+   ;; A client surface whose content alpha masks the backdrop blur, the threshold
+   ;; from 0 to 1 below which blur is skipped, and the buffer's destination and clip
+   ;; rectangles relative to this node in layout coordinates (D321).  NIL surface or
+   ;; zero threshold leaves the blur unmasked.
+   (blur-mask-surface :initform nil :accessor rect-node-blur-mask-surface)
+   (blur-mask-threshold :initform 0.0d0 :accessor rect-node-blur-mask-threshold)
+   (blur-mask-rect :initform nil :accessor rect-node-blur-mask-rect)
+   (blur-mask-clip :initform nil :accessor rect-node-blur-mask-clip)
    ;; A mesh, when set, bends the shape over its grid the same way a snapshot's
    ;; mesh bends its pixels.  Drag physics gives a frame's background and border
    ;; the client's lattice so the chrome deforms with the window it surrounds
@@ -1014,6 +1027,8 @@ treats it as \"no surface takes this input\" rather than as a window."
   ;; device rectangles of the surface's client-requested blur region.
   (blur-options nil)
   (blur-region nil)
+  ;; A client-content alpha mask for the blur, or NIL for the unmasked path (D321).
+  (blur-mask nil)
   ;; The node's effective opacity for this frame, from 0 to 1.
   (opacity 1.0)
   ;; A named effect for this item's picture and how strongly to apply it, or NIL
@@ -1054,6 +1069,17 @@ treats it as \"no surface takes this input\" rather than as a window."
                             (list (first point) (second point)
                                   (third point) (fourth point))))))))
 
+(defun blur-mask-signature (mask)
+  "A structure EQUAL can compare for MASK, or NIL when there is no mask."
+  (when mask
+    (list (render:blur-mask-buffer mask)
+          (render:blur-mask-x mask) (render:blur-mask-y mask)
+          (render:blur-mask-width mask) (render:blur-mask-height mask)
+          (render:blur-mask-buffer-width mask) (render:blur-mask-buffer-height mask)
+          (render:blur-mask-transform mask)
+          (render:blur-mask-clip mask)
+          (render:blur-mask-threshold mask))))
+
 (defun draw-item-signature (item)
   "What has to stay equal for two frames to draw the same pixels for ITEM.
 
@@ -1078,6 +1104,7 @@ bitmap, which colour."
         (draw-item-blur item)
         (draw-item-blur-options item)
         (draw-item-blur-region item)
+        (blur-mask-signature (draw-item-blur-mask item))
         (draw-item-opacity item)
         (draw-item-effect item)
         (draw-item-effect-progress item)
@@ -1349,6 +1376,11 @@ the destination's coordinates."
                        (append base device-radii)))))
                (clip-bounds (or clip (and rounded-clip (subseq rounded-clip 0 4))))
                (viewport-clip clip-bounds)
+               (surface-device-rect
+                 (list origin-x origin-y
+                       (scale-length layout-width scale)
+                       (scale-length layout-height scale)))
+               (blur-mask nil)
                (blur-radius (scale-radius (buffer-node-blur node) scale))
                (blur-options (buffer-node-blur-options node))
                (blur-region
@@ -1402,6 +1434,15 @@ the destination's coordinates."
                                         (list origin-x origin-y
                                               (scale-length layout-width scale)
                                               (scale-length layout-height scale)))))))
+          (when (and (plusp blur-radius)
+                     (plusp (buffer-node-blur-alpha-threshold node))
+                     (not (render:buffer-opaque-p buffer)))
+            (setf blur-mask
+                  (render:make-blur-mask
+                   buffer draw-x draw-y draw-width draw-height
+                   (or viewport-clip surface-device-rect)
+                   (buffer-node-blur-alpha-threshold node)
+                   :transform transform)))
           (%make-draw-item
            :node node
            :kind :buffer
@@ -1426,6 +1467,7 @@ the destination's coordinates."
            :blur blur-radius
            :blur-options blur-options
            :blur-region blur-region
+           :blur-mask blur-mask
            :color-transform color-transform
            :opaque (if (and (>= opacity 1) (= scale-x 1.0) (= scale-y 1.0))
                        (let ((rects (opaque-rects-from-surface surface origin-x origin-y scale)))
@@ -1661,6 +1703,36 @@ bilinearly so it keeps its shape instead of growing an uneven edge."
                   (list x1 y1 (max 0 (- x2 x1)) (max 0 (- y2 y1)))))))))
   items)
 
+(defun rect-node-blur-mask (node x y scale scale-x scale-y)
+  "The BLUR-MASK a rectangle NODE's blur carries at layout X, Y, or NIL.
+
+The node's mask surface is the client whose buffer alpha masks the blur, and its
+relative rectangles are in the node's own layout coordinates.  A rounded, clipped or
+transformed mask rectangle maps to target device pixels here; an opaque, unusable or
+absent buffer, a zero threshold or a missing mask rectangle leaves the blur unmasked."
+  (let ((surface (rect-node-blur-mask-surface node))
+        (threshold (rect-node-blur-mask-threshold node))
+        (relative (rect-node-blur-mask-rect node))
+        (clip-relative (rect-node-blur-mask-clip node)))
+    (when (and surface relative (plusp threshold))
+      (let* ((buffer (surface-current-buffer surface))
+             (transform (or (surface-buffer-transform surface) 0))
+             (device-rect
+               (lambda (rect)
+                 (and rect
+                      (list (scale-coordinate (+ x (* scale-x (first rect))) scale)
+                            (scale-coordinate (+ y (* scale-y (second rect))) scale)
+                            (max 1 (round (* scale scale-x (third rect))))
+                            (max 1 (round (* scale scale-y (fourth rect)))))))))
+        (when (and buffer
+                   (render:buffer-drawable-p buffer)
+                   (not (render:buffer-opaque-p buffer)))
+          (let ((rect (funcall device-rect relative))
+                (clip (funcall device-rect (or clip-relative relative))))
+            (render:make-blur-mask
+             buffer (first rect) (second rect) (third rect) (fourth rect)
+             clip threshold :transform transform)))))))
+
 (defun collect-draw-items (node base-x base-y scale items &key (include-hidden nil)
                                                               (opacity 1.0)
                                                               (base-scale-x 1.0)
@@ -1735,6 +1807,8 @@ a window on another workspace is exactly what an overlay is for."
                 (y0 (scale-coordinate y scale))
                 (w (max 1 (round (* (scale-length (node-width node) scale) node-sx))))
                 (h (max 1 (round (* (scale-length (node-height node) scale) node-sy))))
+                (blur-mask (and (plusp blur)
+                                (rect-node-blur-mask node x y scale node-sx node-sy)))
                 (mesh (node-mesh node)))
            (if mesh
                ;; A warped shape is not a rectangle any more: its bounds include
@@ -1750,6 +1824,7 @@ a window on another workspace is exactly what an overlay is for."
                           :source-width w :source-height h
                           :colour colour :radius radius :thickness thickness :blur blur
                           :blur-options blur-options
+                          :blur-mask blur-mask
                           :corner-shape corner-shape
                           :opacity effective-opacity
                           :mesh transformed
@@ -1761,6 +1836,7 @@ a window on another workspace is exactly what an overlay is for."
                       :x x0 :y y0 :width w :height h
                       :colour colour :radius radius :thickness thickness :blur blur
                       :blur-options blur-options
+                      :blur-mask blur-mask
                       :corner-shape corner-shape
                       :opacity effective-opacity
                       ;; A rectangle with a translucent colour hides nothing; an
@@ -2246,7 +2322,8 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
              (dolist (rect (draw-item-blur-region item))
                (destructuring-bind (x y width height) rect
                  (render:blur-backdrop target x y width height 0 blur
-                                       :options (draw-item-blur-options item))))))
+                                       :options (draw-item-blur-options item)
+                                       :mask (draw-item-blur-mask item))))))
          (render:composite-buffer target (draw-item-buffer item)
                                   :x (draw-item-x item)
                                   :y (draw-item-y item)
@@ -2267,7 +2344,8 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
                                    (draw-item-radius item)
                                    (draw-item-blur item)
                                    :corner-shape (draw-item-corner-shape item)
-                                   :options (draw-item-blur-options item)))
+                                   :options (draw-item-blur-options item)
+                                   :mask (draw-item-blur-mask item)))
            (if mesh
                (render:fill-rounded-rect-mesh
                 target

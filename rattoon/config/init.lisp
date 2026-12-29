@@ -512,21 +512,27 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; the first match wins, and a rule is about the next window unless it says :reapply t.
 ;;; A rule takes :app-id, :title, :output, :region, :workspace, :float, :size,
 ;;; :size-fraction, :position, :fullscreen, :maximize, :maximize-to-edges, :focused,
-;;; :attach-to-parent, :scrolling-extent, :scrolling-extent-px, :scrolling-column,
-;;; :scrolling-column-order, :column-display, :reapply, :decoration, :layout (a layout
-;;; name or a list with options), :opacity and any layout option.  A :match plist adds
-;;; selectors such as :layout, :is-focused, :is-alone, :is-dialog, :xdg-tag,
-;;; :content-type and :at-startup; app id and title also take arrays and (:regex ...).
-;;; :size is "800x600" or (800 600), :size-fraction a fraction pair, and :position an
-;;; (:anchor NAME :x N :y N) plist; they belong with :float t.  :reapply t moves the
-;;; windows the rule already matches.
+;;; :pinned, :attach-to-parent, :scrolling-extent, :scrolling-extent-px,
+;;; :scrolling-column, :scrolling-column-order, :column-display, :reapply, :decoration,
+;;; :layout (a layout name or a list with options), :opacity and any layout option.  A
+;;; :match plist adds selectors such as :layout, :is-focused, :is-alone, :is-dialog,
+;;; :xdg-tag, :content-type, :is-pinned, :is-cast-target and :at-startup; app id and
+;;; title also take arrays and (:regex ...).  :size is "800x600" or (800 600),
+;;; :size-fraction a fraction pair, and :position an (:anchor NAME :x N :y N) plist;
+;;; they belong with :float t.  :scrolling-extent runs from 0.1 to 4 (a wide column
+;;; scrolls); :pinned t opens the window floating and pinned above normal windows; a
+;;; child rule's :attach-to-parent t follows later parent moves across workspaces and
+;;; outputs.  :reapply t moves the windows the rule already matches.
 ;;; Appearance keys follow the window live: :blur t/nil turns backdrop blur on or off
 ;;; (the radius comes from SET-BLUR or :decoration :blur), :blur-client-requests
 ;;; overrides SET-BLUR's client-request policy for the window and its popups,
 ;;; :blur-popups blurs popups over their whole rectangle, :blur-optimized overrides the
-;;; renderer path, and :dim-behind (0..1) darkens content below the window on its
-;;; output.  :decoration carries the rest of the chrome (outer border, shadow, radius,
-;;; title bar).  :blur-ignore-alpha and shader effects are not supported yet.
+;;; renderer path, :blur-ignore-alpha (0..1; 0 disables the mask) skips blur where the
+;;; client content is more transparent than the threshold, and :dim-behind (0..1)
+;;; darkens content below the window on its output.  :decoration carries the rest of
+;;; the chrome (outer border, shadow, radius, title bar).  The shader-effect keys
+;;; (:backdrop-effect, :border-effect, :window-effect, :border-effect-unfocused) are
+;;; still refused by name until an effects subsystem exists.
 ;;; A toolkit window that draws its own header bar and never negotiates
 ;;; zxdg_decoration_manager_v1 -- GTK does not -- shows that bar *and* this file's bar.
 ;;; :bar :never gives it the frame's border alone, so the window wears one title bar.
@@ -544,6 +550,12 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (add-window-rule :app-id "mpv" :blur nil :dim-behind 1/2)
 ;; (add-window-rule :app-id "menu-app" :blur-popups t)
 ;; (add-window-rule :app-id "kitty" :blur-client-requests nil :blur-optimized nil)
+;; (add-window-rule :app-id "mpv" :blur t :blur-ignore-alpha 0.01)
+;; (add-window-rule :app-id "pin" :pinned t :size '(480 320))
+;; (add-window-rule :match '(:is-pinned t) :opacity 0.95)
+;; (add-window-rule :match '(:is-cast-target t) :decoration '(:border-width 5))
+;; (add-window-rule :app-id "wide" :scrolling-extent 2)
+;; (add-window-rule :match '(:is-dialog t) :attach-to-parent t)
 
 ;; kitty's translucent background comes from background_opacity in kitty.conf; the rule
 ;; frosts the wallpaper more strongly behind it than SET-BLUR's fallback radius does.

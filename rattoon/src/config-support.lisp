@@ -572,8 +572,8 @@ configuration might use."
   "VALUE as the list of window kinds :TILED, :FLOATING or :ALL.
 
 NIL and an empty list disable the behaviour.  A single kind or a list of kinds is
-accepted, each as a keyword or a lowercase string; :PINNED is refused because rattoon
-has no pinned windows, and any other kind is refused by name."
+accepted, each as a keyword or a lowercase string; :PINNED is refused because the
+pinned arrival policy is not implemented, and any other kind is refused by name."
   (labels ((kind (item)
              (let ((name (and (or (keywordp item) (stringp item))
                               (string-downcase
@@ -583,7 +583,7 @@ has no pinned windows, and any other kind is refused by name."
                  ((and name (string= name "floating")) :floating)
                  ((and name (string= name "all")) :all)
                  ((and name (string= name "pinned"))
-                  (error ":new-exits-fullscreen cannot select :pinned: rattoon has no pinned windows"))
+                  (error ":new-exits-fullscreen cannot select :pinned: the pinned arrival policy is not implemented"))
                  (t (error ":new-exits-fullscreen accepts :tiled, :floating or :all, not ~S"
                            item))))))
     (let ((items (cond ((null value) nil)
@@ -901,9 +901,6 @@ fraction must be greater than zero and no more than one."
                ((not (member key +window-rule-match-keys+))
                 (error "unknown window-rule selector ~S; :match accepts ~{~S~^, ~}"
                        key +window-rule-match-keys+))
-               ((member key '(:is-pinned :is-cast-target))
-                (error "~S is not supported yet: rattoon has no pinned windows or cast-target tracking"
-                       key))
                ((member key '(:app-id :title :xdg-tag :output))
                 (setf result (append result (list key (normalize-rule-matcher-value selector key)))))
                ((eq key :content-type)
@@ -922,7 +919,8 @@ fraction must be greater than zero and no more than one."
                                               types))))))
                ((member key '(:is-dialog :at-startup :is-focused :is-floating
                               :is-fullscreen :is-maximized :is-maximized-to-edges
-                              :is-scratchpad :is-alone :is-only-window))
+                              :is-pinned :is-scratchpad :is-alone :is-only-window
+                              :is-cast-target))
                 (setf result (append result (list key (and selector t)))))
                ((eq key :workspace)
                 (let ((entries (if (config-proper-list-p selector) selector (list selector))))
@@ -955,11 +953,14 @@ booleans; the caller splits layout options away first."
     (loop for (key value) on options by #'cddr
           do (case key
                ((:reapply :float :fullscreen :maximize :maximize-to-edges :focused
-                 :attach-to-parent :blur :blur-popups :blur-client-requests
+                 :pinned :attach-to-parent :blur :blur-popups :blur-client-requests
                  :blur-optimized)
                 (setf (getf rule key) (and value t)))
                (:blur-ignore-alpha
-                (error ":blur-ignore-alpha is not supported yet: rattoon's renderer does not mask blur by client alpha"))
+                (unless (and (realp value) (<= 0 value 1))
+                  (error ":blur-ignore-alpha must be a number from 0 to 1, not ~S"
+                         value))
+                (setf (getf rule :blur-ignore-alpha) (float value 1d0)))
                ((:backdrop-effect :border-effect :window-effect
                  :border-effect-unfocused)
                 (error "~S is not supported yet: rattoon has no border, window or backdrop shader effects"
@@ -968,10 +969,6 @@ booleans; the caller splits layout options away first."
                 (unless (and (realp value) (<= 0 value 1))
                   (error ":dim-behind must be a number from 0 to 1, not ~S" value))
                 (setf (getf rule :dim-behind) (float value 1d0)))
-               (:pinned
-                (when value
-                  (error ":pinned is not supported yet: rattoon has no pinned windows"))
-                (setf (getf rule :pinned) nil))
                ((:app-id :title)
                 (let ((normalized (normalize-rule-matcher-value value key)))
                   (setf (getf rule key) normalized)
@@ -988,8 +985,8 @@ booleans; the caller splits layout options away first."
                (:position
                 (setf (getf rule :position) (normalize-rule-position-value value)))
                (:scrolling-extent
-                (unless (and (realp value) (<= 0.1 value 1))
-                  (error ":scrolling-extent must be between 0.1 and 1, not ~S" value))
+                (unless (and (realp value) (<= 0.1 value 4))
+                  (error ":scrolling-extent must be between 0.1 and 4, not ~S" value))
                 (setf (getf rule :scrolling-extent) value))
                (:scrolling-extent-px
                 (unless (and (integerp value) (plusp value))

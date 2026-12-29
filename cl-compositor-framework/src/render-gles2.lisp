@@ -190,6 +190,7 @@ written here or the driver's own log."))
 (defconstant +gl-one-minus-src-alpha+ #x0303)
 (defconstant +gl-texture-2d+ #x0DE1)
 (defconstant +gl-texture0+ #x84C0)
+(defconstant +gl-texture1+ #x84C1)
 (defconstant +gl-texture-min-filter+ #x2801)
 (defconstant +gl-texture-mag-filter+ #x2800)
 (defconstant +gl-texture-wrap-s+ #x2802)
@@ -282,6 +283,12 @@ written here or the driver's own log."))
 
 (cffi:defcfun ("glUniform2f" %gl-uniform-2f) :void
   (location :int) (x :float) (y :float))
+
+(cffi:defcfun ("glUniform3f" %gl-uniform-3f) :void
+  (location :int) (x :float) (y :float) (z :float))
+
+(cffi:defcfun ("glActiveTexture" %gl-active-texture) :void
+  (texture :unsigned-int))
 
 (cffi:defcfun ("glUniformMatrix3fv" %gl-uniform-matrix-3fv) :void
   (location :int) (count :int) (transpose :unsigned-char) (value :pointer))
@@ -929,6 +936,12 @@ uniform float blur_contrast;
 uniform float blur_saturation;
 uniform float blur_noise;
 uniform vec2 blur_origin;
+uniform sampler2D mask_sampler;
+uniform int mask_enabled;
+uniform vec3 mask_u;
+uniform vec3 mask_v;
+uniform vec4 mask_clip;
+uniform float mask_threshold;
 
 float blur_noise_sample(vec2 p) {
     float v = p.x * 0.7548776662 - p.y * 0.5698402910;
@@ -953,6 +966,18 @@ void main() {
     float distance_inside = -rounded_shape_distance(v_texcoord - size * 0.5,
                                                     size * 0.5, r);
     float coverage = clamp(0.5 + distance_inside, 0.0, 1.0);
+    if (mask_enabled == 1) {
+        vec2 pixel = floor(v_texcoord) + blur_origin + vec2(0.5);
+        if (pixel.x >= mask_clip.x && pixel.x < mask_clip.x + mask_clip.z
+            && pixel.y >= mask_clip.y && pixel.y < mask_clip.y + mask_clip.w) {
+            vec2 uv = vec2(dot(mask_u, vec3(pixel, 1.0)),
+                           dot(mask_v, vec3(pixel, 1.0)));
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0
+                || texture2D(mask_sampler, uv).a < mask_threshold) {
+                coverage = 0.0;
+            }
+        }
+    }
     gl_FragColor = colour * coverage * opacity;
 }
 "))
@@ -1040,6 +1065,12 @@ void main() {
   (blur-saturation -1 :type fixnum)
   (blur-noise -1 :type fixnum)
   (blur-origin -1 :type fixnum)
+  (mask-sampler -1 :type fixnum)
+  (mask-enabled -1 :type fixnum)
+  (mask-u -1 :type fixnum)
+  (mask-v -1 :type fixnum)
+  (mask-clip -1 :type fixnum)
+  (mask-threshold -1 :type fixnum)
   ;; A named effect shader's 0..1 progress and the rectangle's logical size.
   (progress -1 :type fixnum)
   ;; The clipped texture program's destination local position attribute and rounded
@@ -1161,6 +1192,18 @@ signals GLES2-ERROR."
                    (%gl-get-uniform-location program "blur_noise")
                    (program-blur-origin result)
                    (%gl-get-uniform-location program "blur_origin")
+                   (program-mask-sampler result)
+                   (%gl-get-uniform-location program "mask_sampler")
+                   (program-mask-enabled result)
+                   (%gl-get-uniform-location program "mask_enabled")
+                   (program-mask-u result)
+                   (%gl-get-uniform-location program "mask_u")
+                   (program-mask-v result)
+                   (%gl-get-uniform-location program "mask_v")
+                   (program-mask-clip result)
+                   (%gl-get-uniform-location program "mask_clip")
+                   (program-mask-threshold result)
+                   (%gl-get-uniform-location program "mask_threshold")
                    (program-progress result)
                    (%gl-get-uniform-location program "progress")
                    (program-pixel-position result)
@@ -2891,9 +2934,23 @@ so the source rectangle and destination rectangle usually share coordinates."
                (target-device-texcoords source sx sy width height))
     dest))
 
+(defun blur-mask-texture (renderer mask)
+  "RENDERER's texture for MASK's client buffer, or NIL when none can be sampled.
+
+A shared-memory buffer uses the renderer's cached texture; a dma-buf uses its import.
+An unusable, opaque or absent buffer answers NIL, and the blur draws unmasked."
+  (let ((buffer (and mask (blur-mask-buffer mask))))
+    (when (and buffer (buffer-drawable-p buffer) (not (buffer-opaque-p buffer)))
+      (typecase buffer
+        (wayland.server:shm-buffer (ensure-shm-texture renderer buffer))
+        (dmabuf-buffer
+         (let ((import (dmabuf-buffer-import renderer buffer)))
+           (and import (gles2-dmabuf-import-texture import))))
+        (t nil)))))
+
 (defun draw-blurred-backdrop (renderer target source left top width height
                               dx dy radius &key (corner-shape :circular)
-                                                   options)
+                                                   options mask)
   "Composite SOURCE's rectangle into TARGET through a rounded mask.
 
 LEFT, TOP, WIDTH and HEIGHT are in SOURCE's device space, DX, DY the destination's
@@ -2904,15 +2961,19 @@ blended OVER so the antialiased edge keeps the pixels outside the shape."
         (tw (coerce (target-width source) 'single-float))
         (th (coerce (target-height source) 'single-float))
         (flip (target-flip-y source)))
-    (bind-target target)
-    (%gl-enable +gl-blend+)
-    (%gl-blend-func +gl-one+ +gl-one-minus-src-alpha+)
-    (%gl-use-program (program-id program))
-    (%gl-bind-texture +gl-texture-2d+ (target-texture source))
-    (%gl-tex-parameter-i +gl-texture-2d+ +gl-texture-min-filter+ +gl-nearest+)
-    (%gl-tex-parameter-i +gl-texture-2d+ +gl-texture-mag-filter+ +gl-nearest+)
-    (when (>= (program-texture-sampler program) 0)
-      (%gl-uniform-1i (program-texture-sampler program) 0))
+    (let ((mask-texture (and mask
+                             (plusp (blur-mask-threshold mask))
+                             (blur-mask-texture renderer mask))))
+      (%gl-active-texture +gl-texture0+)
+      (bind-target target)
+      (%gl-enable +gl-blend+)
+      (%gl-blend-func +gl-one+ +gl-one-minus-src-alpha+)
+      (%gl-use-program (program-id program))
+      (%gl-bind-texture +gl-texture-2d+ (target-texture source))
+      (%gl-tex-parameter-i +gl-texture-2d+ +gl-texture-min-filter+ +gl-nearest+)
+      (%gl-tex-parameter-i +gl-texture-2d+ +gl-texture-mag-filter+ +gl-nearest+)
+      (when (>= (program-texture-sampler program) 0)
+        (%gl-uniform-1i (program-texture-sampler program) 0))
     (when (>= (program-opacity program) 0)
       (%gl-uniform-1f (program-opacity program) 1.0))
     (when (>= (program-size program) 0)
@@ -2943,27 +3004,64 @@ blended OVER so the antialiased edge keeps the pixels outside the shape."
     (when (>= (program-blur-noise program) 0)
       (%gl-uniform-1f (program-blur-noise program)
                       (coerce (blur-options-noise options) 'single-float)))
-    (when (>= (program-blur-origin program) 0)
-      (%gl-uniform-2f (program-blur-origin program)
-                      (coerce dx 'single-float) (coerce dy 'single-float)))
-    (unwind-protect
-         (call-with-clip
-          target
-          (lambda ()
-            (draw-quad program
-                       (quad-positions dx dy width height
-                                       (target-width target) (target-height target)
-                                       :flip-y (target-flip-y target))
-                       (vector 0.0 0.0
-                               (coerce width 'single-float) 0.0
-                               0.0 (coerce height 'single-float)
-                               (coerce width 'single-float)
-                               (coerce height 'single-float)))))
-      (%gl-disable +gl-blend+))
-    target))
+      (when (>= (program-blur-origin program) 0)
+        (%gl-uniform-2f (program-blur-origin program)
+                        (coerce dx 'single-float) (coerce dy 'single-float)))
+      (when (>= (program-mask-enabled program) 0)
+        (%gl-uniform-1i (program-mask-enabled program) (if mask-texture 1 0)))
+      (if mask-texture
+          (let* ((matrix (blur-mask-uv-matrix mask))
+                 (clip (or (blur-mask-clip mask)
+                           (list 0 0 (target-width target) (target-height target)))))
+            (%gl-active-texture +gl-texture1+)
+            (%gl-bind-texture +gl-texture-2d+ mask-texture)
+            (%gl-tex-parameter-i +gl-texture-2d+ +gl-texture-min-filter+ +gl-nearest+)
+            (%gl-tex-parameter-i +gl-texture-2d+ +gl-texture-mag-filter+ +gl-nearest+)
+            (when (>= (program-mask-sampler program) 0)
+              (%gl-uniform-1i (program-mask-sampler program) 1))
+            (when (>= (program-mask-u program) 0)
+              (%gl-uniform-3f (program-mask-u program)
+                              (coerce (nth 0 matrix) 'single-float)
+                              (coerce (nth 1 matrix) 'single-float)
+                              (coerce (nth 2 matrix) 'single-float)))
+            (when (>= (program-mask-v program) 0)
+              (%gl-uniform-3f (program-mask-v program)
+                              (coerce (nth 3 matrix) 'single-float)
+                              (coerce (nth 4 matrix) 'single-float)
+                              (coerce (nth 5 matrix) 'single-float)))
+            (when (>= (program-mask-clip program) 0)
+              (%gl-uniform-4f (program-mask-clip program)
+                              (coerce (first clip) 'single-float)
+                              (coerce (second clip) 'single-float)
+                              (coerce (third clip) 'single-float)
+                              (coerce (fourth clip) 'single-float)))
+            (when (>= (program-mask-threshold program) 0)
+              (%gl-uniform-1f (program-mask-threshold program)
+                              (coerce (blur-mask-threshold mask) 'single-float))))
+          (progn
+            (when (>= (program-mask-sampler program) 0)
+              (%gl-uniform-1i (program-mask-sampler program) 0))
+            (when (>= (program-mask-threshold program) 0)
+              (%gl-uniform-1f (program-mask-threshold program) 0.0))))
+      (unwind-protect
+           (call-with-clip
+            target
+            (lambda ()
+              (draw-quad program
+                         (quad-positions dx dy width height
+                                         (target-width target) (target-height target)
+                                         :flip-y (target-flip-y target))
+                         (vector 0.0 0.0
+                                 (coerce width 'single-float) 0.0
+                                 0.0 (coerce height 'single-float)
+                                 (coerce width 'single-float)
+                                 (coerce height 'single-float)))))
+        (%gl-active-texture +gl-texture0+)
+        (%gl-disable +gl-blend+))
+      target)))
 
 (defmethod blur-backdrop ((target gles2-target) x y width height radius blur
-                          &key (corner-shape :circular) options)
+                          &key (corner-shape :circular) options mask)
   "Blur TARGET's pixels under the rounded shape X, Y, WIDTH, HEIGHT with BLUR.
 
 The backdrop is copied into an offscreen target and passed through OPTIONS' number
@@ -3002,7 +3100,8 @@ Returns true when it drew."
                                        (+ left out-x) (+ top out-y)
                                        (or radius 0)
                                        :corner-shape corner-shape
-                                       :options options)
+                                       :options options
+                                       :mask mask)
                 t))))))))
 
 (defmethod fill-shadow-rect ((target gles2-target) x y width height radius blur argb
