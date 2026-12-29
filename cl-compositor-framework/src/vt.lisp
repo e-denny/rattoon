@@ -2197,12 +2197,19 @@ call would cons per motion (docs/memory-and-rendering.md §11)."
               (make-array needed :element-type '(unsigned-byte 8))))))
 
 (defun vt-output-cursor-plane-update (output compositor)
-  "The commits VT-OUTPUT-SYNC-CURSOR makes, able to signal a DRM-ERROR."
+  "The commits VT-OUTPUT-SYNC-CURSOR makes, able to signal a DRM-ERROR.
+
+A session that turned the hardware cursor off (D324) leaves the plane hidden and
+answers :scene, so the frame paints the pointer; hiding is idempotent, so a plane that
+is already hidden costs no commit."
   (let ((scanout (vt-output-scanout output)))
     (cond
       ((null scanout)
        :scene)
       ((not (drm:drm-scanout-cursor-available-p scanout))
+       :scene)
+      ((not (compositor:compositor-hardware-cursor-p compositor))
+       (drm:drm-scanout-hide-cursor scanout)
        :scene)
       (t
        (let ((scale (compositor:compositor-scale compositor))

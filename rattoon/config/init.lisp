@@ -47,8 +47,13 @@
 ;;; a large screen, and a theme draws the names X toolkits ask for from the files under
 ;;; ~/.icons or /usr/share/icons.  A shape the theme does not have falls back to the
 ;;; built-in one, so a half-installed theme is not a session without a pointer.
+;;; :hardware-cursor nil paints the pointer in the scene instead of using the cursor
+;;; plane, :hide-when-typing t hides it on a key press until the pointer moves, and
+;;; :hide-on-touch t does the same for touch input; :hide-timeout seconds hides it
+;;; after that long without input without blanking the screen (nil never).
 ;;
-;; (set-cursor :size 24 :theme "Adwaita")
+;; (set-cursor :size 24 :theme "Adwaita" :hardware-cursor nil :hide-when-typing t
+;;             :hide-timeout 5 :hide-on-touch t)
 
 ;;; The mouse.  Also commented out, because each device knows its own speed and direction:
 ;;; a touchpad scrolls with the content and a wheel keeps the wheel's direction unless this

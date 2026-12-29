@@ -161,6 +161,10 @@ and the session keeps running."
   (clrhash *defined-regions*)
   (cf:set-idle-policy compositor :timeout nil :blank nil)
   (cf:set-pointer-settings compositor nil)
+  ;; The cursor policy belongs to the file too: a reload that drops :HARDWARE-CURSOR
+  ;; or one of the hide keys returns the pointer to its defaults before the new file
+  ;; runs, just as the size and theme above do (D324).
+  (cf:set-cursor-policy compositor)
   (set-focus-follows-mouse compositor nil)
   (dolist (group (compositor-groups compositor))
     (setf (workspace-layout group)

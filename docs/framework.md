@@ -224,7 +224,9 @@ path with the reason for the fallback kept on the scanout.  On the atomic path t
 usually *not* in that frame at all -- a cursor plane draws it, the compositor asks the backend
 for its fate (`compositor-cursor-mover`) and a motion costs a plane commit rather than a frame;
 where there is no cursor plane, or the image is one the plane cannot take, the scene draws the
-pointer last, as before.
+pointer last, as before.  A session can turn the plane off with `cf:set-cursor-policy`'s
+`:hardware-cursor` NIL (D324): the backend hides a plane it was showing, the answer becomes
+`:scene`, and the frame paints the pointer.
 
 What gives it its manners: `EBUSY` from `SET MASTER` means another client owns the card and is
 where the story ends, not a problem to work around; `DRM-CLOSE-SCANOUT` attempts every step even
@@ -1483,9 +1485,10 @@ client that dies while locked leaves the session locked: the display keeps namin
 lock and refuses every later request, which the protocol permits and which is the only safe
 default.
 
-**The lock flow** (D174) is `src/idle.lisp` plus the policy above.  Two absolute delays are
-measured from the last input: `:BLANK` turns the screen black and `:TIMEOUT` asks for a
-lock.  `idle-tick` is a function of the timestamp it is given, so a test advances it without
+**The lock flow** (D174) is `src/idle.lisp` plus the policy above.  Three absolute delays
+are measured from the last input: `:BLANK` turns the screen black, `:TIMEOUT` asks for a
+lock, and the cursor policy's `:HIDE-TIMEOUT` hides the pointer without blanking (D324).
+`idle-tick` is a function of the timestamp it is given, so a test advances it without
 sleeping, and the reactor timer only calls it once a second.  Blanking empties the frame's
 item list: the background is painted the blank's own opaque colour, the pointer is hidden,
 and a frame that follows while blank draws nothing but still releases every mapped
@@ -1496,6 +1499,15 @@ switcher, grabs and bindings, a press is delivered to the lock surface, the poin
 hidden, and a drag in flight is cancelled.  An idle inhibitor keeps the session awake and
 wakes a blanked screen; a locked session does not blank or ask again, and the unlock
 restarts the clock.
+
+The pointer's visibility is the same kind of named-reason state: `:BLANK`, `:LOCK`,
+`:TYPING`, `:TOUCH` and `:TIMEOUT` stack in `compositor-cursor-hidden-by`, and the pointer
+returns when the last reason ends.  `cf:set-cursor-policy` sets the session's typing and
+touch hides, the idle timeout and whether a cursor plane may draw the pointer; a key press
+hides for `:TYPING`, touch input for `:TOUCH`, and pointer motion, button, scroll or gesture
+clears those two, while any input clears `:TIMEOUT`.  `hide-cursor` and `show-cursor`
+request a frame when visibility actually changes, so a key that hides the pointer repaints
+it away and pointer motion shows it again.
 
 **logind** (D175) is the session's other voice.  `src/dbus.lisp` is a D-Bus client, spoken
 rather than linked: it authenticates on the system bus, calls, and reads signals, with the

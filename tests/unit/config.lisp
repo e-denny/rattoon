@@ -1153,6 +1153,39 @@
     (ok (string= "Adwaita" (rattoon:compositor-cursor-theme compositor)))
     (ok (= input:+modifier-mod1+ (rattoon:compositor-drag-modifier compositor)))))
 
+(deftest a-cursor-section-sets-the-visibility-policy-and-resets-on-reload
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-cursor :hardware-cursor nil :hide-when-typing t
+                            :hide-timeout 2.5 :hide-on-touch t)")
+    (ok (null (cf:compositor-hardware-cursor-p compositor))
+        "the hardware cursor switch is stored")
+    (ok (eq t (cf:compositor-cursor-hide-when-typing-p compositor))
+        "typing hides the pointer")
+    (ok (eq t (cf:compositor-cursor-hide-on-touch-p compositor))
+        "touch hides the pointer")
+    (ok (= 2.5d0 (cf:compositor-cursor-hide-timeout compositor))
+        "and the timeout is measured in seconds")
+    (ok (cf:compositor-idle-since compositor)
+        "a timeout alone starts the idle clock")
+    (load-text compositor "(set-cursor :size 20)")
+    (ok (eq t (cf:compositor-hardware-cursor-p compositor))
+        "a reload that omits it restores the hardware cursor")
+    (ok (null (cf:compositor-cursor-hide-when-typing-p compositor)))
+    (ok (null (cf:compositor-cursor-hide-on-touch-p compositor)))
+    (ok (null (cf:compositor-cursor-hide-timeout compositor)))
+    (ok (null (cf:compositor-idle-since compositor))
+        "and stops the idle clock it alone started")))
+
+(deftest set-cursor-refuses-unknown-options-and-negative-timeouts
+  (with-compositor (compositor)
+    (let ((unknown (load-fails compositor "(set-cursor :bogus t)")))
+      (ok (search "BOGUS" (rattoon:config-error-detail unknown))
+          "the refused key is named"))
+    (let ((negative (load-fails compositor "(set-cursor :hide-timeout -1)")))
+      (ok (search "hide-timeout" (rattoon:config-error-detail negative))
+          "the refused timeout is named"))))
+
 (deftest environment-variables-are-a-session-alist
   (with-compositor (compositor)
     (load-text compositor

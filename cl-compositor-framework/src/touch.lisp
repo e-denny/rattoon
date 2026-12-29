@@ -74,6 +74,7 @@ implicitly grabs ID for the whole sequence.  Returns the fresh serial, or NIL
 when no surface takes the point or the point's surface client has no wl_touch
 object."
   (note-input-activity compositor)
+  (note-cursor-touch compositor)
   (multiple-value-bind (surface local-x local-y)
       (touch-target-at compositor x y)
     (when surface
@@ -86,6 +87,7 @@ object."
 The point keeps the surface it went down on, so the coordinates are converted
 to that surface's space even when the finger has moved outside its bounds."
   (note-input-activity compositor)
+  (note-cursor-touch compositor)
   (let* ((seat (compositor-seat compositor))
          (point (srv:seat-touch-point seat id))
          (surface (and point (srv:touch-point-surface point))))
@@ -98,6 +100,7 @@ to that surface's space even when the finger has moved outside its bounds."
 (defun inject-touch-up (compositor id &key time)
   "End touch point ID and return its serial, or NIL when ID was not active."
   (note-input-activity compositor)
+  (note-cursor-touch compositor)
   (srv:send-touch-up (compositor-seat compositor) id :time time))
 
 (defun inject-touch-frame (compositor)

@@ -5806,6 +5806,29 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
       (ok (and (= 0 hotspot-x) (= 0 hotspot-y))
           "and still points with its corner"))))
 
+(deftest the-cursor-visibility-policy-is-configured
+  (with-rattoon (compositor :width 400 :height 300)
+    (apply-rule-config compositor
+                       "(set-cursor :hardware-cursor nil :hide-when-typing t
+                                    :hide-on-touch t :hide-timeout 5)")
+    (ok (null (cf:compositor-hardware-cursor-p compositor)))
+    (ok (eq t (cf:compositor-cursor-hide-when-typing-p compositor)))
+    (ok (eq t (cf:compositor-cursor-hide-on-touch-p compositor)))
+    (ok (= 5d0 (cf:compositor-cursor-hide-timeout compositor)))
+    (setf (cf:compositor-cursor-visible-p compositor) t)
+    (cf:inject-key compositor "a" :pressed)
+    (ok (not (cf:compositor-cursor-visible-p compositor))
+        "a key press hides the pointer under the configured policy")
+    (cf:inject-key compositor "a" :released)
+    (cf:inject-pointer-motion compositor 100 100)
+    (ok (cf:compositor-cursor-visible-p compositor)
+        "pointer motion brings it back")
+    (apply-rule-config compositor "(set-cursor :size 18)")
+    (ok (eq t (cf:compositor-hardware-cursor-p compositor))
+        "a reload that drops the section restores the defaults")
+    (ok (null (cf:compositor-cursor-hide-when-typing-p compositor)))
+    (ok (null (cf:compositor-cursor-hide-timeout compositor)))))
+
 (deftest a-theme-supplies-the-pictures-when-it-has-the-name
   (with-rattoon (compositor :width 400 :height 300)
     (let* ((directory (make-test-directory))

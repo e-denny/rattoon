@@ -718,8 +718,8 @@ NIL turns off VT direct scanout for that output through the framework's
 `cf:output-direct-scanout-allowed-p` gate; the `:tearing` gate is
 `cf:output-tearing-allowed-p`.
 
-**`SET-CURSOR` names the pointer's picture.**  `:size` is the picture's side in
-layout pixels and `:theme` an X cursor theme -- a directory under `$XCURSOR_PATH`,
+**`SET-CURSOR` names the pointer's picture and visibility.**  `:size` is the picture's
+side in layout pixels and `:theme` an X cursor theme -- a directory under `$XCURSOR_PATH`,
 `~/.icons`, `$XDG_DATA_HOME/icons` or a directory in `$XDG_DATA_DIRS/icons`.  The files are
 the Xcursor ones a toolkit asks for (`left_ptr`, `sb_h_double_arrow`, `xterm`), read by
 `cf.backend.xcursor` without a library, and the picture is chosen for the output's scale: a
@@ -730,8 +730,21 @@ a preference not met, not an error the session has to survive.  The size applies
 picture the compositor draws: the arrow, the resize arrows, and the shapes `cursor-shape-v1`
 lets a client name.
 
+`:hardware-cursor` defaults true: a card cursor plane draws the pointer when one exists,
+and NIL leaves the plane hidden so the scene paints the pointer instead.  `:hide-when-typing`
+hides the pointer on a key press and `:hide-on-touch` hides it when touch input arrives;
+both come back on pointer motion, button or scroll and default NIL because a visible pointer
+is the compositor's own behaviour.  `:hide-timeout` is seconds without input before the idle
+clock hides the pointer without blanking the screen (`nil` never); it is measured on the
+idle clock's one-second tick, so fractions round to that tick, and it starts the idle timer
+on its own.  These hides compose with a blank and a lock, so a pointer hidden for one reason
+returns only when every hiding reason has ended.  An omitted key resets to its default --
+the call is the session's whole cursor section -- and a reload begins from the defaults
+before the file runs.  Unknown keys and a negative timeout are refused by name.
+
 ```lisp
-(set-cursor :size 24 :theme "Adwaita")  ; 16 pixels and the built-in art without the call
+(set-cursor :size 24 :theme "Adwaita" :hardware-cursor nil :hide-when-typing t
+            :hide-timeout 5 :hide-on-touch t)
 ```
 
 **`SET-DRAG-MODIFIER` names the modifier a press drags with.**  The gesture is a

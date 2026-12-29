@@ -323,6 +323,27 @@ into it; it failed 100% of the time before targets moved to foreign memory."
       (ok (not (= #xFF000000 (cf:frame-pixel compositor 6 8)))
           "a pointer the plane declines is painted by the frame again"))))
 
+(deftest the-hardware-cursor-can-be-turned-off
+  (with-compositor (compositor :width 32 :height 32)
+    (let ((asked 0))
+      (setf (cf:compositor-cursor-mover compositor)
+            (lambda () (incf asked) :plane))
+      (cf:set-cursor-policy compositor :hardware-cursor nil)
+      (cf:inject-pointer-motion compositor 5 5)
+      (cf:render-frame compositor)
+      (ok (= 1 asked)
+          "the mover is still asked so a plane it was showing can hide")
+      (ok (not (scene:scene-cursor-drawn-elsewhere-p
+                (cf:compositor-scene compositor)))
+          "but the plane is not the drawer when the session turned it off")
+      (ok (not (= #xFF000000 (cf:frame-pixel compositor 6 8)))
+          "the scene paints the pointer into the frame instead")
+      (cf:set-cursor-policy compositor :hardware-cursor t)
+      (cf:inject-pointer-motion compositor 5 5)
+      (cf:render-frame compositor)
+      (ok (= #xFF000000 (cf:frame-pixel compositor 6 8))
+          "turning it back on hands the pointer to the plane again"))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; A client's cursor image is not a window
 ;;;

@@ -394,6 +394,17 @@ are what COMPOSITOR-OUTPUTS holds."))
    ;; to a composited one or back -- leaves a stale image on the screen if nothing
    ;; repaints it, so the change is recorded and forces the next frame to be full.
    (cursor-plane-p :initform nil :accessor compositor-cursor-plane-p)
+   ;; Whether a backend cursor plane may draw the pointer (D324).  A session that asks
+   ;; for the software cursor leaves the plane hidden and the scene paints the pointer;
+   ;; the mover is still called so a backend can hide a plane it was showing.
+   (hardware-cursor-p :initform t :accessor compositor-hardware-cursor-p)
+   ;; The cursor visibility policy from SET-CURSOR-POLICY (D324): a key press hides the
+   ;; pointer until pointer input, a touch hides it until pointer input, and the idle
+   ;; clock hides it after HIDE-TIMEOUT seconds without input.  Each reason is tracked
+   ;; alongside :BLANK and :LOCK in CURSOR-HIDDEN-BY so the reasons compose.
+   (cursor-hide-when-typing-p :initform nil :accessor compositor-cursor-hide-when-typing-p)
+   (cursor-hide-on-touch-p :initform nil :accessor compositor-cursor-hide-on-touch-p)
+   (cursor-hide-timeout :initform nil :accessor compositor-cursor-hide-timeout)
    ;; Where the next toplevel goes: a cascade, so two windows are two windows.  The
    ;; primary output's cascade; every output has its own.
    ;; The interaction that owns the pointer, if any.  One at a time: a second grab
@@ -2248,8 +2259,11 @@ owns may still override it."
 
 :PLANE means a cursor plane owns the pointer now -- it moved it, showed it or hid it --
 so the frame about to be drawn must not paint one.  :SCENE means the frame must paint
-it: there is no mover, no output, or an image the plane cannot sample.  The answer is
-always one of those two.
+it: there is no mover, no output, an image the plane cannot sample, or the session
+turned the hardware cursor off (D324).  The answer is always one of those two.  A
+session with HARDWARE-CURSOR-P false still lets the mover run so a backend can hide a
+plane that was showing the pointer, but the answer is forced to :SCENE so the scene
+paints it.
 
 Called before the draw (RENDER-FRAME, next to SYNC-CURSOR-IMAGE), and only there: a
 motion asks for a frame instead of calling this, because a cursor plane's commit is
@@ -2259,7 +2273,12 @@ while one commit per frame is the cadence the output has anyway.  A frame is alr
 coalesced to one per cycle, so a burst of motions costs one commit at the last
 position, and a drag that no client damaged still gets its frame."
   (let ((mover (compositor-cursor-mover compositor)))
-    (let ((answer (if (null mover) :scene (or (funcall mover) :scene))))
+    (let ((answer (if (null mover)
+                      :scene
+                      (let ((given (or (funcall mover) :scene)))
+                        (if (compositor-hardware-cursor-p compositor)
+                            given
+                            :scene)))))
       (unless (eq answer (compositor-cursor-plane-p compositor))
         (setf (compositor-cursor-plane-p compositor) answer)
         ;; The pointer changed hands: whatever frame is on screen may hold the other
@@ -2267,6 +2286,86 @@ position, and a drag that no client damaged still gets its frame."
         (setf (compositor-dirty-p compositor) t)
         (invalidate-output compositor))
       answer)))
+
+;;; ---------------------------------------------------------------------------
+;;; The pointer's own visibility
+;;; ---------------------------------------------------------------------------
+;;
+;; The pointer is hidden for named reasons: a blank, a lock, and the session cursor
+;; policy's typing, touch and idle-timeout hides (D324).  A list of reasons rather than a
+;; boolean so two can overlap and the pointer comes back when the last ends; the value
+;; to restore is saved once, when the first reason arrives, so a nested session whose
+;; parent draws the pointer gets its own answer back rather than a newly shown arrow.
+
+(defun hide-cursor (compositor reason)
+  "Hide COMPOSITOR's pointer for REASON, remembering what visibility to restore.
+
+REASON is a keyword naming who asked -- :BLANK, :LOCK, :TYPING, :TOUCH or :TIMEOUT --
+and hiding twice for the same reason changes nothing.  The first reason saves whether
+the pointer was visible at all, so a backend that had already hidden it (a nested
+session whose parent draws the pointer) gets its own answer back rather than a newly
+shown arrow.  A change from visible to hidden asks for a frame so the old pointer is
+repainted away.  Returns COMPOSITOR."
+  (let ((hidden (compositor-cursor-hidden-by compositor)))
+    (unless (member reason hidden)
+      (let ((was-visible (compositor-cursor-visible-p compositor)))
+        (unless hidden
+          (setf (compositor-cursor-restore-visible-p compositor) was-visible))
+        (setf (compositor-cursor-hidden-by compositor) (cons reason hidden)
+              (compositor-cursor-visible-p compositor) nil)
+        (when was-visible
+          (request-frame compositor)))))
+  compositor)
+
+(defun show-cursor (compositor reason)
+  "Stop hiding COMPOSITOR's pointer for REASON, showing it when nothing else hides it.
+
+The value restored is the one HIDE-CURSOR saved, so a session that had no pointer of its
+own before the blank or the lock still has none after it.  A reason that is not hiding
+the pointer changes nothing, which keeps the motion path free of needless frame
+requests, and a change from hidden to visible asks for a frame.  Returns COMPOSITOR."
+  (let ((hidden (compositor-cursor-hidden-by compositor)))
+    (when (member reason hidden)
+      (let ((was-visible (compositor-cursor-visible-p compositor)))
+        (setf hidden (remove reason hidden)
+              (compositor-cursor-hidden-by compositor) hidden)
+        (when (null hidden)
+          (setf (compositor-cursor-visible-p compositor)
+                (compositor-cursor-restore-visible-p compositor)))
+        (when (and (not was-visible) (compositor-cursor-visible-p compositor))
+          (request-frame compositor)))))
+  compositor)
+
+(defun note-cursor-typing (compositor)
+  "Hide COMPOSITOR's pointer for :TYPING when its cursor policy says so.
+
+A locked session is left alone: the lock client owns the pointer and its hide reason is
+its own, and a :TYPING hide recorded during a lock would outlive the unlock.  Returns
+COMPOSITOR."
+  (when (and (compositor-cursor-hide-when-typing-p compositor)
+             (not (compositor-locked-p compositor)))
+    (hide-cursor compositor :typing))
+  compositor)
+
+(defun note-cursor-touch (compositor)
+  "Hide COMPOSITOR's pointer for :TOUCH when its cursor policy says so.
+
+As with typing, a locked session keeps the lock's own pointer answer.  Returns
+COMPOSITOR."
+  (when (and (compositor-cursor-hide-on-touch-p compositor)
+             (not (compositor-locked-p compositor)))
+    (hide-cursor compositor :touch))
+  compositor)
+
+(defun note-cursor-pointer-use (compositor)
+  "Show COMPOSITOR's pointer for the hides a pointer device's use clears.
+
+A pointer motion, button, axis or gesture says the person is using the mouse, so a
+cursor hidden for :TYPING or :TOUCH comes back; the :TIMEOUT reason is cleared by
+NOTE-INPUT-ACTIVITY because any input restarts the idle clock.  Returns COMPOSITOR."
+  (show-cursor compositor :typing)
+  (show-cursor compositor :touch)
+  compositor)
 
 ;;; ---------------------------------------------------------------------------
 ;;; The focus stack
@@ -2718,8 +2817,12 @@ one thing the lock exists to prevent."
 
 CODE, when given, is the evdev code the device reported; a caller that has one passes it
 so a client is sent the key the person pressed rather than the first key that carries
-that keysym in the session's layout."
+that keysym in the session's layout.  A press hides the pointer first when the cursor
+policy asks for it (NOTE-CURSOR-TYPING), after NOTE-INPUT-ACTIVITY has done its waking
+so the hide is not immediately undone."
   (note-input-activity compositor)
+  (when (eq state :pressed)
+    (note-cursor-typing compositor))
   (handle-key compositor name state :code code))
 
 (defun clamp-pointer (compositor x y)
@@ -2809,6 +2912,7 @@ and still reports the device's deltas to relative pointers.  A confined pointer 
 the requested position clamped into the constraint's region and the cursor node moved
 there, so the pointer stops at the region's edge rather than leaving the surface."
   (note-input-activity compositor)
+  (note-cursor-pointer-use compositor)
   (let* ((seat (compositor-seat compositor))
          (last-x (compositor-pointer-device-x compositor))
          (last-y (compositor-pointer-device-y compositor))
@@ -3061,6 +3165,7 @@ the surface the pointer is over, which UPDATE-POINTER made the lock surface.  Th
 compositor's own policy is not consulted, because a policy that focused or raised a
 window would be acting on pixels the lock is hiding."
   (note-input-activity compositor)
+  (note-cursor-pointer-use compositor)
   (if (compositor-locked-p compositor)
       (srv:send-pointer-button (compositor-seat compositor)
                                (or (cdr (assoc button +pointer-buttons+)) button)
@@ -3090,6 +3195,7 @@ or no matching object, nothing is sent and 0 is returned.  A begin on an object
 that is still in a gesture sends a cancelled end first, and a focus change cancels
 every gesture in flight."
   (note-input-activity compositor)
+  (note-cursor-pointer-use compositor)
   (let ((seat (compositor-seat compositor)))
     (ecase gesture
       (:swipe
@@ -3129,6 +3235,7 @@ locked session has no policy: the scroll is the lock client's, like every other 
 event.  Returns true when the client did not hear it, which is what a test of a scroll
 binding reads."
   (note-input-activity compositor)
+  (note-cursor-pointer-use compositor)
   (if (or (compositor-locked-p compositor)
           (not (on-pointer-axis compositor axis value)))
       (srv:send-pointer-axis (compositor-seat compositor) axis value :source source)

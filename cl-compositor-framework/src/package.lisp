@@ -1939,6 +1939,11 @@ have reported.")
    #:compositor-cursor-visible-p
    #:compositor-cursor-mover
    #:compositor-cursor-plane-p
+   #:compositor-hardware-cursor-p
+   #:compositor-cursor-hide-when-typing-p
+   #:compositor-cursor-hide-on-touch-p
+   #:compositor-cursor-hide-timeout
+   #:set-cursor-policy
    #:compositor-placement-x
    #:compositor-placement-y
    #:ensure-scene-node
@@ -2479,6 +2484,11 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:compositor-cursor-visible-p
                 #:compositor-cursor-mover
                 #:compositor-cursor-plane-p
+                #:compositor-hardware-cursor-p
+                #:compositor-cursor-hide-when-typing-p
+                #:compositor-cursor-hide-on-touch-p
+                #:compositor-cursor-hide-timeout
+                #:set-cursor-policy
                 #:sync-hardware-cursor
                 #:compositor-placement-x
                 #:compositor-placement-y
@@ -2837,6 +2847,11 @@ defines it.")
    #:compositor-cursor-visible-p
    #:compositor-cursor-mover
    #:compositor-cursor-plane-p
+   #:compositor-hardware-cursor-p
+   #:compositor-cursor-hide-when-typing-p
+   #:compositor-cursor-hide-on-touch-p
+   #:compositor-cursor-hide-timeout
+   #:set-cursor-policy
    #:compositor-placement-x
    #:compositor-placement-y
    #:ensure-scene-node

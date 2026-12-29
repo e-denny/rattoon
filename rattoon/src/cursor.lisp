@@ -459,13 +459,56 @@ window, where the drag moves it."
 ;;; ---------------------------------------------------------------------------
 
 (defun set-cursor (&rest options)
-  "Set the pointer's picture: :size in layout pixels and :theme, an X cursor theme name.
+  "Set the pointer's picture and visibility and return the plist now in force.
 
-Both are the session's, so the picture is built again at the new size and from the new
-theme.  A theme that has no file for a shape falls back to the built-in table."
+OPTIONS are the session's whole cursor section: :SIZE in layout pixels and :THEME, an
+X cursor theme name; :HARDWARE-CURSOR, true by default, whether a backend cursor plane
+may draw the pointer (NIL hides the plane and paints the pointer in the scene);
+:HIDE-WHEN-TYPING, NIL by default, hidden from a key press until pointer input;
+:HIDE-ON-TOUCH, NIL by default, hidden when touch input arrives until pointer input;
+and :HIDE-TIMEOUT, NIL by default, seconds without input after which the idle clock
+hides the pointer without blanking the screen.  A theme that has no file for a shape
+falls back to the built-in table.  An omitted key resets to its default, because a
+configuration describes the cursor section rather than patching it, and
+BEGIN-CONFIGURATION resets the whole policy before a reload.  Signals an error for an
+unknown key or a negative timeout.
+
+The timeout is measured on the idle clock's one-second tick, so it is a whole-second
+delay in practice even when written as a fraction (D324).
+
+    (set-cursor :size 24 :theme \"Adwaita\" :hardware-cursor nil :hide-when-typing t)"
   (let* ((compositor (config-compositor))
-         (plist (copy-list options)))
-    (setf (compositor-cursor-size compositor) (or (getf plist :size) +cursor-size+)
-          (compositor-cursor-theme compositor) (getf plist :theme))
+         (size +cursor-size+)
+         (theme nil)
+         (hardware-cursor t)
+         (hide-when-typing nil)
+         (hide-on-touch nil)
+         (hide-timeout nil)
+         (unknown '()))
+    (loop for (key value) on options by #'cddr
+          do (case key
+               (:size (setf size (or value +cursor-size+)))
+               (:theme (setf theme value))
+               (:hardware-cursor (setf hardware-cursor (and value t)))
+               (:hide-when-typing (setf hide-when-typing (and value t)))
+               (:hide-on-touch (setf hide-on-touch (and value t)))
+               (:hide-timeout (setf hide-timeout value))
+               (otherwise (push key unknown))))
+    (when unknown
+      (error "unknown cursor option~P ~S; SET-CURSOR takes :size, :theme, :hardware-cursor, :hide-when-typing, :hide-timeout and :hide-on-touch"
+             (length unknown) (nreverse unknown)))
+    (unless (or (null hide-timeout)
+                (and (realp hide-timeout) (not (minusp hide-timeout))))
+      (error ":hide-timeout must be a non-negative number of seconds or NIL, not ~S"
+             hide-timeout))
+    (setf (compositor-cursor-size compositor) size
+          (compositor-cursor-theme compositor) theme)
+    (cf:set-cursor-policy compositor
+                          :hardware-cursor hardware-cursor
+                          :hide-when-typing hide-when-typing
+                          :hide-timeout hide-timeout
+                          :hide-on-touch hide-on-touch)
     (refresh-cursor compositor)
-    plist))
+    (list :size size :theme theme :hardware-cursor hardware-cursor
+          :hide-when-typing hide-when-typing :hide-timeout hide-timeout
+          :hide-on-touch hide-on-touch)))

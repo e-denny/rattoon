@@ -238,7 +238,12 @@ _Avoid_: triple buffer (as the name of the set)
 
 **Cursor plane**:
 A DRM plane that displays the pointer's image independently of the primary **Scanout**.
+`SET-CURSOR`'s `:hardware-cursor nil` (via `cf:set-cursor-policy`) turns it off so the **Scene** paints the pointer instead (D324).
 _Avoid_: hardware cursor
+
+**Cursor policy**:
+The session's pointer picture and visibility choices set by `SET-CURSOR`: `:size` and `:theme` for the image, `:hardware-cursor` to allow or refuse a **Cursor plane**, `:hide-when-typing` and `:hide-on-touch` to hide the pointer on those inputs until pointer use, and `:hide-timeout` to hide it on the idle clock without blanking; hides compose by reason with blank and lock, and omitting a key resets it to its default (D324).
+_Avoid_: cursor settings, mouse config
 
 **Renderer**:
 A drawing implementation behind the **Framework**'s render interface: it makes **Render target**s and composites buffers, rectangles, bitmaps and effects into them.

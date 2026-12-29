@@ -5,10 +5,10 @@
 ;;;; has been untouched for too long.
 ;;;;
 ;;;; idle-inhibit answers whether a client holds the session awake (IDLE-INHIBIT.LISP);
-;;;; this file is the clock that asks.  Two delays are measured from the last input:
-;;;; BLANK turns the screen black, and TIMEOUT asks for a session lock.  Neither is a
-;;;; protocol: they are policy, and a compositor that configures neither never starts
-;;;; the timer.
+;;;; this file is the clock that asks.  Three delays are measured from the last input:
+;;;; BLANK turns the screen black, TIMEOUT asks for a session lock, and a cursor
+;;;; HIDE-TIMEOUT hides the pointer without blanking (D324).  None is a protocol: they
+;;;; are policy, and a compositor that configures none never starts the timer.
 ;;;;
 ;;;; The state machine is a function of the last activity and the current time, which is
 ;;;; why IDLE-TICK takes a time.  A test advances the clock by calling it with a
@@ -33,45 +33,18 @@ difference between 300 and 301 seconds of idleness, and one wakeup a second is n
 cost.  A test with a short timeout calls IDLE-TICK itself instead of waiting.")
 
 ;;; ---------------------------------------------------------------------------
-;;; The pointer's own visibility
-;;; ---------------------------------------------------------------------------
-
-(defun hide-cursor (compositor reason)
-  "Hide COMPOSITOR's pointer for REASON, remembering what visibility to restore.
-
-REASON is a keyword naming who asked -- :BLANK or :LOCK -- and hiding twice for the same
-reason changes nothing.  The first reason saves whether the pointer was visible at all,
-so a backend that had already hidden it (a nested session whose parent draws the pointer)
-gets its own answer back rather than a newly shown arrow.  Returns COMPOSITOR."
-  (let ((hidden (compositor-cursor-hidden-by compositor)))
-    (unless (member reason hidden)
-      (unless hidden
-        (setf (compositor-cursor-restore-visible-p compositor)
-              (compositor-cursor-visible-p compositor)))
-      (setf (compositor-cursor-hidden-by compositor) (cons reason hidden)
-            (compositor-cursor-visible-p compositor) nil)))
-  compositor)
-
-(defun show-cursor (compositor reason)
-  "Stop hiding COMPOSITOR's pointer for REASON, showing it when nothing else hides it.
-
-The value restored is the one HIDE-CURSOR saved, so a session that had no pointer of its
-own before the blank or the lock still has none after it.  Returns COMPOSITOR."
-  (let ((hidden (remove reason (compositor-cursor-hidden-by compositor))))
-    (setf (compositor-cursor-hidden-by compositor) hidden)
-    (when (null hidden)
-      (setf (compositor-cursor-visible-p compositor)
-            (compositor-cursor-restore-visible-p compositor))))
-  compositor)
-
-;;; ---------------------------------------------------------------------------
 ;;; The policy
 ;;; ---------------------------------------------------------------------------
 
 (defun idle-policy-p (compositor)
-  "Whether COMPOSITOR has an idle delay to enforce."
+  "Whether COMPOSITOR has an idle delay to enforce.
+
+A lock timeout, a blank timeout or a cursor hide timeout (D324) all measure from the
+same last-input clock, so any one of them starts the timer; zero is a real delay, so
+the test is truthiness of the stored double-float rather than positivity."
   (or (compositor-idle-timeout compositor)
-      (compositor-idle-blank-timeout compositor)))
+      (compositor-idle-blank-timeout compositor)
+      (compositor-cursor-hide-timeout compositor)))
 
 (defun set-idle-policy (compositor &key timeout blank)
   "Make COMPOSITOR lock after TIMEOUT seconds and blank after BLANK, and return it.
@@ -125,18 +98,65 @@ smaller than TIMEOUT is therefore the useful arrangement."
 ;;; Waking, blanking and locking
 ;;; ---------------------------------------------------------------------------
 
+(defun set-cursor-policy (compositor &key (hardware-cursor t) hide-when-typing
+                                      hide-timeout hide-on-touch)
+  "Set COMPOSITOR's cursor visibility policy and return it.
+
+HARDWARE-CURSOR true (the default) lets a backend cursor plane draw the pointer when
+one exists; NIL hides the plane and paints the pointer in the scene.  HIDE-WHEN-TYPING
+hides the pointer from a key press until pointer input, HIDE-ON-TOUCH hides it when
+touch input arrives until pointer input, and HIDE-TIMEOUT is seconds of no input after
+which the idle clock hides it (NIL for never).  Any reason the new policy turns off is
+shown at once, and a timeout is measured on the same idle clock as a blank or a lock,
+so setting one starts the idle timer on its own without extending an already-running
+clock.  Signals an error for a negative or non-numeric HIDE-TIMEOUT.
+
+Every key resets the whole policy -- the setter is the session's cursor section, not a
+patch -- so a reload that drops an option returns it to its default."
+  (when (and hide-timeout
+             (not (and (realp hide-timeout) (not (minusp hide-timeout)))))
+    (error "the cursor hide timeout must be a non-negative number of seconds or NIL, not ~S"
+           hide-timeout))
+  (let ((timeout (and hide-timeout (coerce hide-timeout 'double-float)))
+        (previously-hardware (compositor-hardware-cursor-p compositor)))
+    (setf (compositor-hardware-cursor-p compositor) (and hardware-cursor t)
+          (compositor-cursor-hide-when-typing-p compositor) (and hide-when-typing t)
+          (compositor-cursor-hide-on-touch-p compositor) (and hide-on-touch t)
+          (compositor-cursor-hide-timeout compositor) timeout)
+    (unless (and hide-when-typing t)
+      (show-cursor compositor :typing))
+    (unless (and hide-on-touch t)
+      (show-cursor compositor :touch))
+    (unless timeout
+      (show-cursor compositor :timeout))
+    (cond
+      ((idle-policy-p compositor)
+       (unless (compositor-idle-since compositor)
+         (setf (compositor-idle-since compositor) (ffi:monotonic-seconds)))
+       (unless (compositor-idle-timer compositor)
+         (start-idle-timer compositor)))
+      (t
+       (stop-idle-timer compositor)
+       (setf (compositor-idle-since compositor) nil)))
+    (when (not (eq previously-hardware (compositor-hardware-cursor-p compositor)))
+      (invalidate-output compositor))
+    compositor))
+
 (defun note-input-activity (compositor)
   "Record that somebody used COMPOSITOR: restart the idle clock and wake the screen.
 
 Called from every injected event, which is the one path a device's input takes, so a
 compositor's own keybindings, a drag and a client's keys all count as use.  A blanked
 screen is woken; a locked one is not, because the lock client owns the screen and its
-wake-up policy is its own.  Either way the clock restarts, and the previous period's
-lock attempt is forgotten so that a later timeout may ask again.  Returns true when the
-screen had been blank, NIL otherwise."
+wake-up policy is its own.  Either way the clock restarts and a cursor hidden by the
+idle timeout is shown, while a typing or touch hide is left for pointer input to clear
+(NOTE-CURSOR-POINTER-USE), so a keystroke that wakes the screen to type does not flash
+the pointer.  The previous period's lock attempt is forgotten so that a later timeout
+may ask again.  Returns true when the screen had been blank, NIL otherwise."
   (setf (compositor-idle-since compositor) (ffi:monotonic-seconds))
   (unless (compositor-locked-p compositor)
     (setf (compositor-idle-lock-requested-p compositor) nil))
+  (show-cursor compositor :timeout)
   (if (compositor-idle-blanked-p compositor)
       (progn (unblank-outputs compositor) t)
       nil))
@@ -244,6 +264,9 @@ usable is a reason to show it."
        (if (compositor-idle-blanked-p compositor) :blanked :active))
       (t
        (let ((elapsed (- now since)))
+         (when (and (compositor-cursor-hide-timeout compositor)
+                    (>= elapsed (compositor-cursor-hide-timeout compositor)))
+           (hide-cursor compositor :timeout))
          (when (and (compositor-idle-blank-timeout compositor)
                     (not (compositor-idle-blanked-p compositor))
                     (>= elapsed (compositor-idle-blank-timeout compositor)))

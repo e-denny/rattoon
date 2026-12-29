@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-29; D323).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-29; D324).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -93,9 +93,14 @@ keys remain refused by name until an effects subsystem exists. Phase 4.4 gained 
 `:block-capture` in D323
 (`docs/adr/0323-window-rule-block-capture-excludes-the-window-from-captures.md`): a window
 rule leaves the window, its popups, sub-surfaces and frame chrome out of screencopy through
-the framework capture-exclusion seam. The remaining Phase 0 decisions
-(`Mod` alias and the scope of later phases) are still open; each slice needs explicit
-selection and design confirmation before implementation.
+the framework capture-exclusion seam. Phase 5.4 gained its cursor visibility and hardware
+cursor keys in D324
+(`docs/adr/0324-cursor-visibility-and-hardware-cursor-policy.md`): `set-cursor` accepts
+`:hardware-cursor`, `:hide-when-typing`, `:hide-on-touch` and `:hide-timeout` (seconds on
+the idle clock), the framework tracks named hide reasons alongside blank and lock, and a
+session can leave the cursor plane hidden so the scene paints the pointer. The remaining
+Phase 0 decisions (`Mod` alias and the scope of later phases) are still open; each slice
+needs explicit selection and design confirmation before implementation.
 
 Sources read:
 
@@ -127,7 +132,7 @@ Rat-toon's current config surface (for reference):
 - `set-keyboard` `:rules :model :layout :variant :options :repeat-rate :repeat-delay`.
 - `set-pointer` `:accel-speed :accel-profile :natural-scroll :focus-follows-mouse
   :focus-delay`; `set-drag-modifier`.
-- `set-cursor` `:size :theme`.
+- `set-cursor` `:size :theme :hardware-cursor :hide-when-typing :hide-timeout :hide-on-touch`.
 - `set-decoration` `:border-width :outer-border-width :outer-border-colour :radius
   :corner-shape :border-active :border-inactive :blur :drag-opacity :opaque-fullscreen
   :shadow-enabled :shadow-blur :shadow-colour :shadow-x :shadow-y
@@ -259,12 +264,12 @@ rattoon does not have yet.
 | `input.focus.follows_mouse_max_scroll` | — | no |
 | `input.focus.hover_raises`, `hover_raise_delay_ms`, `refocus_raises` | rattoon raises on focus/click only | no |
 | `input.cursor.theme`, `size` | `set-cursor` | yes |
-| `input.cursor.hardware_cursor` | framework hardware cursor; no toggle | no |
-| `input.cursor.follows_focus` | — | no |
-| `input.cursor.warp_on_open` | — | no |
-| `input.cursor.hide_when_typing` | — | no |
-| `input.cursor.hide_timeout_ms` | — | no |
-| `input.cursor.hide_on_touch` | — | no |
+| `input.cursor.hardware_cursor` | `set-cursor :hardware-cursor` (D324; nil hides the plane and the scene paints the pointer) | yes |
+| `input.cursor.follows_focus` | — | no; needs a pointer-warp seam |
+| `input.cursor.warp_on_open` | — | no; needs a pointer-warp seam |
+| `input.cursor.hide_when_typing` | `set-cursor :hide-when-typing` (D324; hides until pointer use) | yes |
+| `input.cursor.hide_timeout_ms` | `set-cursor :hide-timeout` (D324; seconds on the idle clock's one-second tick) | yes; naming/unit differs |
+| `input.cursor.hide_on_touch` | `set-cursor :hide-on-touch` (D324; hides until pointer use) | yes |
 | `input.drag_edge_scroll` (`enabled`, `trigger_zone`, `delay_ms`, `max_speed`) | drag supports edge? no config | no |
 | `[hot_corners.<corner>]` (`enabled`, `delay_ms`, `action`) | — | no; feature |
 
@@ -796,8 +801,13 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
    - [ ] Focus modes `:off/:sloppy/:always` replacing/extending the boolean while keeping
      `:focus-follows-mouse` compatible; `:follows-mouse-max-scroll`,
      `:hover-raises`, `:hover-raise-delay-ms`, `:refocus-raises`.
-   - [ ] Cursor `:hardware-cursor`, `:follows-focus`, `:warp-on-open`, `:hide-when-typing`,
-     `:hide-timeout`, `:hide-on-touch`; framework cursor seams largely exist.
+   - [x] Cursor `:hardware-cursor`, `:hide-when-typing`, `:hide-timeout` and
+     `:hide-on-touch` — DONE (D324, verified; ADR 0324): `set-cursor` owns the whole
+     cursor section, the framework tracks `:typing`, `:touch` and `:timeout` hide reasons
+     alongside `:blank` and `:lock`, pointer input clears typing/touch, any input clears
+     the idle timeout, and `:hardware-cursor nil` hides the plane so the scene paints the
+     pointer.
+   - [ ] Cursor `:follows-focus` and `:warp-on-open` need a pointer-warp seam.
 5. [ ] **Pointer behaviours**
    - [ ] `set-input`/`set-pointer` flags: `:middle-click-paste`, `:client-window-drag`,
      `:window-drag-toggle`, `:mod-right-double-click`, `:tiled-edge-resize`,
@@ -890,7 +900,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0323-window-rule-block-capture-excludes-the-window-from-captures.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0324-cursor-visibility-and-hardware-cursor-policy.md`
+   for the Phase 5.4 cursor visibility and hardware cursor keys; `docs/adr/0323-window-rule-block-capture-excludes-the-window-from-captures.md`
    for the Phase 4.4 window `:block-capture` key; `docs/adr/0322-layer-rule-matching-dim-behind-blur-and-capture-protection.md`
    for Phase 4.5 layer rules; `docs/adr/0321-blur-alpha-pinned-cast-target-and-parent-following.md`
    for Phase 4.1–4.3 follow-ups; `docs/adr/0320-window-rule-appearance-keys.md`
@@ -916,14 +927,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D323 and this plan document are
-   committed; at the time of writing D323 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D324 and this plan document are
+   committed; at the time of writing D324 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (`Mod` alias for Phase 6, or the scope of later phases).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D323 is the latest existing number; the next is
-   D324), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D324 is the latest existing number; the next is
+   D325), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -932,8 +943,10 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 Suggested next slices (small, testable, high value):
 
 1. Phase 4.4 still needs its remaining behaviour policies; Phase 5 input/pointer/
-   focus/cursor config-only keys (`:numlock-toggle`, focus/cursor toggles that framework
-   seams already support) are the next config-shaped slices, and Phase 6 key binding
+   focus/cursor config-only keys remain the next config-shaped slices: focus modes and
+   raises (`:follows-mouse-max-scroll`, `:hover-raises`, `:hover-raise-delay-ms`,
+   `:refocus-raises`), cursor warping (`:follows-focus`, `:warp-on-open`), keyboard
+   `:numlock-toggle`/`:track-layout`, and the pointer-device settings; Phase 6 key binding
    model (`:unbind`, `:repeat`, `:cooldown-ms`, `:allow-when-locked`/`inhibited` and the
    table form) is ready to design once the Phase 0 `Mod` alias question is settled.
    Layer-rule effect keys and `:corner-radius` wait on an effects subsystem; Phase 3.1's
