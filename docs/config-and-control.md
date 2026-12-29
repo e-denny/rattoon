@@ -713,7 +713,10 @@ on it, updated on config apply, window map/close, fullscreen entry/exit and work
 switches.  Clients using `wp_tearing_control_v1` mark a surface as suitable for asynchronous
 presentation; a frame is flipped asynchronously when the output's `:tearing` gate (default
 true) allows it, every surface drawn on the output asks for it, and the card advertises the
-async-flip capability, with a refused async flip falling back to a normal one.  `:direct-scanout`
+async-flip capability, with a refused async flip falling back to a normal one.  A focused
+window's `:tearing` rule can request or veto that ask through
+`cf:window-surface-presentation-hint` without rewriting the client's committed hint (D328);
+the output gate still has the final say.  `:direct-scanout`
 NIL turns off VT direct scanout for that output through the framework's
 `cf:output-direct-scanout-allowed-p` gate; the `:tearing` gate is
 `cf:output-tearing-allowed-p`.
@@ -944,7 +947,7 @@ which keeps them distinct from the placement keys of the same names (`:output`,
 (add-window-rule :app-id "mpv" :blur nil :dim-behind 1/2)
 (add-window-rule :app-id "menu-app" :blur-popups t)
 (add-window-rule :app-id "secret-app" :block-capture t)
-(add-window-rule :app-id "game" :allow-shortcuts-inhibit nil)
+(add-window-rule :app-id "game" :allow-shortcuts-inhibit nil :tearing t)
 (add-window-rule :app-id "steam_app_123" :confine-pointer t)
 (add-window-rule :title "Picture-in-Picture" :focus-on-activate nil)
 ```
@@ -1075,14 +1078,23 @@ as `SET-DECORATION`.  The top-level appearance keys sit beside `:opacity`:
   and a reload without the key restores activation honouring (D327).  Rattoon honours
   activation by default, unlike Umbriel's session-wide `focus_on_activate = false`; a
   session-wide setter is not implemented yet.
+- `:tearing` (`t`/`nil`, default unset) controls whether a matching focused window asks
+  for asynchronous presentation.  With `t` its surfaces count as requesting tearing even
+  when the client did not set an async presentation hint; with `nil` they do not tear even
+  when the client asked.  The rule resolves live while the window has keyboard focus
+  (including a focused popup of the window), and an omitted key keeps the client's own
+  `wp_tearing_control_v1` hint.  The output's `:tearing` gate and the rule that every
+  drawn surface asks still apply, so a panel or another synchronised surface keeps the
+  frame synchronous; this is a policy override, not a promise that hardware will accept
+  an async flip (D328).
 
 `:backdrop-effect`, `:border-effect`, `:window-effect` and
 `:border-effect-unfocused` are still refused by name until rattoon has a shader-effect
 subsystem to name.  The remaining behaviour keys in Phase 4.4 (`:background-render`,
-`:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr`, `:tearing` and `:hdr`)
+`:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr` and `:hdr`)
 remain unimplemented; `:block-capture` is implemented in D323,
-`:allow-shortcuts-inhibit` in D325, `:confine-pointer` in D326 and
-`:focus-on-activate` in D327.
+`:allow-shortcuts-inhibit` in D325, `:confine-pointer` in D326,
+`:focus-on-activate` in D327 and `:tearing` in D328.
 
 `:region` sends the window to a named side of a split even when another region has the
 keyboard, and `:output` sends it to another screen -- the region name is then looked up

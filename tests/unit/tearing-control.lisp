@@ -52,8 +52,12 @@
     (ffi:chmod-path (string-right-trim "/" path) #o700)
     path))
 
-(defmacro with-tearing-compositor ((compositor &key (width 64) (height 64)) &body body)
-  "Run BODY with COMPOSITOR bound to a headless compositor on a private socket."
+(defmacro with-tearing-compositor ((compositor &key (width 64) (height 64)
+                                               (class nil)) &body body)
+  "Run BODY with COMPOSITOR bound to a headless compositor on a private socket.
+
+CLASS, when given, is the compositor subclass to instantiate instead of
+CF:COMPOSITOR, which is how a policy test replaces a framework hook."
   (let ((directory (gensym "DIRECTORY")))
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
@@ -61,7 +65,8 @@
             (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height
                                 :display-name "tearing-test-0"
-                                :runtime-dir ,directory)))
+                                :runtime-dir ,directory
+                                :compositor-class ,(or class ''cf:compositor))))
               (unwind-protect (locally ,@body)
                 (srv:close-display (cf:compositor-display ,compositor))))
          (ignore-errors (uiop:delete-directory-tree (pathname ,directory)
@@ -288,6 +293,18 @@
         (ok (cf:output-adaptive-sync-p output)
             "an output can be created with adaptive sync enabled")))))
 
+(defclass tearing-policy-compositor (cf:compositor)
+  ((presentation-hint :initform nil
+                      :accessor tearing-policy-presentation-hint))
+  (:documentation
+   "A compositor whose presentation-hint policy a test can set to :async or :vsync."))
+
+(defmethod cf:window-surface-presentation-hint
+    ((compositor tearing-policy-compositor) surface)
+  "Answer the test policy, else the client's committed hint."
+  (or (tearing-policy-presentation-hint compositor)
+      (call-next-method)))
+
 (deftest a-frame-is-tearable-only-when-every-drawn-surface-asks-for-it
   (with-tearing-compositor (compositor :width 64 :height 64)
     (let* ((display (cf:compositor-display compositor))
@@ -320,4 +337,39 @@
              (cf:render-frame compositor)
              (ok (not (cf:output-frame-tearing-p output))
                  "reverting to vsync takes tearing away again"))
+        (ffi:close-fd socket)))))
+
+(deftest a-compositor-policy-can-request-or-veto-tearing-for-a-window
+  (with-tearing-compositor (compositor :width 64 :height 64
+                                       :class 'tearing-policy-compositor)
+    (let* ((display (cf:compositor-display compositor))
+           (socket (raw-connect display))
+           (output (cf:compositor-primary-output compositor)))
+      (unwind-protect
+           (progn
+             (bind-tearing-client display socket)
+             (create-tearing-control display socket)
+             (map-surface display socket)
+             (cf:render-frame compositor)
+             (ok (not (cf:output-frame-tearing-p output))
+                 "a client that did not ask to tear keeps the frame synchronous")
+             (setf (tearing-policy-presentation-hint compositor) :async)
+             (cf:render-frame compositor)
+             (ok (cf:output-frame-tearing-p output)
+                 "a policy asking for async lets the frame tear")
+             (setf (cf:output-tearing-allowed-p output) nil)
+             (cf:render-frame compositor)
+             (ok (not (cf:output-frame-tearing-p output))
+                 "the output's tearing gate still vetoes the policy")
+             (setf (cf:output-tearing-allowed-p output) t)
+             (set-hint display socket 1)
+             (read-events socket)
+             (setf (tearing-policy-presentation-hint compositor) :vsync)
+             (cf:render-frame compositor)
+             (ok (not (cf:output-frame-tearing-p output))
+                 "a policy vetoing async turns an asking frame synchronous")
+             (setf (tearing-policy-presentation-hint compositor) nil)
+             (cf:render-frame compositor)
+             (ok (cf:output-frame-tearing-p output)
+                 "with no override the client's async hint is honoured"))
         (ffi:close-fd socket)))))

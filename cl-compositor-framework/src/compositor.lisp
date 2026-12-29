@@ -3754,6 +3754,19 @@ both and gets one release and one frame callback, not two."
           (remove-if #'srv:resource-destroyed-p (compositor-surfaces compositor)))
     target))
 
+(defgeneric window-surface-presentation-hint (compositor window-surface)
+  (:documentation
+   "The effective wp_tearing_control_v1 presentation hint for WINDOW-SURFACE.
+
+The default is the hint the client committed through its tearing-control object
+(`:vsync' unless it asked for `:async'), preserving the protocol's per-surface
+opt-in.  RENDER-OUTPUT-FRAME consults this instead of the server accessor so a
+compositor can apply a live per-window policy: rattoon's :tearing window rule
+requests or vetoes tearing while the window has keyboard focus (D328).")
+  (:method ((compositor compositor) window-surface)
+    (declare (ignore compositor))
+    (srv:surface-presentation-hint window-surface)))
+
 (defun render-output-frame (compositor output)
   "Draw OUTPUT's part of the scene into its target; return the surfaces it drew.
 
@@ -3872,13 +3885,17 @@ nothing, which is what the framework itself owns."
         ;; Tearing is allowed only when the configuration has not turned it off for
         ;; this output, the frame is not blank and every surface the output drew asked
         ;; for it; a desktop with one game and a panel stays synchronised because the
-        ;; panel's content is not the game's to tear (D260, D297).
+        ;; panel's content is not the game's to tear (D260, D297).  The question goes
+        ;; through the window policy seam so a focused window rule can ask for or veto
+        ;; tearing without rewriting the client's committed hint (D328).
         (setf (output-frame-tearing-p output)
               (and (output-tearing-allowed-p output)
                    (not blanked)
                    (not (null drawn))
                    (every (lambda (surface)
-                            (eq :async (srv:surface-presentation-hint surface)))
+                            (eq :async
+                                (window-surface-presentation-hint compositor
+                                                                  surface)))
                           drawn)))
         (when renderer (render:end-gpu-timing renderer))
         (setf (compositor-draw-ms compositor)

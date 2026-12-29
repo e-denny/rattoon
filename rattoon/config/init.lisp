@@ -543,7 +543,9 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; resize grab, a client lock and the lock screen suspend it), and
 ;;; :focus-on-activate nil refuses an application's activation request so the window
 ;;; is not focused or revealed (a taskbar's activate still brings it forward; default
-;;; t).  :decoration carries
+;;; t), and :tearing t requests asynchronous presentation while the window has
+;;; keyboard focus (nil vetoes the client's async request; omitted follows the
+;;; client, and the output's :tearing gate still applies).  :decoration carries
 ;;; the rest of
 ;;; the chrome (outer border, shadow, radius, title bar).  The shader-effect keys
 ;;; (:backdrop-effect, :border-effect, :window-effect, :border-effect-unfocused) are
@@ -568,7 +570,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (add-window-rule :app-id "mpv" :blur t :blur-ignore-alpha 0.01)
 ;; (add-window-rule :app-id "secret-app" :block-capture t)
 ;; (add-window-rule :app-id "game" :allow-shortcuts-inhibit nil)
-;; (add-window-rule :app-id "steam_app_123" :confine-pointer t)
+;; (add-window-rule :app-id "steam_app_123" :confine-pointer t :tearing t)
 ;; (add-window-rule :title "Picture-in-Picture" :focus-on-activate nil)
 ;; (add-window-rule :app-id "pin" :pinned t :size '(480 320))
 ;; (add-window-rule :match '(:is-pinned t) :opacity 0.95)

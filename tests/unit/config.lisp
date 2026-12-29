@@ -1378,6 +1378,18 @@
       (ok (eq t (getf (second rules) :focus-on-activate))
           ":focus-on-activate t is stored as a boolean"))))
 
+(deftest window-rule-tearing-validates
+  (with-compositor (compositor)
+    (load-text compositor
+               "(add-window-rule :app-id \"game\" :tearing t)
+(add-window-rule :app-id \"video\" :tearing nil)")
+    (let ((rules (rattoon:compositor-rules compositor)))
+      (ok (eq t (getf (first rules) :tearing))
+          ":tearing t is stored as a boolean")
+      (ok (and (member :tearing (second rules))
+               (null (getf (second rules) :tearing)))
+          "an explicit :tearing nil is kept and distinguishable from absent"))))
+
 (deftest layer-rules-are-kept
   (with-compositor (compositor)
     (load-text compositor

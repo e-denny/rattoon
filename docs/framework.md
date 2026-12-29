@@ -1151,7 +1151,11 @@ from screenshots and recordings (D322, D323).  Activation chooses a window throu
 `window-surface-focus-on-activate-p` (default true): a redeemed xdg-activation token is
 refused when the policy says no, while a taskbar's activate bypasses the policy as a
 direct user command; rattoon's method resolves the window rule's `:focus-on-activate`
-flag live (D327).
+flag live (D327).  Presentation tearing goes through
+`window-surface-presentation-hint` (default the surface's committed
+`wp_tearing_control_v1` hint): `render-output-frame` asks it for every drawn surface,
+so rattoon's method lets a focused window's `:tearing` rule request `:async` or veto it
+with `:vsync` while the output's `:tearing` gate still has the final say (D328).
 
 **keyboard-shortcuts-inhibit** (D280): the server's
 `cl-wayland-server/src/keyboard-shortcuts-inhibit.lisp` implements
@@ -1203,9 +1207,12 @@ sets a `presentation_hint` of `vsync` (0) or `async` (1).  The state machine is
 (`tearing_control_exists`), a double-buffered hint applied at `wl_surface.commit`, and a
 destroy that queues a revert to `vsync` for the next commit rather than changing the
 current hint.  A destroyed surface leaves the object inert and destroyable.  The framework
-reads `surface-presentation-hint` and `output-tearing-allowed-p` when deciding
+reads `window-surface-presentation-hint` (which defaults to the surface's committed
+`surface-presentation-hint`) and `output-tearing-allowed-p` when deciding
 `output-frame-tearing-p`, and a VT backend passes that decision to the DRM flip as
-`:async-p`.  `output-direct-scanout-allowed-p` gates `vt-direct-scanout-decision` with the
+`:async-p`.  A compositor can specialise the hint generic to apply a live per-window
+policy; rattoon's `:tearing` window rule resolves for the focused window and its popups
+or subsurfaces (D328).  `output-direct-scanout-allowed-p` gates `vt-direct-scanout-decision` with the
 `:disabled` refusal reason (D297).  Whether the card accepts an
 asynchronous flip is queried from `DRM_CAP_ASYNC_PAGE_FLIP` (legacy) or
 `DRM_CAP_ATOMIC_ASYNC_PAGE_FLIP` (atomic); a refused async flip falls back to a normal

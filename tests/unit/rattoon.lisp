@@ -9382,6 +9382,35 @@ would have committed."
         (ok (cf:window-surface-focus-on-activate-p compositor popup)
             "a reload without the rule restores the default")))))
 
+(deftest window-rule-tearing-controls-presentation-hint
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(add-window-rule :app-id \"game\" :tearing t)")
+    (multiple-value-bind (game) (fake-window compositor :app-id "game")
+      (multiple-value-bind (other) (fake-window compositor :app-id "other")
+        (setf (srv:surface-presentation-hint game) :vsync
+              (srv:surface-presentation-hint other) :vsync)
+        (cf:focus-surface compositor game)
+        (ok (eq :async (cf:window-surface-presentation-hint compositor game))
+            "a focused window's :tearing t requests async presentation")
+        (multiple-value-bind (popup) (fake-popup compositor game)
+          (ok (eq :async (cf:window-surface-presentation-hint compositor popup))
+              "a popup of the focused window uses the same rule"))
+        (ok (eq :vsync (cf:window-surface-presentation-hint compositor other))
+            "an unfocused window keeps the client's hint")
+        (apply-rule-config compositor
+                           "(add-window-rule :app-id \"game\" :tearing nil)")
+        (setf (srv:surface-presentation-hint game) :async)
+        (ok (eq :vsync (cf:window-surface-presentation-hint compositor game))
+            "a focused window's :tearing nil vetoes the client's async request")
+        (cf:focus-surface compositor other)
+        (ok (eq :async (cf:window-surface-presentation-hint compositor game))
+            "the veto only applies while the window has keyboard focus")
+        (apply-rule-config compositor "")
+        (cf:focus-surface compositor game)
+        (ok (eq :async (cf:window-surface-presentation-hint compositor game))
+            "a reload without the rule restores the client's hint")))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing the display
 ;;;

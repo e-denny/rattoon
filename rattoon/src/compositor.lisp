@@ -2705,6 +2705,35 @@ whether the window's live inhibitor is honoured without destroying it (D325)."
         (and (getf rule :allow-shortcuts-inhibit) t)
         t)))
 
+(defmethod cf:window-surface-presentation-hint
+    ((compositor rattoon-compositor) (surface cf:cf-surface))
+  "The presentation hint for SURFACE, with a focused window's :TEARING rule applied.
+
+A matching rule's :TEARING true asks for asynchronous presentation while the window
+has keyboard focus, and an explicit NIL vetoes a client's own async request for that
+window.  A window whose rule omits the key, is not focused or is not a toplevel keeps
+the client's committed hint.  The rule resolves live, so a selector change or a
+reload changes the next frame, and the output's own :TEARING gate still has the final
+say in the framework (D328)."
+  (labels ((rule-window (candidate)
+             (loop with current = candidate
+                   while current
+                   do (let ((window (surface-rule-window current)))
+                        (when window (return window)))
+                      (let* ((subsurface (srv:surface-subsurface current))
+                             (parent (and subsurface
+                                          (srv:subsurface-parent subsurface))))
+                        (setf current parent)))))
+    (let* ((window (rule-window surface))
+           (seat (cf:compositor-seat compositor))
+           (focused (and seat (srv:seat-keyboard-focus seat)))
+           (focused-window (and focused (rule-window focused)))
+           (rule (and window (matching-rule window compositor))))
+      (if (and window focused-window (eq window focused-window)
+               rule (option-present-p rule :tearing))
+          (if (getf rule :tearing) :async :vsync)
+          (call-next-method)))))
+
 (defmethod cf:window-surface-focus-on-activate-p
     ((compositor rattoon-compositor) (surface cf:cf-surface))
   "Whether a matching window rule lets an activation request focus and reveal this window.
@@ -4239,7 +4268,9 @@ selectors -- and placement keys :output, :region, :workspace, :float, :size,
 and recordings while the screen still shows them), :allow-shortcuts-inhibit nil (do not
 honour this window's keyboard-shortcuts inhibitor, default t), :confine-pointer t
 (keep the pointer inside the window while it has keyboard focus), :focus-on-activate
-nil (do not let an activation request focus and reveal the window; default t) and
+nil (do not let an activation request focus and reveal the window; default t),
+:tearing t (ask for asynchronous presentation while the window has keyboard focus;
+nil vetoes the client's async request) and
 :reapply; every other key is a layout option.  Rules are tried in the order they were added and the first match wins, so a
 specific rule belongs above a general one.  A rule with :reapply t re-applies its
 placement keys to windows already on screen now.  A :pinned t window opens floating and
@@ -4253,7 +4284,7 @@ subsystem exists (D320, D323).
     (add-window-rule :match '(:layout :scrolling :is-focused t) :opacity 0.8)
     (add-window-rule :app-id \"mpv\" :blur nil :dim-behind 1/2)
     (add-window-rule :app-id \"secret\" :block-capture t)
-    (add-window-rule :app-id \"game\" :confine-pointer t)
+    (add-window-rule :app-id \"game\" :confine-pointer t :tearing t)
     (add-window-rule :title \"Picture-in-Picture\" :focus-on-activate nil)"
   (let* ((compositor (config-compositor))
          (normalized (normalize-window-rule-options options))

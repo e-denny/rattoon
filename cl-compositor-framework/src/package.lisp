@@ -2001,6 +2001,7 @@ have reported.")
    #:window-surface-allow-shortcuts-inhibit-p
    #:window-surface-confinement-rect
    #:window-surface-focus-on-activate-p
+   #:window-surface-presentation-hint
    #:surface-capture-nodes
    #:usable-area-changed
    #:compositor-usable-area
@@ -2549,6 +2550,7 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:window-surface-allow-shortcuts-inhibit-p
                 #:window-surface-confinement-rect
                 #:window-surface-focus-on-activate-p
+                #:window-surface-presentation-hint
                 #:surface-capture-nodes
                 #:usable-area-changed
                 #:compositor-usable-area
@@ -2915,6 +2917,7 @@ defines it.")
    #:window-surface-allow-shortcuts-inhibit-p
    #:window-surface-confinement-rect
    #:window-surface-focus-on-activate-p
+   #:window-surface-presentation-hint
    #:surface-capture-nodes
    #:usable-area-changed
    #:compositor-usable-area
