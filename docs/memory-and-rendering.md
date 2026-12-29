@@ -291,7 +291,8 @@ the ordinary sRGB frame takes the old path.
   being drawn into.  A target also remembers its renderer, so a session with two
   renderers cannot mix them by accident.
 - **A capture with block-capture nodes** renders a scratch target with a capture draw list
-  that leaves the marked nodes out, so the visible target is never disturbed (D322).
+  that leaves the marked nodes out, so the visible target is never disturbed; `surface-capture-nodes`
+  lets a window's frame chrome be marked alongside its client node (D322, D323).
 - **`target-octets-copy` is the readback** — for screenshots, thumbnails and tests, never
   on the render path.  The pixman renderer's output is the definition of correct, which
   is why golden-image tests compare against it rather than against a checked-in PNG.

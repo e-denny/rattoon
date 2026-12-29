@@ -1251,11 +1251,11 @@
     (load-text compositor
                "(add-window-rule :app-id \"demo\"
   :blur t :blur-popups t :blur-client-requests nil :blur-ignore-alpha 0.4
-  :blur-optimized nil :dim-behind 1/2
+  :blur-optimized nil :dim-behind 1/2 :block-capture t
   :decoration '(:outer-border-width 3 :shadow-enabled t :shadow-blur 12
                 :shadow-colour \"#102030\" :radius 8 :blur 14
                 :bar :never :buttons (:close) :button-glyph :always))
-(add-window-rule :app-id \"other\" :blur nil :dim-behind 0)")
+(add-window-rule :app-id \"other\" :blur nil :dim-behind 0 :block-capture nil)")
     (let* ((rule (first (rattoon:compositor-rules compositor)))
            (other (second (rattoon:compositor-rules compositor)))
            (decoration (getf rule :decoration)))
@@ -1271,6 +1271,11 @@
           ":blur-ignore-alpha is an alpha threshold from 0 to 1")
       (ok (= 0.5d0 (getf rule :dim-behind))
           "a dim-behind fraction is kept as a real")
+      (ok (eq t (getf rule :block-capture))
+          ":block-capture t is kept")
+      (ok (and (member :block-capture other)
+               (null (getf other :block-capture)))
+          "an explicit :block-capture nil is kept and distinguishable from absent")
       (ok (= 3 (getf decoration :outer-border-width)))
       (ok (eq t (getf decoration :shadow-enabled)))
       (ok (= 12 (getf decoration :shadow-blur)))

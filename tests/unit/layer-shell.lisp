@@ -966,6 +966,66 @@ the scene node."
   (declare (ignore compositor layer-surface))
   t)
 
+(defclass blocking-window-compositor (cf:compositor) ())
+
+(defmethod cf:window-surface-block-capture-p ((compositor blocking-window-compositor)
+                                              surface)
+  (declare (ignore compositor surface))
+  t)
+
+(defun fake-toplevel-surface (compositor)
+  "A mapped toplevel surface in COMPOSITOR, for a capture-policy test.
+
+The recording classes answer the configure the placement may send; the surface has a
+scene node and a toplevel role, which is all the window capture policy reads."
+  (let* ((display (cf:compositor-display compositor))
+         (client (make-instance 'srv:client :id 95 :display display :fd -1))
+         (surface (make-instance 'cf:cf-surface :client client
+                                 :id (incf *fake-id*) :interface nil :version 1))
+         (shell (make-instance 'recording-xdg-surface
+                               :client client :id (incf *fake-id*)
+                               :interface nil :version 1))
+         (toplevel (make-instance 'recording-toplevel
+                                  :client client :id (incf *fake-id*)
+                                  :interface :toplevel :version 1)))
+    (setf (srv:xdg-surface-role shell) toplevel
+          (srv:xdg-surface-role-name shell) :toplevel
+          (srv:xdg-toplevel-shell-surface toplevel) shell
+          (srv:xdg-surface-surface shell) surface
+          (srv:surface-shell-surface surface) shell)
+    (add-test-node compositor surface)
+    surface))
+
+(deftest a-window-surface-policy-blocks-capture
+  (with-layer-compositor (compositor :width 800 :height 600
+                                     :class 'blocking-window-compositor)
+    (let* ((surface (fake-toplevel-surface compositor))
+           (node (cf:surface-scene-node surface)))
+      (cf:arrange-layer-surfaces compositor)
+      (ok (scene:node-capture-excluded-p node)
+          "a window the policy marks is capture-excluded")
+      (let* ((client (srv::resource-client surface))
+             (parent-shell (srv:surface-shell-surface surface))
+             (popup-shell (make-instance 'srv:xdg-surface
+                                         :client client :id (incf *fake-id*)
+                                         :interface nil :version 1))
+             (popup (make-instance 'srv:xdg-popup
+                                   :client client :id (incf *fake-id*)
+                                   :interface nil :version 1))
+             (popup-surface (make-instance 'cf:cf-surface
+                                           :client client :id (incf *fake-id*)
+                                           :interface nil :version 1)))
+        (setf (srv:xdg-surface-role-name popup-shell) :popup
+              (srv:xdg-surface-role popup-shell) popup
+              (srv:xdg-surface-surface popup-shell) popup-surface
+              (srv:xdg-popup-shell-surface popup) popup-shell
+              (srv:xdg-popup-parent popup) parent-shell
+              (srv:surface-shell-surface popup-surface) popup-shell)
+        (add-test-node compositor popup-surface)
+        (cf:arrange-layer-surfaces compositor)
+        (ok (scene:node-capture-excluded-p (cf:surface-scene-node popup-surface))
+            "and a popup of that window inherits the exclusion")))))
+
 (deftest a-layer-surface-policy-dims-below-and-blocks-capture
   (with-layer-compositor (compositor :width 1000 :height 600
                                      :class 'dimming-layer-compositor)

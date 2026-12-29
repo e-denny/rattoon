@@ -9239,6 +9239,68 @@ would have committed."
         (ok (= #xFF00FF00 (octets-pixel octets stride 100 50))
             "a reload without the rule restores the capture")))))
 
+(deftest window-rule-block-capture-hides-the-window-from-captures-only
+  (with-rattoon (compositor :width 200 :height 100 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-gaps :width 0 :margin 0)
+(set-blur :enabled nil)
+(set-decoration :border-width 0 :bar :never)")
+    (multiple-value-bind (surface node)
+        (fake-window compositor :app-id "secret" :width 200 :height 100)
+      (declare (ignore node))
+      (setf (cf:compositor-surfaces compositor)
+            (append (cf:compositor-surfaces compositor) (list surface)))
+      (let ((buffer (srv:surface-current-buffer surface))
+            (output (make-instance 'cf:cf-output :client nil :id 777
+                                                :interface nil :version 1
+                                                :compositor compositor
+                                                :state (rattoon:output-framework
+                                                        (rattoon:focused-output compositor)))))
+        (fill-mapped-buffer-rect buffer 0 0 200 100 #xFF00FF00)
+        (rattoon:apply-layout compositor)
+        (cf:render-frame compositor)
+        (ok (= #xFF00FF00 (cf:frame-pixel compositor 100 50))
+            "the window is visible on screen")
+        (multiple-value-bind (octets width height stride)
+            (srv:screencopy-frame-octets output)
+          (declare (ignore width height))
+          (ok (= #xFF00FF00 (octets-pixel octets stride 100 50))
+              "and in a capture when no rule blocks it"))
+        (apply-rule-config compositor
+                           "(set-gaps :width 0 :margin 0)
+(set-blur :enabled nil)
+(set-decoration :border-width 0 :bar :never)
+(add-window-rule :app-id \"secret\" :block-capture t)")
+        (rattoon:apply-layout compositor)
+        (cf:render-frame compositor)
+        (ok (= #xFF00FF00 (cf:frame-pixel compositor 100 50))
+            "with :block-capture the screen still shows the window")
+        (ok (scene:node-capture-excluded-p (cf:surface-scene-node surface))
+            "the window node is marked capture-excluded")
+        (multiple-value-bind (octets width height stride)
+            (srv:screencopy-frame-octets output)
+          (declare (ignore width height))
+          (ok (= #xFF000000 (octets-pixel octets stride 100 50))
+              "but a capture shows what is underneath"))
+        (multiple-value-bind (popup-surface popup-node)
+            (fake-popup compositor surface)
+          (setf (cf:compositor-surfaces compositor)
+                (append (cf:compositor-surfaces compositor) (list popup-surface)))
+          (cf:arrange-layer-surfaces compositor)
+          (ok (scene:node-capture-excluded-p popup-node)
+              "and the window's popup inherits the exclusion"))
+        (apply-rule-config compositor
+                           "(set-gaps :width 0 :margin 0)
+(set-blur :enabled nil)
+(set-decoration :border-width 0 :bar :never)")
+        (rattoon:apply-layout compositor)
+        (cf:render-frame compositor)
+        (multiple-value-bind (octets width height stride)
+            (srv:screencopy-frame-octets output)
+          (declare (ignore width height))
+          (ok (= #xFF00FF00 (octets-pixel octets stride 100 50))
+              "a reload without the rule restores the capture"))))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing the display
 ;;;

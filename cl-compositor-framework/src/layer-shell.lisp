@@ -235,6 +235,31 @@ screen still shows them (D322).")
     (declare (ignore compositor layer-surface))
     nil))
 
+(defgeneric window-surface-block-capture-p (compositor window-surface)
+  (:documentation
+   "Whether COMPOSITOR leaves WINDOW-SURFACE out of screenshots and recordings.
+
+The default is NIL.  A compositor that configures windows by rule answers with its
+rule's `:block-capture` flag; capture exclusion is propagated to the window's
+sub-surfaces and popups, and a capture draw list skips the marked nodes while the
+screen still shows them.  A layer surface answers LAYER-SURFACE-BLOCK-CAPTURE-P
+instead (D323).")
+  (:method ((compositor compositor) window-surface)
+    (declare (ignore compositor window-surface))
+    nil))
+
+(defgeneric surface-capture-nodes (compositor surface)
+  (:documentation
+   "The scene nodes that make up SURFACE for capture exclusion.
+
+The default is the surface's own scene node.  A compositor that draws chrome for a
+window returns the frame's decoration nodes as well, so `:block-capture` removes the
+whole window from a capture, not just the client's pixels (D323).")
+  (:method ((compositor compositor) surface)
+    (declare (ignore compositor))
+    (let ((node (surface-scene-node surface)))
+      (if node (list node) nil))))
+
 (defgeneric usable-area-changed (compositor output x y width height)
   (:documentation
    "OUTPUT's usable area -- the rectangle its exclusive zones leave -- is now X, Y,
@@ -343,16 +368,20 @@ zero, hidden or unmapped removes the rect (D322)."
   nil)
 
 (defun surface-capture-excluded-p (compositor surface &optional (depth 0))
-  "Whether SURFACE is excluded from capture in COMPOSITOR under a layer rule.
+  "Whether SURFACE is excluded from capture in COMPOSITOR under a layer or window rule.
 
-A layer surface asks LAYER-SURFACE-BLOCK-CAPTURE-P; a sub-surface inherits its
-parent's answer; a popup inherits the layer surface at the far end of its popup
-parent chain.  A window popup has no layer ancestor and is never excluded here."
-  (when (< depth 32)
+A layer surface asks LAYER-SURFACE-BLOCK-CAPTURE-P; a toplevel asks
+WINDOW-SURFACE-BLOCK-CAPTURE-P; a sub-surface inherits its parent's answer; a popup
+inherits the surface at the far end of its parent chain -- a layer surface through
+XDG-POPUP-LAYER-PARENT or a window through XDG-POPUP-TOPLEVEL (D323).  A detached
+sub-surface whose parent is gone, or a NIL surface, answers NIL."
+  (when (and surface (< depth 32))
     (let ((shell (srv:surface-shell-surface surface)))
       (cond
         ((typep shell 'srv:zwlr-layer-surface-v1)
          (and (layer-surface-block-capture-p compositor shell) t))
+        ((and shell (eq :toplevel (srv:xdg-surface-role-name shell)))
+         (and (window-surface-block-capture-p compositor surface) t))
         ((srv:surface-subsurface surface)
          (let ((subsurface (srv:surface-subsurface surface)))
            (surface-capture-excluded-p
@@ -361,19 +390,28 @@ parent chain.  A window popup has no layer ancestor and is never excluded here."
          (let ((role (and shell (srv:xdg-surface-role shell))))
            (when (typep role 'srv:xdg-popup)
              (let ((layer (popup-layer-surface role)))
-               (and layer (layer-surface-block-capture-p compositor layer) t)))))))))
+               (if layer
+                   (and (layer-surface-block-capture-p compositor layer) t)
+                   (let* ((toplevel (srv:xdg-popup-toplevel role))
+                          (toplevel-shell
+                            (and toplevel (srv:xdg-toplevel-shell-surface toplevel)))
+                          (window (and toplevel-shell
+                                       (srv:xdg-surface-surface toplevel-shell))))
+                     (and window
+                          (window-surface-block-capture-p compositor window) t)))))))))))
 
 (defun sync-capture-exclusions (compositor)
-  "Refresh every surface node's capture-exclusion flag from COMPOSITOR's layer rules.
+  "Refresh every surface node's capture-exclusion flag from COMPOSITOR's rules.
 
 Called by the arrangement and before every frame, so a rule change, a mapped popup
-or a sub-surface added later gets the same answer as its layer surface (D322)."
+or a sub-surface added later gets the same answer as its layer or window surface.
+Each surface's nodes come from SURFACE-CAPTURE-NODES, which includes a window's
+frame chrome when its compositor draws any (D322, D323)."
   (when (typep compositor 'compositor)
     (dolist (surface (compositor-surfaces compositor))
-      (let ((node (surface-scene-node surface)))
-        (when node
-          (setf (scene:node-capture-excluded-p node)
-                (and (surface-capture-excluded-p compositor surface) t))))))
+      (let ((excluded (and (surface-capture-excluded-p compositor surface) t)))
+        (dolist (node (surface-capture-nodes compositor surface))
+          (setf (scene:node-capture-excluded-p node) excluded)))))
   compositor)
 
 (defun arrange-layer-surfaces (compositor)

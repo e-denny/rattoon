@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-29; D322).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-29; D323).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -89,8 +89,11 @@ its output), the `:blur`, `:blur-popups`, `:blur-ignore-alpha` and `:blur-optimi
 keys, and `:block-capture` (leave the layer and its descendants out of screencopy by
 rendering a scratch capture pass); `:exclusive` now honours `nil`/`:ignore` as documented
 and `:client`/`t` as honouring, and first-match-wins is preserved. The four shader-effect
-keys remain refused by name until an effects subsystem exists. The remaining Phase 0
-decisions
+keys remain refused by name until an effects subsystem exists. Phase 4.4 gained window
+`:block-capture` in D323
+(`docs/adr/0323-window-rule-block-capture-excludes-the-window-from-captures.md`): a window
+rule leaves the window, its popups, sub-surfaces and frame chrome out of screencopy through
+the framework capture-exclusion seam. The remaining Phase 0 decisions
 (`Mod` alias and the scope of later phases) are still open; each slice needs explicit
 selection and design confirmation before implementation.
 
@@ -324,7 +327,7 @@ rattoon does not have yet.
 | placement: `default_output`, `default_workspace`, `default_scratchpad`, `default_floating`, `default_floating_size` (fractions), `default_floating_size_px`, `default_position` + anchors, `default_scrolling_extent`, `_px`, `default_scrolling_column`, `_order`, `default_column_display`, `default_fullscreen`, `default_maximize`, `default_maximize_to_edges`, `default_focused`, `default_pinned`, `attach_to_parent` | `:output :region :workspace :float :size :size-fraction :position :scrolling-* :column-display :fullscreen :maximize :maximize-to-edges :focused :pinned :attach-to-parent :reapply :layout` | partial/yes (D319, D321); no named scratchpads (`default_scratchpad`), modal/Xwayland attachment still not distinguished, scrolling extent accepts 0.1..4 in the scrolling layout |
 | appearance: `opacity` | `:opacity` | yes |
 | appearance: `blur`, `blur_popups`, `blur_client_requests`, `blur_ignore_alpha`, `blur_optimized`, `dim_behind`, border/corner/shadow/title-bar keys, `backdrop_effect`, `border_effect`, `window_effect`, `border_effect_unfocused` | `:opacity`; `:decoration` plist covers border/outer border/radius/corner shape/shadow/colours/blur radius/title-bar/tab-bar/button overrides; top-level `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha` (0..1, default 0), `:blur-optimized`, `:dim-behind` (D320, D321); effect keys refused by name | yes except effect keys (no effects subsystem yet); `:blur-ignore-alpha` default 0 vs Umbriel 0.4 |
-| behaviour: `confine_pointer`, `allow_shortcuts_inhibit`, `background_render`, `block_capture`, `focus_on_activate`, `windowed_fullscreen`, `touchpad_scroll_factor`, `vrr`, `tearing`, `hdr` | none | feature; no config keys |
+| behaviour: `confine_pointer`, `allow_shortcuts_inhibit`, `background_render`, `block_capture`, `focus_on_activate`, `windowed_fullscreen`, `touchpad_scroll_factor`, `vrr`, `tearing`, `hdr` | `:block-capture` leaves the window, its descendants and rattoon's frame chrome out of screencopy while visible (D323); the rest have no config keys | partial/feature; `:block-capture` exists, the others still need their underlying policy |
 | rule combination | first match wins; later rules never override | deliberate difference from Umbriel's accumulate/later-wins, settled in D319 |
 | `[[layer_rule]] match.namespace` regex/array, `match.layer`, `match.at_startup` | `:namespace` exact/regex/array, `:match` plist with `:namespace`/`:layer`/`:output`/`:at-startup`; `:layer` top-level is the action override | yes (D322); rattoon keeps first-match-wins unlike Umbriel's accumulation |
 | layer rule `dim_behind`, `blur`, `blur_popups`, `blur_ignore_alpha`, `blur_optimized`, `block_capture` | `:dim-behind`, `:blur`, `:blur-popups`, `:blur-ignore-alpha`, `:blur-optimized`, `:block-capture` (D322); `:match` with `:namespace` regex/array, `:layer`, `:output`, `:at-startup`; first-match-wins | yes except effect keys and corner radius (D322) |
@@ -744,8 +747,11 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
    - [ ] `:backdrop-effect`, `:border-effect`, `:window-effect` and
      `:border-effect-unfocused` refused by name until the effects subsystem exists.
 4. [ ] **Behaviour keys**
-   - [ ] Add each only with its behaviour implementation: `:confine-pointer`,
-     `:allow-shortcuts-inhibit`, `:background-render`, `:block-capture`,
+   - [x] `:block-capture` — DONE (D323, verified; ADR 0323): leaves the window, its
+     sub-surfaces, popups and frame chrome out of screencopy through the shared
+     capture-exclusion seam while the screen still shows it.
+   - [ ] Add each remaining key only with its behaviour implementation:
+     `:confine-pointer`, `:allow-shortcuts-inhibit`, `:background-render`,
      `:focus-on-activate`, `:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr`,
      `:tearing`, `:hdr`. Split into small slices; output VRR/tearing policy exists after
      Phase 1.
@@ -884,7 +890,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0322-layer-rule-matching-dim-behind-blur-and-capture-protection.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0323-window-rule-block-capture-excludes-the-window-from-captures.md`
+   for the Phase 4.4 window `:block-capture` key; `docs/adr/0322-layer-rule-matching-dim-behind-blur-and-capture-protection.md`
    for Phase 4.5 layer rules; `docs/adr/0321-blur-alpha-pinned-cast-target-and-parent-following.md`
    for Phase 4.1–4.3 follow-ups; `docs/adr/0320-window-rule-appearance-keys.md`
    for Phase 4.3 window rule appearance keys; `docs/adr/0319-window-rule-matching-and-placement-keys.md`
@@ -909,14 +916,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D322 and this plan document are
-   committed; at the time of writing D322 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D323 and this plan document are
+   committed; at the time of writing D323 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (`Mod` alias for Phase 6, or the scope of later phases).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D322 is the latest existing number; the next is
-   D323), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D323 is the latest existing number; the next is
+   D324), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -924,7 +931,7 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 4.4 behaviour keys need their underlying policy first; Phase 5 input/pointer/
+1. Phase 4.4 still needs its remaining behaviour policies; Phase 5 input/pointer/
    focus/cursor config-only keys (`:numlock-toggle`, focus/cursor toggles that framework
    seams already support) are the next config-shaped slices, and Phase 6 key binding
    model (`:unbind`, `:repeat`, `:cooldown-ms`, `:allow-when-locked`/`inhibited` and the

@@ -930,6 +930,7 @@ which keeps them distinct from the placement keys of the same names (`:output`,
 (add-window-rule :match '(:is-focused t) :opacity 0.9)
 (add-window-rule :app-id "mpv" :blur nil :dim-behind 1/2)
 (add-window-rule :app-id "menu-app" :blur-popups t)
+(add-window-rule :app-id "secret-app" :block-capture t)
 ```
 
 A string matcher compares the value exactly, case-insensitively for `:app-id`, `:title`
@@ -1030,10 +1031,19 @@ as `SET-DECORATION`.  The top-level appearance keys sit beside `:opacity`:
   shade takes no pointer input and is hidden in the overview; it is not part of the
   frame's visual nodes, so window opacity, drag opacity and move/scale transitions do
   not fade or stretch it.
+- `:block-capture t` leaves the window, its sub-surfaces, its popups and the frame
+  chrome rattoon draws for it (background, border, title, tabs, buttons, shadow and dim
+  shade) out of `wlr_screencopy` screenshots and recordings while the screen still shows
+  the window.  Captures render a scratch pass without the marked nodes, so what is
+  underneath shows through; the rule resolves live like the other appearance keys, and a
+  reload without it restores the window to captures (D323).
 
 `:backdrop-effect`, `:border-effect`, `:window-effect` and
 `:border-effect-unfocused` are still refused by name until rattoon has a shader-effect
-subsystem to name; `:blur-ignore-alpha` is implemented in D321.
+subsystem to name.  The behaviour keys in Phase 4.4 (`:confine-pointer`,
+`:allow-shortcuts-inhibit`, `:background-render`, `:focus-on-activate`,
+`:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr`, `:tearing` and `:hdr`)
+remain unimplemented; `:block-capture` is implemented in D323.
 
 `:region` sends the window to a named side of a split even when another region has the
 keyboard, and `:output` sends it to another screen -- the region name is then looked up
@@ -1096,9 +1106,11 @@ Selectors aside, the keys are:
   `ADD-LAYER-RULE` and reach `--check-config`; reload resets all rules.
 
 The policy answers are framework generics (`effective-layer`, `effective-exclusive-zone`,
-`layer-surface-hidden-p`, `layer-surface-dim-behind`, `layer-surface-block-capture-p`)
-that the usable area, the placement, the arrangement, the blur sync and the capture path
-all read, so a hidden or dimmed bar's pixels and its reserved space change together.
+`layer-surface-hidden-p`, `layer-surface-dim-behind`, `layer-surface-block-capture-p`,
+`window-surface-block-capture-p` and `surface-capture-nodes`) that the usable area, the
+placement, the arrangement, the blur sync and the capture path all read, so a hidden,
+dimmed or capture-excluded surface's pixels, chrome and reserved space change together
+(D322, D323).
 
 **A bar's exclusive zone shrinks the layout.**  An `exclusive` layer surface anchored to an
 edge reserves that edge, and this compositor's region tree is rebuilt around the area that

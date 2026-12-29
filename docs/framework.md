@@ -1130,10 +1130,13 @@ answer: a zero size means "compositor assigns it", and only the compositor knows
 A layer rule consumer uses the five policy generics: `effective-layer`,
 `effective-exclusive-zone`, `layer-surface-hidden-p`, `layer-surface-dim-behind` (a black rect
 with that alpha beneath the layer node, sized to its output) and
-`layer-surface-block-capture-p`.  Capture exclusion is refreshed from the layer surface to its
-sub-surfaces and popups, marked on the scene nodes, and `wlr_screencopy` renders a scratch pass
-with `SCENE-DRAW-LIST :EXCLUDE-CAPTURE T` when any node is marked, so a block-capture layer is
-visible on screen but absent from screenshots and recordings (D322).
+`layer-surface-block-capture-p`.  A window policy adds `window-surface-block-capture-p` (the
+toplevel surface's answer) and `surface-capture-nodes` (the nodes a capture drops for an
+excluded surface; rattoon includes the frame chrome alongside the client node, D323).  Capture
+exclusion is refreshed from the surface to its sub-surfaces and popups, marked on the scene
+nodes, and `wlr_screencopy` renders a scratch pass with `SCENE-DRAW-LIST :EXCLUDE-CAPTURE T`
+when any node is marked, so a block-capture layer or window is visible on screen but absent
+from screenshots and recordings (D322, D323).
 
 **keyboard-shortcuts-inhibit** (D280): the server's
 `cl-wayland-server/src/keyboard-shortcuts-inhibit.lisp` implements

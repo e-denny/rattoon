@@ -1992,6 +1992,8 @@ have reported.")
    #:layer-surface-hidden-p
    #:layer-surface-dim-behind
    #:layer-surface-block-capture-p
+   #:window-surface-block-capture-p
+   #:surface-capture-nodes
    #:usable-area-changed
    #:compositor-usable-area
    #:layer-surface-placement
@@ -2530,6 +2532,8 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:layer-surface-hidden-p
                 #:layer-surface-dim-behind
                 #:layer-surface-block-capture-p
+                #:window-surface-block-capture-p
+                #:surface-capture-nodes
                 #:usable-area-changed
                 #:compositor-usable-area
                 #:layer-surface-placement
@@ -2886,6 +2890,8 @@ defines it.")
    #:layer-surface-hidden-p
    #:layer-surface-dim-behind
    #:layer-surface-block-capture-p
+   #:window-surface-block-capture-p
+   #:surface-capture-nodes
    #:usable-area-changed
    #:compositor-usable-area
    #:layer-surface-placement

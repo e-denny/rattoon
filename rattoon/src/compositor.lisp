@@ -2680,6 +2680,32 @@ rule wins -- unlike Umbriel, whose layer rules accumulate."
     (and rule (option-present-p rule :block-capture)
          (getf rule :block-capture) t)))
 
+(defmethod cf:window-surface-block-capture-p ((compositor rattoon-compositor)
+                                              (surface cf:cf-surface))
+  "Whether a window rule leaves this window out of captures.
+
+The rule is resolved live, as the appearance keys are, so a rule whose selectors
+depend on focus, pinning or the configuration reload updates the window's
+capture-exclusion mark on the next frame (D323)."
+  (let ((rule (matching-rule surface compositor)))
+    (and rule (option-present-p rule :block-capture)
+         (getf rule :block-capture) t)))
+
+(defmethod cf:surface-capture-nodes ((compositor rattoon-compositor)
+                                     (surface cf:cf-surface))
+  "The scene nodes a capture drops when SURFACE is excluded.
+
+A window is its client node plus the frame chrome rattoon draws for it, because the
+background, border, title and buttons are separate scene nodes and leaving them in a
+capture would outline a window that is meant to be gone.  A popup or sub-surface has
+only its own node here; both inherit the exclusion from the surface or window they
+belong to (D323)."
+  (let ((node (cf:surface-scene-node surface)))
+    (append (and node (list node))
+            (let ((frame (and (surface-toplevel surface)
+                              (window-frame surface compositor))))
+              (and frame (frame-decoration-node-list frame))))))
+
 (defun model-output-for (compositor framework-output)
   "COMPOSITOR's model output for the framework output FRAMEWORK-OUTPUT, or NIL."
   (find framework-output (compositor-outputs compositor)
@@ -4157,18 +4183,21 @@ selectors -- and placement keys :output, :region, :workspace, :float, :size,
 :scrolling-extent-px, :scrolling-column, :scrolling-column-order and
 :column-display; appearance keys :opacity, :decoration, :blur, :blur-popups,
 :blur-client-requests, :blur-ignore-alpha (0 to 1), :blur-optimized and :dim-behind;
-and :reapply; every other key is a layout option.  Rules are tried in the order they
-were added and the first match wins, so a specific rule belongs above a general one.
-A rule with :reapply t re-applies its placement keys to windows already on screen now.
-A :pinned t window opens floating and pinned above normal windows; a child whose rule
-sets :attach-to-parent t follows later moves of its parent.  The shader-effect keys
-(:backdrop-effect, :border-effect, :window-effect, :border-effect-unfocused) are
-refused by name until the effects subsystem exists (D320).
+:block-capture t (leave the window, its sub-surfaces and its popups out of screenshots
+and recordings while the screen still shows them) and :reapply; every other key is a
+layout option.  Rules are tried in the order they were added and the first match wins, so a
+specific rule belongs above a general one.  A rule with :reapply t re-applies its
+placement keys to windows already on screen now.  A :pinned t window opens floating and
+pinned above normal windows; a child whose rule sets :attach-to-parent t follows later
+moves of its parent.  The shader-effect keys (:backdrop-effect, :border-effect,
+:window-effect, :border-effect-unfocused) are refused by name until the effects
+subsystem exists (D320, D323).
 
     (add-window-rule :app-id \"firefox\" :workspace \"2\")
     (add-window-rule :title \"Picture-in-Picture\" :float t :size '(640 360))
     (add-window-rule :match '(:layout :scrolling :is-focused t) :opacity 0.8)
-    (add-window-rule :app-id \"mpv\" :blur nil :dim-behind 1/2)"
+    (add-window-rule :app-id \"mpv\" :blur nil :dim-behind 1/2)
+    (add-window-rule :app-id \"secret\" :block-capture t)"
   (let* ((compositor (config-compositor))
          (normalized (normalize-window-rule-options options))
          (layout-options
