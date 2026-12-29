@@ -9342,6 +9342,28 @@ would have committed."
         (ok (cf:window-surface-allow-shortcuts-inhibit-p compositor game)
             "a reload without the rule restores the default")))))
 
+(deftest window-rule-confine-pointer-confines-the-focused-frame
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(add-window-rule :app-id \"game\" :confine-pointer t)")
+    (multiple-value-bind (game) (fake-window compositor :app-id "game")
+      (multiple-value-bind (other) (fake-window compositor :app-id "other")
+        (let ((rect (cf:window-surface-confinement-rect compositor game)))
+          (ok rect "the rule confines this window's pointer")
+          (ok (equal rect
+                     (rattoon::frame-visual-rect (rattoon::window-frame game compositor)
+                                                 compositor))
+              "the confine rectangle is the frame's outer rectangle, chrome included"))
+        (ok (null (cf:window-surface-confinement-rect compositor other))
+            "a window without the key is not confined")
+        (setf (rattoon::compositor-overview compositor) :test-overview)
+        (ok (null (cf:window-surface-confinement-rect compositor game))
+            "the overview suspends confinement")
+        (setf (rattoon::compositor-overview compositor) nil)
+        (apply-rule-config compositor "")
+        (ok (null (cf:window-surface-confinement-rect compositor game))
+            "a reload without the rule restores the unconfined default")))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing the display
 ;;;

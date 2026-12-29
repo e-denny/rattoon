@@ -1999,6 +1999,7 @@ have reported.")
    #:layer-surface-block-capture-p
    #:window-surface-block-capture-p
    #:window-surface-allow-shortcuts-inhibit-p
+   #:window-surface-confinement-rect
    #:surface-capture-nodes
    #:usable-area-changed
    #:compositor-usable-area
@@ -2545,6 +2546,7 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:layer-surface-block-capture-p
                 #:window-surface-block-capture-p
                 #:window-surface-allow-shortcuts-inhibit-p
+                #:window-surface-confinement-rect
                 #:surface-capture-nodes
                 #:usable-area-changed
                 #:compositor-usable-area
@@ -2909,6 +2911,7 @@ defines it.")
    #:layer-surface-block-capture-p
    #:window-surface-block-capture-p
    #:window-surface-allow-shortcuts-inhibit-p
+   #:window-surface-confinement-rect
    #:surface-capture-nodes
    #:usable-area-changed
    #:compositor-usable-area

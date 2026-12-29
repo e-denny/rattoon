@@ -945,6 +945,7 @@ which keeps them distinct from the placement keys of the same names (`:output`,
 (add-window-rule :app-id "menu-app" :blur-popups t)
 (add-window-rule :app-id "secret-app" :block-capture t)
 (add-window-rule :app-id "game" :allow-shortcuts-inhibit nil)
+(add-window-rule :app-id "steam_app_123" :confine-pointer t)
 ```
 
 A string matcher compares the value exactly, case-insensitively for `:app-id`, `:title`
@@ -1057,13 +1058,21 @@ as `SET-DECORATION`.  The top-level appearance keys sit beside `:opacity`:
   binding path instead of suppressing rattoon's shortcuts; the rule resolves live, so a
   selector change or a reload takes effect on the next key press and a later `t` or
   reload restores the inhibitor (D325).
+- `:confine-pointer` (`t`/`nil`, default `nil`) keeps the pointer inside the window's
+  outer frame rectangle while the window has keyboard focus and the pointer is already
+  inside it; a pointer that starts outside is not pulled in, and once inside, motion
+  stops at the frame edge.  A client's own pointer lock still freezes the pointer and
+  resumes confinement when destroyed, and a client confine region still clamps inside
+  its region; compositor move/resize grabs, the overview and a locked session suspend
+  the policy.  The rule resolves live, so a focus selector or reload changes the next
+  motion, and a reload without the key restores the unconfined default (D326).
 
 `:backdrop-effect`, `:border-effect`, `:window-effect` and
 `:border-effect-unfocused` are still refused by name until rattoon has a shader-effect
-subsystem to name.  The remaining behaviour keys in Phase 4.4 (`:confine-pointer`,
-`:background-render`, `:focus-on-activate`, `:windowed-fullscreen`,
-`:touchpad-scroll-factor`, `:vrr`, `:tearing` and `:hdr`) remain unimplemented;
-`:block-capture` is implemented in D323 and `:allow-shortcuts-inhibit` in D325.
+subsystem to name.  The remaining behaviour keys in Phase 4.4 (`:background-render`,
+`:focus-on-activate`, `:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr`,
+`:tearing` and `:hdr`) remain unimplemented; `:block-capture` is implemented in D323,
+`:allow-shortcuts-inhibit` in D325 and `:confine-pointer` in D326.
 
 `:region` sends the window to a named side of a split even when another region has the
 keyboard, and `:output` sends it to another screen -- the region name is then looked up

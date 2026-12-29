@@ -53,8 +53,12 @@
     (ffi:chmod-path (string-right-trim "/" path) #o700)
     path))
 
-(defmacro with-constraint-compositor ((compositor &key (width 256) (height 256)) &body body)
-  "Run BODY with COMPOSITOR bound to a headless compositor on a private socket."
+(defmacro with-constraint-compositor ((compositor &key (width 256) (height 256)
+                                                   (class nil)) &body body)
+  "Run BODY with COMPOSITOR bound to a headless compositor on a private socket.
+
+CLASS, when given, is the compositor subclass to instantiate instead of
+CF:COMPOSITOR, which is how a policy test replaces a framework hook."
   (let ((directory (gensym "DIRECTORY")))
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
@@ -62,7 +66,8 @@
             (let ((,compositor (cf:make-compositor :target t
                                 :width ,width :height ,height
                                 :display-name "constraint-test-0"
-                                :runtime-dir ,directory)))
+                                :runtime-dir ,directory
+                                :compositor-class ,(or class ''cf:compositor))))
               (unwind-protect (locally ,@body)
                 (srv:close-display (cf:compositor-display ,compositor))))
          (ignore-errors (uiop:delete-directory-tree (pathname ,directory)
@@ -961,6 +966,84 @@ protocol's enum value, oneshot (1) by default."
                    (ok (= 20 (wire:read-fixed reader)) "dy is the device's own motion")
                    (ok (= 30 (wire:read-fixed reader)) "dx_unaccel")
                    (ok (= 20 (wire:read-fixed reader)) "dy_unaccel")))))
+        (ffi:close-fd socket)))))
+
+(defclass confine-policy-compositor (cf:compositor) ()
+  (:documentation
+   "A compositor whose window policy confines the pointer to a fixed rectangle."))
+
+(defmethod cf:window-surface-confinement-rect
+    ((compositor confine-policy-compositor) window-surface)
+  (declare (ignore compositor window-surface))
+  '(0 0 100 100))
+
+(deftest a-window-policy-confines-the-pointer-while-focused-and-inside
+  (with-constraint-compositor (compositor :width 200 :height 200
+                                          :class 'confine-policy-compositor)
+    (let* ((display (cf:compositor-display compositor))
+           (socket (raw-connect display)))
+      (unwind-protect
+           (progn
+             (bind-pointer-client display socket)
+             (map-surface display socket)
+             (cf:inject-pointer-motion compositor 25 25)
+             (read-events socket)                   ; the pointer enter
+             (cf:focus-surface compositor (server-object display 31))
+             (cf:inject-pointer-motion compositor 150 150)
+             (run-server display)
+             (ok (= 99 (cf:compositor-cursor-x compositor))
+                 "the pointer stops at the window's last covered column")
+             (ok (= 99 (cf:compositor-cursor-y compositor))))
+        (ffi:close-fd socket)))))
+
+(deftest pointer-confinement-needs-the-pointer-to-start-inside
+  (with-constraint-compositor (compositor :width 200 :height 200
+                                          :class 'confine-policy-compositor)
+    (let* ((display (cf:compositor-display compositor))
+           (socket (raw-connect display)))
+      (unwind-protect
+           (progn
+             (bind-pointer-client display socket)
+             (map-surface display socket)
+             (cf:inject-pointer-motion compositor 150 150)
+             (read-events socket)
+             (cf:focus-surface compositor (server-object display 31))
+             (cf:inject-pointer-motion compositor 160 160)
+             (run-server display)
+             (ok (= 160 (cf:compositor-cursor-x compositor))
+                 "a pointer that starts outside the window is not pulled in")
+             (cf:inject-pointer-motion compositor 95 95)
+             (cf:inject-pointer-motion compositor 150 150)
+             (run-server display)
+             (ok (= 99 (cf:compositor-cursor-x compositor))
+                 "once inside, a later move is confined"))
+        (ffi:close-fd socket)))))
+
+(deftest a-locked-pointer-suspends-window-confinement-until-destroyed
+  (with-constraint-compositor (compositor :width 200 :height 200
+                                          :class 'confine-policy-compositor)
+    (let* ((display (cf:compositor-display compositor))
+           (socket (raw-connect display)))
+      (unwind-protect
+           (progn
+             (bind-pointer-client display socket)
+             (map-surface display socket)
+             (cf:inject-pointer-motion compositor 25 25)
+             (read-events socket)
+             (cf:focus-surface compositor (server-object display 31))
+             (send-constraint display socket :lock)
+             (read-events socket)                   ; locked
+             (cf:inject-pointer-motion compositor 80 60)
+             (run-server display)
+             (ok (= 25 (cf:compositor-cursor-x compositor))
+                 "the client's lock still freezes the pointer")
+             (send-constraint-destroy display socket 41)
+             (read-events socket)                   ; delete_id
+             (cf:inject-pointer-motion compositor 150 150)
+             (run-server display)
+             (ok (= 99 (cf:compositor-cursor-x compositor))
+                 "confinement resumes once the lock is gone")
+             (ok (= 99 (cf:compositor-cursor-y compositor))))
         (ffi:close-fd socket)))))
 
 (deftest a-confined-pointer-still-reports-the-unclipped-relative-delta

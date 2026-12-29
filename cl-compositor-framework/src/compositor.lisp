@@ -2881,6 +2881,40 @@ point moved with these numbers lands where the hit test expects it."
               sy (* sy nsy))))
     (values ox oy sx sy)))
 
+(defgeneric window-surface-confinement-rect (compositor window-surface)
+  (:documentation
+   "The output-space rectangle (X Y WIDTH HEIGHT) that confines the pointer for a window.
+
+When WINDOW-SURFACE has the keyboard focus, the framework keeps the pointer inside
+this rectangle for as long as the pointer was already inside it; a grab, an active
+locked pointer, and a locked session suspend the confinement, while a client's own
+confined pointer still clamps inside its region.  NIL means no policy confinement.
+The default answers the surface's scene rectangle; a compositor that draws window
+chrome answers the frame's outer rectangle so the pointer can still reach its title
+bar (D326).")
+  (:method ((compositor compositor) window-surface)
+    (declare (ignore compositor))
+    (let ((node (and window-surface (surface-scene-node window-surface))))
+      (when node
+        (multiple-value-bind (origin-x origin-y scale-x scale-y)
+            (node-scene-transform node)
+          (let ((width (* scale-x (scene:node-width node)))
+                (height (* scale-y (scene:node-height node))))
+            (when (and (plusp width) (plusp height))
+              (list origin-x origin-y width height))))))))
+
+(defun output-rect-contains-p (rect x y)
+  "Whether (X, Y) lies inside RECT, a half-open (X Y WIDTH HEIGHT) output rectangle."
+  (destructuring-bind (rx ry width height) rect
+    (and (<= rx x) (< x (+ rx width))
+         (<= ry y) (< y (+ ry height)))))
+
+(defun clamp-point-to-output-rect (rect x y)
+  "Clamp (X, Y) into RECT's last covered pixel; two values."
+  (destructuring-bind (rx ry width height) rect
+    (values (max rx (min x (- (+ rx width) 1)))
+            (max ry (min y (- (+ ry height) 1))))))
+
 (defun clamp-pointer-to-constraint (compositor constraint x y)
   "Clamp the output-space point (X, Y) into CONSTRAINT's region; two values.
 
@@ -2926,7 +2960,10 @@ An active pointer constraint changes the motion.  A locked pointer leaves the cu
 node where it is -- the scene's pointer is frozen, so hit testing and drawing agree --
 and still reports the device's deltas to relative pointers.  A confined pointer has
 the requested position clamped into the constraint's region and the cursor node moved
-there, so the pointer stops at the region's edge rather than leaving the surface."
+there, so the pointer stops at the region's edge rather than leaving the surface.
+A window rule's :CONFINE-POINTER policy clamps the pointer to the keyboard-focused
+window's frame while the pointer is already inside it, except during a grab, a locked
+pointer or a locked session (D326)."
   (note-input-activity compositor)
   (note-cursor-pointer-use compositor)
   (let* ((seat (compositor-seat compositor))
@@ -2954,6 +2991,15 @@ there, so the pointer stops at the region's edge rather than leaving the surface
       (t
        (when (and constraint (eq :confine (srv:pointer-constraint-kind constraint)))
          (multiple-value-setq (x y) (clamp-pointer-to-constraint compositor constraint x y)))
+       (let* ((keyboard (and (not (compositor-locked-p compositor))
+                             (srv:seat-keyboard-focus seat)))
+              (rect (and keyboard
+                         (window-surface-confinement-rect compositor keyboard))))
+         (when (and rect
+                    (output-rect-contains-p rect
+                                            (compositor-cursor-x compositor)
+                                            (compositor-cursor-y compositor)))
+           (multiple-value-setq (x y) (clamp-point-to-output-rect rect x y))))
        (scene:set-node-position (scene:scene-cursor (compositor-scene compositor)) x y)
        (update-pointer compositor)
        (srv:send-relative-motion seat raw-dx raw-dy raw-dx-unaccel raw-dy-unaccel))))

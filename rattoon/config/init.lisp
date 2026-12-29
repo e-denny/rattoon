@@ -536,9 +536,12 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; client content is more transparent than the threshold, :dim-behind (0..1)
 ;;; darkens content below the window on its output, :block-capture t leaves the
 ;;; window, its sub-surfaces, popups and frame chrome out of screenshots and
-;;; recordings while the screen still shows it, and :allow-shortcuts-inhibit nil
+;;; recordings while the screen still shows it, :allow-shortcuts-inhibit nil
 ;;; makes the window's keyboard-shortcuts inhibitor not suppress bindings (default
-;;; t).  :decoration carries the rest of
+;;; t), and :confine-pointer t keeps the pointer inside the window's frame while it
+;;; has keyboard focus and the pointer is already inside (the overview, a move or
+;;; resize grab, a client lock and the lock screen suspend it).  :decoration carries
+;;; the rest of
 ;;; the chrome (outer border, shadow, radius, title bar).  The shader-effect keys
 ;;; (:backdrop-effect, :border-effect, :window-effect, :border-effect-unfocused) are
 ;;; still refused by name until an effects subsystem exists.
@@ -562,6 +565,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (add-window-rule :app-id "mpv" :blur t :blur-ignore-alpha 0.01)
 ;; (add-window-rule :app-id "secret-app" :block-capture t)
 ;; (add-window-rule :app-id "game" :allow-shortcuts-inhibit nil)
+;; (add-window-rule :app-id "steam_app_123" :confine-pointer t)
 ;; (add-window-rule :app-id "pin" :pinned t :size '(480 320))
 ;; (add-window-rule :match '(:is-pinned t) :opacity 0.95)
 ;; (add-window-rule :match '(:is-cast-target t) :decoration '(:border-width 5))

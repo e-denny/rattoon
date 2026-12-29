@@ -913,7 +913,13 @@ and framework seam landed with D281.*
   `wl_pointer.motion`, and `cf:inject-pointer-motion` leaves the scene cursor node where it
   is so hit testing and drawing agree; a confined pointer's requested position is clamped
   into the constraint's region (its own region intersected with the surface's input
-  region) before the cursor node moves.  `wp_relative_pointer_v1` shares its pointer's
+  region) before the cursor node moves.  A window rule's `:confine-pointer` policy adds
+  a second, compositor-owned confinement through `cf:window-surface-confinement-rect`:
+  when the keyboard-focused window answers a rectangle and the pointer is already inside
+  it, `cf:inject-pointer-motion` clamps the cursor into that rectangle after any client
+  confine constraint; a grab, an active locked pointer and a locked session suspend it,
+  and rattoon's method answers the frame's outer rectangle (D326).
+  `wp_relative_pointer_v1` shares its pointer's
   focus: `cf:inject-pointer-motion` passes the device's own deltas (`:dx`/`:dy` and the
   unaccelerated pair, which libinput reads from
   `libinput_event_pointer_get_dx_unaccelerated`/`_dy_unaccelerated`), unclipped, to
@@ -1133,8 +1139,11 @@ A layer rule consumer uses the five policy generics: `effective-layer`,
 `effective-exclusive-zone`, `layer-surface-hidden-p`, `layer-surface-dim-behind` (a black rect
 with that alpha beneath the layer node, sized to its output) and
 `layer-surface-block-capture-p`.  A window policy adds `window-surface-block-capture-p` (the
-toplevel surface's answer) and `surface-capture-nodes` (the nodes a capture drops for an
-excluded surface; rattoon includes the frame chrome alongside the client node, D323).  Capture
+toplevel surface's answer), `surface-capture-nodes` (the nodes a capture drops for an
+excluded surface; rattoon includes the frame chrome alongside the client node, D323) and
+`window-surface-confinement-rect` (the output-space rectangle that confines the focused
+window's pointer, defaulting to the surface's scene rectangle and overridden by rattoon
+to the frame's outer rectangle, D326).  Capture
 exclusion is refreshed from the surface to its sub-surfaces and popups, marked on the scene
 nodes, and `wlr_screencopy` renders a scratch pass with `SCENE-DRAW-LIST :EXCLUDE-CAPTURE T`
 when any node is marked, so a block-capture layer or window is visible on screen but absent

@@ -1354,6 +1354,18 @@
       (ok (eq t (getf (second rules) :allow-shortcuts-inhibit))
           ":allow-shortcuts-inhibit t is stored as a boolean"))))
 
+(deftest window-rule-confine-pointer-validates
+  (with-compositor (compositor)
+    (load-text compositor
+               "(add-window-rule :app-id \"game\" :confine-pointer t)
+(add-window-rule :app-id \"other\" :confine-pointer nil)")
+    (let ((rules (rattoon:compositor-rules compositor)))
+      (ok (eq t (getf (first rules) :confine-pointer))
+          ":confine-pointer t is stored as a boolean")
+      (ok (and (member :confine-pointer (second rules))
+               (null (getf (second rules) :confine-pointer)))
+          "an explicit :confine-pointer nil is kept and distinguishable from absent"))))
+
 (deftest layer-rules-are-kept
   (with-compositor (compositor)
     (load-text compositor

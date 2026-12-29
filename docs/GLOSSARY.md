@@ -337,6 +337,10 @@ _Avoid_: active window (for the focus state)
 The **Surface** under the pointer that receives motion, button and axis events.
 _Avoid_: hover target
 
+**Pointer confinement**:
+The `:confine-pointer t` window rule (default `nil`): while its window has **Keyboard focus** and the pointer is already inside its **Frame**, motion is clamped to the frame's outer rectangle instead of leaving it. A client's own pointer lock or confine region still decides motion, a compositor move/resize **Grab**, the overview and a locked session suspend the policy, and the rule resolves live (D326).
+_Avoid_: pointer trap, cursor capture (for a compositor-owned confine)
+
 **Focus stack**:
 Windows in most-recently-focused order, separate from **Stacking order**; when the focused window goes, the keys return to the next one in this list.
 _Avoid_: tab order, history
@@ -468,7 +472,7 @@ A **Frame** maximized to the output's **Usable area** without struts, layout mar
 _Avoid_: fullscreen, borderless maximize
 
 **Window rule**:
-A first-match rule whose selectors match app id or title (exact, array or `(:regex ...)`), an xdg tag or content type, a parented dialog, startup time, destination output/workspace/layout, or live window state — including pinned and cast-target state — and that assigns a new **Window** to a **Region**, **Group**, **Layout**, **Floating frame**, fractional or pixel size, anchor position, scrolling column/display, pin state or fullscreen/maximize/focus state on an **Output**, or supplies live appearance keys (`:opacity`, `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha`, `:blur-optimized`, `:dim-behind`, `:block-capture`, and the `:decoration` plist) or the live behaviour flag `:allow-shortcuts-inhibit` (D325); `:reapply` re-applies its placement keys to existing windows (D319, D320, D321, D323, D325).
+A first-match rule whose selectors match app id or title (exact, array or `(:regex ...)`), an xdg tag or content type, a parented dialog, startup time, destination output/workspace/layout, or live window state — including pinned and cast-target state — and that assigns a new **Window** to a **Region**, **Group**, **Layout**, **Floating frame**, fractional or pixel size, anchor position, scrolling column/display, pin state or fullscreen/maximize/focus state on an **Output**, or supplies live appearance keys (`:opacity`, `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha`, `:blur-optimized`, `:dim-behind`, `:block-capture`, and the `:decoration` plist) or the live behaviour flags `:allow-shortcuts-inhibit` and `:confine-pointer` (D325, D326); `:reapply` re-applies its placement keys to existing windows (D319, D320, D321, D323, D325, D326).
 _Avoid_: placement rule, rule (unqualified)
 
 **Layer rule**:

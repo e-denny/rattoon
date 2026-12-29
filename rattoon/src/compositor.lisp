@@ -2705,6 +2705,28 @@ whether the window's live inhibitor is honoured without destroying it (D325)."
         (and (getf rule :allow-shortcuts-inhibit) t)
         t)))
 
+(defmethod cf:window-surface-confinement-rect
+    ((compositor rattoon-compositor) (surface cf:cf-surface))
+  "The frame rectangle confining the pointer while this window has keyboard focus.
+
+A matching rule's :CONFINE-POINTER true keeps the pointer inside the frame's outer
+rectangle -- rattoon's chrome included, so the title bar stays reachable -- while
+the window has the keyboard and the pointer is already inside it.  The rule is
+resolved live like the other behaviour keys, and the overview suspends it so the
+pointer can pick a tile; the framework skips it during session lock and grabs, and
+a locked pointer or the client's own confine region still decides motion (D326).
+A non-toplevel surface or a frame not yet drawn falls back to the client
+rectangle, and a window without the key answers NIL."
+  (let ((rule (and (surface-toplevel surface)
+                   (not (compositor-overview compositor))
+                   (matching-rule surface compositor))))
+    (when (and rule (option-present-p rule :confine-pointer)
+               (getf rule :confine-pointer))
+      (let* ((frame (window-frame surface compositor))
+             (nodes (and frame (frame-decoration-nodes frame)))
+             (rect (and nodes (frame-decoration-nodes-rect nodes))))
+        (or rect (call-next-method))))))
+
 (defmethod cf:surface-capture-nodes ((compositor rattoon-compositor)
                                      (surface cf:cf-surface))
   "The scene nodes a capture drops when SURFACE is excluded.
@@ -4199,8 +4221,9 @@ selectors -- and placement keys :output, :region, :workspace, :float, :size,
 :blur-client-requests, :blur-ignore-alpha (0 to 1), :blur-optimized and :dim-behind;
 :block-capture t (leave the window, its sub-surfaces and its popups out of screenshots
 and recordings while the screen still shows them), :allow-shortcuts-inhibit nil (do not
-honour this window's keyboard-shortcuts inhibitor, default t) and :reapply; every other
-key is a layout option.  Rules are tried in the order they were added and the first match wins, so a
+honour this window's keyboard-shortcuts inhibitor, default t), :confine-pointer t
+(keep the pointer inside the window while it has keyboard focus) and :reapply; every
+other key is a layout option.  Rules are tried in the order they were added and the first match wins, so a
 specific rule belongs above a general one.  A rule with :reapply t re-applies its
 placement keys to windows already on screen now.  A :pinned t window opens floating and
 pinned above normal windows; a child whose rule sets :attach-to-parent t follows later
@@ -4212,7 +4235,8 @@ subsystem exists (D320, D323).
     (add-window-rule :title \"Picture-in-Picture\" :float t :size '(640 360))
     (add-window-rule :match '(:layout :scrolling :is-focused t) :opacity 0.8)
     (add-window-rule :app-id \"mpv\" :blur nil :dim-behind 1/2)
-    (add-window-rule :app-id \"secret\" :block-capture t)"
+    (add-window-rule :app-id \"secret\" :block-capture t)
+    (add-window-rule :app-id \"game\" :confine-pointer t)"
   (let* ((compositor (config-compositor))
          (normalized (normalize-window-rule-options options))
          (layout-options
