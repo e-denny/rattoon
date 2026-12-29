@@ -121,11 +121,19 @@ SHELL is the xdg_surface to configure.  WIDTH and HEIGHT default to 0 and go int
 the role's configure, where 0x0 means 'you choose'.  STATES defaults to NIL and is
 the xdg_toplevel.state list for the event's array argument.
 
+A pending REQUEST-CONFIGURE is dropped here.  That queue coalesces a drag's many
+sizes into one configure per cycle; when a direct state change (maximize, fullscreen)
+sends its own size before the cycle ends, the queued request carries an older size
+from before that answer.  Letting the idle send it would give the client the new
+state with the old size, so the frame grows while the client stays small.  The idle
+itself stays queued, so a later REQUEST-CONFIGURE in the same cycle still shares it.
+
 The serial comes from the display and is recorded before the events leave this
 function, because the client's ack_configure consumes it and that record is what
 makes a stale ack detectable.  Returns the serial, or NIL when the shell is gone."
   (unless (shell-alive-p shell)
     (return-from send-configure nil))
+  (setf (xdg-surface-pending-configure shell) nil)
   (let* ((client (resource-client shell))
          (serial (display-next-serial (resource-display shell)))
          (toplevel (xdg-surface-role shell)))

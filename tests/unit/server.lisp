@@ -2810,6 +2810,33 @@ what the shell sends, and a real peer would only add a handshake to the question
             (srv:xdg-toplevel-shell-surface toplevel) shell)
       (values client peer-fd shell toplevel))))
 
+(deftest a-direct-configure-supersedes-a-pending-coalesced-size
+  ;; A focus move queues an activated configure carrying the size last sent, and a
+  ;; layout state change such as maximize then sends its own size directly in the
+  ;; same cycle.  The idle that flushes the queued request must not follow the direct
+  ;; configure with the older size: the client would end at the old size with the new
+  ;; state, leaving a maximized frame around an unmaximized client.
+  (with-display (display)
+    (multiple-value-bind (client peer shell toplevel) (a-configure-shell display)
+      (declare (ignore client))
+      (unwind-protect
+           (progn
+             (srv:set-toplevel-maximized toplevel 500 400)
+             (ok (= 1 (srv:xdg-toplevel-configure-count toplevel))
+                 "the maximized configure went out at once")
+             (srv:set-toplevel-activated toplevel t)
+             (ok (equal '(500 400) (srv:xdg-surface-pending-configure shell))
+                 "the activation configure waits for the cycle with the last size")
+             (srv:set-toplevel-maximized toplevel 800 600)
+             (srv:run-once display :timeout 0)
+             (ok (= 2 (srv:xdg-toplevel-configure-count toplevel))
+                 (format nil "the queued older size was not sent after the direct configure, got ~D configures"
+                         (srv:xdg-toplevel-configure-count toplevel)))
+             (ok (and (= 800 (srv:xdg-toplevel-configure-width toplevel))
+                      (= 600 (srv:xdg-toplevel-configure-height toplevel)))
+                 "and the direct size remains the newest configure"))
+        (ffi:close-fd peer)))))
+
 (deftest a-resize-drag-sends-one-configure-per-cycle
   ;; A drag calls REQUEST-TOPLEVEL-SIZE once per motion event -- a thousand times a
   ;; second -- and each configure makes a client allocate a buffer the size of the

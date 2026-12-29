@@ -1018,7 +1018,9 @@ subclass that specialises the same hooks. What is implemented:
   *complete* state array; states are recomputed, never patched. The initial configure asks the
   compositor for the size through `initial-toplevel-size` (default 0×0), so a compositor that
   knows where a window will go tells the client *before* it draws instead of resizing it after
-  it maps (D246).
+  it maps (D246). A configure sent directly by a state change supersedes any coalesced
+  `request-configure` still waiting for the end of the cycle, so an older queued size cannot
+  follow a new maximized or fullscreen size (D318).
 - `ack_configure` consumes the serial it names and every older one; a serial we never sent, or
   one already consumed, is `invalid_serial` (the XML says this is an error, so we do not ignore
   it — see D26).

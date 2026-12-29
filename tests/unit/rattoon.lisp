@@ -6423,6 +6423,46 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
         (ok (eq nil (rattoon:frame-maximized-p frame))
             "a fixed-size window's maximize button is disabled")))))
 
+(deftest a-title-bar-maximize-button-configures-the-client-at-the-maximized-size
+  ;; A title-bar button press does not focus its frame.  When the release maximizes an
+  ;; unfocused frame, the keyboard focus moves to the client and queues an activation
+  ;; configure with the old slot size; the layout's maximized configure must not be
+  ;; overtaken by that older request when the cycle ends, or the frame fills the group
+  ;; while the client stays at its original size.
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-decoration :border-width 0 :bar :always :bar-height 30
+  :buttons '(:maximize) :button-position :right :button-size 20
+  :button-gap 4 :button-padding 5)")
+    (multiple-value-bind (first first-node first-toplevel)
+        (fake-window compositor :title "first")
+      (declare (ignore first-node))
+      (multiple-value-bind (second)
+          (fake-window compositor :title "second")
+        (declare (ignore second))
+        (rattoon:apply-layout compositor)
+        (run-idles compositor)
+        (let* ((frame (rattoon:window-frame first compositor))
+               (before-width (srv:xdg-toplevel-configure-width first-toplevel)))
+          (click-title-bar-button compositor frame :maximize)
+          (run-idles compositor)
+          (ok (rattoon:frame-maximized-p frame)
+              "the maximize button maximizes the frame")
+          (ok (< before-width 800)
+              (format nil "the unfocused window started at a narrower slot, got ~D"
+                      before-width))
+          (destructuring-bind (width height states)
+              (first (configure-shapes first-toplevel))
+            (ok (= 800 width)
+                (format nil "the newest configure asks for the maximized content width, got ~D"
+                        width))
+            (ok (= 570 height)
+                (format nil "and its height, got ~D" height))
+            (ok (member xdg:+xdg-toplevel-state-maximized+ states)
+                "with the maximized state"))
+          (ok (= 800 (srv:xdg-toplevel-configure-width first-toplevel))
+              "and the toplevel remembers that size as its latest configure"))))))
+
 (deftest title-format-renders-tab-labels
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
     (apply-rule-config compositor
