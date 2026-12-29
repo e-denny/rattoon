@@ -1219,7 +1219,9 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <code>:allow-shortcuts-inhibit</code> resolves through
       <code>window-surface-allow-shortcuts-inhibit-p</code> in the key path (D325);
       window <code>:confine-pointer</code> resolves through
-      <code>window-surface-confinement-rect</code> in the pointer path (D326);
+      <code>window-surface-confinement-rect</code> in the pointer path (D326); window
+      <code>:focus-on-activate</code> resolves through
+      <code>window-surface-focus-on-activate-p</code> in the activation path (D327);
       layer blur keys reach the buffer node through <code>sync-surface-client-blur</code>.</li>
     <li><strong>Subsurfaces:</strong> <code>wl_subsurface</code> state is
       double-buffered on the parent; a synchronized child's commit only caches state and
@@ -2507,8 +2509,8 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <code>add-window-rule</code>/<code>add-layer-rule</code> normalize and append plists in file order
       (layer rules accept matcher selectors, <code>:match</code>, <code>:dim-behind</code>,
       the blur keys and <code>:block-capture</code>, D322; window rules accept
-      <code>:block-capture</code> (D323), <code>:allow-shortcuts-inhibit</code> (D325) and
-      <code>:confine-pointer</code> (D326));
+      <code>:block-capture</code> (D323), <code>:allow-shortcuts-inhibit</code> (D325),
+      <code>:confine-pointer</code> (D326) and <code>:focus-on-activate</code> (D327));
       <code>set-decoration</code> sets <code>compositor-decoration</code> (including
       <code>:drag-opacity</code> and <code>:corner-shape</code>) and resolves client-side /
       prefer-no-csd policy plus the session <code>:opaque-fullscreen</code> flag

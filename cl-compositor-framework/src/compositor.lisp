@@ -895,16 +895,32 @@ half, which is all a compositor without a window model needs.")
       (request-frame compositor)
       t)))
 
+(defgeneric window-surface-focus-on-activate-p (compositor window-surface)
+  (:documentation
+   "Whether an activation request may focus and reveal WINDOW-SURFACE on COMPOSITOR.
+
+A redeemed xdg_activation_v1 token consults this before SHOW-AND-FOCUS-SURFACE:
+NIL refuses the activation, leaving the window where it is and its group
+hidden.  A taskbar's activate is a user action and does not consult this policy.
+The default answers true, preserving a compositor's ordinary activation
+behaviour; a window-rule compositor overrides it for its matching windows (D327).")
+  (:method ((compositor compositor) window-surface)
+    (declare (ignore compositor window-surface))
+    t))
+
 (defmethod srv:activation-requested ((activation srv:xdg-activation-v1)
                                      (surface cf-surface))
   "A token was redeemed for SURFACE: bring its window forward.
 
 The token has already been checked and used up by the server; what is left is what
-an activation means here.  A surface that is not mapped is left alone: raising a
-window nobody can see is not an activation.  Returns true when the surface was
-shown."
+an activation means here.  A WINDOW-SURFACE-FOCUS-ON-ACTIVATE-P policy may refuse
+the request, and a surface that is not mapped is left alone: raising a window
+nobody can see is not an activation.  Returns true when the surface was shown."
   (declare (ignore activation))
-  (show-and-focus-surface (fullscreen-compositor-of surface) surface))
+  (let ((compositor (fullscreen-compositor-of surface)))
+    (when (and compositor
+               (window-surface-focus-on-activate-p compositor surface))
+      (show-and-focus-surface compositor surface))))
 
 (defmethod srv:foreign-toplevel-activate-requested ((toplevel srv:xdg-toplevel) seat)
   "A taskbar asked for TOPLEVEL to be activated on SEAT; SEAT is only logged.

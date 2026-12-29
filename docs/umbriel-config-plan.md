@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-29; D326).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-29; D327).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -99,7 +99,11 @@ a window rule can refuse its keyboard-shortcuts inhibitor through the framework 
 while the client's inhibitor stays alive. Window `:confine-pointer` landed in D326
 (`docs/adr/0326-window-rule-confine-pointer-confines-the-focused-window.md`): a window
 rule keeps the pointer inside its frame while the window has keyboard focus and the
-pointer is already inside, through the framework confinement-rectangle seam. Phase 5.4
+pointer is already inside, through the framework confinement-rectangle seam. Window
+`:focus-on-activate` landed in D327
+(`docs/adr/0327-window-rule-focus-on-activate-controls-activation-requests.md`): a
+window rule can refuse an application's xdg-activation request through the framework
+activation-policy seam, leaving a taskbar's direct activate alone. Phase 5.4
 gained its cursor visibility and hardware
 cursor keys in D324
 (`docs/adr/0324-cursor-visibility-and-hardware-cursor-policy.md`): `set-cursor` accepts
@@ -181,8 +185,8 @@ Rat-toon's current config surface (for reference):
 - `set-tabs` `:default-display (:normal :tabbed) :new-tab-position (:end :after-active)
   :wrap-focus :scroll-switches-tabs :middle-click-closes` (D314).
 - `add-window-rule` `:app-id :title :match :output :region :workspace :float :size
-  :reapply :decoration :layout :opacity :block-capture :allow-shortcuts-inhibit` plus
-  layout options; first match wins.
+  :reapply :decoration :layout :opacity :block-capture :allow-shortcuts-inhibit
+  :confine-pointer :focus-on-activate` plus layout options; first match wins.
 - `add-layer-rule` `:namespace :match :layer :output :exclusive :hide :dim-behind
   :blur :blur-popups :blur-ignore-alpha :blur-optimized :block-capture`; first match
   wins (D322).
@@ -216,7 +220,7 @@ rattoon does not have yet.
 | `general.xwayland_primary_output` | — | no. |
 | `general.nvidia_sync_workaround` | — | no; backend/renderer feature. |
 | `general.show_cheatsheet` | no cheatsheet | feature. |
-| `general.focus_on_activate` | — | no; policy missing. |
+| `general.focus_on_activate` | window rule `:focus-on-activate` (D327) | partial: no session-wide setter yet; rule-level refusal works. |
 | `general.attach_modal_dialogs` | dialog shades exist but no toggle | no; policy missing. |
 | `[drm] ignored_devices`, `ignored_pci_addresses` | no config | feature; card selection is automatic (D231). |
 | `[environment] NAME = value` | `set-environment-variables` | yes. |
@@ -340,7 +344,7 @@ rattoon does not have yet.
 | placement: `default_output`, `default_workspace`, `default_scratchpad`, `default_floating`, `default_floating_size` (fractions), `default_floating_size_px`, `default_position` + anchors, `default_scrolling_extent`, `_px`, `default_scrolling_column`, `_order`, `default_column_display`, `default_fullscreen`, `default_maximize`, `default_maximize_to_edges`, `default_focused`, `default_pinned`, `attach_to_parent` | `:output :region :workspace :float :size :size-fraction :position :scrolling-* :column-display :fullscreen :maximize :maximize-to-edges :focused :pinned :attach-to-parent :reapply :layout` | partial/yes (D319, D321); no named scratchpads (`default_scratchpad`), modal/Xwayland attachment still not distinguished, scrolling extent accepts 0.1..4 in the scrolling layout |
 | appearance: `opacity` | `:opacity` | yes |
 | appearance: `blur`, `blur_popups`, `blur_client_requests`, `blur_ignore_alpha`, `blur_optimized`, `dim_behind`, border/corner/shadow/title-bar keys, `backdrop_effect`, `border_effect`, `window_effect`, `border_effect_unfocused` | `:opacity`; `:decoration` plist covers border/outer border/radius/corner shape/shadow/colours/blur radius/title-bar/tab-bar/button overrides; top-level `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha` (0..1, default 0), `:blur-optimized`, `:dim-behind` (D320, D321); effect keys refused by name | yes except effect keys (no effects subsystem yet); `:blur-ignore-alpha` default 0 vs Umbriel 0.4 |
-| behaviour: `confine_pointer`, `allow_shortcuts_inhibit`, `background_render`, `block_capture`, `focus_on_activate`, `windowed_fullscreen`, `touchpad_scroll_factor`, `vrr`, `tearing`, `hdr` | `:block-capture` leaves the window, its descendants and rattoon's frame chrome out of screencopy while visible (D323); `:allow-shortcuts-inhibit nil` makes the focused window's live inhibitor not suppress bindings (D325); `:confine-pointer t` keeps the pointer inside the focused window's frame while it was already inside (D326); the rest have no config keys | partial/feature; `:block-capture`, `:allow-shortcuts-inhibit` and `:confine-pointer` exist, the others still need their underlying policy |
+| behaviour: `confine_pointer`, `allow_shortcuts_inhibit`, `background_render`, `block_capture`, `focus_on_activate`, `windowed_fullscreen`, `touchpad_scroll_factor`, `vrr`, `tearing`, `hdr` | `:block-capture` leaves the window, its descendants and rattoon's frame chrome out of screencopy while visible (D323); `:allow-shortcuts-inhibit nil` makes the focused window's live inhibitor not suppress bindings (D325); `:confine-pointer t` keeps the pointer inside the focused window's frame while it was already inside (D326); `:focus-on-activate nil` refuses an application's activation request through the framework policy seam while a taskbar's activate still works (D327); the rest have no config keys | partial/feature; `:block-capture`, `:allow-shortcuts-inhibit`, `:confine-pointer` and `:focus-on-activate` exist, the others still need their underlying policy |
 | rule combination | first match wins; later rules never override | deliberate difference from Umbriel's accumulate/later-wins, settled in D319 |
 | `[[layer_rule]] match.namespace` regex/array, `match.layer`, `match.at_startup` | `:namespace` exact/regex/array, `:match` plist with `:namespace`/`:layer`/`:output`/`:at-startup`; `:layer` top-level is the action override | yes (D322); rattoon keeps first-match-wins unlike Umbriel's accumulation |
 | layer rule `dim_behind`, `blur`, `blur_popups`, `blur_ignore_alpha`, `blur_optimized`, `block_capture` | `:dim-behind`, `:blur`, `:blur-popups`, `:blur-ignore-alpha`, `:blur-optimized`, `:block-capture` (D322); `:match` with `:namespace` regex/array, `:layer`, `:output`, `:at-startup`; first-match-wins | yes except effect keys and corner radius (D322) |
@@ -773,9 +777,14 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      pointer is already inside its frame, motion clamps to the frame's outer rectangle,
      while client locks/confine constraints, grabs, the overview and a locked session
      keep precedence or suspend it.
+   - [x] `:focus-on-activate` — DONE (D327, verified; ADR 0327): a live window-rule flag
+     consulted by the framework activation path through
+     `cf:window-surface-focus-on-activate-p`; `nil` refuses a redeemed xdg-activation
+     request so the window is not focused or revealed, while a taskbar's activate
+     bypasses the policy as a direct user command and the default remains `t`.
    - [ ] Add each remaining key only with its behaviour implementation:
-     `:background-render`, `:focus-on-activate`,
-     `:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr`, `:tearing`, `:hdr`.
+     `:background-render`, `:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr`,
+     `:tearing`, `:hdr`.
      Split into small slices; output VRR/tearing policy exists after Phase 1.
 5. [x] **Layer rules — DONE (D322, verified; ADR 0322).**
    - [x] Regex/array namespace matching, `:match` with `:namespace`/`:layer`/`:output`/
@@ -917,7 +926,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0326-window-rule-confine-pointer-confines-the-focused-window.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0327-window-rule-focus-on-activate-controls-activation-requests.md`
+   for the Phase 4.4 window `:focus-on-activate` key; `docs/adr/0326-window-rule-confine-pointer-confines-the-focused-window.md`
    for the Phase 4.4 window `:confine-pointer` key; `docs/adr/0325-window-rule-allow-shortcuts-inhibit-configures-inhibitor-honouring.md`
    for the Phase 4.4 window `:allow-shortcuts-inhibit` key; `docs/adr/0324-cursor-visibility-and-hardware-cursor-policy.md`
    for the Phase 5.4 cursor visibility and hardware cursor keys; `docs/adr/0323-window-rule-block-capture-excludes-the-window-from-captures.md`
@@ -946,15 +956,15 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D326 and this plan document are
-   committed; at the time of writing D325 is the latest committed slice and D326 is
+2. Check `git status`/`git log` for whether D296–D327 and this plan document are
+   committed; at the time of writing D326 is the latest committed slice and D327 is
    implemented in the working tree.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (`Mod` alias for Phase 6, or the scope of later phases).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D326 is the latest existing number; the next is
-   D327), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D327 is the latest existing number; the next is
+   D328), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -963,8 +973,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 Suggested next slices (small, testable, high value):
 
 1. Phase 4.4 still needs its remaining behaviour policies (`:background-render`,
-   `:focus-on-activate`, `:windowed-fullscreen`,
-   `:touchpad-scroll-factor`, `:vrr`, `:tearing`, `:hdr`); Phase 5 input/pointer/
+   `:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr`, `:tearing`, `:hdr`);
+   Phase 5 input/pointer/
    focus/cursor config-only keys remain the next config-shaped slices: focus modes and
    raises (`:follows-mouse-max-scroll`, `:hover-raises`, `:hover-raise-delay-ms`,
    `:refocus-raises`), cursor warping (`:follows-focus`, `:warp-on-open`), keyboard

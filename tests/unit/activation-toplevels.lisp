@@ -69,12 +69,15 @@ its mode set to 0700 before it is returned."
     (ffi:chmod-path (string-right-trim "/" path) #o700)
     path))
 
-(defmacro with-toplevel-compositor ((compositor &key (width 200) (height 150))
+(defmacro with-toplevel-compositor ((compositor &key (width 200) (height 150)
+                                                   (class nil))
                                     &body body)
   "Run BODY with a headless compositor on a private socket and a quiet server.
 
 COMPOSITOR is bound to the compositor for BODY.  WIDTH and HEIGHT are the
-output's size in pixels and default to 200 by 150.  The fixture creates a
+output's size in pixels and default to 200 by 150.  CLASS, when given, is the
+compositor subclass to instantiate instead of CF:COMPOSITOR, which is how a
+policy test replaces a framework hook.  The fixture creates a
 private runtime directory, binds the server's log level to :warn, and binds
 *DISPLAY*, *CLIENTS* and *GLOBALS* for the test.  On the way out it disconnects
 every client in *CLIENTS*, closes the display and deletes the runtime directory,
@@ -89,7 +92,8 @@ so a failed test leaves no socket or temporary tree behind."
                                 :width ,width :height ,height
                                 :background #xFF202020
                                 :display-name "toplevel-test-0"
-                                :runtime-dir ,directory)))
+                                :runtime-dir ,directory
+                                :compositor-class ,(or class ''cf:compositor))))
               (setf (cf:compositor-cursor-visible-p ,compositor) nil)
               (let ((*display* (cf:compositor-display ,compositor)))
                 (unwind-protect (locally ,@body)
@@ -408,6 +412,58 @@ before returning."
           (wc:flush window)
           (pump)
           (ok (null (focus)) "a redeemed token does not activate twice"))))))
+
+(defclass deny-activation-compositor (cf:compositor) ()
+  (:documentation
+   "A compositor whose window policy refuses every activation request."))
+
+(defmethod cf:window-surface-focus-on-activate-p
+    ((compositor deny-activation-compositor) surface)
+  (declare (ignore compositor surface))
+  nil)
+
+(deftest a-window-policy-can-refuse-an-activation-request
+  (with-toplevel-compositor (compositor :class 'deny-activation-compositor)
+    (let* ((launcher (connect-client))
+           (launcher-registry (make-registry launcher))
+           (activation (bind-global launcher launcher-registry
+                                    "xdg_activation_v1" 1))
+           (window (connect-client))
+           (parts (make-window compositor window "Editor" "editor"))
+           (window-activation (getf parts :activation)))
+      (multiple-value-bind (token-object token)
+          (make-token launcher activation :app-id "editor")
+        (declare (ignore token-object))
+        (ok (plusp (length token)) "the launch token is issued")
+        (srv:set-keyboard-focus (cf:compositor-seat compositor) nil)
+        (pump)
+        (ok (null (srv:seat-keyboard-focus (cf:compositor-seat compositor)))
+            "nothing has the keyboard")
+        (wc:xdg-activation-v1.activate window-activation token
+                                       (getf parts :surface))
+        (wc:flush window)
+        (pump)
+        (ok (null (srv:seat-keyboard-focus (cf:compositor-seat compositor)))
+            "the refused activation left the window without the keyboard")))))
+
+(deftest a-taskbar-activate-is-not-refused-by-the-activation-policy
+  (with-toplevel-compositor (compositor :class 'deny-activation-compositor)
+    (let* ((window (connect-client))
+           (parts (make-window compositor window "Reader" "reader"))
+           (surface (getf parts :server))
+           (taskbar (make-taskbar))
+           (handle (first (taskbar-toplevels taskbar))))
+      (srv:set-keyboard-focus (cf:compositor-seat compositor) nil)
+      (pump)
+      (ok (null (srv:seat-keyboard-focus (cf:compositor-seat compositor)))
+          "nothing has the keyboard")
+      (wc:zwlr-foreign-toplevel-handle-v1.activate handle
+                                                  (taskbar-seat taskbar))
+      (wc:flush (taskbar-client taskbar))
+      (ok (pump-until (lambda ()
+                        (eq surface (srv:seat-keyboard-focus
+                                     (cf:compositor-seat compositor)))))
+          "a taskbar's activate still focuses the window"))))
 
 (deftest a-token-with-a-stale-serial-is-refused
   (with-toplevel-compositor (compositor)

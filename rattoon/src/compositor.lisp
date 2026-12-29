@@ -2705,6 +2705,22 @@ whether the window's live inhibitor is honoured without destroying it (D325)."
         (and (getf rule :allow-shortcuts-inhibit) t)
         t)))
 
+(defmethod cf:window-surface-focus-on-activate-p
+    ((compositor rattoon-compositor) (surface cf:cf-surface))
+  "Whether a matching window rule lets an activation request focus and reveal this window.
+
+A window with no matching rule, or a rule that omits :FOCUS-ON-ACTIVATE, keeps
+rattoon's previous behaviour of honouring activation.  An explicit NIL leaves the
+window where it is: the client is not focused and its group is not shown.  Only a
+toplevel takes the rule; a taskbar's activate is a user action and does not ask
+this policy.  The rule is resolved live, so a selector change or a reload changes
+the next activation request (D327)."
+  (let ((rule (and (surface-toplevel surface)
+                   (matching-rule surface compositor))))
+    (if (and rule (option-present-p rule :focus-on-activate))
+        (and (getf rule :focus-on-activate) t)
+        t)))
+
 (defmethod cf:window-surface-confinement-rect
     ((compositor rattoon-compositor) (surface cf:cf-surface))
   "The frame rectangle confining the pointer while this window has keyboard focus.
@@ -4222,8 +4238,9 @@ selectors -- and placement keys :output, :region, :workspace, :float, :size,
 :block-capture t (leave the window, its sub-surfaces and its popups out of screenshots
 and recordings while the screen still shows them), :allow-shortcuts-inhibit nil (do not
 honour this window's keyboard-shortcuts inhibitor, default t), :confine-pointer t
-(keep the pointer inside the window while it has keyboard focus) and :reapply; every
-other key is a layout option.  Rules are tried in the order they were added and the first match wins, so a
+(keep the pointer inside the window while it has keyboard focus), :focus-on-activate
+nil (do not let an activation request focus and reveal the window; default t) and
+:reapply; every other key is a layout option.  Rules are tried in the order they were added and the first match wins, so a
 specific rule belongs above a general one.  A rule with :reapply t re-applies its
 placement keys to windows already on screen now.  A :pinned t window opens floating and
 pinned above normal windows; a child whose rule sets :attach-to-parent t follows later
@@ -4236,7 +4253,8 @@ subsystem exists (D320, D323).
     (add-window-rule :match '(:layout :scrolling :is-focused t) :opacity 0.8)
     (add-window-rule :app-id \"mpv\" :blur nil :dim-behind 1/2)
     (add-window-rule :app-id \"secret\" :block-capture t)
-    (add-window-rule :app-id \"game\" :confine-pointer t)"
+    (add-window-rule :app-id \"game\" :confine-pointer t)
+    (add-window-rule :title \"Picture-in-Picture\" :focus-on-activate nil)"
   (let* ((compositor (config-compositor))
          (normalized (normalize-window-rule-options options))
          (layout-options

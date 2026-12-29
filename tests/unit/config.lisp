@@ -1366,6 +1366,18 @@
                (null (getf (second rules) :confine-pointer)))
           "an explicit :confine-pointer nil is kept and distinguishable from absent"))))
 
+(deftest window-rule-focus-on-activate-validates
+  (with-compositor (compositor)
+    (load-text compositor
+               "(add-window-rule :app-id \"popup\" :focus-on-activate nil)
+(add-window-rule :app-id \"editor\" :focus-on-activate t)")
+    (let ((rules (rattoon:compositor-rules compositor)))
+      (ok (and (member :focus-on-activate (first rules))
+               (null (getf (first rules) :focus-on-activate)))
+          "an explicit :focus-on-activate nil is kept and distinguishable from absent")
+      (ok (eq t (getf (second rules) :focus-on-activate))
+          ":focus-on-activate t is stored as a boolean"))))
+
 (deftest layer-rules-are-kept
   (with-compositor (compositor)
     (load-text compositor

@@ -946,6 +946,7 @@ which keeps them distinct from the placement keys of the same names (`:output`,
 (add-window-rule :app-id "secret-app" :block-capture t)
 (add-window-rule :app-id "game" :allow-shortcuts-inhibit nil)
 (add-window-rule :app-id "steam_app_123" :confine-pointer t)
+(add-window-rule :title "Picture-in-Picture" :focus-on-activate nil)
 ```
 
 A string matcher compares the value exactly, case-insensitively for `:app-id`, `:title`
@@ -1066,13 +1067,22 @@ as `SET-DECORATION`.  The top-level appearance keys sit beside `:opacity`:
   its region; compositor move/resize grabs, the overview and a locked session suspend
   the policy.  The rule resolves live, so a focus selector or reload changes the next
   motion, and a reload without the key restores the unconfined default (D326).
+- `:focus-on-activate` (`t`/`nil`, default `t`) controls whether an application's
+  activation request focuses and reveals a matching window.  With `nil` a redeemed
+  `xdg_activation_v1` token leaves the window where it is and its group hidden; a
+  taskbar's activate is a direct user command and still brings the window forward.  The
+  rule resolves live, so a selector change or reload affects the next activation request,
+  and a reload without the key restores activation honouring (D327).  Rattoon honours
+  activation by default, unlike Umbriel's session-wide `focus_on_activate = false`; a
+  session-wide setter is not implemented yet.
 
 `:backdrop-effect`, `:border-effect`, `:window-effect` and
 `:border-effect-unfocused` are still refused by name until rattoon has a shader-effect
 subsystem to name.  The remaining behaviour keys in Phase 4.4 (`:background-render`,
-`:focus-on-activate`, `:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr`,
-`:tearing` and `:hdr`) remain unimplemented; `:block-capture` is implemented in D323,
-`:allow-shortcuts-inhibit` in D325 and `:confine-pointer` in D326.
+`:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr`, `:tearing` and `:hdr`)
+remain unimplemented; `:block-capture` is implemented in D323,
+`:allow-shortcuts-inhibit` in D325, `:confine-pointer` in D326 and
+`:focus-on-activate` in D327.
 
 `:region` sends the window to a named side of a split even when another region has the
 keyboard, and `:output` sends it to another screen -- the region name is then looked up

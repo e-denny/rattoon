@@ -753,6 +753,7 @@ the order written; an unknown key or value is refused by name."
     :scrolling-column :scrolling-column-order :column-display
     :blur :blur-popups :blur-client-requests :blur-ignore-alpha :blur-optimized
     :dim-behind :block-capture :allow-shortcuts-inhibit :confine-pointer
+    :focus-on-activate
     :backdrop-effect :border-effect :window-effect :border-effect-unfocused)
   "The placement, live and appearance keys a window rule accepts outside :MATCH.")
 
@@ -955,7 +956,7 @@ booleans; the caller splits layout options away first."
                ((:reapply :float :fullscreen :maximize :maximize-to-edges :focused
                  :pinned :attach-to-parent :blur :blur-popups :blur-client-requests
                  :blur-optimized :block-capture :allow-shortcuts-inhibit
-                 :confine-pointer)
+                 :confine-pointer :focus-on-activate)
                 (setf (getf rule key) (and value t)))
                (:blur-ignore-alpha
                 (unless (and (realp value) (<= 0 value 1))

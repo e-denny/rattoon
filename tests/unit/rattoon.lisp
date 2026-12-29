@@ -9364,6 +9364,24 @@ would have committed."
         (ok (null (cf:window-surface-confinement-rect compositor game))
             "a reload without the rule restores the unconfined default")))))
 
+(deftest window-rule-focus-on-activate-controls-activation-policy
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(add-window-rule :app-id \"popup\" :focus-on-activate nil)")
+    (multiple-value-bind (popup) (fake-window compositor :app-id "popup")
+      (multiple-value-bind (other) (fake-window compositor :app-id "other")
+        (ok (not (cf:window-surface-focus-on-activate-p compositor popup))
+            "the rule refuses activation focus for this window")
+        (ok (cf:window-surface-focus-on-activate-p compositor other)
+            "a window without the key keeps the default honour")
+        (apply-rule-config compositor
+                           "(add-window-rule :app-id \"popup\" :focus-on-activate t)")
+        (ok (cf:window-surface-focus-on-activate-p compositor popup)
+            "a later configuration can allow it again")
+        (apply-rule-config compositor "")
+        (ok (cf:window-surface-focus-on-activate-p compositor popup)
+            "a reload without the rule restores the default")))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing the display
 ;;;

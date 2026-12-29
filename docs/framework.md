@@ -1147,7 +1147,11 @@ to the frame's outer rectangle, D326).  Capture
 exclusion is refreshed from the surface to its sub-surfaces and popups, marked on the scene
 nodes, and `wlr_screencopy` renders a scratch pass with `SCENE-DRAW-LIST :EXCLUDE-CAPTURE T`
 when any node is marked, so a block-capture layer or window is visible on screen but absent
-from screenshots and recordings (D322, D323).
+from screenshots and recordings (D322, D323).  Activation chooses a window through
+`window-surface-focus-on-activate-p` (default true): a redeemed xdg-activation token is
+refused when the policy says no, while a taskbar's activate bypasses the policy as a
+direct user command; rattoon's method resolves the window rule's `:focus-on-activate`
+flag live (D327).
 
 **keyboard-shortcuts-inhibit** (D280): the server's
 `cl-wayland-server/src/keyboard-shortcuts-inhibit.lisp` implements
@@ -1457,7 +1461,10 @@ answer from the layout than the client does.  The framework's answers are in
 `compositor.lisp` (`activation-requested`, `foreign-toplevel-activate-requested`,
 `foreign-toplevel-outputs`): show the window, raise it with its popups, give it the
 keyboard -- and, through `show-and-focus-surface`, let a compositor with a window model
-put a minimized window back into its group rather than showing an unmanaged node.  The same policy is what a click now does: `on-pointer-button` raises the
+put a minimized window back into its group rather than showing an unmanaged node.  A
+token redemption first asks `window-surface-focus-on-activate-p`, so a compositor can
+refuse an application's activation request without affecting a taskbar's activate (D327).
+The same policy is what a click now does: `on-pointer-button` raises the
 window it focuses, so click-to-focus and a bar's activate agree about what "bring
 forward" means.
 
