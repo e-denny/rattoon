@@ -9324,6 +9324,24 @@ would have committed."
           (ok (= #xFF00FF00 (octets-pixel octets stride 100 50))
               "a reload without the rule restores the capture"))))))
 
+(deftest window-rule-allow-shortcuts-inhibit-controls-inhibitor-policy
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(add-window-rule :app-id \"game\" :allow-shortcuts-inhibit nil)")
+    (multiple-value-bind (game) (fake-window compositor :app-id "game")
+      (multiple-value-bind (other) (fake-window compositor :app-id "other")
+        (ok (not (cf:window-surface-allow-shortcuts-inhibit-p compositor game))
+            "the rule forbids this window's inhibitor")
+        (ok (cf:window-surface-allow-shortcuts-inhibit-p compositor other)
+            "a window without the key keeps the default allow")
+        (apply-rule-config compositor
+                           "(add-window-rule :app-id \"game\" :allow-shortcuts-inhibit t)")
+        (ok (cf:window-surface-allow-shortcuts-inhibit-p compositor game)
+            "a later configuration can allow it again")
+        (apply-rule-config compositor "")
+        (ok (cf:window-surface-allow-shortcuts-inhibit-p compositor game)
+            "a reload without the rule restores the default")))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing the display
 ;;;

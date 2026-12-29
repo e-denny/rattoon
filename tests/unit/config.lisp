@@ -1342,6 +1342,18 @@
       (ok (search "dim-behind" (rattoon:config-error-detail condition))
           "the refusal names the option"))))
 
+(deftest window-rule-allow-shortcuts-inhibit-validates
+  (with-compositor (compositor)
+    (load-text compositor
+               "(add-window-rule :app-id \"game\" :allow-shortcuts-inhibit nil)
+(add-window-rule :app-id \"viewer\" :allow-shortcuts-inhibit t)")
+    (let ((rules (rattoon:compositor-rules compositor)))
+      (ok (and (member :allow-shortcuts-inhibit (first rules))
+               (null (getf (first rules) :allow-shortcuts-inhibit)))
+          "an explicit :allow-shortcuts-inhibit nil is kept and distinguishable from absent")
+      (ok (eq t (getf (second rules) :allow-shortcuts-inhibit))
+          ":allow-shortcuts-inhibit t is stored as a boolean"))))
+
 (deftest layer-rules-are-kept
   (with-compositor (compositor)
     (load-text compositor

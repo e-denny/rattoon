@@ -2456,16 +2456,32 @@ in LAYER-SHELL.LISP reads the surface's keyboard interactivity.")
               (not (layer-exclusive-focus-held-p compositor))))
         (t nil)))))
 
+(defgeneric window-surface-allow-shortcuts-inhibit-p (compositor window-surface)
+  (:documentation
+   "Whether COMPOSITOR honours WINDOW-SURFACE's keyboard-shortcuts inhibitor.
+
+The default is T, preserving the protocol's ordinary behaviour: a mapped, focused
+surface with an active inhibitor suppresses ordinary bindings.  A compositor that
+configures windows by rule answers with its rule's `:allow-shortcuts-inhibit` flag,
+resolved live at the next key press so focus and reload changes take effect without
+destroying the client's inhibitor (D325).")
+  (:method ((compositor compositor) window-surface)
+    (declare (ignore compositor window-surface))
+    t))
+
 (defun keyboard-shortcuts-inhibited-p (compositor &optional surface)
   "Whether a focused surface has asked COMPOSITOR to leave its keyboard keys alone.
 
-SURFACE defaults to the seat's keyboard focus.  True when that surface is mapped
-and holds a live, active keyboard-shortcuts inhibitor for the seat.  An inhibitor
-on an unfocused or unmapped surface does not count: the protocol makes it
-irrelevant in those states without sending `inactive'."
+SURFACE defaults to the seat's keyboard focus.  True when that surface is mapped,
+holds a live, active keyboard-shortcuts inhibitor for the seat, and COMPOSITOR's
+policy allows the window to inhibit shortcuts
+(`WINDOW-SURFACE-ALLOW-SHORTCUTS-INHIBIT-P').  An inhibitor on an unfocused or
+unmapped surface does not count: the protocol makes it irrelevant in those states
+without sending `inactive'."
   (let* ((seat (compositor-seat compositor))
          (target (or surface (and seat (srv:seat-keyboard-focus seat)))))
     (and seat target
+         (window-surface-allow-shortcuts-inhibit-p compositor target)
          (srv:surface-keyboard-shortcuts-inhibited-p target seat))))
 
 (defun window-title (surface)

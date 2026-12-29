@@ -2691,6 +2691,20 @@ capture-exclusion mark on the next frame (D323)."
     (and rule (option-present-p rule :block-capture)
          (getf rule :block-capture) t)))
 
+(defmethod cf:window-surface-allow-shortcuts-inhibit-p
+    ((compositor rattoon-compositor) (surface cf:cf-surface))
+  "Whether a window rule allows this window to inhibit keyboard shortcuts.
+
+A window with no matching rule, or a rule that omits :ALLOW-SHORTCUTS-INHIBIT,
+keeps the ordinary yes, preserving rattoon's previous behaviour.  The rule is
+resolved live at the next key press, so a focus selector or a reload changes
+whether the window's live inhibitor is honoured without destroying it (D325)."
+  (let ((rule (and (surface-toplevel surface)
+                   (matching-rule surface compositor))))
+    (if (and rule (option-present-p rule :allow-shortcuts-inhibit))
+        (and (getf rule :allow-shortcuts-inhibit) t)
+        t)))
+
 (defmethod cf:surface-capture-nodes ((compositor rattoon-compositor)
                                      (surface cf:cf-surface))
   "The scene nodes a capture drops when SURFACE is excluded.
@@ -4184,8 +4198,9 @@ selectors -- and placement keys :output, :region, :workspace, :float, :size,
 :column-display; appearance keys :opacity, :decoration, :blur, :blur-popups,
 :blur-client-requests, :blur-ignore-alpha (0 to 1), :blur-optimized and :dim-behind;
 :block-capture t (leave the window, its sub-surfaces and its popups out of screenshots
-and recordings while the screen still shows them) and :reapply; every other key is a
-layout option.  Rules are tried in the order they were added and the first match wins, so a
+and recordings while the screen still shows them), :allow-shortcuts-inhibit nil (do not
+honour this window's keyboard-shortcuts inhibitor, default t) and :reapply; every other
+key is a layout option.  Rules are tried in the order they were added and the first match wins, so a
 specific rule belongs above a general one.  A rule with :reapply t re-applies its
 placement keys to windows already on screen now.  A :pinned t window opens floating and
 pinned above normal windows; a child whose rule sets :attach-to-parent t follows later

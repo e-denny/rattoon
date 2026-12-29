@@ -74,8 +74,11 @@ tests only need a wl_seat object to name in inhibit_shortcuts."
      (srv:add-keyboard-shortcuts-inhibit-manager-global ,display)
      (locally ,@body)))
 
-(defmacro with-shortcut-compositor ((compositor) &body body)
-  "Run BODY with COMPOSITOR bound to a headless compositor on a private socket."
+(defmacro with-shortcut-compositor ((compositor &key (class nil)) &body body)
+  "Run BODY with COMPOSITOR bound to a headless compositor on a private socket.
+
+CLASS, when given, is the compositor subclass to instantiate instead of
+CF:COMPOSITOR, which is how a policy test replaces one of the framework hooks."
   (let ((directory (gensym "DIRECTORY")))
     `(let ((,directory (make-test-directory))
            (srv:*log-level* :warn))
@@ -83,7 +86,8 @@ tests only need a wl_seat object to name in inhibit_shortcuts."
             (let ((,compositor (cf:make-compositor :target t
                                 :width 400 :height 300
                                 :display-name "shortcuts-test-0"
-                                :runtime-dir ,directory)))
+                                :runtime-dir ,directory
+                                :compositor-class ,(or class ''cf:compositor))))
               (unwind-protect (locally ,@body)
                 (srv:close-display (cf:compositor-display ,compositor))))
          (ignore-errors (uiop:delete-directory-tree (pathname ,directory)
@@ -366,6 +370,14 @@ fixture, with keyboard 36 and inhibitor 40 added."
 ;;; The framework key path
 ;;; ---------------------------------------------------------------------------
 
+(defclass deny-shortcuts-compositor (cf:compositor) ())
+
+(defmethod cf:window-surface-allow-shortcuts-inhibit-p
+    ((compositor deny-shortcuts-compositor) surface)
+  "A compositor whose window policy refuses every shortcuts inhibitor."
+  (declare (ignore compositor surface))
+  nil)
+
 (deftest a-focused-inhibitor-sends-the-key-to-the-client-not-the-binding
   (with-shortcut-compositor (compositor)
     (let ((socket (raw-connect (cf:compositor-display compositor)))
@@ -410,4 +422,36 @@ fixture, with keyboard 36 and inhibitor 40 added."
              (let ((events (events-on (read-events socket) 36)))
                (ok (= 1 fired) "the ordinary binding fires once the inhibitor is gone")
                (ok (null events) "and the client does not see the consumed press")))
+        (ffi:close-fd socket)))))
+
+(deftest a-window-policy-can-refuse-keyboard-shortcut-inhibition
+  (with-shortcut-compositor (compositor :class 'deny-shortcuts-compositor)
+    (let ((socket (raw-connect (cf:compositor-display compositor)))
+          (fired 0))
+      (unwind-protect
+           (progn
+             (bind-headless-client (cf:compositor-display compositor) socket)
+             (create-inhibitor (cf:compositor-display compositor) socket)
+             (read-events socket)               ; active
+             (map-surface (cf:compositor-display compositor) socket)
+             (let ((surface (server-object (cf:compositor-display compositor) 31)))
+               (srv:set-keyboard-focus (cf:compositor-seat compositor) surface)
+               (run-server (cf:compositor-display compositor))
+               (read-events socket)             ; keyboard enter/modifiers
+               (ok (srv:surface-keyboard-shortcuts-inhibited-p surface)
+                   "the server still sees the client's active inhibitor")
+               (ok (not (cf:window-surface-allow-shortcuts-inhibit-p
+                         compositor surface))
+                   "but the window policy refuses it")
+               (ok (not (cf:keyboard-shortcuts-inhibited-p compositor))
+                   "so the compositor does not suppress shortcuts")
+               (cf:add-keybinding compositor "a" (lambda () (incf fired)))
+               (cf:inject-key compositor "a" :pressed)
+               (run-server (cf:compositor-display compositor))
+               (let ((key-events
+                       (events-on (read-events socket) 36)))
+                 (ok (= 1 fired)
+                     "the ordinary binding consumes the key despite the inhibitor")
+                 (ok (null key-events)
+                     "and the client does not see a wl_keyboard.key it did not receive"))))
         (ffi:close-fd socket)))))

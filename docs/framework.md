@@ -1147,8 +1147,11 @@ one active inhibitor per surface and seat (`already_inhibited` for a duplicate,
 `active` sent on creation, surface destruction/unmapping making it irrelevant
 without `inactive`, manager destruction leaving inhibitors alive).  The compositor
 core advertises the global; `cf:keyboard-shortcuts-inhibited-p` answers for
-the keyboard-focused surface, and `handle-key` routes keys to an inhibited client
-while still running `:reserved` bindings (rattoon marks its VT chord reserved).
+the keyboard-focused surface, consulting the `cf:window-surface-allow-shortcuts-inhibit-p`
+policy generic (default T) together with the server's active-inhibitor state;
+rattoon's method resolves the window rule's `:allow-shortcuts-inhibit` flag live
+(D325).  `handle-key` routes keys to an inhibited client while still running
+`:reserved` bindings (rattoon marks its VT chord reserved).
 
 **idle-inhibit**: a client creates a `zwp_idle_inhibitor_v1` for one of its surfaces, and
 while it lives the compositor should not blank, dim, lock or power down the output showing

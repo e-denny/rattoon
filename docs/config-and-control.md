@@ -944,6 +944,7 @@ which keeps them distinct from the placement keys of the same names (`:output`,
 (add-window-rule :app-id "mpv" :blur nil :dim-behind 1/2)
 (add-window-rule :app-id "menu-app" :blur-popups t)
 (add-window-rule :app-id "secret-app" :block-capture t)
+(add-window-rule :app-id "game" :allow-shortcuts-inhibit nil)
 ```
 
 A string matcher compares the value exactly, case-insensitively for `:app-id`, `:title`
@@ -1050,13 +1051,19 @@ as `SET-DECORATION`.  The top-level appearance keys sit beside `:opacity`:
   the window.  Captures render a scratch pass without the marked nodes, so what is
   underneath shows through; the rule resolves live like the other appearance keys, and a
   reload without it restores the window to captures (D323).
+- `:allow-shortcuts-inhibit` (`t`/`nil`, default `t`) decides whether rattoon honours a
+  keyboard-shortcuts inhibitor held by the focused window.  With `nil` the client's
+  inhibitor stays alive and the protocol is not told, but its keys take the ordinary
+  binding path instead of suppressing rattoon's shortcuts; the rule resolves live, so a
+  selector change or a reload takes effect on the next key press and a later `t` or
+  reload restores the inhibitor (D325).
 
 `:backdrop-effect`, `:border-effect`, `:window-effect` and
 `:border-effect-unfocused` are still refused by name until rattoon has a shader-effect
-subsystem to name.  The behaviour keys in Phase 4.4 (`:confine-pointer`,
-`:allow-shortcuts-inhibit`, `:background-render`, `:focus-on-activate`,
-`:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr`, `:tearing` and `:hdr`)
-remain unimplemented; `:block-capture` is implemented in D323.
+subsystem to name.  The remaining behaviour keys in Phase 4.4 (`:confine-pointer`,
+`:background-render`, `:focus-on-activate`, `:windowed-fullscreen`,
+`:touchpad-scroll-factor`, `:vrr`, `:tearing` and `:hdr`) remain unimplemented;
+`:block-capture` is implemented in D323 and `:allow-shortcuts-inhibit` in D325.
 
 `:region` sends the window to a named side of a split even when another region has the
 keyboard, and `:output` sends it to another screen -- the region name is then looked up

@@ -534,9 +534,11 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; :blur-popups blurs popups over their whole rectangle, :blur-optimized overrides the
 ;;; renderer path, :blur-ignore-alpha (0..1; 0 disables the mask) skips blur where the
 ;;; client content is more transparent than the threshold, :dim-behind (0..1)
-;;; darkens content below the window on its output, and :block-capture t leaves the
+;;; darkens content below the window on its output, :block-capture t leaves the
 ;;; window, its sub-surfaces, popups and frame chrome out of screenshots and
-;;; recordings while the screen still shows it.  :decoration carries the rest of
+;;; recordings while the screen still shows it, and :allow-shortcuts-inhibit nil
+;;; makes the window's keyboard-shortcuts inhibitor not suppress bindings (default
+;;; t).  :decoration carries the rest of
 ;;; the chrome (outer border, shadow, radius, title bar).  The shader-effect keys
 ;;; (:backdrop-effect, :border-effect, :window-effect, :border-effect-unfocused) are
 ;;; still refused by name until an effects subsystem exists.
@@ -559,6 +561,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (add-window-rule :app-id "kitty" :blur-client-requests nil :blur-optimized nil)
 ;; (add-window-rule :app-id "mpv" :blur t :blur-ignore-alpha 0.01)
 ;; (add-window-rule :app-id "secret-app" :block-capture t)
+;; (add-window-rule :app-id "game" :allow-shortcuts-inhibit nil)
 ;; (add-window-rule :app-id "pin" :pinned t :size '(480 320))
 ;; (add-window-rule :match '(:is-pinned t) :opacity 0.95)
 ;; (add-window-rule :match '(:is-cast-target t) :decoration '(:border-width 5))
