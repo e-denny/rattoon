@@ -1068,6 +1068,10 @@ command that shows the current state should do."
   (let* ((layout (overview-layout compositor))
          (view (make-overview-view compositor layout)))
     (setf (compositor-overview compositor) view)
+    ;; Windows do not darken the overview: their :DIM-BEHIND shades are suppressed
+    ;; while the sheet is up and restored when it closes (D320).
+    (dolist (record (shown-frames compositor))
+      (set-frame-dim-behind-visible (getf record :frame) nil))
     (set-cursor-shape :arrow compositor)
     (overview-draw view)
     (overview-select-index view 0)
@@ -1090,6 +1094,9 @@ input reaches the desktop again."
                (nth-value 0 (event-animation-timing compositor :overview)))
           (overview-animate-out compositor view)
           (scene:scene-clear-overlay (cf:compositor-scene compositor)))
+      ;; The desktop behind the overview comes back with each window's :DIM-BEHIND
+      ;; shade restored from the same rule resolution that hid it (D320).
+      (when compositor (refresh-chrome compositor))
       (cf:request-frame compositor)
       t)))
 

@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-28).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-28; D320).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -69,7 +69,12 @@ returns. The Phase 0 workspace-model decision is settled as "keep region/group m
 with group metadata and declaration rules"; Phase 4.1 and 4.2 (window rule matching and
 placement keys) are implemented and verified in D319
 (`docs/adr/0319-window-rule-matching-and-placement-keys.md`), with rule combination
-settled as first-match-wins. Pinned windows and cast-target selectors remain feature
+settled as first-match-wins. Phase 4.3 (window rule appearance keys) is implemented and
+verified in D320 (`docs/adr/0320-window-rule-appearance-keys.md`): the rule `:decoration`
+plist covers the full chrome set, top-level `:blur`, `:blur-popups`,
+`:blur-client-requests`, `:blur-optimized` and `:dim-behind` are implemented, while
+`:blur-ignore-alpha` and the shader-effect keys are refused by name until the renderer
+and effects subsystems exist. Pinned windows and cast-target selectors remain feature
 gaps and are refused by name. The remaining Phase 0 decisions (`Mod` alias and the scope
 of later phases) are still open; each slice needs explicit selection and design
 confirmation before implementation.
@@ -301,7 +306,7 @@ rattoon does not have yet.
 | `match.*` regex/arrays (`app_id`, `title`, `xdg_tag`, `content_type`, `is_dialog`, `at_startup`, `output`, `workspace`, `layout`, `is_focused`, `is_floating`, `is_fullscreen`, `is_maximized`, `is_maximized_to_edges`, `is_pinned`, `is_scratchpad`, `is_alone`, `is_only_window`, `is_cast_target`) | `:app-id`/`:title` strings/arrays/`(:regex ...)` and `:match` selectors for all the rest; live state selectors re-resolve on settle; `:is-pinned`/`:is-cast-target` refused | yes except pinned/cast-target selectors (refused feature gaps); D319 |
 | placement: `default_output`, `default_workspace`, `default_scratchpad`, `default_floating`, `default_floating_size` (fractions), `default_floating_size_px`, `default_position` + anchors, `default_scrolling_extent`, `_px`, `default_scrolling_column`, `_order`, `default_column_display`, `default_fullscreen`, `default_maximize`, `default_maximize_to_edges`, `default_focused`, `default_pinned`, `attach_to_parent` | `:output :region :workspace :float :size :size-fraction :position :scrolling-* :column-display :fullscreen :maximize :maximize-to-edges :focused :attach-to-parent :reapply :layout` | partial/yes (D319); no named scratchpads (`default_scratchpad`), pinned refused, attach-to-parent initial only, scrolling extent fraction capped at 1 |
 | appearance: `opacity` | `:opacity` | yes |
-| appearance: `blur`, `blur_popups`, `blur_client_requests`, `blur_ignore_alpha`, `blur_optimized`, `dim_behind`, border/corner/shadow/title-bar keys, `backdrop_effect`, `border_effect`, `window_effect`, `border_effect_unfocused` | `:decoration` plist covers border/radius/colours/bar/tab subset | partial; blur/dim/title-bar/effects/outer-border overrides missing |
+| appearance: `blur`, `blur_popups`, `blur_client_requests`, `blur_ignore_alpha`, `blur_optimized`, `dim_behind`, border/corner/shadow/title-bar keys, `backdrop_effect`, `border_effect`, `window_effect`, `border_effect_unfocused` | `:opacity`; `:decoration` plist covers border/outer border/radius/corner shape/shadow/colours/blur radius/title-bar/tab-bar/button overrides; top-level `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-optimized`, `:dim-behind` (D320); effect keys refused by name | yes except `:blur-ignore-alpha` (renderer alpha mask missing) and effect keys (no effects subsystem yet); both refused by name (D320) |
 | behaviour: `confine_pointer`, `allow_shortcuts_inhibit`, `background_render`, `block_capture`, `focus_on_activate`, `windowed_fullscreen`, `touchpad_scroll_factor`, `vrr`, `tearing`, `hdr` | none | feature; no config keys |
 | rule combination | first match wins; later rules never override | deliberate difference from Umbriel's accumulate/later-wins, settled in D319 |
 | `[[layer_rule]] match.namespace` regex/array, `match.layer`, `match.at_startup` | `:namespace` exact string, `:layer`, `:output` | partial; no regex/array/at_startup |
@@ -702,10 +707,21 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      key.  `:pinned` is refused by name.  `:attach-to-parent` attaches on open/reapply
      to the parent's group; automatically following later parent moves and Xwayland
      tool attachment remain open.  The scrolling extent cap stays at 1.
-3. [ ] **Appearance keys**
-   - [ ] Extend the rule `:decoration` plist with outer border, shadow, corner radius,
-     blur options; add `:dim-behind`, title-bar rule overrides, and effect selectors
-     once effects exist.
+3. [x] **Appearance keys — DONE except `:blur-ignore-alpha` and shader-effect keys (D320, verified; ADR 0320).**
+   - [x] The rule `:decoration` plist covers outer border, shadow (enabled/blur/colour/
+     offsets and `:shadow-softness` alias), radius and corner shape, blur radius, colours
+     and title-bar/tab-bar/button overrides (D301–D309, D316); D320 verifies the full
+     set is reachable from a rule and adds `:blur-optimized` and `:dim-behind` to the
+     decoration vocabulary.
+   - [x] Top-level `:blur` (`t` uses the session/decoration radius, `nil` turns blur
+     off), `:blur-popups` (whole-rectangle live blur behind a popup), `:blur-client-requests`
+     (per-window and popup override of `SET-BLUR`'s policy, with capability advertised
+     when global or any rule allows it), `:blur-optimized` (forwarded renderer override)
+     and `:dim-behind` (0..1 output shade under the frame, stacked, input-transparent
+     and overview-suppressed) — DONE (D320, verified; ADR 0320).
+   - [ ] `:blur-ignore-alpha` refused by name until the renderer can mask blur by client
+     alpha; `:backdrop-effect`, `:border-effect`, `:window-effect` and
+     `:border-effect-unfocused` refused by name until the effects subsystem exists.
 4. [ ] **Behaviour keys**
    - [ ] Add each only with its behaviour implementation: `:confine-pointer`,
      `:allow-shortcuts-inhibit`, `:background-render`, `:block-capture`,
@@ -842,7 +858,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0319-window-rule-matching-and-placement-keys.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0320-window-rule-appearance-keys.md`
+   for Phase 4.3 window rule appearance keys; `docs/adr/0319-window-rule-matching-and-placement-keys.md`
    for Phase 4.1/4.2 window rule selectors and placement keys; `docs/adr/0318-a-direct-configure-supersedes-a-queued-coalesced-size.md`
    for the title-bar maximize configure fix; `docs/adr/0317-blur-renderer-controls-and-client-requested-blur.md`
    for the Phase 2.2 renderer controls and client blur requests; `docs/adr/0316-title-bar-buttons-layout-hit-and-colours.md`
@@ -864,14 +881,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D319 and this plan document are
-   committed; at the time of writing D319 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D320 and this plan document are
+   committed; at the time of writing D320 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (`Mod` alias for Phase 6, or the scope of later phases).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D319 is the latest existing number; the next is
-   D320), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D320 is the latest existing number; the next is
+   D321), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -879,11 +896,11 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 4.3 window rule appearance keys (outer border, shadow, corner radius, blur,
-   `:dim-behind`, title-bar overrides) and Phase 4.5 layer rule matching; Phase 4.4
-   behaviour keys need their underlying policy first.  Phase 3.1's stacking `:drop-zones`
-   is a feature gap until region placement exists and the scrolling extent range above 1
-   remains open.
+1. Phase 4.5 layer rule matching (regex/array namespace, `:at-startup`, `:dim-behind`,
+   blur keys) is ready to design; Phase 4.4 behaviour keys need their underlying policy
+   first, and D320's `:blur-ignore-alpha` plus shader-effect keys wait on the renderer
+   alpha mask and effects subsystem.  Phase 3.1's stacking `:drop-zones` is a feature gap
+   until region placement exists and the scrolling extent range above 1 remains open.
 2. Later phases from the gap matrix (Phase 5 input/pointer/focus/cursor, Phase 6 key
    binding model, Phase 7 scratchpads/overview/switcher, Phase 8 general/events/security
    extras), each with its own ADR.

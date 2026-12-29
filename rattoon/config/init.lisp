@@ -520,6 +520,13 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; :size is "800x600" or (800 600), :size-fraction a fraction pair, and :position an
 ;;; (:anchor NAME :x N :y N) plist; they belong with :float t.  :reapply t moves the
 ;;; windows the rule already matches.
+;;; Appearance keys follow the window live: :blur t/nil turns backdrop blur on or off
+;;; (the radius comes from SET-BLUR or :decoration :blur), :blur-client-requests
+;;; overrides SET-BLUR's client-request policy for the window and its popups,
+;;; :blur-popups blurs popups over their whole rectangle, :blur-optimized overrides the
+;;; renderer path, and :dim-behind (0..1) darkens content below the window on its
+;;; output.  :decoration carries the rest of the chrome (outer border, shadow, radius,
+;;; title bar).  :blur-ignore-alpha and shader effects are not supported yet.
 ;;; A toolkit window that draws its own header bar and never negotiates
 ;;; zxdg_decoration_manager_v1 -- GTK does not -- shows that bar *and* this file's bar.
 ;;; :bar :never gives it the frame's border alone, so the window wears one title bar.
@@ -534,6 +541,9 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;                  :position '(:anchor :bottom-right :x 20 :y 20))
 ;; (add-window-rule :match '(:is-dialog t) :float t)
 ;; (add-window-rule :match '(:layout :scrolling :is-alone t) :maximize t)
+;; (add-window-rule :app-id "mpv" :blur nil :dim-behind 1/2)
+;; (add-window-rule :app-id "menu-app" :blur-popups t)
+;; (add-window-rule :app-id "kitty" :blur-client-requests nil :blur-optimized nil)
 
 ;; kitty's translucent background comes from background_opacity in kitty.conf; the rule
 ;; frosts the wallpaper more strongly behind it than SET-BLUR's fallback radius does.

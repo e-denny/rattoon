@@ -801,6 +801,7 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:buffer-node-clip-corner-shape
    #:buffer-node-blur
    #:buffer-node-blur-options
+   #:buffer-node-blur-whole-p
    #:rect-node
    #:make-rect-node
    #:rect-node-color

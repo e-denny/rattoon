@@ -140,7 +140,12 @@ node."))
    ;; region before the client's pixels are composited (D317).
    (blur :initarg :blur :initform 0 :accessor buffer-node-blur)
    (blur-options :initarg :blur-options :initform nil
-                 :accessor buffer-node-blur-options))
+                 :accessor buffer-node-blur-options)
+   ;; When true and BLUR is positive, blur the whole surface rectangle instead of
+   ;; only the committed ext_background_effect_v1 region; a compositor sets it to
+   ;; blur the live backdrop behind a popup under a window rule (D320).
+   (blur-whole-p :initarg :blur-whole-p :initform nil
+                 :accessor buffer-node-blur-whole-p))
   (:documentation
    "A mapped wl_surface, drawn from whatever buffer it currently has.
 
@@ -1347,24 +1352,31 @@ the destination's coordinates."
                (blur-radius (scale-radius (buffer-node-blur node) scale))
                (blur-options (buffer-node-blur-options node))
                (blur-region
-                 (when (and (plusp blur-radius)
-                            (srv:surface-background-effect-region surface))
-                   (let* ((rects
-                            (loop for rect in (srv:surface-background-effect-region surface)
-                                  for mapped = (surface-local-rect-to-device
-                                                rect origin-x origin-y scale
-                                                layout-width layout-height)
-                                  when (and (plusp (third mapped))
-                                            (plusp (fourth mapped)))
-                                    collect mapped))
+                 (when (plusp blur-radius)
+                   (let* ((region
+                            (cond
+                              ((buffer-node-blur-whole-p node)
+                               (list (or clip-bounds
+                                         (list origin-x origin-y
+                                               (scale-length layout-width scale)
+                                               (scale-length layout-height scale)))))
+                              ((srv:surface-background-effect-region surface)
+                               (loop for rect in (srv:surface-background-effect-region surface)
+                                     for mapped = (surface-local-rect-to-device
+                                                   rect origin-x origin-y scale
+                                                   layout-width layout-height)
+                                     when (and (plusp (third mapped))
+                                               (plusp (fourth mapped)))
+                                       collect mapped))
+                              (t nil)))
                           (clipped
                             (if clip-bounds
-                                (loop for rect in rects
+                                (loop for rect in region
                                       for overlap = (rect-overlap rect clip-bounds)
                                       when (and (plusp (third overlap))
                                                 (plusp (fourth overlap)))
                                         collect overlap)
-                                rects)))
+                                region)))
                      (if rounded-clip
                          (rounded-clip-opaque-rects clipped rounded-clip corner-shape)
                          clipped)))))

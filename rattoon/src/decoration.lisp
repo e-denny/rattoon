@@ -130,6 +130,15 @@ opacity."
   ;; inherits the session blur policy's radius from SET-BLUR; zero leaves the backdrop
   ;; sharp and is how a window or a rule turns blur off.
   (blur nil)
+  ;; The blur renderer path override: :SESSION inherits SET-BLUR's :optimized,
+  ;; T requests the shared cached path and NIL the live path (D320).  A window rule's
+  ;; :BLUR-OPTIMIZED sets it without changing the session policy.
+  (blur-optimized :session)
+  ;; How much this frame darkens everything below it on its output, 0 to 1 (D320).
+  ;; Zero draws no dim rectangle; a positive value draws a full-output black rect under
+  ;; the frame block, so content below it darkens while the frame and later windows do
+  ;; not.  A rule's :DIM-BEHIND sets it live when the screen settles.
+  (dim-behind 0.0d0)
   ;; A soft shadow under the frame: its master switch, blur radius (zero hides it),
   ;; colour, and offset from the frame rectangle.  The shadow follows the frame's
   ;; corner radius.  ENABLED defaults true so a blur of zero still keeps the picture
@@ -231,6 +240,10 @@ opacity."
       "Opacity applied to a frame's window and chrome while a move grab drags it; 1 leaves it unchanged."
       (documentation 'decoration-blur 'function)
       "Backdrop blur radius for the frame background in layout pixels; NIL inherits SET-BLUR, 0 leaves it sharp."
+      (documentation 'decoration-blur-optimized 'function)
+      "Blur renderer path for the frame: :SESSION inherits SET-BLUR, T shared cached, NIL live."
+      (documentation 'decoration-dim-behind 'function)
+      "How much the frame darkens content below it on its output, 0 to 1; 0 draws no dim shade."
       (documentation 'decoration-shadow-enabled 'function)
       "Whether the frame draws its shadow; NIL hides it even when SHADOW-BLUR is positive."
       (documentation 'decoration-shadow-blur 'function)
@@ -377,6 +390,8 @@ into a base without a second vocabulary.  Returns the list."
         :corner-shape (decoration-corner-shape decoration)
         :drag-opacity (decoration-drag-opacity decoration)
         :blur (decoration-blur decoration)
+        :blur-optimized (decoration-blur-optimized decoration)
+        :dim-behind (decoration-dim-behind decoration)
         :shadow-enabled (decoration-shadow-enabled decoration)
         :shadow-blur (decoration-shadow-blur decoration)
         :shadow-colour (decoration-shadow-colour decoration)
@@ -533,75 +548,32 @@ the policy enabled; only an explicit :ENABLED NIL turns it off."
     (error "~A must be an integer from 0 to 8, not ~S" option value))
   value)
 
-(defun blur-render-options (compositor)
+(defun blur-render-options (compositor &optional decoration)
   "COMPOSITOR's blur renderer controls as the plist CF.RENDER reads.
 
 The values come from the session blur policy, or its defaults when SET-BLUR was
 never called.  Sharing one plist between the frame background, the scratchpad
 backdrop and a client-requested region is what makes all three draw the same blur
-for a given session (D317)."
+for a given session (D317).  DECORATION, when given, may override the :OPTIMIZED
+entry through its :BLUR-OPTIMIZED value; :SESSION inherits the session policy (D320)."
   (let ((settings (blur-settings-of compositor)))
-    (if settings
-        (list :passes (blur-settings-passes settings)
-              :noise (blur-settings-noise settings)
-              :brightness (blur-settings-brightness settings)
-              :contrast (blur-settings-contrast settings)
-              :saturation (blur-settings-saturation settings)
-              :optimized (blur-settings-optimized settings))
-        (list :passes 1 :noise 0.0d0 :brightness 1.0d0 :contrast 1.0d0
-              :saturation 1.0d0 :optimized t))))
-
-(defun blur-client-capabilities (compositor)
-  "The ext_background_effect capability bits COMPOSITOR's policy advertises.
-
-The blur capability is offered only while the master switch is on and
-:CLIENT-REQUESTS allows honoring client regions (D317)."
-  (let ((settings (blur-settings-of compositor)))
-    (if (and settings
-             (blur-settings-enabled settings)
-             (blur-settings-client-requests settings))
-        srv:+background-effect-capability-blur+
-        0)))
-
-(defun sync-blur-capabilities (compositor)
-  "Tell COMPOSITOR's display whether client-requested blur is currently allowed."
-  (when (and compositor (typep compositor 'cf:compositor))
-    (let ((display (cf:compositor-display compositor)))
-      (when display
-        (srv:set-background-effect-capabilities display
-                                                 (blur-client-capabilities compositor)))))
-  compositor)
-
-(defun sync-surface-client-blur (compositor surface)
-  "Apply COMPOSITOR's blur policy to SURFACE's scene node for client requests.
-
-The server owns the surface's committed ext_background_effect_v1 region; this
-puts the session radius and renderer options on the buffer node when both the
-master switch and :CLIENT-REQUESTS allow it, and zero otherwise.  A surface with
-no node yet is left alone.  Returns SURFACE."
-  (let ((node (and surface (cf:surface-scene-node surface))))
-    (when (typep node 'scene:buffer-node)
-      (let ((settings (blur-settings-of compositor)))
-        (if (and settings
-                 (blur-settings-enabled settings)
-                 (blur-settings-client-requests settings))
-            (let ((radius (max 0 (blur-settings-radius settings))))
-              (setf (scene:buffer-node-blur node) radius
-                    (scene:buffer-node-blur-options node)
-                    (and (plusp radius) (blur-render-options compositor))))
-            (setf (scene:buffer-node-blur node) 0
-                  (scene:buffer-node-blur-options node) nil)))))
-  surface)
-
-(defun sync-all-surface-client-blur (compositor)
-  "Refresh every surface's client blur state from COMPOSITOR's current policy.
-
-Called from APPLY-LAYOUT so a SET-BLUR change or a reload re-evaluates regions
-already committed by clients, not only future commits (D317)."
-  (when (and compositor (typep compositor 'cf:compositor))
-    (dolist (surface (cf:compositor-surfaces compositor))
-      (sync-surface-client-blur compositor surface)))
-  compositor)
+    (let ((options
+            (if settings
+                (list :passes (blur-settings-passes settings)
+                      :noise (blur-settings-noise settings)
+                      :brightness (blur-settings-brightness settings)
+                      :contrast (blur-settings-contrast settings)
+                      :saturation (blur-settings-saturation settings)
+                      :optimized (blur-settings-optimized settings))
+                (list :passes 1 :noise 0.0d0 :brightness 1.0d0 :contrast 1.0d0
+                      :saturation 1.0d0 :optimized t))))
+      (if (and decoration
+               (not (eq (decoration-blur-optimized decoration) :session)))
+          (let ((copy (copy-list options)))
+            (setf (getf copy :optimized)
+                  (decoration-blur-optimized decoration))
+            copy)
+          options))))
 
 (defun effective-blur-radius (compositor decoration)
   "The backdrop blur radius COMPOSITOR draws DECORATION's frame background with.
@@ -1503,6 +1475,14 @@ scene the nodes belong to."
   (shade nil)
   (shade-target 0d0)
   (opacity-target 1d0)
+  ;; The :DIM-BEHIND rect, drawn below the frame block over its output; it is
+  ;; separate from the window's visual nodes so opacity and motion animations do
+  ;; not fade, scale or slide the darkening (D320).  OUTPUT-RECT and OVERVIEW-P
+  ;; are the last settle's output rectangle and overview state so a commit's
+  ;; resync can place or hide the dim rect without re-resolving the output.
+  (dim-behind nil)
+  (output-rect nil)
+  (overview-p nil)
   ;; The visual nodes a move grab faded, or NIL when no move grab is dimming the frame.
   (drag-opacity-nodes nil)
   (anchor nil)
@@ -1544,7 +1524,8 @@ node record."
             :button-fills button-fills
             :button-glyphs button-glyphs
             :highlight (scene:make-rect-node 1 1 0)
-            :shade (scene:make-rect-node 1 1 0))))
+            :shade (scene:make-rect-node 1 1 0)
+            :dim-behind (scene:make-rect-node 1 1 0))))
     (dolist (node (append (list (frame-decoration-nodes-shadow nodes)
                                 (frame-decoration-nodes-background nodes)
                                 (frame-decoration-nodes-bar-fill nodes)
@@ -1554,7 +1535,8 @@ node record."
                                 (frame-decoration-nodes-previous-button nodes)
                                 (frame-decoration-nodes-next-button nodes)
                                 (frame-decoration-nodes-highlight nodes)
-                                (frame-decoration-nodes-shade nodes))
+                                (frame-decoration-nodes-shade nodes)
+                                (frame-decoration-nodes-dim-behind nodes))
                         (mapcar #'cdr button-fills)
                         (mapcar #'cdr button-glyphs)))
       (setf (scene:node-hit-test-p node) nil))
@@ -1564,7 +1546,8 @@ node record."
           (scene:node-visible-p (frame-decoration-nodes-previous-button nodes)) nil
           (scene:node-visible-p (frame-decoration-nodes-next-button nodes)) nil
           (scene:node-visible-p (frame-decoration-nodes-shade nodes)) nil
-          (scene:node-opacity (frame-decoration-nodes-shade nodes)) 0d0)
+          (scene:node-opacity (frame-decoration-nodes-shade nodes)) 0d0
+          (scene:node-visible-p (frame-decoration-nodes-dim-behind nodes)) nil)
     (dolist (node (append (mapcar #'cdr button-fills) (mapcar #'cdr button-glyphs)))
       (setf (scene:node-visible-p node) nil))
     nodes))
@@ -1585,7 +1568,8 @@ to the decoration cannot be left behind by one of those paths."
                     (frame-decoration-nodes-previous-button nodes)
                     (frame-decoration-nodes-next-button nodes)
                     (frame-decoration-nodes-highlight nodes)
-                    (frame-decoration-nodes-shade nodes))
+                    (frame-decoration-nodes-shade nodes)
+                    (frame-decoration-nodes-dim-behind nodes))
               (mapcar #'cdr (frame-decoration-nodes-tabs nodes))
               (mapcar #'cdr (frame-decoration-nodes-tab-fills nodes))
               (mapcar #'cdr (frame-decoration-nodes-button-fills nodes))
@@ -1844,7 +1828,9 @@ bitmap nodes and renderer expect, with antialiased coverage on the symbol's edge
                                    (active nil)
                                    (visible t)
                                    (dim 0.0d0)
-                                   (compositor *compositor*))
+                                   (compositor *compositor*)
+                                   (output-rect nil output-rect-p)
+                                   (overview-p nil overview-p-p))
   "Draw FRAME's decoration in SCENE for the rectangle X, Y, WIDTH, HEIGHT.
 
 DECORATION is the frame's values, ACTIVE says whether the frame holds the keyboard and
@@ -1942,6 +1928,10 @@ FRAME."
          (window-y (second window))
          (window-width (third window))
          (window-height (fourth window)))
+    (when output-rect-p
+      (setf (frame-decoration-nodes-output-rect nodes) output-rect))
+    (when overview-p-p
+      (setf (frame-decoration-nodes-overview-p nodes) overview-p))
     (setf (frame-decoration-nodes-scene nodes) scene
           (frame-decoration-nodes-decoration nodes) decoration
           (frame-decoration-nodes-rect nodes) (list x y width height)
@@ -1969,6 +1959,25 @@ FRAME."
     ;; client now is; when nothing moved the order is the same and the scene's diff sees
     ;; no change.
     (place-decoration-nodes nodes anchor)
+    ;; The dim-behind rect sits below the whole frame block, covering the frame's
+    ;; output, so everything below this window darkens while the window and windows
+    ;; above it draw at full brightness.  It is placed after the block so a raise
+    ;; carries the darkening directly under its shadow; the output rect and overview
+    ;; flag are remembered for commit-time resyncs that have no settle geometry.
+    (let* ((dim-node (frame-decoration-nodes-dim-behind nodes))
+           (dim-behind (max 0d0 (min 1d0 (float (decoration-dim-behind decoration) 1d0))))
+           (rect (frame-decoration-nodes-output-rect nodes))
+           (overview (frame-decoration-nodes-overview-p nodes)))
+      (if (and on-screen-p shown rect (plusp dim-behind) (not overview))
+          (progn
+            (scene:scene-place-node-below scene dim-node
+                                          :below (frame-decoration-nodes-shadow nodes))
+            (set-decoration-rect dim-node
+                                 (first rect) (second rect)
+                                 (third rect) (fourth rect)
+                                 (logior (ash (round (* 255 dim-behind)) 24) 0)
+                                 t :radius 0))
+          (setf (scene:node-visible-p dim-node) nil)))
     (let ((shadow-node (frame-decoration-nodes-shadow nodes))
           (shadow-blur (max 0 (decoration-shadow-blur decoration)))
           (shadow-colour (decoration-shadow-colour decoration)))
@@ -1994,7 +2003,7 @@ FRAME."
                          :corner-shape corner-shape
                          :blur background-blur
                          :blur-options (and (plusp background-blur)
-                                            (blur-render-options compositor)))
+                                            (blur-render-options compositor decoration)))
     (let* ((outside (decoration-bar-outside-p decoration))
            (bar-gap-colour (decoration-tab-bar-gap decoration))
            (bar-fill-colour (if (and tabs bar-gap-colour)
@@ -2263,6 +2272,19 @@ or check what the bar says asks the frame rather than searching the scene."
   (let ((nodes (frame-decoration-nodes frame)))
     (and nodes (frame-decoration-nodes-title nodes))))
 
+(defun set-frame-dim-behind-visible (frame visible)
+  "Show or hide FRAME's :DIM-BEHIND node and return FRAME.
+
+The overview suppresses dim-behind while it is up (D320); the settle pass also
+applies its own overview answer, and this lets the overview toggle without a full
+layout pass.  A frame that has not drawn yet has no nodes and is left alone."
+  (let ((nodes (frame-decoration-nodes frame)))
+    (when nodes
+      (setf (scene:node-visible-p (frame-decoration-nodes-dim-behind nodes))
+            (and visible t)
+            (frame-decoration-nodes-overview-p nodes) (not (and visible t)))))
+  frame)
+
 (defun hide-frame-decoration (frame)
   "Take FRAME's decoration off the screen without forgetting its geometry.
 
@@ -2366,7 +2388,8 @@ is 0..100, :BUTTON-PADDING and :BUTTON-CORNER-RADIUS are -1 or 0..100,
 1..128, :BUTTON-GLYPH-STROKE is -1 or 0.5..16, :BUTTON-BACKGROUND false leaves only the
 symbols, and the :TITLE-BAR-CLOSE, :TITLE-BAR-MAXIMIZE and :TITLE-BAR-MINIMIZE entries
 and their -GLYPH and -GLYPH-HOVER colours paint the buttons.  A colour string is
-converted to the renderer's premultiplied value here."
+converted to the renderer's premultiplied value here.  :BLUR-OPTIMIZED and :DIM-BEHIND
+are also accepted here (normally a window rule's top-level appearance keys, D320)."
   (let* ((compositor (config-compositor))
          (client-side (getf options :client-side))
          (prefer-no-csd (getf options :prefer-no-csd))

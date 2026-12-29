@@ -546,6 +546,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:decoration-corner-shape
    #:decoration-drag-opacity
    #:decoration-blur
+   #:decoration-blur-optimized
+   #:decoration-dim-behind
    #:decoration-shadow-enabled
    #:decoration-shadow-blur
    #:decoration-shadow-colour

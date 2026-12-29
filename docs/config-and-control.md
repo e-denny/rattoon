@@ -928,6 +928,8 @@ which keeps them distinct from the placement keys of the same names (`:output`,
 (add-window-rule :match '(:layout :scrolling :is-alone t)
                  :maximize t)
 (add-window-rule :match '(:is-focused t) :opacity 0.9)
+(add-window-rule :app-id "mpv" :blur nil :dim-behind 1/2)
+(add-window-rule :app-id "menu-app" :blur-popups t)
 ```
 
 A string matcher compares the value exactly, case-insensitively for `:app-id`, `:title`
@@ -988,10 +990,42 @@ moves the window matches where it lands.  Placement keys are:
 - `:reapply t` re-applies every placement key to the windows already on screen with the
   keyboard left where it was, exactly as a launch gets them (D157, D188, D207).
 
+Appearance keys follow the window live and are resolved again whenever the screen
+settles (D320).  The rule's `:decoration` plist is the full chrome vocabulary -- border
+and outer border, corners and corner shape, colours, shadow, backdrop blur radius,
+title bar and button keys, tab bar keys -- with first-match-wins and the same defaults
+as `SET-DECORATION`.  The top-level appearance keys sit beside `:opacity`:
+
+- `:blur` is a boolean switch: `t` makes the window use the session blur radius unless
+  this rule's `:decoration` names a `:blur` radius (overriding a session decoration
+  `:blur 0`), and `nil` turns backdrop blur off for the window.  The radius itself still
+  comes from `SET-BLUR` or `:decoration '(:blur N)`.
+- `:blur-client-requests` (`t`/`nil`) overrides `SET-BLUR`'s `:client-requests` policy
+  for this window and its popups.  The blur capability is advertised while the global
+  policy or any rule allows client requests, and the master `:enabled` switch still
+  gates every blur.
+- `:blur-popups t` blurs a popup belonging to this window over its whole rectangle with
+  the window's effective blur radius; a popup is not hit-tested as a window, and without
+  the key a popup still follows the client-request region policy.
+- `:blur-optimized` (`t`/`nil`) overrides the `:optimized` entry of the blur renderer
+  options for the window and its popups; as with `SET-BLUR`, the current single-scene
+  renderer takes the live backdrop path for either value.
+- `:dim-behind` (0 to 1, default 0) draws a black rectangle over the frame's output
+  below everything the frame owns: content below the window darkens, several dimming
+  windows stack, and the window, its popups and anything above it stay undimmed.  The
+  shade takes no pointer input and is hidden in the overview; it is not part of the
+  frame's visual nodes, so window opacity, drag opacity and move/scale transitions do
+  not fade or stretch it.
+
+`:blur-ignore-alpha` is refused by name because the renderer does not mask blur by
+client alpha yet; `:backdrop-effect`, `:border-effect`, `:window-effect` and
+`:border-effect-unfocused` are refused by name until rattoon has a shader-effect
+subsystem to name.
+
 `:region` sends the window to a named side of a split even when another region has the
 keyboard, and `:output` sends it to another screen -- the region name is then looked up
 on that output, so two outputs may each have a `main`.  Placement keys apply once when
-the window opens; decoration and opacity keys follow the window live.  The
+the window opens; appearance, decoration and opacity keys follow the window live.  The
 `xdg_toplevel_tag_manager_v1` and `wp_content_type_manager_v1` globals are always
 offered for the tag and content-type metadata (D319).
 
@@ -1643,7 +1677,9 @@ windows show each window's own chrome and border (D249).
   an unknown position or out-of-range value is refused naming the option, and a reload
   restores the defaults (D308).
 - **Per-rule overrides.**  Every key above may also appear in a rule's `:decoration` plist, and the first matching
-  rule wins (D157).  A rule with `:border-width 0` and `:radius 0` is a borderless window.
+  rule wins (D157; D320 adds the top-level `:blur`, `:blur-popups`,
+  `:blur-client-requests`, `:blur-optimized` and `:dim-behind` switches described in the
+  rules section).  A rule with `:border-width 0` and `:radius 0` is a borderless window.
 - **`:outer-border-width` and `:outer-border-colour`** draw a second ring outside the
   inner border with its own colour, following the frame's rectangle and corner radius
   (D302).  The outer ring is one colour for focused and unfocused frames; the inner
@@ -1733,10 +1769,13 @@ windows show each window's own chrome and border (D249).
   `:optimized` (default true) is accepted and stored as the shared-cached-path request;
   the current single-scene renderer draws the live backdrop for either value, because
   it has no separate wallpaper-only source.  An explicit `:blur` on `SET-DECORATION` or
-  a rule still overrides the radius, including zero.  A reload that omits `SET-BLUR`
-  restores every default.  A client's blur region is clipped to its surface and rounded
-  clip, and a region removed with a null wl_region or by destroying the effect object
-  takes effect at the next commit.
+  a rule still overrides the radius, including zero.  A rule can also override the
+  client-request policy and optimized entry for its window and popups, turn popup blur
+  on over their whole rectangle, and draw a dim-behind shade under its output rectangle
+  (D320); `:blur-ignore-alpha` remains refused until the renderer masks blur by client
+  alpha.  A reload that omits `SET-BLUR` restores every default.  A client's blur region
+  is clipped to its surface and rounded clip, and a region removed with a null wl_region
+  or by destroying the effect object takes effect at the next commit.
 - **`:shadow-enabled`, `:shadow-blur` (`:shadow-softness`), `:shadow-colour`,
   `:shadow-x`, `:shadow-y`** draw a soft shadow under a frame that has a shown client,
   following the frame's rectangle and corner radius (D251).  `:shadow-enabled` defaults

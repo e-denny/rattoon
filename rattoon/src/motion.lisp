@@ -115,14 +115,21 @@ stretch together; the node's own scale and opacity are left at their captured va
             new-width new-height))))
 
 (defun frame-visual-nodes (frame)
-  "Every scene node that draws FRAME's shown window and its chrome, once each."
-  (let ((nodes '()))
+  "Every scene node that draws FRAME's shown window and its chrome, once each.
+
+The :DIM-BEHIND shade is deliberately absent: it darkens the output behind the frame,
+so window open/close, layout, focus-opacity and drag-opacity animations must not fade,
+scale or slide it with the frame's own picture (D320)."
+  (let ((nodes '())
+        (dim (let ((deco (frame-decoration-nodes frame)))
+               (and deco (frame-decoration-nodes-dim-behind deco)))))
     (flet ((add (node)
              (when (and node (not (member node nodes :test #'eq)))
                (push node nodes))))
       (let ((client (frame-shown-client frame)))
         (when client (add (cf:surface-scene-node client))))
-      (dolist (node (frame-decoration-node-list frame)) (add node)))
+      (dolist (node (frame-decoration-node-list frame))
+        (unless (eq node dim) (add node))))
     nodes))
 
 (defun frame-visual-rect (frame compositor)
@@ -761,9 +768,11 @@ because the frame's chrome stays with the tabs."
                (rect (frame-visual-rect frame compositor))
                (node (cf:surface-scene-node surface))
                (deco (frame-decoration-nodes frame))
+               (dim (and deco (frame-decoration-nodes-dim-behind deco)))
                (nodes (remove-duplicates
                        (append (list node)
-                               (frame-decoration-node-list frame))
+                               (remove dim (frame-decoration-node-list frame)
+                                       :test #'eq))
                        :test #'eq)))
           (when (and rect nodes (not (and (eq style :none) (null effect)))
                      (scene:node-visible-p node))
@@ -773,6 +782,9 @@ because the frame's chrome stays with the tabs."
             (setf (cf:surface-scene-node surface) nil)
             (when deco
               (setf (frame-decoration-nodes frame) nil))
+            ;; The output-wide dim shade leaves with the window rather than animating
+            ;; its full-output rectangle (D320).
+            (when dim (scene:scene-remove-node dim))
             (let* ((states (capture-node-states nodes))
                    (scale (if (eq style :zoom) 0.8d0 (event-scale compositor :windows-out))))
               (start-animation
@@ -1046,9 +1058,11 @@ RECT is the frame's rectangle at the press and X, Y the pointer in layout coordi
                          (points (make-array (* columns rows) :initial-element nil))
                          (deco (frame-decoration-nodes frame))
                          (shadow (and deco (frame-decoration-nodes-shadow deco)))
+                         (dim (and deco (frame-decoration-nodes-dim-behind deco)))
                          (chrome-nodes (remove-if
                                         (lambda (node)
-                                          (or (null node) (eq node shadow)))
+                                          (or (null node) (eq node shadow)
+                                              (eq node dim)))
                                         (frame-decoration-node-list frame)))
                          (snapshot (scene:make-snapshot-node octets pixel-width
                                                              pixel-height cw ch)))

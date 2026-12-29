@@ -599,6 +599,24 @@ cursor image."
     (ok (eq :smooth (scene:rect-node-corner-shape rect))
         "and is kept on the node")))
 
+(deftest a-whole-surface-blur-region-covers-the-buffer
+  (let* ((scene (scene:make-scene 100 100))
+         (node (scene:scene-add-node
+                scene (scene:make-buffer-node
+                       (fake-surface :width 20 :height 10 :mapped-p t))
+                :x 5 :y 7)))
+    (setf (scene:buffer-node-blur node) 4
+          (scene:buffer-node-blur-whole-p node) t)
+    (let ((item (find node (scene:scene-draw-list scene)
+                      :key #'scene:draw-item-node)))
+      (ok (equal '((5 7 20 10)) (scene:draw-item-blur-region item))
+          "whole-surface blur uses the surface's device rectangle"))
+    (setf (scene:buffer-node-blur-whole-p node) nil)
+    (let ((item (find node (scene:scene-draw-list scene)
+                      :key #'scene:draw-item-node)))
+      (ok (null (scene:draw-item-blur-region item))
+          "without a client region or the whole flag there is no blur region"))))
+
 (deftest a-meshed-chrome-node-carries-its-warp-into-the-draw-list
   (let* ((scene (scene:make-scene 100 100))
          (rect (scene:scene-add-node scene (scene:make-rect-node 20 10 #xFF112233)

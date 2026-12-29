@@ -202,6 +202,30 @@ it in the model and tells the client its slot."
           (srv:xdg-toplevel-title toplevel) title)
     (values surface shell toplevel)))
 
+(defun fake-popup (compositor parent-surface)
+  "A popup surface and its scene node whose parent is PARENT-SURFACE's toplevel.
+
+No protocol handshake runs: the roles, scene node and parent chain are set to what a
+window rule's :BLUR-POPUPS and :BLUR-CLIENT-REQUESTS resolution reads.  Returns
+(values popup-surface popup-node)."
+  (let* ((parent-shell (srv:surface-shell-surface parent-surface))
+         (popup-shell (make-instance 'srv:xdg-surface
+                                     :client nil :id 31 :interface nil :version 1))
+         (popup (make-instance 'srv:xdg-popup
+                               :client nil :id 32 :interface nil :version 1))
+         (popup-surface (make-instance 'cf:cf-surface
+                                       :client nil :id 33 :interface nil :version 1))
+         (popup-node (scene:make-buffer-node popup-surface)))
+    (setf (srv:xdg-surface-role-name popup-shell) :popup
+          (srv:xdg-surface-role popup-shell) popup
+          (srv:xdg-surface-surface popup-shell) popup-surface
+          (srv:xdg-popup-shell-surface popup) popup-shell
+          (srv:xdg-popup-parent popup) parent-shell
+          (srv:surface-shell-surface popup-surface) popup-shell
+          (srv:surface-mapped-p popup-surface) t
+          (cf:surface-scene-node popup-surface) popup-node)
+    (values popup-surface popup-node)))
+
 (defun run-idles (compositor)
   "Run one cycle of COMPOSITOR with no wait, which is enough for a queued configure
 to go out."
@@ -2780,6 +2804,141 @@ the group and the frame of each column."
                     "a tabbed column still has one frame")
                 (ok (member tabs (rattoon:frame-stack target) :test #'eq)
                     "and the new window is a tab in it")))))))))
+
+(deftest window-rule-appearance-controls-blur-optimized-and-dim-behind
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (let ((scene (cf:compositor-scene compositor)))
+      (scene:scene-add-node scene (scene:make-rect-node 800 600 #xFFFFFFFF)
+                            :x 0 :y 0))
+    (apply-rule-config compositor
+                       "(set-gaps :width 0 :margin 0)
+(set-blur :enabled t :radius 8 :optimized t)
+(set-decoration :border-width 0 :bar :never :radius 0 :blur 0)
+(add-window-rule :app-id \"dim\" :float t :size '(200 100)
+  :position '(:anchor :top-left :x 0 :y 0)
+  :blur t :blur-optimized nil :dim-behind 1/2
+  :decoration '(:background-active \"#ff0000\" :background-inactive \"#ff0000\"))
+(add-window-rule :app-id \"dim2\" :float t :size '(100 80)
+  :position '(:anchor :top-left :x 600 :y 400)
+  :dim-behind 1/2)
+(add-window-rule :app-id \"sharp\" :float t :size '(100 80)
+  :position '(:anchor :top-left :x 650 :y 450)
+  :blur nil)")
+    (multiple-value-bind (dim-surface dim-node)
+        (fake-window compositor :app-id "dim" :width 200 :height 100)
+      (declare (ignore dim-node))
+      (let* ((frame (rattoon:window-frame dim-surface compositor))
+             (nodes (rattoon:frame-decoration-nodes frame))
+             (dim-node (rattoon::frame-decoration-nodes-dim-behind nodes))
+             (background (rattoon::frame-decoration-nodes-background nodes))
+             (scene (cf:compositor-scene compositor))
+             (one-dim 0))
+        (ok (scene:node-visible-p dim-node)
+            "a :dim-behind rule shows the frame's dim rect")
+        (ok (equal '(0 0 800 600)
+                   (list (scene:node-x dim-node) (scene:node-y dim-node)
+                         (scene:node-width dim-node) (scene:node-height dim-node)))
+            "the rect covers the frame's whole output")
+        (ok (not (scene:node-hit-test-p dim-node))
+            "and does not take pointer input")
+        (ok (= #x80000000 (scene:rect-node-color dim-node))
+            "half dimming is a half-alpha black rect")
+        (let ((children (scene:node-children (scene:scene-root scene))))
+          (ok (< (position dim-node children) (position background children))
+              "the dim rect draws below the frame background"))
+        (ok (= 8 (scene:rect-node-blur background))
+            ":blur t restores the session radius over the decoration's zero")
+        (ok (eq nil (getf (scene:rect-node-blur-options background) :optimized))
+            ":blur-optimized nil is forwarded in the background blur options")
+        (cf:inject-pointer-motion compositor 750 550)
+        (cf:render-frame compositor)
+        (let ((inside (cf:frame-pixel compositor 100 50))
+              (outside (cf:frame-pixel compositor 300 200)))
+          (ok (= #xFFFF0000 inside)
+              "the window's own background draws at full colour over the dim rect")
+          (setf one-dim (ldb (byte 8 16) outside))
+          (ok (< 100 one-dim 160)
+              "content below the window is darkened"))
+        (multiple-value-bind (dim2-surface dim2-node)
+            (fake-window compositor :app-id "dim2" :width 100 :height 80)
+          (declare (ignore dim2-surface dim2-node))
+          (rattoon:apply-layout compositor)
+          (cf:render-frame compositor)
+          (let ((stacked (ldb (byte 8 16) (cf:frame-pixel compositor 300 200))))
+            (ok (< stacked one-dim)
+                "two dim-behind windows stack their darkening")))
+        (rattoon:overview-show compositor)
+        (ok (not (scene:node-visible-p dim-node))
+            "the overview suppresses :dim-behind")
+        (rattoon:overview-hide compositor)
+        (ok (scene:node-visible-p dim-node)
+            "and closing it restores the dim rect")
+        (multiple-value-bind (sharp-surface sharp-node)
+            (fake-window compositor :app-id "sharp" :width 100 :height 80)
+          (declare (ignore sharp-surface sharp-node))
+          (rattoon:apply-layout compositor)
+          (let* ((sharp-frame (rattoon:window-frame sharp-surface compositor))
+                 (sharp-nodes (rattoon:frame-decoration-nodes sharp-frame))
+                 (sharp-bg (rattoon::frame-decoration-nodes-background sharp-nodes)))
+            (ok (zerop (scene:rect-node-blur sharp-bg))
+                "a rule's :blur nil turns backdrop blur off")))
+        (apply-rule-config compositor
+                           "(set-blur :enabled t :radius 8)
+(set-decoration :border-width 0 :bar :never)")
+        (rattoon:apply-layout compositor)
+        (ok (not (scene:node-visible-p dim-node))
+            "a reload without the rule hides the dim rect")))))
+
+(deftest window-rule-blur-client-requests-and-popups
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-blur :enabled t :radius 8 :client-requests t :optimized t)
+(set-decoration :border-width 0 :bar :never :blur 0)
+(add-window-rule :app-id \"menu\" :blur-popups t :blur-optimized nil
+  :decoration '(:blur 6))
+(add-window-rule :app-id \"quiet\" :blur-client-requests nil)")
+    (multiple-value-bind (menu-surface menu-node)
+        (fake-window compositor :app-id "menu")
+      (declare (ignore menu-node))
+      (multiple-value-bind (popup-surface popup-node)
+          (fake-popup compositor menu-surface)
+        (rattoon::sync-surface-client-blur compositor popup-surface)
+        (ok (= 6 (scene:buffer-node-blur popup-node))
+            "a :blur-popups rule blurs the popup with the window's radius")
+        (ok (scene:buffer-node-blur-whole-p popup-node)
+            "over the popup's whole rectangle")
+        (ok (eq nil (getf (scene:buffer-node-blur-options popup-node) :optimized))
+            "with the rule's :blur-optimized override")))
+    (multiple-value-bind (quiet-surface quiet-node)
+        (fake-window compositor :app-id "quiet")
+      (setf (srv:surface-background-effect-region quiet-surface) '((0 0 200 150)))
+      (rattoon::sync-surface-client-blur compositor quiet-surface)
+      (ok (zerop (scene:buffer-node-blur quiet-node))
+          ":blur-client-requests nil ignores the window's client blur request")
+      (ok (not (scene:buffer-node-blur-whole-p quiet-node)))
+      (multiple-value-bind (quiet-popup quiet-popup-node)
+          (fake-popup compositor quiet-surface)
+        (setf (srv:surface-background-effect-region quiet-popup) '((0 0 50 50)))
+        (rattoon::sync-surface-client-blur compositor quiet-popup)
+        (ok (zerop (scene:buffer-node-blur quiet-popup-node))
+            "and its popup inherits the window's refusal")))
+    (apply-rule-config compositor
+                       "(set-blur :enabled t :radius 8 :client-requests nil :optimized t)
+(set-decoration :border-width 0 :bar :never :blur 0)
+(add-window-rule :app-id \"allowed\" :blur-client-requests t
+                 :blur-optimized nil)")
+    (ok (= srv:+background-effect-capability-blur+
+           (srv:display-background-effect-capabilities
+            (cf:compositor-display compositor)))
+        "a rule allowing client requests advertises the blur capability")
+    (multiple-value-bind (allowed-surface allowed-node)
+        (fake-window compositor :app-id "allowed")
+      (setf (srv:surface-background-effect-region allowed-surface) '((0 0 200 150)))
+      (rattoon::sync-surface-client-blur compositor allowed-surface)
+      (ok (= 8 (scene:buffer-node-blur allowed-node))
+          "the rule re-enables client blur requests against the global policy")
+      (ok (eq nil (getf (scene:buffer-node-blur-options allowed-node) :optimized))
+          "and forwards the rule's optimized override"))))
 
 (deftest a-window-no-rule-names-goes-where-it-always-did
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)

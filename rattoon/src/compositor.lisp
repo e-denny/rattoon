@@ -779,16 +779,162 @@ selectors see the destination its placement keys would give it."
 
 The compositor's decoration is the base -- what SET-DECORATION
 section says -- and the first window rule that names WINDOW may replace any of its keys.
+A rule's top-level appearance keys are applied after its :DECORATION plist: :BLUR NIL
+sets the frame radius to zero, :BLUR T clears any inherited explicit radius so
+SET-BLUR's radius applies unless this rule names :DECORATION :BLUR, :BLUR-OPTIMIZED
+overrides the renderer path and :DIM-BEHIND sets the darkening behind the frame (D320).
 A frame holds one decoration, so a tab group draws with the decoration of the tab it is
 showing: a frame resolves this again whenever it draws, which is when the shown tab can
 have changed.  Returns a DECORATION."
   (let* ((base (or (and compositor (compositor-decoration compositor))
                    +plain-decoration+))
          (rule (and compositor window (matching-rule window compositor)))
-         (overrides (and rule (getf rule :decoration))))
-    (if overrides
-        (decoration-over base overrides)
-        base)))
+         (overrides (and rule (getf rule :decoration)))
+         (decoration (if overrides
+                         (decoration-over base overrides)
+                         base)))
+    (when rule
+      (when (option-present-p rule :blur)
+        (if (getf rule :blur)
+            (unless (and overrides (option-present-p overrides :blur))
+              (setf decoration (decoration-over decoration (list :blur nil))))
+            (setf decoration (decoration-over decoration (list :blur 0)))))
+      (when (option-present-p rule :blur-optimized)
+        (setf decoration
+              (decoration-over decoration
+                               (list :blur-optimized (getf rule :blur-optimized)))))
+      (when (option-present-p rule :dim-behind)
+        (setf decoration
+              (decoration-over decoration
+                               (list :dim-behind (getf rule :dim-behind))))))
+    decoration))
+
+(defun surface-rule-window (surface)
+  "The window a window rule matches for SURFACE, or NIL when it has none.
+
+A toplevel surface is its own window; a popup resolves to the toplevel it belongs to,
+so a rule's :BLUR-CLIENT-REQUESTS and :BLUR-POPUPS reach the menu with its window
+(D320).  A layer popup or a roleless surface answers NIL."
+  (let* ((shell (and surface (srv:surface-shell-surface surface)))
+         (role (and shell (srv:xdg-surface-role shell))))
+    (cond
+      ((typep role 'srv:xdg-toplevel) surface)
+      ((typep role 'srv:xdg-popup)
+       (let* ((toplevel (srv:xdg-popup-toplevel role))
+              (toplevel-shell (and toplevel
+                                   (srv:xdg-toplevel-shell-surface toplevel))))
+         (and toplevel-shell (srv:xdg-surface-surface toplevel-shell))))
+      (t nil))))
+
+(defun window-blur-options (compositor window &key rule)
+  "COMPOSITOR's blur renderer controls with WINDOW's rule override, if any.
+
+RULE, when supplied, is WINDOW's matching rule; otherwise it is looked up.  A rule's
+:BLUR-OPTIMIZED override is forwarded in the :OPTIMIZED entry (D320); the renderer
+currently takes the live path for either value, as SET-BLUR's own :OPTIMIZED does."
+  (let* ((options (blur-render-options compositor))
+         (rule (if rule rule (and window (matching-rule window compositor)))))
+    (if (and rule (option-present-p rule :blur-optimized))
+        (let ((copy (copy-list options)))
+          (setf (getf copy :optimized) (getf rule :blur-optimized))
+          copy)
+        options)))
+
+(defun window-client-blur-requests (compositor rule)
+  "Whether client blur requests are honored for RULE's window in COMPOSITOR.
+
+A rule's :BLUR-CLIENT-REQUESTS overrides the session :CLIENT-REQUESTS policy; an
+absent key inherits the session value (D320)."
+  (let ((settings (blur-settings-of compositor)))
+    (if (and rule (option-present-p rule :blur-client-requests))
+        (getf rule :blur-client-requests)
+        (if settings (blur-settings-client-requests settings) t))))
+
+(defun blur-client-capabilities (compositor)
+  "The ext_background_effect capability bits COMPOSITOR's policy advertises.
+
+The blur capability is offered while the master switch is on and either the session
+:CLIENT-REQUESTS policy or some window rule's :BLUR-CLIENT-REQUESTS allows client
+regions (D317, D320)."
+  (let ((settings (blur-settings-of compositor)))
+    (if (and settings
+             (blur-settings-enabled settings)
+             (or (blur-settings-client-requests settings)
+                 (and (typep compositor 'rattoon-compositor)
+                      (some (lambda (rule)
+                              (and (option-present-p rule :blur-client-requests)
+                                   (getf rule :blur-client-requests)))
+                            (compositor-rules compositor)))))
+        srv:+background-effect-capability-blur+
+        0)))
+
+(defun sync-blur-capabilities (compositor)
+  "Tell COMPOSITOR's display whether client-requested blur is currently allowed."
+  (when (and compositor (typep compositor 'cf:compositor))
+    (let ((display (cf:compositor-display compositor)))
+      (when display
+        (srv:set-background-effect-capabilities display
+                                                 (blur-client-capabilities compositor)))))
+  compositor)
+
+(defun sync-surface-client-blur (compositor surface)
+  "Apply COMPOSITOR's blur policy and window rule to SURFACE's scene node.
+
+The server owns the surface's committed ext_background_effect_v1 region; this puts
+the session radius and renderer options on the buffer node when the master switch and
+the surface's window rule allow it, and zero otherwise (D317, D320).  A popup whose
+window rule sets :BLUR-POPUPS blurs its whole rectangle with the window's effective
+blur radius instead, and a rule's :BLUR-CLIENT-REQUESTS overrides the session policy
+for the window and its popups.  A surface with no node yet is left alone.  Returns
+SURFACE."
+  (let ((node (and surface (cf:surface-scene-node surface))))
+    (when (typep node 'scene:buffer-node)
+      (let* ((settings (blur-settings-of compositor))
+             (enabled (and settings (blur-settings-enabled settings)))
+             (rule-surface (surface-rule-window surface))
+             (rule (and rule-surface (matching-rule rule-surface compositor)))
+             (popup-p (and rule-surface (not (eq rule-surface surface))))
+             (popup-blur (and popup-p rule
+                              (option-present-p rule :blur-popups)
+                              (getf rule :blur-popups)))
+             (options (and rule-surface
+                           (window-blur-options compositor rule-surface :rule rule))))
+        (cond
+          ((not enabled)
+           (setf (scene:buffer-node-blur node) 0
+                 (scene:buffer-node-blur-options node) nil
+                 (scene:buffer-node-blur-whole-p node) nil))
+          (popup-blur
+           (let* ((decoration (decoration-for-window rule-surface compositor))
+                  (radius (effective-blur-radius compositor decoration)))
+             (if (plusp radius)
+                 (setf (scene:buffer-node-blur node) radius
+                       (scene:buffer-node-blur-options node) options
+                       (scene:buffer-node-blur-whole-p node) t)
+                 (setf (scene:buffer-node-blur node) 0
+                       (scene:buffer-node-blur-options node) nil
+                       (scene:buffer-node-blur-whole-p node) nil))))
+          ((window-client-blur-requests compositor rule)
+           (let ((radius (max 0 (if settings (blur-settings-radius settings) 0))))
+             (setf (scene:buffer-node-blur node) radius
+                   (scene:buffer-node-blur-options node)
+                   (and (plusp radius) options)
+                   (scene:buffer-node-blur-whole-p node) nil)))
+          (t
+           (setf (scene:buffer-node-blur node) 0
+                 (scene:buffer-node-blur-options node) nil
+                 (scene:buffer-node-blur-whole-p node) nil)))))
+    surface))
+
+(defun sync-all-surface-client-blur (compositor)
+  "Refresh every surface's client blur state from COMPOSITOR's policy and rules.
+
+Called from APPLY-LAYOUT so a SET-BLUR change, a rule change or a reload re-evaluates
+regions already committed by clients, not only future commits (D317, D320)."
+  (when (and compositor (typep compositor 'cf:compositor))
+    (dolist (surface (cf:compositor-surfaces compositor))
+      (sync-surface-client-blur compositor surface)))
+  compositor)
 
 (defun tab-at (compositor x y &key frames slots-only)
   "The frame and client whose tab in COMPOSITOR contains X, Y; two values or NIL.
@@ -3526,6 +3672,17 @@ title-bar button colour keys accept colour strings or premultiplied integers."
                                 (t
                                  (error ":blur must be a non-negative number of layout pixels, not ~S"
                                         value))))
+                         (:blur-optimized
+                          (cond ((eq value :session) :session)
+                                ((or (eq value t) (null value)) (and value t))
+                                (t
+                                 (error ":blur-optimized must be T, NIL or :session, not ~S"
+                                        value))))
+                         (:dim-behind
+                          (if (and (realp value) (<= 0 value 1))
+                              (float value 1d0)
+                              (error ":dim-behind must be a number from 0 to 1, not ~S"
+                                     value)))
                          (:outer-border-width
                           (if (and (integerp value) (not (minusp value)))
                               value
@@ -3679,17 +3836,21 @@ title-bar button colour keys accept colour strings or premultiplied integers."
 
 OPTIONS take selectors -- :app-id, :title and a :match plist with the remaining
 selectors -- and placement keys :output, :region, :workspace, :float, :size,
-:size-fraction, :position, :layout, :opacity, :decoration, :fullscreen,
-:maximize, :maximize-to-edges, :focused, :attach-to-parent, :scrolling-extent,
-:scrolling-extent-px, :scrolling-column, :scrolling-column-order and
-:column-display; every other key is a layout option.  Rules are tried in the order
-they were added and the first match wins, so a specific rule belongs above a general
-one.  A rule with :reapply t re-applies its placement keys to windows already on
-screen now.
+:size-fraction, :position, :layout, :fullscreen, :maximize, :maximize-to-edges,
+:focused, :attach-to-parent, :scrolling-extent, :scrolling-extent-px,
+:scrolling-column, :scrolling-column-order and :column-display; appearance keys
+:opacity, :decoration, :blur, :blur-popups, :blur-client-requests, :blur-optimized
+and :dim-behind; and :reapply; every other key is a layout option.  Rules are tried in
+the order they were added and the first match wins, so a specific rule belongs above a
+general one.  A rule with :reapply t re-applies its placement keys to windows already
+on screen now.  :blur-ignore-alpha and the shader-effect keys (:backdrop-effect,
+:border-effect, :window-effect, :border-effect-unfocused) are refused by name until
+the renderer and effects subsystems support them (D320).
 
     (add-window-rule :app-id \"firefox\" :workspace \"2\")
     (add-window-rule :title \"Picture-in-Picture\" :float t :size '(640 360))
-    (add-window-rule :match '(:layout :scrolling :is-focused t) :opacity 0.8)"
+    (add-window-rule :match '(:layout :scrolling :is-focused t) :opacity 0.8)
+    (add-window-rule :app-id \"mpv\" :blur nil :dim-behind 1/2)"
   (let* ((compositor (config-compositor))
          (normalized (normalize-window-rule-options options))
          (layout-options

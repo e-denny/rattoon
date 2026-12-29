@@ -163,6 +163,14 @@ CONTENT-RECT is the inner rectangle computed once by the settle pass.  The focus
 transition is started from the drawing state the nodes held before this sync."
   (let* ((drawing (frame-drawing-decoration frame))
          (nodes (frame-decoration-nodes frame))
+         (group (frame-workspace frame compositor))
+         (region (and group (workspace-region group)))
+         (output (and region (region-output region)))
+         (output-rect (and output (list (output-x output) (output-y output)
+                                        (output-width output) (output-height output))))
+         (overview-p (and (typep compositor 'rattoon-compositor)
+                          (compositor-overview compositor)
+                          t))
          (old-active (and nodes (frame-decoration-nodes-active nodes)))
          (old-border-colour
            (and nodes
@@ -172,7 +180,9 @@ transition is started from the drawing state the nodes held before this sync."
                            :content-rect content-rect
                            :active active
                            :visible visible
-                           :dim (event-dim compositor :dim-unfocused))
+                           :dim (event-dim compositor :dim-unfocused)
+                           :output-rect output-rect
+                           :overview-p overview-p)
     (sync-frame-focus-animations compositor frame old-active old-border-colour)
     drawing))
 

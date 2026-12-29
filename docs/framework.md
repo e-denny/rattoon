@@ -634,6 +634,13 @@ rectangle.
   size it was configured for is drawn smaller than its slot -- a configure is a request, and a
   compositor asks again on the commit that disagrees instead of trusting it to have been
   honoured (`rattoon`'s `retry-toplevel-size`, D241).
+- **A buffer node can blur its whole surface**: `buffer-node-blur` and
+  `buffer-node-blur-options` carry a surface's backdrop blur radius and renderer
+  controls; `collect-draw-items` normally turns the committed
+  `ext_background_effect_v1` regions into device blur rectangles, and
+  `buffer-node-blur-whole-p` makes it use the node's clipped surface rectangle instead
+  (D320). Rattoon sets that flag on a popup covered by a window rule's `:blur-popups`,
+  so the popup's whole rectangle blurs the live content behind it.
 - **A sub-surface is a sibling root node, gathered around its parent's**: a
   `wl_subsurface` gives a second surface a place relative to its parent, and the framework
   keeps the two as separate root nodes because `surface-scene-node` is a buffer node

@@ -463,7 +463,7 @@ A **Frame** maximized to the output's **Usable area** without struts, layout mar
 _Avoid_: fullscreen, borderless maximize
 
 **Window rule**:
-A first-match rule whose selectors match app id or title (exact, array or `(:regex ...)`), an xdg tag or content type, a parented dialog, startup time, destination output/workspace/layout, or live window state, and that assigns a new **Window** to a **Region**, **Group**, **Layout**, **Floating frame**, fractional or pixel size, anchor position, scrolling column/display or fullscreen/maximize/focus state on an **Output**, or supplies live chrome and opacity; `:reapply` re-applies its placement keys to existing windows (D319).
+A first-match rule whose selectors match app id or title (exact, array or `(:regex ...)`), an xdg tag or content type, a parented dialog, startup time, destination output/workspace/layout, or live window state, and that assigns a new **Window** to a **Region**, **Group**, **Layout**, **Floating frame**, fractional or pixel size, anchor position, scrolling column/display or fullscreen/maximize/focus state on an **Output**, or supplies live appearance keys (`:opacity`, `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-optimized`, `:dim-behind`, and the `:decoration` plist); `:reapply` re-applies its placement keys to existing windows (D319, D320).
 _Avoid_: placement rule, rule (unqualified)
 
 **Layer rule**:
@@ -491,12 +491,16 @@ The `:drag-opacity` factor between 0 and 1 that multiplies a **Window**'s restin
 _Avoid_: move opacity, drag alpha
 
 **Blur policy**:
-The session-wide blur settings `SET-BLUR` owns — the `:enabled` master switch, the `:radius` a **Frame** draws its backdrop blur with when its **Decoration** does not name `:blur` (the decoration's own value overrides the radius, zero included), the `:client-requests` switch that gates **Background effect** regions, the `:optimized` request for the renderer's shared cached path, and the `:passes`, `:noise`, `:brightness`, `:contrast` and `:saturation` renderer controls (D299, D317).
+The session-wide blur settings `SET-BLUR` owns — the `:enabled` master switch, the `:radius` a **Frame** draws its backdrop blur with when its **Decoration** does not name `:blur` (the decoration's own value overrides the radius, zero included), the `:client-requests` switch that gates **Background effect** regions, the `:optimized` request for the renderer's shared cached path, and the `:passes`, `:noise`, `:brightness`, `:contrast` and `:saturation` renderer controls (D299, D317). A **Window rule** can override the radius and the client-request and optimized answers for its window and popups, and turn popup blur on over each popup's whole rectangle (D320).
 _Avoid_: blur config, blur table
 
 **Background effect**:
-A client's `ext_background_effect_v1` request naming a surface-local region whose backdrop should be blurred; the server double-buffers the region with the surface's commit, and the compositor applies the session blur radius and renderer controls only while the policy allows client requests (D317).
+A client's `ext_background_effect_v1` request naming a surface-local region whose backdrop should be blurred; the server double-buffers the region with the surface's commit, and the compositor applies the session blur radius and renderer controls only while the policy and the window rule's `:blur-client-requests` answer allow client requests (D317, D320).
 _Avoid_: client blur config, blur protocol (unqualified)
+
+**Dim behind**:
+A **Window rule**'s `:dim-behind` opacity from 0 to 1 that draws a full-output black rectangle beneath the window's frame block, darkening everything below that window on its output while the window, its popups and anything above stay undimmed; several dimming windows stack, it takes no pointer input, it is suppressed in the overview, and it is not one of the window's visual nodes so opacity and motion transitions do not fade or move it (D320).
+_Avoid_: dim window, backdrop dim
 
 **Title bar mode**:
 The `:bar` setting that decides when a **Frame** draws a title bar: `:auto` (`:on`) follows the client's decoration preference and draws when none is known, `:negotiated` draws only after server-side decoration negotiation, `:always` (`:forced`) draws regardless of the client, and `:never` (`:off`) hides it.

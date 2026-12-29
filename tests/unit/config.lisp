@@ -1235,6 +1235,61 @@
         (ok condition
             (format nil "~S is refused at load" text))))))
 
+(deftest window-rule-appearance-keys-validate
+  (with-compositor (compositor)
+    (load-text compositor
+               "(add-window-rule :app-id \"demo\"
+  :blur t :blur-popups t :blur-client-requests nil :blur-optimized nil
+  :dim-behind 1/2
+  :decoration '(:outer-border-width 3 :shadow-enabled t :shadow-blur 12
+                :shadow-colour \"#102030\" :radius 8 :blur 14
+                :bar :never :buttons (:close) :button-glyph :always))
+(add-window-rule :app-id \"other\" :blur nil :dim-behind 0)")
+    (let* ((rule (first (rattoon:compositor-rules compositor)))
+           (other (second (rattoon:compositor-rules compositor)))
+           (decoration (getf rule :decoration)))
+      (ok (eq t (getf rule :blur)))
+      (ok (eq t (getf rule :blur-popups)))
+      (ok (and (member :blur-client-requests rule)
+               (null (getf rule :blur-client-requests)))
+          "an explicit :blur-client-requests nil is kept and distinguishable from absent")
+      (ok (and (member :blur-optimized rule)
+               (null (getf rule :blur-optimized)))
+          "and so is :blur-optimized nil")
+      (ok (= 0.5d0 (getf rule :dim-behind))
+          "a dim-behind fraction is kept as a real")
+      (ok (= 3 (getf decoration :outer-border-width)))
+      (ok (eq t (getf decoration :shadow-enabled)))
+      (ok (= 12 (getf decoration :shadow-blur)))
+      (ok (= #xFF102030 (getf decoration :shadow-colour)))
+      (ok (= 8 (getf decoration :radius)))
+      (ok (= 14 (getf decoration :blur)))
+      (ok (eq :never (getf decoration :bar)))
+      (ok (equal '(:close) (getf decoration :buttons)))
+      (ok (eq :always (getf decoration :button-glyph)))
+      (ok (eq nil (getf other :blur)))
+      (ok (= 0d0 (getf other :dim-behind))))
+    (load-text compositor "(set-decoration :blur-optimized nil :dim-behind 0.25)")
+    (let ((decoration (rattoon:compositor-decoration compositor)))
+      (ok (eq nil (rattoon:decoration-blur-optimized decoration)))
+      (ok (= 0.25d0 (rattoon:decoration-dim-behind decoration))))
+    (dolist (text '("(add-window-rule :app-id \"demo\" :blur-ignore-alpha 0.1)"
+                    "(add-window-rule :app-id \"demo\" :backdrop-effect \"glow\")"
+                    "(add-window-rule :app-id \"demo\" :border-effect \"off\")"
+                    "(add-window-rule :app-id \"demo\" :window-effect \"scanlines\")"
+                    "(add-window-rule :app-id \"demo\" :border-effect-unfocused t)"
+                    "(add-window-rule :app-id \"demo\" :dim-behind 1.5)"
+                    "(add-window-rule :app-id \"demo\" :dim-behind :half)"
+                    "(set-decoration :dim-behind 2)"
+                    "(set-decoration :blur-optimized :maybe)"))
+      (let ((condition (load-fails compositor text)))
+        (ok condition
+            (format nil "~S is refused at load" text))))
+    (let ((condition (load-fails compositor
+                                "(add-window-rule :app-id \"demo\" :dim-behind -0.1)")))
+      (ok (search "dim-behind" (rattoon:config-error-detail condition))
+          "the refusal names the option"))))
+
 (deftest layer-rules-are-kept
   (with-compositor (compositor)
     (load-text compositor

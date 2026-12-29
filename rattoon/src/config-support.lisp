@@ -750,8 +750,11 @@ the order written; an unknown key or value is refused by name."
   '(:output :region :workspace :float :size :size-fraction :position :layout
     :reapply :opacity :decoration :fullscreen :maximize :maximize-to-edges :focused
     :pinned :attach-to-parent :scrolling-extent :scrolling-extent-px
-    :scrolling-column :scrolling-column-order :column-display)
-  "The placement and live keys a window rule accepts outside :MATCH.")
+    :scrolling-column :scrolling-column-order :column-display
+    :blur :blur-popups :blur-client-requests :blur-ignore-alpha :blur-optimized
+    :dim-behind :backdrop-effect :border-effect :window-effect
+    :border-effect-unfocused)
+  "The placement, live and appearance keys a window rule accepts outside :MATCH.")
 
 (defun regex-form-p (value)
   "True when VALUE is the rule engine's `(:regex PATTERN ...)` form."
@@ -952,8 +955,19 @@ booleans; the caller splits layout options away first."
     (loop for (key value) on options by #'cddr
           do (case key
                ((:reapply :float :fullscreen :maximize :maximize-to-edges :focused
-                 :attach-to-parent)
+                 :attach-to-parent :blur :blur-popups :blur-client-requests
+                 :blur-optimized)
                 (setf (getf rule key) (and value t)))
+               (:blur-ignore-alpha
+                (error ":blur-ignore-alpha is not supported yet: rattoon's renderer does not mask blur by client alpha"))
+               ((:backdrop-effect :border-effect :window-effect
+                 :border-effect-unfocused)
+                (error "~S is not supported yet: rattoon has no border, window or backdrop shader effects"
+                       key))
+               (:dim-behind
+                (unless (and (realp value) (<= 0 value 1))
+                  (error ":dim-behind must be a number from 0 to 1, not ~S" value))
+                (setf (getf rule :dim-behind) (float value 1d0)))
                (:pinned
                 (when value
                   (error ":pinned is not supported yet: rattoon has no pinned windows"))
