@@ -166,10 +166,29 @@ frames between columns -- is read as the first frame's answer rather than as an 
         when extent return extent))
 
 (defun (setf scrolling-column-extent) (extent column)
-  "Give every frame of COLUMN EXTENT, so the column keeps its width as focus moves."
+  "Give every frame of COLUMN EXTENT, so the column keeps its width as focus moves.
+
+An explicit fraction replaces any pixel width the column carried before, because
+the caller is naming the width the column should have now."
   (dolist (frame column)
-    (setf (frame-extent frame) extent))
+    (setf (frame-extent frame) extent
+          (frame-extent-pixels frame) nil))
   extent)
+
+(defun scrolling-column-extent-pixels (column)
+  "The pixel width COLUMN asks for, or NIL when none of its frames has one.
+
+A pixel width takes precedence over a fractional extent but not over the group's
+own :COLUMN-WIDTH setting, which a drag or resize-column writes."
+  (loop for frame in column
+        for pixels = (frame-extent-pixels frame)
+        when pixels return pixels))
+
+(defun (setf scrolling-column-extent-pixels) (pixels column)
+  "Give every frame of COLUMN the pixel width PIXELS, and return PIXELS."
+  (dolist (frame column)
+    (setf (frame-extent-pixels frame) pixels))
+  pixels)
 
 (defun scrolling-column-size (layout group column region-width column-count)
   "The width COLUMN gets in a strip of COLUMN-COUNT columns, in a region REGION-WIDTH wide.
@@ -181,10 +200,12 @@ width, because one window at half the screen scrolled to the edge looks like a b
 answer never exceeds the region's width and is never zero, because a client is asked for
 its size and zero is not one."
   (let* ((setting (workspace-layout-setting group :column-width))
+         (extent-pixels (scrolling-column-extent-pixels column))
          (extent (scrolling-column-extent column))
          (default (scrolling-default-extent layout))
          (natural
            (cond (setting setting)
+                 (extent-pixels extent-pixels)
                  (extent (round (* region-width extent)))
                  ((scrolling-column-width layout))
                  (default (round (* region-width default)))

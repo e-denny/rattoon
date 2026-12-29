@@ -1042,6 +1042,14 @@ subclass that specialises the same hooks. What is implemented:
 - Titles, app ids, parents and min/max size hints are stored and validated (`invalid_size`,
   `invalid_parent`, `invalid_resize_edge`), so a rule engine or taskbar has something true to
   read.
+- **Window metadata** is carried by two eventless globals every compositor offers:
+  `xdg_toplevel_tag_manager_v1` (version 1) stores a client-set tag and description on the
+  `xdg_toplevel`, and `wp_content_type_manager_v1` (version 1) attaches one
+  `wp_content_type_v1` object to a surface whose content type (`:none`, `:photo`, `:video`
+  or `:game`) is double-buffered with the surface's other state and reverts to `:none` when
+  the object is destroyed at the next commit (D319).  Window rules read both pieces of
+  metadata; a second content-type object for one surface is `already_constructed`, and a
+  destroyed surface makes the object inert.
 - **Decorations** are negotiated rather than assumed: `zxdg_decoration_manager_v1` version 1
   is advertised, a client asks for client-side or server-side with `set_mode`, and the
   compositor answers with `configure` for the mode in force, recording the preference on the

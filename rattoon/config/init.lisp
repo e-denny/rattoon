@@ -510,10 +510,16 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 
 ;;; Where a few known programs belong.  A rule matches the application id or the title,
 ;;; the first match wins, and a rule is about the next window unless it says :reapply t.
-;;; A rule takes :app-id, :title, :output, :region, :workspace, :float, :size, :reapply,
-;;; :decoration, :layout (a layout name or a list with options), :opacity and any layout
-;;; option.  :size is "800x600" or (800 600) and belongs with :float t; :reapply t moves
-;;; the windows the rule already matches.
+;;; A rule takes :app-id, :title, :output, :region, :workspace, :float, :size,
+;;; :size-fraction, :position, :fullscreen, :maximize, :maximize-to-edges, :focused,
+;;; :attach-to-parent, :scrolling-extent, :scrolling-extent-px, :scrolling-column,
+;;; :scrolling-column-order, :column-display, :reapply, :decoration, :layout (a layout
+;;; name or a list with options), :opacity and any layout option.  A :match plist adds
+;;; selectors such as :layout, :is-focused, :is-alone, :is-dialog, :xdg-tag,
+;;; :content-type and :at-startup; app id and title also take arrays and (:regex ...).
+;;; :size is "800x600" or (800 600), :size-fraction a fraction pair, and :position an
+;;; (:anchor NAME :x N :y N) plist; they belong with :float t.  :reapply t moves the
+;;; windows the rule already matches.
 ;;; A toolkit window that draws its own header bar and never negotiates
 ;;; zxdg_decoration_manager_v1 -- GTK does not -- shows that bar *and* this file's bar.
 ;;; :bar :never gives it the frame's border alone, so the window wears one title bar.
@@ -523,6 +529,11 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (add-window-rule :title "Picture-in-Picture" :float t :size '(640 360))
 ;; (add-window-rule :app-id "mpv" :output "HDMI-A-1" :opacity 0.9)
 ;; (add-window-rule :app-id "spotify" :workspace "3" :reapply t)
+;; (add-window-rule :app-id '((:regex "^mpv$") "celluloid") :float t
+;;                  :size-fraction '(:width 1/2 :height 3/5)
+;;                  :position '(:anchor :bottom-right :x 20 :y 20))
+;; (add-window-rule :match '(:is-dialog t) :float t)
+;; (add-window-rule :match '(:layout :scrolling :is-alone t) :maximize t)
 
 ;; kitty's translucent background comes from background_opacity in kitty.conf; the rule
 ;; frosts the wallpaper more strongly behind it than SET-BLUR's fallback radius does.

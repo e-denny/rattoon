@@ -78,6 +78,17 @@ The default returns NIL.")
     (declare (ignore surface))
     nil))
 
+(defgeneric surface-content-type-commit (surface)
+  (:documentation
+   "Apply SURFACE's pending wp_content_type_v1 content type, if any.
+
+Called from wl_surface.commit after the new buffer is current and before
+SURFACE-COMMITTED, so a window rule reads the content type the client just
+committed.  The default returns NIL.")
+  (:method (surface)
+    (declare (ignore surface))
+    nil))
+
 (defgeneric surface-tearing-commit (surface)
   (:documentation
    "Apply SURFACE's pending wp_tearing_control_v1 presentation hint, if any.
@@ -708,6 +719,7 @@ SURFACE."
     (surface-viewport-commit surface)
     (surface-color-commit surface)
     (surface-background-effect-commit surface)
+    (surface-content-type-commit surface)
     (surface-tearing-commit surface)
     (surface-pointer-constraint-commit surface)
     ;; Text-input version 2 applies a committed cursor rectangle on the focused

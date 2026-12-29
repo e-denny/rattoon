@@ -66,9 +66,13 @@ declarations (`DEFINE-WORKSPACE` with `:home-output`, `:persistent`, `:order`, `
 with that minimum, `:workspace-axis` orders overview tiles, and `:home-output` carries
 the workspace's group to the remaining output when its output leaves and back when it
 returns. The Phase 0 workspace-model decision is settled as "keep region/group model
-with group metadata and declaration rules"; the remaining Phase 0 decisions (rule merge
-semantics, `Mod` alias, and the scope of later phases) are still open; each slice needs
-explicit selection and design confirmation before implementation.
+with group metadata and declaration rules"; Phase 4.1 and 4.2 (window rule matching and
+placement keys) are implemented and verified in D319
+(`docs/adr/0319-window-rule-matching-and-placement-keys.md`), with rule combination
+settled as first-match-wins. Pinned windows and cast-target selectors remain feature
+gaps and are refused by name. The remaining Phase 0 decisions (`Mod` alias and the scope
+of later phases) are still open; each slice needs explicit selection and design
+confirmation before implementation.
 
 Sources read:
 
@@ -294,12 +298,12 @@ rattoon does not have yet.
 
 | Umbriel option | rattoon | Gap |
 |---|---|---|
-| `match.*` regex/arrays (`app_id`, `title`, `xdg_tag`, `content_type`, `is_dialog`, `at_startup`, `output`, `workspace`, `layout`, `is_focused`, `is_floating`, `is_fullscreen`, `is_maximized`, `is_maximized_to_edges`, `is_pinned`, `is_scratchpad`, `is_alone`, `is_only_window`, `is_cast_target`) | `:app-id`/`:title` exact case-insensitive strings; first match wins | mostly **no**: no regex/arrays, only two selectors, no live state selectors |
-| placement: `default_output`, `default_workspace`, `default_scratchpad`, `default_floating`, `default_floating_size` (fractions), `default_floating_size_px`, `default_position` + anchors, `default_scrolling_extent`, `_px`, `default_scrolling_column`, `_order`, `default_column_display`, `default_fullscreen`, `default_maximize`, `default_maximize_to_edges`, `default_focused`, `default_pinned`, `attach_to_parent` | `:output :region :workspace :float :size :reapply :layout` | partial; no fractional/px split, anchors, scrolling column/display, fullscreen/maximize/focused/pinned/attach |
+| `match.*` regex/arrays (`app_id`, `title`, `xdg_tag`, `content_type`, `is_dialog`, `at_startup`, `output`, `workspace`, `layout`, `is_focused`, `is_floating`, `is_fullscreen`, `is_maximized`, `is_maximized_to_edges`, `is_pinned`, `is_scratchpad`, `is_alone`, `is_only_window`, `is_cast_target`) | `:app-id`/`:title` strings/arrays/`(:regex ...)` and `:match` selectors for all the rest; live state selectors re-resolve on settle; `:is-pinned`/`:is-cast-target` refused | yes except pinned/cast-target selectors (refused feature gaps); D319 |
+| placement: `default_output`, `default_workspace`, `default_scratchpad`, `default_floating`, `default_floating_size` (fractions), `default_floating_size_px`, `default_position` + anchors, `default_scrolling_extent`, `_px`, `default_scrolling_column`, `_order`, `default_column_display`, `default_fullscreen`, `default_maximize`, `default_maximize_to_edges`, `default_focused`, `default_pinned`, `attach_to_parent` | `:output :region :workspace :float :size :size-fraction :position :scrolling-* :column-display :fullscreen :maximize :maximize-to-edges :focused :attach-to-parent :reapply :layout` | partial/yes (D319); no named scratchpads (`default_scratchpad`), pinned refused, attach-to-parent initial only, scrolling extent fraction capped at 1 |
 | appearance: `opacity` | `:opacity` | yes |
 | appearance: `blur`, `blur_popups`, `blur_client_requests`, `blur_ignore_alpha`, `blur_optimized`, `dim_behind`, border/corner/shadow/title-bar keys, `backdrop_effect`, `border_effect`, `window_effect`, `border_effect_unfocused` | `:decoration` plist covers border/radius/colours/bar/tab subset | partial; blur/dim/title-bar/effects/outer-border overrides missing |
 | behaviour: `confine_pointer`, `allow_shortcuts_inhibit`, `background_render`, `block_capture`, `focus_on_activate`, `windowed_fullscreen`, `touchpad_scroll_factor`, `vrr`, `tearing`, `hdr` | none | feature; no config keys |
-| rule combination | first match wins; later rules never override | different semantics; changing to accumulate/later-wins is a breaking decision needing an ADR |
+| rule combination | first match wins; later rules never override | deliberate difference from Umbriel's accumulate/later-wins, settled in D319 |
 | `[[layer_rule]] match.namespace` regex/array, `match.layer`, `match.at_startup` | `:namespace` exact string, `:layer`, `:output` | partial; no regex/array/at_startup |
 | layer rule `dim_behind`, `blur`, `blur_popups`, `blur_ignore_alpha`, `blur_optimized`, `block_capture` | `:exclusive`, `:hide` only | feature |
 
@@ -363,8 +367,10 @@ Decisions:
    config-only over existing behaviour and (b) small new policy are recommended; (c) large
    subsystems (HDR/colour, effects, screenshots, global shortcuts) need their own explicit
    approval.
-2. [ ] **Rule combination semantics.** Open. Recommendation: keep first-match-wins (rattoon
-   today) and document the difference; add selectors without changing merge semantics.
+2. [x] **Rule combination semantics.** Settled 2026-12-28: keep first-match-wins
+   (rattoon's previous behaviour) and document the difference from Umbriel's
+   accumulate/later-wins; add selectors without changing merge semantics; implemented
+   in D319.
 3. [x] **Workspace model mapping.** Settled 2026-12-27: map named workspaces onto
    existing group metadata and per-region settings rather than adding an output-level
    workspace inventory; implemented in D315.
@@ -671,21 +677,31 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
 
 ### Phase 4 — Window and layer rules
 
-1. [ ] **Matching**
-   - [ ] Add regex/array matching for `:app-id`/`:title` (or a `:pattern` form) and new
+1. [x] **Matching — DONE (D319, verified; ADR 0319).**
+   - [x] Add regex/array matching for `:app-id`/`:title` and a `:match` plist for new
      selectors: `:xdg-tag`, `:content-type`, `:is-dialog`, `:at-startup`, `:output`,
-     `:workspace`, `:layout`, and state selectors (`:is-focused`, `:is-floating`,
-     `:is-fullscreen`, `:is-maximized`, `:is-maximized-to-edges`, `:is-pinned`,
-     `:is-scratchpad`, `:is-alone`, `:is-only-window`, `:is-cast-target`).
-   - [ ] State selectors require rules to be re-evaluated when state changes, not only at
-     open; decide which subset is placement-time and which is live.
-   - [ ] Keep first-match-wins unless Phase 0 says otherwise; document the difference from
+     `:workspace`, `:layout`, and the live state selectors (`:is-focused`, `:is-floating`,
+     `:is-fullscreen`, `:is-maximized`, `:is-maximized-to-edges`, `:is-scratchpad`,
+     `:is-alone`, `:is-only-window`).  Strings remain exact (case-insensitive for app id,
+     title and output), arrays are any-of, and `(:regex PATTERN [:case-insensitive t])`
+     uses the built-in regex engine.  `:is-pinned` and `:is-cast-target` are refused by
+     name because rattoon has neither pinned nor cast-target state yet.
+   - [x] State selectors are re-evaluated whenever a live consumer resolves a rule
+     (decoration on settle, opacity on focus/settle, and placement at open/reapply), and
+     `:at-startup` is the first 60 seconds; placement keys stay open-once with `:reapply`
+     re-applying them.
+   - [x] Keep first-match-wins (Phase 0 settled) and document the difference from
      Umbriel's accumulate/later-wins.
-2. [ ] **Placement keys**
-   - [ ] Fraction/px floating sizes, anchor positions, scrolling extent/column/order,
-     column display, fullscreen/maximize/maximize-to-edges, focused, pinned, and
-     `attach-to-parent`; map each to the existing assignment/placement path and add
-     tests for open-once semantics and `:reapply`.
+2. [x] **Placement keys — DONE except pinned (D319, verified; ADR 0319).**
+   - [x] Fraction/px floating sizes (`:size-fraction`, existing `:size` px), anchor
+     positions (`:position` with nine anchors), scrolling extent/column/order
+     (`:scrolling-extent`, `:scrolling-extent-px`, `:scrolling-column`,
+     `:scrolling-column-order`), column display (`:column-display`), fullscreen/maximize/
+     maximize-to-edges, focused, and initial `:attach-to-parent`; all map to the existing
+     assignment/placement path, with open-once semantics and `:reapply` covering every
+     key.  `:pinned` is refused by name.  `:attach-to-parent` attaches on open/reapply
+     to the parent's group; automatically following later parent moves and Xwayland
+     tool attachment remain open.  The scrolling extent cap stays at 1.
 3. [ ] **Appearance keys**
    - [ ] Extend the rule `:decoration` plist with outer border, shadow, corner radius,
      blur options; add `:dim-behind`, title-bar rule overrides, and effect selectors
@@ -826,7 +842,9 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0317-blur-renderer-controls-and-client-requested-blur.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0319-window-rule-matching-and-placement-keys.md`
+   for Phase 4.1/4.2 window rule selectors and placement keys; `docs/adr/0318-a-direct-configure-supersedes-a-queued-coalesced-size.md`
+   for the title-bar maximize configure fix; `docs/adr/0317-blur-renderer-controls-and-client-requested-blur.md`
    for the Phase 2.2 renderer controls and client blur requests; `docs/adr/0316-title-bar-buttons-layout-hit-and-colours.md`
    for the Phase 2.3 title-bar buttons and colour set; `docs/adr/0315-workspace-behaviour-and-named-workspace-declarations.md`
    for the Phase 3.3 workspace options and named declarations; `docs/adr/0314-tab-options-join-order-wrap-switch-and-middle-click.md`
@@ -846,14 +864,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D317 and this plan document are
-   committed; at the time of writing D317 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D319 and this plan document are
+   committed; at the time of writing D319 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
-   (rule merge semantics for Phase 4, workspace mapping for Phase 1.3/Phase 3).
+   (`Mod` alias for Phase 6, or the scope of later phases).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D317 is the latest existing number; the next is
-   D318), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D319 is the latest existing number; the next is
+   D320), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -861,9 +879,11 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 4.1–4.2 window rule matching and placement keys (settle rule merge semantics
-   first). Phase 3.1's stacking `:drop-zones` is a feature gap until region placement
-   exists and the scrolling extent range above 1 remains open.
+1. Phase 4.3 window rule appearance keys (outer border, shadow, corner radius, blur,
+   `:dim-behind`, title-bar overrides) and Phase 4.5 layer rule matching; Phase 4.4
+   behaviour keys need their underlying policy first.  Phase 3.1's stacking `:drop-zones`
+   is a feature gap until region placement exists and the scrolling extent range above 1
+   remains open.
 2. Later phases from the gap matrix (Phase 5 input/pointer/focus/cursor, Phase 6 key
    binding model, Phase 7 scratchpads/overview/switcher, Phase 8 general/events/security
    extras), each with its own ADR.
@@ -885,7 +905,7 @@ Open questions for the user before the relevant slices:
 
 - Which phases are in scope next, and whether policy features (input devices, rules,
   keys) are wanted now or only config-over-existing-behaviour?
-- Rule merge semantics: keep first-match-wins or adopt Umbriel's accumulate/later-wins?
+- Rule merge semantics: settled in D319 as keep first-match-wins.
 - Is the workspace model to stay region/group-based with named-workspace metadata, or
   should an output-level workspace inventory be introduced?
 - Are the large subsystems (effects, HDR/colour, screenshots, global shortcuts)

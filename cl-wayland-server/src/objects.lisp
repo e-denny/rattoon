@@ -570,6 +570,12 @@ output can change while a client is bound to it."))
                                      :accessor surface-pending-background-effect-region)
    (background-effect-region-pending-p :initform nil
                                        :accessor surface-background-effect-region-pending-p)
+   ;; wp_content_type_v1: the content type object (if one exists), its
+   ;; double-buffered pending keyword and the committed keyword a rule reads.
+   (content-type-object :initform nil :accessor surface-content-type-object)
+   (content-type :initform :none :accessor surface-content-type)
+   (pending-content-type :initform :none :accessor surface-pending-content-type)
+   (content-type-pending-p :initform nil :accessor surface-content-type-pending-p)
    ;; Explicit synchronization (wp_linux_drm_syncobj_v1): the one surface object
    ;; this surface may have, its double-buffered acquire and release points,
    ;; and the points belonging to the current commit.  A point is a timeline
@@ -718,6 +724,11 @@ of an unnoticed mistake."))
    (title :initform nil :accessor xdg-toplevel-title)
    (app-id :initform nil :accessor xdg-toplevel-app-id)
    (parent :initform nil :accessor xdg-toplevel-parent)
+   ;; xdg_toplevel_tag_v1's client-set tag and human-readable description.  Both
+   ;; are advisory strings a window rule can match on and neither changes the
+   ;; window's protocol state.
+   (tag :initform nil :accessor xdg-toplevel-tag)
+   (description :initform nil :accessor xdg-toplevel-description)
    (min-width :initform 0 :accessor xdg-toplevel-min-width)
    (min-height :initform 0 :accessor xdg-toplevel-min-height)
    (max-width :initform 0 :accessor xdg-toplevel-max-width)
@@ -2062,6 +2073,35 @@ get_image_description turns one back into a wp_image_description_v1."))
 ;;; protocol state machine lives in BACKGROUND-EFFECT.LISP; the surface owns the
 ;;; blur region because it is double-buffered with the surface's other state.
 ;;; ---------------------------------------------------------------------------
+
+;;; ---------------------------------------------------------------------------
+;;; xdg_toplevel_tag_v1 and content_type_v1 resources
+;;; ---------------------------------------------------------------------------
+
+(defclass xdg-toplevel-tag-manager-v1 (resource)
+  ()
+  (:documentation
+   "xdg_toplevel_tag_manager_v1: the global that lets a client set a toplevel tag.
+
+The tag and description live on the xdg_toplevel rather than on the manager,
+because they describe the window and outlive any manager object."))
+
+(defclass wp-content-type-manager-v1 (resource)
+  ()
+  (:documentation
+   "wp_content_type_manager_v1: the global that makes per-surface content-type objects."))
+
+(defclass wp-content-type-v1 (resource)
+  ((manager :initarg :manager :initform nil
+            :accessor wp-content-type-v1-manager)
+   (surface :initarg :surface :initform nil
+            :accessor wp-content-type-v1-surface))
+  (:documentation
+   "wp_content_type_v1: one surface's content-type hint.
+
+SURFACE is NIL once the wl_surface or object dies, which makes the object inert.
+The pending and committed content types live on the surface's double-buffered
+slots."))
 
 (defclass ext-background-effect-manager-v1 (resource)
   ((objects :initform nil

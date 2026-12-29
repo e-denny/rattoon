@@ -223,6 +223,9 @@ WORKSPACE-COUNT must be positive.  Returns the output."
   ((outputs :initform nil :accessor compositor-outputs)
    (focused-output :initform nil :accessor focused-output)
    (state-file :initform nil :accessor compositor-state-file)
+   ;; Monotonic time this compositor was created, so a rule's :AT-STARTUP
+   ;; selector can mean the session's first sixty seconds.
+   (start-time :initform nil :accessor compositor-start-time)
    ;; What a vanished output's windows were doing, keyed by output name: the group each
    ;; window was in and the group the output was showing.  A monitor that comes back gets
    ;; them again (REMEMBER-OUTPUT-WINDOWS, RESTORE-OUTPUT-WINDOWS).  It is memory, not
@@ -457,6 +460,8 @@ Makes COMPOSITOR *COMPOSITOR* and returns it."
           (compositor-state-file compositor) state-file)
     (when (and state-file restore-workspace)
       (restore-state compositor))
+    (unless (compositor-start-time compositor)
+      (setf (compositor-start-time compositor) (ffi:monotonic-seconds)))
     (install-keybindings compositor)
     (sync-blur-capabilities compositor)
     (setf *compositor* compositor)))
@@ -544,32 +549,229 @@ to when a window has no title."
                     (srv:xdg-toplevel-title (surface-toplevel surface)))))
     (and toplevel (stringp title) (plusp (length title)) title)))
 
-(defun rule-matches-p (rule surface)
+(defparameter *at-startup-seconds* 60
+  "How long a session counts as starting up for a rule's :AT-STARTUP selector.")
+
+(defun surface-xdg-tag (surface)
+  "The xdg_toplevel_tag_v1 tag SURFACE's client set, or NIL."
+  (let ((toplevel (surface-toplevel surface)))
+    (and toplevel (srv:xdg-toplevel-tag toplevel))))
+
+(defun surface-parent-window (surface)
+  "SURFACE's parent toplevel's wl_surface, or NIL when it has no parent toplevel."
+  (let* ((toplevel (surface-toplevel surface))
+         (parent (and toplevel (srv:xdg-toplevel-parent toplevel)))
+         (parent-shell (and parent (srv:xdg-toplevel-shell-surface parent))))
+    (and parent-shell (srv:xdg-surface-surface parent-shell))))
+
+(defun rule-match-selectors (rule)
+  "RULE's selector plist, combining top-level :APP-ID/:TITLE with :MATCH."
+  (append (when (option-present-p rule :app-id)
+            (list :app-id (getf rule :app-id)))
+          (when (option-present-p rule :title)
+            (list :title (getf rule :title)))
+          (copy-list (getf rule :match))))
+
+(defun matcher-matches-p (matcher actual &key (case-insensitive nil))
+  "True when string ACTUAL matches MATCHER.
+
+A string is an exact comparison, a `(:regex PATTERN ...)` form is a regular
+expression, and a list is an array of matchers of which any one may match.  An
+empty array places no constraint.  CASE-INSENSITIVE applies to plain strings; a
+regex carries its own :CASE-INSENSITIVE option."
+  (cond
+    ((null matcher) t)
+    ((stringp matcher)
+     (and (stringp actual)
+          (if case-insensitive (string-equal matcher actual) (string= matcher actual))))
+    ((regex-form-p matcher)
+     (and (stringp actual)
+          (regex-matches-p (second matcher) actual
+                           :case-insensitive (getf (cddr matcher) :case-insensitive))))
+    ((config-proper-list-p matcher)
+     (some (lambda (entry) (matcher-matches-p entry actual
+                                              :case-insensitive case-insensitive))
+           matcher))
+    (t nil)))
+
+(defun rule-keyword-list-matches-p (wanted actual)
+  "True when WANTED, a keyword or list of keywords, contains ACTUAL."
+  (cond ((null wanted) t)
+        ((listp wanted) (member actual wanted :test #'eq))
+        (t (eq wanted actual))))
+
+(defun window-membership-context (surface compositor)
+  "The REGION, GROUP, FRAME and OUTPUT SURFACE belongs to in COMPOSITOR."
+  (multiple-value-bind (group region frame) (window-context surface compositor)
+    (if group
+        (list :region region
+              :group group
+              :frame frame
+              :output (or (region-output region) (focused-output compositor)))
+        (let* ((framework-output (and surface (cf:surface-output surface)))
+               (output (or (and framework-output
+                                (model-output-for compositor framework-output))
+                           (focused-output compositor)))
+               (region (current-region compositor))
+               (group (and region (region-selection region))))
+          (list :region region :group group :frame nil :output output)))))
+
+(defun preview-rule-destination (surface rule compositor)
+  "The context RULE's placement keys would give SURFACE when it opens.
+
+This is a preview for matching :OUTPUT, :WORKSPACE and :LAYOUT as Umbriel
+documents (a placement rule is matched against where the window lands), without
+creating a declared workspace or moving anything."
+  (let* ((parent (and rule (getf rule :attach-to-parent)
+                      (surface-parent-window surface))))
+    (if parent
+        (let ((parent-context (window-membership-context parent compositor)))
+          (if (getf parent-context :group)
+              parent-context
+              (preview-placement-context surface rule compositor)))
+        (preview-placement-context surface rule compositor))))
+
+(defun preview-placement-context (surface rule compositor)
+  "The placement keys' destination context for SURFACE in COMPOSITOR.
+
+The :ATTACH-TO-PARENT case is handled by PREVIEW-RULE-DESTINATION before this
+helper runs; here only the rule's output/region/workspace keys decide."
+  (let* ((framework-output (and surface (cf:surface-output surface)))
+         (default-output (or (and framework-output
+                                  (model-output-for compositor framework-output))
+                             (focused-output compositor)))
+         (wanted-output (and rule (getf rule :output)
+                               (output-named (getf rule :output) compositor)))
+         (output (or wanted-output default-output))
+         (region (or (and rule (getf rule :region)
+                         (region-named (getf rule :region) compositor output))
+                     (and output (output-primary-region output))
+                     (current-region compositor)))
+         (named (and rule (option-present-p rule :workspace)
+                    (getf rule :workspace)))
+         (group (cond
+                  ((and region (integerp named))
+                   (let ((groups (region-groups region)))
+                     (and (<= 1 named (length groups))
+                          (aref groups (1- named)))))
+                  ((and region named (or (stringp named) (symbolp named))
+                        (region-group region named)))
+                  (region (region-selection region)))))
+    (list :output output :region region :group group :frame nil)))
+
+(defun rule-live-state-p (key surface compositor context)
+  "The live truth of state selector KEY for SURFACE in COMPOSITOR."
+  (let ((group (getf context :group))
+        (frame (getf context :frame)))
+    (case key
+      (:is-dialog (not (null (surface-parent-window surface))))
+      (:at-startup
+       (let ((start (compositor-start-time compositor)))
+         (and start (< (- (ffi:monotonic-seconds) start) *at-startup-seconds*))))
+      (:is-focused
+       (eq surface (first (cf:compositor-focus-stack compositor))))
+      (:is-floating
+       (and group frame (workspace-floating-frame-p group frame)))
+      (:is-fullscreen
+       (and frame (frame-fullscreen-p frame)))
+      (:is-maximized
+       (and frame (frame-maximized-p frame)))
+      (:is-maximized-to-edges
+       (and frame (frame-maximized-p frame) (frame-maximize-to-edges-p frame)))
+      (:is-scratchpad (scratchpad-window-p surface compositor))
+      (:is-alone
+       (and group frame
+            (not (workspace-floating-frame-p group frame))
+            (let ((layout (workspace-effective-layout group)))
+              (if (typep layout 'scrolling)
+                  (= 1 (length (scrolling-columns (workspace-frames group))))
+                  (= 1 (loop for candidate in (container-frames (workspace-frames group))
+                             sum (length (frame-stack candidate))))))))
+      (:is-only-window
+       (and group (= 1 (length (workspace-windows group)))))
+      (otherwise nil))))
+
+(defun rule-selector-matches-p (key wanted surface compositor context)
+  "True when selector KEY with WANTED matches SURFACE in CONTEXT."
+  (case key
+    (:app-id
+     (matcher-matches-p wanted (surface-app-id surface) :case-insensitive t))
+    (:title
+     (matcher-matches-p wanted (surface-title surface) :case-insensitive t))
+    (:xdg-tag
+     (matcher-matches-p wanted (surface-xdg-tag surface)))
+    (:output
+     (let* ((output (getf context :output))
+            (framework (and output (output-framework output))))
+       (or (matcher-matches-p wanted (and output (output-name output))
+                              :case-insensitive t)
+           (and framework
+                (matcher-matches-p wanted (cf:output-description framework)
+                                   :case-insensitive t)))))
+    (:workspace
+     (let ((group (getf context :group))
+           (region (getf context :region)))
+       (cond
+         ((null wanted) t)
+         ((not (and group region)) nil)
+         (t
+          (some (lambda (entry)
+                  (cond
+                    ((stringp entry)
+                     (string= entry (workspace-name group)))
+                    ((integerp entry)
+                     (= entry (1+ (or (region-group-index region group) -1))))
+                    (t nil)))
+                wanted)))))
+    (:layout
+     (let* ((group (getf context :group))
+            (layout (and group (workspace-effective-layout group))))
+       (if (null wanted)
+           t
+           (if layout
+               (rule-keyword-list-matches-p wanted (layout-name layout))
+               nil))))
+    (:content-type
+     (let ((actual (and (typep surface 'srv:surface)
+                        (srv:surface-content-type surface))))
+       (cond ((null wanted) t)
+             (t (member (or actual :none) wanted :test #'eq)))))
+    ((:is-dialog :at-startup :is-focused :is-floating :is-fullscreen
+      :is-maximized :is-maximized-to-edges :is-scratchpad :is-alone
+      :is-only-window)
+     (eq (and wanted t)
+         (and (rule-live-state-p key surface compositor context) t)))
+    (otherwise nil)))
+
+(defun rule-matches-p (rule surface &key compositor (context nil))
   "True when RULE names SURFACE.
 
-A rule matches on the keys it gives: :APP-ID compares the client's application id,
-:TITLE its title, and both compare case-insensitively, because a title is prose and a
-mistyped capital is not worth a window in the wrong place.  A rule that gives neither
-matches nothing; the configuration refuses such a rule rather than letting it capture
-every launch."
-  (let ((app-id (getf rule :app-id))
-        (title (getf rule :title)))
-    (and (or app-id title)
-         (or (null app-id)
-             (let ((actual (surface-app-id surface)))
-               (and actual (string-equal app-id actual))))
-         (or (null title)
-             (let ((actual (surface-title surface)))
-               (and actual (string-equal title actual)))))))
+A rule matches on the selectors it gives: :APP-ID and :TITLE top-level or in its
+:MATCH plist.  A selector omitted puts no constraint; a rule with no selector
+matches nothing, preserving rattoon's not-capture-everything default."
+  (let ((selectors (rule-match-selectors rule)))
+    (and selectors
+         (loop for (key value) on selectors by #'cddr
+               always (rule-selector-matches-p key value surface
+                                               (or compositor *compositor*)
+                                               (or context
+                                                   (window-membership-context
+                                                    surface (or compositor *compositor*))))))))
 
-(defun matching-rule (surface &optional (compositor *compositor*))
+(defun matching-rule (surface &optional (compositor *compositor*) (opening nil))
   "The first rule COMPOSITOR declares that names SURFACE, or NIL.
 
 Rules are tried in the order the file wrote them, so the first match is the answer and
 a later rule never overrides an earlier one; a specific rule belongs above a general
-one."
+one.  OPENING is true for a window being placed, so :OUTPUT, :WORKSPACE and :LAYOUT
+selectors see the destination its placement keys would give it."
   (and compositor
-       (find-if (lambda (rule) (rule-matches-p rule surface))
+       (find-if (lambda (rule)
+                  (rule-matches-p rule surface
+                                  :compositor compositor
+                                  :context (if opening
+                                               (preview-rule-destination surface rule compositor)
+                                               (window-membership-context surface compositor))))
                 (compositor-rules compositor))))
 
 (defun decoration-for-window (window &optional (compositor *compositor*))
@@ -628,7 +830,13 @@ when CLIENT is not one of FRAME's tabs."
       (focus-change group client compositor)
       client)))
 
-(defun rule-destination (compositor rule)
+(defun region-group-at-position (region position)
+  "The group at one-based POSITION in REGION, or NIL when out of range."
+  (let ((groups (region-groups region)))
+    (and (integerp position) (<= 1 position (length groups))
+         (aref groups (1- position)))))
+
+(defun rule-destination (compositor rule &key surface)
   "Where RULE sends a window: two values, the REGION and the GROUP.
 
 A rule that names a region sends the window there even when another region has the
@@ -638,17 +846,35 @@ would have gone anyway rather than failing the launch.  A rule that names an out
 the window to that output: the region is then that output's, so a :REGION name is looked
 up there rather than on whichever output happens to have the focus.  An output name the
 session does not have is ignored for the same reason a region name is.  A rule that names
-a workspace uses that group of the destination region, and falls back to the group the
-region is showing when the name is not there."
+a workspace uses that group of the destination region (a string name or a one-based
+position), and falls back to the group the region is showing when it is not there.  A
+rule with :ATTACH-TO-PARENT t puts a window whose parent is live in the parent's region
+and group, ignoring the placement destination keys."
+  (let ((parent (and rule surface (getf rule :attach-to-parent)
+                    (surface-parent-window surface))))
+    (if parent
+        (multiple-value-bind (parent-group parent-region)
+            (window-context parent compositor)
+          (if parent-group
+              (values parent-region parent-group)
+              (call-with-rule-destination compositor rule)))
+        (call-with-rule-destination compositor rule))))
+
+(defun call-with-rule-destination (compositor rule)
+  "Resolve RULE's placement destination without parent attachment."
   (let* ((output (and rule (getf rule :output)
                       (output-named (getf rule :output) compositor)))
          (region (or (and rule (getf rule :region)
                          (region-named (getf rule :region) compositor output))
                     (and output (output-primary-region output))
                     (current-region compositor)))
-         (named (and rule (getf rule :workspace)))
-         (group (or (and region named (region-group region named))
-                    (and region named
+         (named (and rule (option-present-p rule :workspace)
+                    (getf rule :workspace)))
+         (group (or (and region (integerp named)
+                         (region-group-at-position region named))
+                    (and region named (or (stringp named) (symbolp named))
+                         (region-group region named))
+                    (and region named (or (stringp named) (symbolp named))
                          (region-create-declared-workspace region named compositor))
                     (and region (region-selection region)))))
     (values region group)))
@@ -678,27 +904,262 @@ established."
           rect))))
   nil)
 
+(defun rule-position-rect (region width height position)
+  "The (X Y) a floating frame of WIDTH and HEIGHT takes in REGION at POSITION."
+  (destructuring-bind (&key (anchor :center) (x 0) (y 0)) position
+    (let* ((region-x (region-x region))
+           (region-y (region-y region))
+           (region-width (region-width region))
+           (region-height (region-height region))
+           (left region-x)
+           (top region-y)
+           (right (- (+ region-x region-width) width))
+           (bottom (- (+ region-y region-height) height))
+           (center-x (+ region-x (floor (- region-width width) 2)))
+           (center-y (+ region-y (floor (- region-height height) 2))))
+      (case anchor
+        (:center (list (+ center-x x) (+ center-y y)))
+        (:top-left (list (+ left x) (+ top y)))
+        (:top-right (list (- right x) (+ top y)))
+        (:bottom-left (list (+ left x) (- bottom y)))
+        (:bottom-right (list (- right x) (- bottom y)))
+        (:top (list (+ center-x x) (+ top y)))
+        (:bottom (list (+ center-x x) (- bottom y)))
+        (:left (list (+ left x) (+ center-y y)))
+        (:right (list (- right x) (+ center-y y)))))))
+
+(defun apply-floating-placement (client rule compositor)
+  "Apply RULE's floating size and position to CLIENT and return true when changed.
+
+Pixel :SIZE wins over a fractional :SIZE-FRACTION, and an omitted axis keeps the
+frame's current size.  :POSITION anchors the frame in its region, with the right
+and bottom anchors measuring inward from those edges; without :POSITION the frame
+keeps the place the cascade gave it."
+  (when (and client
+             (or (and (option-present-p rule :size) (getf rule :size))
+                 (and (option-present-p rule :size-fraction) (getf rule :size-fraction))
+                 (option-present-p rule :position)))
+    (let ((slot (window-floating-slot client compositor)))
+      (when slot
+        (let* ((region (first slot))
+               (frame (third slot))
+               (current (or (frame-rect frame)
+                            (list (region-x region) (region-y region)
+                                  (max 1 (region-width region))
+                                  (max 1 (region-height region)))))
+               (current-width (third current))
+               (current-height (fourth current))
+               (size (and (option-present-p rule :size) (getf rule :size)))
+               (fraction (and (option-present-p rule :size-fraction)
+                              (getf rule :size-fraction)))
+               (width (cond
+                        (size (first size))
+                        ((and fraction (getf fraction :width))
+                         (max 1 (round (* (region-width region)
+                                          (getf fraction :width)))))
+                        (t current-width)))
+               (height (cond
+                         (size (second size))
+                         ((and fraction (getf fraction :height))
+                          (max 1 (round (* (region-height region)
+                                           (getf fraction :height)))))
+                         (t current-height)))
+               (position (and (option-present-p rule :position)
+                              (getf rule :position)))
+               (xy (if position
+                       (rule-position-rect region width height position)
+                       (list (first current) (second current))))
+               (rect (clamp-frame-rect (list (first xy) (second xy) width height)
+                                       (region-x region) (region-y region)
+                                       (region-width region) (region-height region))))
+          (unless (equal rect (frame-rect frame))
+            (setf (frame-rect frame) rect)
+            t))))))
+
+(defun scrolling-column-of-frame (columns frame)
+  "The index of the column in COLUMNS that contains FRAME, or NIL."
+  (position-if (lambda (column) (member frame column :test #'eq)) columns))
+
+(defun scrolling-column-name-p (column name)
+  "True when any frame of COLUMN carries the named scrolling column NAME."
+  (some (lambda (frame)
+          (and (frame-column-name frame)
+               (string= name (frame-column-name frame))))
+        column))
+
+(defun scrolling-column-order-key (frame)
+  "The sort key a frame's rule-given column order contributes."
+  (or (frame-column-order frame) 0))
+
+(defun apply-named-scrolling-column (client group frame rule)
+  "Put CLIENT's FRAME into RULE's named scrolling column in GROUP.
+
+Returns two values: the frame now holding CLIENT and whether the tree changed.
+With :COLUMN-DISPLAY :TABBED and an existing named column, CLIENT joins that
+column's first frame as a tab instead of stacking a new frame beside it."
+  (let* ((name (getf rule :scrolling-column))
+         (order (and (option-present-p rule :scrolling-column-order)
+                     (getf rule :scrolling-column-order)))
+         (columns (scrolling-columns (workspace-frames group)))
+         (source-index (scrolling-column-of-frame columns frame))
+         (target-index (position-if (lambda (column)
+                                      (scrolling-column-name-p column name))
+                                    columns)))
+    (cond
+      ((null source-index) (values frame nil))
+      ((and target-index (not (= source-index target-index))
+            (eq (getf rule :column-display) :tabbed))
+       (let ((target-frame (first (nth target-index columns))))
+         (frame-remove-client frame client)
+         (workspace-forget-empty-frame group frame)
+         (frame-add-client target-frame client)
+         (setf (frame-column-name target-frame) name)
+         (values target-frame t)))
+      ((and target-index (= source-index target-index))
+       (let ((changed nil))
+         (unless (equal (frame-column-name frame) name)
+           (setf (frame-column-name frame) name)
+           (setf changed t))
+         (when (and (option-present-p rule :scrolling-column-order)
+                    (not (eql (frame-column-order frame) order)))
+           (setf (frame-column-order frame) order)
+           (setf changed t))
+         (when changed
+           (let* ((new-columns (copy-list columns))
+                  (sorted (stable-sort (copy-list (nth source-index columns))
+                                       #'< :key #'scrolling-column-order-key)))
+             (setf (nth source-index new-columns) sorted)
+             (scrolling-set-columns group new-columns))
+           (values frame t))
+         (values frame nil)))
+      (target-index
+       (let* ((new-columns (copy-list columns))
+              (target (append (nth target-index columns) (list frame)))
+              (remaining (remove frame (nth source-index columns) :test #'eq)))
+         (setf (frame-column-name frame) name
+               (frame-column-order frame) order)
+         (let ((sorted (stable-sort target #'< :key #'scrolling-column-order-key)))
+           (setf (nth target-index new-columns) sorted))
+         (if remaining
+             (setf (nth source-index new-columns) remaining)
+             (setf new-columns
+                   (append (subseq new-columns 0 source-index)
+                           (nthcdr (1+ source-index) new-columns))))
+         (scrolling-set-columns group new-columns)
+         (values frame t)))
+      (t
+       (unless (and (equal (frame-column-name frame) name)
+                    (eql (frame-column-order frame) order))
+         (setf (frame-column-name frame) name
+               (frame-column-order frame) order)
+         (values frame t))
+       (values frame nil)))))
+
+(defun apply-scrolling-rule (client rule compositor)
+  "Apply RULE's scrolling extent and column keys to CLIENT and return true when changed."
+  (multiple-value-bind (group region frame) (window-context client compositor)
+    (declare (ignore region))
+    (when (and group frame
+               (typep (workspace-effective-layout group) 'scrolling)
+               (not (workspace-floating-frame-p group frame)))
+      (let ((changed nil))
+        (when (and (option-present-p rule :scrolling-column)
+                   (getf rule :scrolling-column))
+          (multiple-value-bind (new-frame moved)
+              (apply-named-scrolling-column client group frame rule)
+            (setf frame new-frame)
+            (when moved (setf changed t))))
+        (let* ((columns (scrolling-columns (workspace-frames group)))
+               (column (and frame (find-if (lambda (candidate)
+                                             (member frame candidate :test #'eq))
+                                           columns))))
+          (when column
+            (when (option-present-p rule :scrolling-extent)
+              (let ((extent (getf rule :scrolling-extent)))
+                (unless (equal (scrolling-column-extent column) extent)
+                  (setf (scrolling-column-extent column) extent)
+                  (setf changed t))))
+            (when (option-present-p rule :scrolling-extent-px)
+              (let ((pixels (getf rule :scrolling-extent-px)))
+                (unless (eql (scrolling-column-extent-pixels column) pixels)
+                  (setf (scrolling-column-extent-pixels column) pixels)
+                  (setf changed t))))))
+        changed))))
+
+(defun apply-maximize-rule (frame rule)
+  "Apply RULE's maximize keys to FRAME and return true when the frame changed."
+  (when frame
+    (let ((maximize (or (and (option-present-p rule :maximize) (getf rule :maximize))
+                        (and (option-present-p rule :maximize-to-edges)
+                             (getf rule :maximize-to-edges)))))
+      (when maximize
+        (let ((edges (and (option-present-p rule :maximize-to-edges)
+                          (getf rule :maximize-to-edges))))
+          (unless (and (eq (frame-maximized-p frame) t)
+                       (eq (eq (frame-maximize-to-edges-p frame) t) (eq edges t)))
+            (setf (frame-maximized-p frame) t
+                  (frame-maximize-to-edges-p frame) (and edges t))
+            (dolist (client (frame-stack frame))
+              (let ((toplevel (window-toplevel client)))
+                (when toplevel
+                  (srv:notify-foreign-toplevel-state toplevel))))
+            t))))))
+
+(defun apply-fullscreen-rule (client rule)
+  "Put CLIENT fullscreen when RULE asks for it, and return true when it changed."
+  (when (and (option-present-p rule :fullscreen) (getf rule :fullscreen))
+    (let ((toplevel (window-toplevel client)))
+      (when (and toplevel (not (srv:xdg-toplevel-fullscreen-p toplevel)))
+        (srv:toplevel-fullscreen-requested client toplevel nil)
+        t))))
+
+(defun apply-rule-placement-post (client rule compositor)
+  "Apply RULE's non-destination placement keys to CLIENT and return true when changed."
+  (when (and rule client (live-window-p client))
+    (let ((changed nil))
+      (when (or (option-present-p rule :size)
+                (option-present-p rule :size-fraction)
+                (option-present-p rule :position))
+        (when (apply-floating-placement client rule compositor)
+          (setf changed t)))
+      (when (apply-scrolling-rule client rule compositor)
+        (setf changed t))
+      (let ((frame (window-frame client compositor)))
+        (when (apply-maximize-rule frame rule)
+          (setf changed t)))
+      (when (apply-fullscreen-rule client rule)
+        (setf changed t))
+      changed)))
+
 (defun place-new-window (compositor surface)
   "Put SURFACE where COMPOSITOR's rules say, and return it.
 
 With no matching rule this is the default policy: the focused region's selected group.
-With one, the rule may name another region, another group, a layout for that group, or
-ask for the window to float.  The rule's layout is given to the destination group, which
-is per-group state (D152), so the next window the rule sends there is arranged the same
-way.  Returns SURFACE."
-  (let* ((rule (matching-rule surface compositor))
+With one, the rule may name another region, another group, a layout for that group,
+ask for the window to float, open fullscreen or maximized, size and anchor a
+floating window, join a named scrolling column, and choose focus.  The rule's layout
+is given to the destination group, which is per-group state (D152), so the next
+window the rule sends there is arranged the same way.  Returns SURFACE."
+  (let* ((rule (matching-rule surface compositor t))
          (spec (and rule (getf rule :spec))))
-    (multiple-value-bind (region group) (rule-destination compositor rule)
+    (multiple-value-bind (region group) (rule-destination compositor rule :surface surface)
       (when (and region group spec)
         (setf (workspace-layout group)
               (layout-from-spec spec :compositor compositor)))
       (when region
-        (assign-client :client surface :region region :group group
-                       :float (and rule (getf rule :float))
-                       :compositor compositor))
-      (when (and rule (getf rule :size))
-        (size-floating-window surface (getf rule :size) compositor))))
-  surface)
+        (let ((focus (if (and rule (option-present-p rule :focused))
+                         (and (getf rule :focused) t)
+                         t))
+              (display (and rule (option-present-p rule :column-display)
+                            (getf rule :column-display))))
+          (assign-client :client surface :region region :group group
+                         :float (and rule (getf rule :float))
+                         :focus focus
+                         :default-display display
+                         :compositor compositor)
+          (when (and rule (apply-rule-placement-post surface rule compositor))
+            (apply-layout compositor)))))
+    surface))
 
 (defun output-primary-region (&optional (output (focused-output *compositor*)))
   "The region a window joins when nothing else is asked for: OUTPUT's first leaf.
@@ -1242,7 +1703,7 @@ fullscreen window was exited."
                   t)))))))))
 
 (defun assign-client (&key client (region nil) group frame (focus t) float
-                        (compositor *compositor*))
+                        default-display (compositor *compositor*))
   "Put CLIENT into a frame of GROUP and keep the one-display rule.
 
 REGION defaults to the focused region and GROUP to its selection -- the frame a launch
@@ -1287,8 +1748,9 @@ the keyboard.  Returns CLIENT."
                                           :after-active)))
     (unless (workspace-frame-of group client)
       (workspace-add-window group client :focus focus :float float
-                            :default-display (workspace-tab-option
-                                              group :default-display compositor)
+                            :default-display (or default-display
+                                                 (workspace-tab-option
+                                                  group :default-display compositor))
                             :new-tab-position (workspace-tab-option
                                                group :new-tab-position compositor)))
     ;; The arriving window is in its frame now, which is what tells a tiled arrival from
@@ -3215,25 +3677,28 @@ title-bar button colour keys accept colour strings or premultiplied integers."
 (defun add-window-rule (&rest options)
   "Add a rule for the windows it names, and return the rule.
 
-OPTIONS take :app-id, :title, :output, :region, :workspace, :float, :size, :reapply,
-:decoration (a plist of chrome overrides) and :layout (a layout name, or a list whose
-first element is one); every other key is a layout option.  Rules are tried in the
-order they were added, so a specific rule belongs above a general one.  A rule with
-:reapply t moves the windows it already matches now.
+OPTIONS take selectors -- :app-id, :title and a :match plist with the remaining
+selectors -- and placement keys :output, :region, :workspace, :float, :size,
+:size-fraction, :position, :layout, :opacity, :decoration, :fullscreen,
+:maximize, :maximize-to-edges, :focused, :attach-to-parent, :scrolling-extent,
+:scrolling-extent-px, :scrolling-column, :scrolling-column-order and
+:column-display; every other key is a layout option.  Rules are tried in the order
+they were added and the first match wins, so a specific rule belongs above a general
+one.  A rule with :reapply t re-applies its placement keys to windows already on
+screen now.
 
     (add-window-rule :app-id \"firefox\" :workspace \"2\")
-    (add-window-rule :title \"Picture-in-Picture\" :float t :size '(640 360))"
+    (add-window-rule :title \"Picture-in-Picture\" :float t :size '(640 360))
+    (add-window-rule :match '(:layout :scrolling :is-focused t) :opacity 0.8)"
   (let* ((compositor (config-compositor))
+         (normalized (normalize-window-rule-options options))
          (layout-options
-           (plist-without-keys options
-                               '(:app-id :title :output :region :workspace :float
-                                 :size :reapply :decoration :layout :opacity)))
-         (spec (config-layout-spec (getf options :layout) layout-options))
-         (rule (copy-list options))
-         (size (getf rule :size))
+           (plist-without-keys normalized
+                               (append '(:app-id :title :match)
+                                       +window-rule-placement-keys+)))
+         (spec (config-layout-spec (getf normalized :layout) layout-options))
+         (rule (copy-list normalized))
          (decoration (getf rule :decoration)))
-    (when size
-      (setf (getf rule :size) (or (parse-size-value size) size)))
     (when decoration
       (setf (getf rule :decoration) (config-decoration-plist decoration)))
     (when spec
@@ -3261,32 +3726,39 @@ OPTIONS are :namespace, :layer (:background, :bottom, :top or :overlay), :output
 
 A rule is about where a new window goes, which is why adding one does not move the
 windows already on screen; :reapply is the exception the file asks for.  Minimized and
-hidden windows are not in a group's window list and are left where they are.  Returns
-how many windows were moved."
+hidden windows are not in a group's window list and are left where they are.  Every
+placement key is re-applied with focus left alone, including floating size and
+anchor, scrolling column and extent, maximize and fullscreen.  Returns how many
+windows were moved."
   (let ((moved 0))
     (dolist (window (compositor-windows compositor))
-      (let ((rule (matching-rule window compositor)))
+      (let ((rule (matching-rule window compositor t)))
         (when (and rule (getf rule :reapply))
-          (multiple-value-bind (region group) (rule-destination compositor rule)
+          (multiple-value-bind (region group)
+              (rule-destination compositor rule :surface window)
             (when (and region group)
-              (let ((spec (getf rule :spec)))
+              (let ((spec (getf rule :spec))
+                    (display (and (option-present-p rule :column-display)
+                                  (getf rule :column-display))))
                 (when spec
                   (setf (workspace-layout group)
-                        (layout-from-spec spec :compositor compositor))))
-              (assign-client :client window :region region :group group
-                             :float (getf rule :float) :focus nil
-                             :compositor compositor)
-              ;; A rule that asks for a float and lands on a window that is already
-              ;; tiled: ASSIGN-CLIENT leaves it in the tile it was in, because a
-              ;; window that is new to the group is a different case from one that
-              ;; has been arranged in it (WORKSPACE-ADD-WINDOW).  :reapply is the
-              ;; file saying "do it to this window too", so the window leaves the
-              ;; tile here, before :size measures the frame it will get.
-              (when (getf rule :float)
-                (workspace-float-window group window))
-              (when (getf rule :size)
-                (size-floating-window window (getf rule :size) compositor))
-              (incf moved))))))
+                        (layout-from-spec spec :compositor compositor)))
+                (assign-client :client window :region region :group group
+                               :float (getf rule :float) :focus nil
+                               :default-display display
+                               :compositor compositor)
+                ;; A rule that asks for a float and lands on a window that is already
+                ;; tiled: ASSIGN-CLIENT leaves it in the tile it was in, because a
+                ;; window that is new to the group is a different case from one that
+                ;; has been arranged in it (WORKSPACE-ADD-WINDOW).  :reapply is the
+                ;; file saying "do it to this window too", so the window leaves the
+                ;; tile here, before the size and position keys measure the frame it
+                ;; will get.
+                (when (getf rule :float)
+                  (workspace-float-window group window))
+                (when (apply-rule-placement-post window rule compositor)
+                  (apply-layout compositor))
+                (incf moved)))))))
     moved))
 
 (defun region-tree-clients (node)

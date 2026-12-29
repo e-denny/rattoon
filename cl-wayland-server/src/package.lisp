@@ -589,6 +589,23 @@ transitions and error replies the protocol requires.")
                 #:+ext-background-effect-manager-v1-capabilities+
                 #:+ext-background-effect-manager-v1-error-background-effect-exists+
                 #:+ext-background-effect-surface-v1-error-surface-destroyed+)
+  ;; Window tags (xdg_toplevel_tag_v1) and surface content type (content_type_v1):
+  ;; the small state rules match against.  Their state machines live in
+  ;; XDG-TOPLEVEL-TAG.LISP and CONTENT-TYPE.LISP.
+  (:import-from #:xdg-toplevel-tag-v1
+                #:xdg-toplevel-tag-manager-v1.destroy
+                #:xdg-toplevel-tag-manager-v1.set-toplevel-tag
+                #:xdg-toplevel-tag-manager-v1.set-toplevel-description)
+  (:import-from #:content-type-v1
+                #:wp-content-type-manager-v1.destroy
+                #:wp-content-type-manager-v1.get-surface-content-type
+                #:wp-content-type-v1.destroy
+                #:wp-content-type-v1.set-content-type
+                #:+wp-content-type-manager-v1-error-already-constructed+
+                #:+wp-content-type-v1-type-none+
+                #:+wp-content-type-v1-type-photo+
+                #:+wp-content-type-v1-type-video+
+                #:+wp-content-type-v1-type-game+)
   ;; DRM leasing: the lease device, connector offers, requests and leases.  The
   ;; protocol state machine lives in DRM-LEASE.LISP.
   ;; Client security contexts: sandbox listener setup and metadata.  The state
@@ -1528,6 +1545,11 @@ transitions and error replies the protocol requires.")
    #:xdg-toplevel-title
    #:xdg-toplevel-app-id
    #:xdg-toplevel-parent
+   #:xdg-toplevel-tag
+   #:xdg-toplevel-description
+   #:xdg-toplevel-tag-manager-v1
+   #:add-xdg-toplevel-tag-manager-global
+   #:+xdg-toplevel-tag-version+
    #:xdg-toplevel-min-width
    #:xdg-toplevel-min-height
    #:xdg-toplevel-max-width
@@ -2148,6 +2170,20 @@ transitions and error replies the protocol requires.")
    #:forget-surface-background-effect
    #:+background-effect-version+
    #:+background-effect-capability-blur+
+   ;; Surface content type: the manager, the per-surface object, the committed
+   ;; content type a compositor reads, and the double-buffered commit hook.
+   #:wp-content-type-manager-v1
+   #:wp-content-type-v1
+   #:wp-content-type-v1-manager
+   #:wp-content-type-v1-surface
+   #:surface-content-type
+   #:surface-pending-content-type
+   #:surface-content-type-pending-p
+   #:surface-content-type-object
+   #:add-content-type-manager-global
+   #:surface-content-type-commit
+   #:forget-surface-content-type
+   #:+content-type-version+
    ;; Client security contexts: the manager global, the context record and
    ;; the metadata accessors a compositor or log line reads.
    #:+security-context-version+

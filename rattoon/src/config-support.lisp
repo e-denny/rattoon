@@ -65,6 +65,241 @@ the two mean the same name."
              while (consp tail)
              finally (return (null tail)))))
 
+;;; ---------------------------------------------------------------------------
+;;; Small regular expressions for rule matchers
+;;;
+;;; A configuration is Lisp and this project builds offline, so the rule engine
+;;; carries its own small regex reader rather than adding a dependency.  It
+;;; covers the syntax window-rule patterns actually use -- literals, `.`, `^`,
+;;; `$`, character classes with ranges and negation, `*`, `+`, `?`, grouping
+;;; and alternation -- and rejects malformed patterns when the rule is added.
+;;; ---------------------------------------------------------------------------
+
+(defstruct (regex-parser (:constructor make-regex-parser (pattern case-insensitive)))
+  (pattern "" :type string :read-only t)
+  (case-insensitive nil :read-only t)
+  (position 0 :type fixnum))
+
+(defun regex-parser-peek (parser)
+  "The next character of PARSER's pattern, or NIL at the end."
+  (let ((position (regex-parser-position parser)))
+    (and (< position (length (regex-parser-pattern parser)))
+         (char (regex-parser-pattern parser) position))))
+
+(defun regex-parser-next (parser)
+  "Consume and return the next character of PARSER's pattern."
+  (let ((character (regex-parser-peek parser)))
+    (when character
+      (incf (regex-parser-position parser)))
+    character))
+
+(defun regex-parser-error (parser message)
+  "Signal a configuration error naming MESSAGE and PARSER's pattern."
+  (error "invalid regular expression ~S at position ~D: ~A"
+         (regex-parser-pattern parser) (regex-parser-position parser) message))
+
+(defun regex-literal-character (parser character)
+  "CHARACTER normalized for matching according to PARSER's case setting."
+  (if (regex-parser-case-insensitive parser)
+      (char-downcase character)
+      character))
+
+(defun regex-parse-class-character (parser)
+  "Read one character inside a character class."
+  (let ((character (regex-parser-next parser)))
+    (unless character
+      (regex-parser-error parser "unterminated character class"))
+    (when (eql character #\\)
+      (setf character (regex-parser-next parser))
+      (unless character
+        (regex-parser-error parser "escape at end of pattern")))
+    (regex-literal-character parser character)))
+
+(defun regex-parse-class (parser)
+  "Parse a `[...]` character class into a class node."
+  (let ((negated nil)
+        (ranges '()))
+    (when (eql (regex-parser-peek parser) #\^)
+      (regex-parser-next parser)
+      (setf negated t))
+    (loop
+      (let ((character (regex-parser-peek parser)))
+        (cond
+          ((null character)
+           (regex-parser-error parser "unterminated character class"))
+          ((eql character #\])
+           (regex-parser-next parser)
+           (return))
+          (t
+           (let ((start (regex-parse-class-character parser)))
+             (if (and (eql (regex-parser-peek parser) #\-)
+                      (let ((after (subseq (regex-parser-pattern parser)
+                                           (1+ (regex-parser-position parser)))))
+                        (and (plusp (length after))
+                             (not (eql (char after 0) #\])))))
+                 (progn
+                   (regex-parser-next parser)
+                   (let ((end (regex-parse-class-character parser)))
+                     (when (char> start end)
+                       (regex-parser-error parser
+                                           "character class range is reversed"))
+                     (push (cons start end) ranges)))
+                 (push (cons start start) ranges)))))))
+    (list :class negated (nreverse ranges))))
+
+(defun regex-parse-atom (parser)
+  "Parse one atom of a pattern."
+  (let ((character (regex-parser-next parser)))
+    (unless character
+      (regex-parser-error parser "unexpected end of pattern"))
+    (case character
+      (#\( (let ((inner (regex-parse-alternation parser)))
+              (unless (eql (regex-parser-next parser) #\))
+                (regex-parser-error parser "unclosed group"))
+              inner))
+      (#\[ (regex-parse-class parser))
+      (#\. (list :any))
+      (#\^ (list :anchor-start))
+      (#\$ (list :anchor-end))
+      (#\\(let ((escaped (regex-parser-next parser)))
+              (unless escaped
+                (regex-parser-error parser "escape at end of pattern"))
+              (list :literal (regex-literal-character parser escaped))))
+      ((#\* #\+ #\?)
+       (regex-parser-error parser "nothing to repeat"))
+      (t (list :literal (regex-literal-character parser character))))))
+
+(defun regex-parse-term (parser)
+  "Parse an atom with an optional quantifier."
+  (let ((atom (regex-parse-atom parser)))
+    (case (regex-parser-peek parser)
+      (#\* (regex-parser-next parser) (list :repeat atom 0 nil))
+      (#\+ (regex-parser-next parser) (list :repeat atom 1 nil))
+      (#\? (regex-parser-next parser) (list :repeat atom 0 1))
+      (t atom))))
+
+(defun regex-parse-sequence (parser)
+  "Parse a sequence of terms up to a closing parenthesis, bar or the end."
+  (let ((nodes '()))
+    (loop for character = (regex-parser-peek parser)
+          while (and character (not (member character '(#\) #\|))))
+          do (push (regex-parse-term parser) nodes))
+    (list :seq (nreverse nodes))))
+
+(defun regex-parse-alternation (parser)
+  "Parse alternation (`a|b|c`) into a node."
+  (let ((branches (list (regex-parse-sequence parser))))
+    (loop while (eql (regex-parser-peek parser) #\|)
+          do (regex-parser-next parser)
+             (push (regex-parse-sequence parser) branches))
+    (if (null (rest branches))
+        (first branches)
+        (list :alt (nreverse branches)))))
+
+(defun regex-compile-pattern (pattern case-insensitive)
+  "Compile PATTERN into the rule engine's node tree."
+  (unless (stringp pattern)
+    (error "a regular expression must be a string, not ~S" pattern))
+  (let* ((parser (make-regex-parser pattern case-insensitive))
+         (node (regex-parse-alternation parser)))
+    (when (regex-parser-peek parser)
+      (regex-parser-error parser "unexpected character"))
+    node))
+
+(defvar *regex-program-cache* (make-hash-table :test #'equal)
+  "Compiled regular expressions keyed by (PATTERN . CASE-INSENSITIVE).")
+
+(defun regex-program (pattern &key case-insensitive)
+  "The cached compiled PROGRAM for PATTERN."
+  (let ((key (cons pattern (and case-insensitive t))))
+    (or (gethash key *regex-program-cache*)
+        (setf (gethash key *regex-program-cache*)
+              (list :program (regex-compile-pattern pattern case-insensitive)
+                    case-insensitive)))))
+
+(defun regex-node-step (node text positions case-insensitive)
+  "The positions reachable by matching NODE from every position in POSITIONS."
+  (remove-duplicates
+   (loop for position in positions
+         nconc (regex-node-ends node text position case-insensitive))))
+
+(defun regex-node-ends (node text position case-insensitive)
+  "Every position NODE can end at when it starts at POSITION in TEXT."
+  (flet ((match-one (predicate)
+           (and (< position (length text))
+                (funcall predicate (aref text position))
+                (list (1+ position)))))
+    (case (first node)
+      (:literal
+       (let ((wanted (second node)))
+         (match-one (lambda (actual)
+                      (char= wanted (if case-insensitive
+                                        (char-downcase actual)
+                                        actual))))))
+      (:any (match-one (lambda (character) (declare (ignore character)) t)))
+      (:class
+       (let ((negated (second node))
+             (ranges (third node)))
+         (match-one
+          (lambda (actual)
+            (let* ((character (if case-insensitive (char-downcase actual) actual))
+                   (inside (some (lambda (range)
+                                   (and (char<= (car range) character)
+                                        (char<= character (cdr range))))
+                                 ranges)))
+              (if negated (not inside) inside))))))
+      (:anchor-start (and (zerop position) (list position)))
+      (:anchor-end (and (= position (length text)) (list position)))
+      (:seq
+       (let ((positions (list position)))
+         (dolist (child (second node) positions)
+           (setf positions (regex-node-step child text positions case-insensitive))
+           (unless positions (return-from regex-node-ends nil)))))
+      (:alt
+       (remove-duplicates
+        (loop for branch in (second node)
+              nconc (regex-node-ends branch text position case-insensitive))))
+      (:repeat
+       (let* ((child (second node))
+              (minimum (third node))
+              (maximum (fourth node))
+              (current (list position)))
+         (dotimes (index minimum)
+           (declare (ignore index))
+           (setf current (regex-node-step child text current case-insensitive))
+           (unless current (return-from regex-node-ends nil)))
+         (if (null maximum)
+             (let ((all (copy-list current))
+                   (frontier current))
+               (loop while frontier
+                     for next = (regex-node-step child text frontier case-insensitive)
+                     do (setf next (set-difference next all))
+                        (when next
+                          (setf all (append all next)
+                                frontier next))
+                        (unless next (return)))
+               all)
+             (let ((all (copy-list current)))
+               (loop for count from minimum below maximum
+                     do (setf current (regex-node-step child text current case-insensitive))
+                        (unless current (return))
+                        (setf all (append all current)))
+               all)))))))
+
+(defun regex-matches-p (pattern text &key case-insensitive)
+  "True when TEXT contains a match for regex PATTERN.
+
+PATTERN is a string; the match may start anywhere unless the pattern anchors it."
+  (when (stringp text)
+    (let* ((program (regex-program pattern :case-insensitive case-insensitive))
+           (node (second program))
+           (flag (third program))
+           (subject (if flag (map 'string #'char-downcase text) text)))
+      (loop for start from 0 to (length subject)
+            when (regex-node-ends node subject start flag)
+              do (return-from regex-matches-p t))
+      nil)))
+
 (defun plist-without-keys (plist keys)
   "PLIST without the pairs whose key is in KEYS, in order."
   (loop for (key value) on plist by #'cddr
@@ -499,6 +734,284 @@ the order written; an unknown key or value is refused by name."
       (error "unknown tab option~P ~S; SET-TABS takes :default-display, :new-tab-position, :wrap-focus, :scroll-switches-tabs and :middle-click-closes"
              (length unknown) (nreverse unknown)))
     result))
+
+;;; ---------------------------------------------------------------------------
+;;; Window-rule vocabulary
+;;; ---------------------------------------------------------------------------
+
+(defparameter +window-rule-match-keys+
+  '(:app-id :title :xdg-tag :content-type :is-dialog :at-startup :output
+    :workspace :layout :is-focused :is-floating :is-fullscreen :is-maximized
+    :is-maximized-to-edges :is-pinned :is-scratchpad :is-alone :is-only-window
+    :is-cast-target)
+  "The selectors a window rule's :MATCH plist accepts.")
+
+(defparameter +window-rule-placement-keys+
+  '(:output :region :workspace :float :size :size-fraction :position :layout
+    :reapply :opacity :decoration :fullscreen :maximize :maximize-to-edges :focused
+    :pinned :attach-to-parent :scrolling-extent :scrolling-extent-px
+    :scrolling-column :scrolling-column-order :column-display)
+  "The placement and live keys a window rule accepts outside :MATCH.")
+
+(defun regex-form-p (value)
+  "True when VALUE is the rule engine's `(:regex PATTERN ...)` form."
+  (and (config-proper-list-p value) (eq (first value) :regex)))
+
+(defun normalize-regex-form (value key)
+  "Validate and canonicalize the regex form VALUE for selector KEY."
+  (unless (and (consp value) (stringp (second value)))
+    (error "~S :regex needs a pattern string, not ~S" key value))
+  (let ((pattern (second value))
+        (options (cddr value))
+        (case-insensitive nil))
+    (unless (config-proper-list-p options)
+      (error "~S :regex options must be a plist, not ~S" key options))
+    (loop for (option option-value) on options by #'cddr
+          do (case option
+               (:case-insensitive (setf case-insensitive (and option-value t)))
+               (otherwise
+                (error "~S :regex does not accept option ~S; only :case-insensitive is supported"
+                       key option))))
+    (regex-program pattern :case-insensitive case-insensitive)
+    (list :regex pattern :case-insensitive case-insensitive)))
+
+(defun normalize-rule-matcher-value (value key)
+  "Validate VALUE as a string matcher for selector KEY and return it canonicalized.
+
+A string is an exact matcher, `(:regex PATTERN [:case-insensitive BOOL])` is a
+regular expression, and a proper list is an array of either, any of which matches."
+  (cond
+    ((stringp value) value)
+    ((regex-form-p value) (normalize-regex-form value key))
+    ((config-proper-list-p value)
+     (mapcar (lambda (entry)
+               (cond ((stringp entry) entry)
+                     ((regex-form-p entry) (normalize-regex-form entry key))
+                     (t (error "~S entries must be strings or :regex forms, not ~S"
+                               key entry))))
+             value))
+    (t (error "~S must be a string, a :regex form or a list of them, not ~S"
+              key value))))
+
+(defun normalize-rule-keyword-list (value key allowed)
+  "Validate VALUE as one keyword or a list of keywords from ALLOWED.
+
+ALLOWED NIL accepts any keyword, which is what a selector for a layout name
+registered by the configuration needs."
+  (labels ((one (entry)
+             (unless (or (keywordp entry) (stringp entry) (symbolp entry))
+               (error "~S must be a keyword or layout name, not ~S" key entry))
+             (let ((keyword (config-keyword entry)))
+               (if (or (null allowed) (member keyword allowed))
+                   keyword
+                   (error "~S must be one of ~{~S~^, ~}, not ~S"
+                          key allowed entry)))))
+    (cond
+      ((null value) nil)
+      ((or (keywordp value) (stringp value) (symbolp value)) (one value))
+      ((config-proper-list-p value) (mapcar #'one value))
+      (t (error "~S must be a keyword or list of keywords, not ~S" key value)))))
+
+(defun parse-content-type-value (value)
+  "VALUE as :NONE, :PHOTO, :VIDEO or :GAME, or NIL when it is not one."
+  (when (or (keywordp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond ((string= name "none") :none)
+            ((string= name "photo") :photo)
+            ((string= name "video") :video)
+            ((string= name "game") :game)
+            (t nil)))))
+
+(defun parse-anchor-value (value)
+  "VALUE as an anchor keyword for a rule's :POSITION plist, or NIL."
+  (when (or (keywordp value) (stringp value))
+    (let ((name (string-downcase (substitute #\- #\_ (config-name-string value)))))
+      (cond ((string= name "center") :center)
+            ((string= name "top-left") :top-left)
+            ((string= name "top-right") :top-right)
+            ((string= name "bottom-left") :bottom-left)
+            ((string= name "bottom-right") :bottom-right)
+            ((string= name "top") :top)
+            ((string= name "bottom") :bottom)
+            ((string= name "left") :left)
+            ((string= name "right") :right)
+            (t nil)))))
+
+(defun normalize-rule-position-value (value)
+  "Validate VALUE as a rule :POSITION plist and return it canonicalized.
+
+The keys are :ANCHOR (one of the nine named anchors), :X and :Y (integer
+offsets in logical pixels); omitted values default to :CENTER, 0 and 0."
+  (unless (and (config-proper-list-p value) (evenp (length value)))
+    (error ":position must be a plist (:anchor :center :x 0 :y 0), not ~S" value))
+  (let ((anchor :center) (x 0) (y 0))
+    (loop for (key option) on value by #'cddr
+          do (case key
+               (:anchor
+                (setf anchor (or (parse-anchor-value option)
+                                 (error ":position :anchor must be one of :center, :top-left, :top-right, :bottom-left, :bottom-right, :top, :bottom, :left or :right, not ~S"
+                                                  option))))
+               (:x (unless (integerp option)
+                     (error ":position :x must be an integer, not ~S" option))
+                   (setf x option))
+               (:y (unless (integerp option)
+                     (error ":position :y must be an integer, not ~S" option))
+                   (setf y option))
+               (otherwise
+                (error ":position accepts :anchor, :x and :y, not ~S" key))))
+    (list :anchor anchor :x x :y y)))
+
+(defun normalize-rule-fraction-pair (value key)
+  "Validate a fractional width/height spec for KEY and return a plist.
+
+VALUE is a two-element list or a plist with :WIDTH and :HEIGHT; each given
+fraction must be greater than zero and no more than one."
+  (let ((width nil) (height nil))
+    (cond
+      ((and (config-proper-list-p value) (= 2 (length value)))
+       (setf width (first value) height (second value)))
+      ((and (config-proper-list-p value) (evenp (length value)))
+       (loop for (key option) on value by #'cddr
+             do (case key
+                  (:width (setf width option))
+                  (:height (setf height option))
+                  (otherwise
+                   (error "~S accepts :width and :height, not ~S" key key)))))
+      (t (error "~S must be a pair (WIDTH HEIGHT) or a plist (:width W :height H), not ~S"
+                key value)))
+    (unless (or width height)
+      (error "~S needs a width or a height fraction" key))
+    (dolist (pair (list (cons :width width) (cons :height height)))
+      (let ((name (car pair)) (fraction (cdr pair)))
+        (when (and fraction (not (and (realp fraction) (< 0 fraction) (<= fraction 1))))
+          (error "~S ~S must be a fraction between 0 and 1, not ~S"
+                 key name fraction))))
+    (list :width width :height height)))
+
+(defun normalize-window-rule-match (value)
+  "Validate VALUE as a rule :MATCH plist and return it canonicalized."
+  (unless (and (config-proper-list-p value) (evenp (length value)))
+    (error ":match must be a plist of selectors, not ~S" value))
+  (let ((result '()))
+    (loop for (key selector) on value by #'cddr
+          do (cond
+               ((not (member key +window-rule-match-keys+))
+                (error "unknown window-rule selector ~S; :match accepts ~{~S~^, ~}"
+                       key +window-rule-match-keys+))
+               ((member key '(:is-pinned :is-cast-target))
+                (error "~S is not supported yet: rattoon has no pinned windows or cast-target tracking"
+                       key))
+               ((member key '(:app-id :title :xdg-tag :output))
+                (setf result (append result (list key (normalize-rule-matcher-value selector key)))))
+               ((eq key :content-type)
+                (let ((types (cond ((or (keywordp selector) (stringp selector))
+                                    (list selector))
+                                   ((config-proper-list-p selector) selector)
+                                   (t (error ":content-type must be :none, :photo, :video or :game, or a list, not ~S"
+                                             selector)))))
+                  (setf result
+                        (append result
+                                (list key
+                                      (mapcar (lambda (entry)
+                                                (or (parse-content-type-value entry)
+                                                    (error ":content-type must be :none, :photo, :video or :game, not ~S"
+                                                           entry)))
+                                              types))))))
+               ((member key '(:is-dialog :at-startup :is-focused :is-floating
+                              :is-fullscreen :is-maximized :is-maximized-to-edges
+                              :is-scratchpad :is-alone :is-only-window))
+                (setf result (append result (list key (and selector t)))))
+               ((eq key :workspace)
+                (let ((entries (if (config-proper-list-p selector) selector (list selector))))
+                  (setf result
+                        (append result
+                                (list key
+                                      (mapcar (lambda (entry)
+                                                (cond ((stringp entry) entry)
+                                                      ((symbolp entry) (config-group-name entry))
+                                                      ((and (integerp entry) (plusp entry)) entry)
+                                                      (t (error ":workspace selector must be a name or a positive position, not ~S"
+                                                                entry))))
+                                              entries))))))
+               ((eq key :layout)
+                (setf result
+                      (append result
+                              (list key
+                                    (normalize-rule-keyword-list selector key nil)))))
+               (t (error "~S is not a selector :match understands" key))))
+    result))
+
+(defun normalize-window-rule-options (options)
+  "Validate and canonicalize the OPTIONS plist of ADD-WINDOW-RULE.
+
+Returns the option plist with parsed sizes, positions, selector plists and
+booleans; the caller splits layout options away first."
+  (let ((rule (copy-list options))
+        (seen-match nil)
+        (top-app-id nil) (top-title nil))
+    (loop for (key value) on options by #'cddr
+          do (case key
+               ((:reapply :float :fullscreen :maximize :maximize-to-edges :focused
+                 :attach-to-parent)
+                (setf (getf rule key) (and value t)))
+               (:pinned
+                (when value
+                  (error ":pinned is not supported yet: rattoon has no pinned windows"))
+                (setf (getf rule :pinned) nil))
+               ((:app-id :title)
+                (let ((normalized (normalize-rule-matcher-value value key)))
+                  (setf (getf rule key) normalized)
+                  (if (eq key :app-id) (setf top-app-id normalized) (setf top-title normalized))))
+               (:match
+                (setf (getf rule :match) (normalize-window-rule-match value)
+                      seen-match t))
+               (:size
+                (setf (getf rule :size) (or (parse-size-value value)
+                                             (error ":size must be WIDTHxHEIGHT or (WIDTH HEIGHT) positive integers, not ~S"
+                                                    value))))
+               (:size-fraction
+                (setf (getf rule :size-fraction) (normalize-rule-fraction-pair value :size-fraction)))
+               (:position
+                (setf (getf rule :position) (normalize-rule-position-value value)))
+               (:scrolling-extent
+                (unless (and (realp value) (<= 0.1 value 1))
+                  (error ":scrolling-extent must be between 0.1 and 1, not ~S" value))
+                (setf (getf rule :scrolling-extent) value))
+               (:scrolling-extent-px
+                (unless (and (integerp value) (plusp value))
+                  (error ":scrolling-extent-px must be a positive integer, not ~S" value))
+                (setf (getf rule :scrolling-extent-px) value))
+               (:scrolling-column
+                (let ((name (and (or (stringp value) (symbolp value))
+                                 (config-group-name value))))
+                  (unless (and name (plusp (length name)))
+                    (error ":scrolling-column must be a non-empty name, not ~S" value))
+                  (setf (getf rule :scrolling-column) name)))
+               (:scrolling-column-order
+                (unless (integerp value)
+                  (error ":scrolling-column-order must be an integer, not ~S" value))
+                (setf (getf rule :scrolling-column-order) value))
+               (:column-display
+                (setf (getf rule :column-display)
+                      (or (parse-default-display-value value)
+                          (error ":column-display must be :normal or :tabbed, not ~S" value))))
+               (:opacity
+                (unless (and (realp value) (<= 0 value 1))
+                  (error ":opacity must be between 0 and 1, not ~S" value)))
+               (otherwise nil)))
+    (when (and (option-present-p rule :scrolling-column-order)
+               (not (option-present-p rule :scrolling-column)))
+      (error ":scrolling-column-order needs :scrolling-column"))
+    (when (and seen-match
+               (or (and top-app-id (option-present-p (getf rule :match) :app-id))
+                   (and top-title (option-present-p (getf rule :match) :title))))
+      (error ":app-id/:title cannot be given both at the top level and inside :match"))
+    rule))
+
+(defun option-present-p (plist key)
+  "True when KEY is present in PLIST, even with a NIL value."
+  (loop for (option value) on plist by #'cddr
+        when (eq option key) return t))
 
 (defun config-layout-spec (type options)
   "The layout spec TYPE and OPTIONS describe, or NIL when neither is given.

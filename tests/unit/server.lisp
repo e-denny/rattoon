@@ -2837,6 +2837,79 @@ what the shell sends, and a real peer would only add a handshake to the question
                  "and the direct size remains the newest configure"))
         (ffi:close-fd peer)))))
 
+(deftest toplevel-tags-and-content-type-are-recorded-and-double-buffered
+  ;; xdg_toplevel_tag_v1 and content_type_v1 carry no events: rules read the tag,
+  ;; description and content type from the objects after the requests and commits.
+  (with-xdg-display (display)
+    (let ((socket (raw-connect display)))
+      (unwind-protect
+           (progn
+             (srv:add-xdg-toplevel-tag-manager-global display)
+             (srv:add-content-type-manager-global display)
+             (let ((tag-global
+                     (find "xdg_toplevel_tag_manager_v1" (srv:display-globals display)
+                           :key #'srv:global-interface :test #'string=))
+                   (content-global
+                     (find "wp_content_type_manager_v1" (srv:display-globals display)
+                           :key #'srv:global-interface :test #'string=)))
+               (ok tag-global "the toplevel-tag manager is offered")
+               (ok content-global "the content-type manager is offered")
+               (bind-xdg display socket)
+               (make-toplevel display socket)
+               (send-bind socket 2 (srv:global-name tag-global)
+                          "xdg_toplevel_tag_manager_v1" 1 6)
+               (send-bind socket 2 (srv:global-name content-global)
+                          "wp_content_type_manager_v1" 1 7)
+               (send-message socket 6 1
+                             (lambda (buffer)
+                               (wire:put-object buffer 12)
+                               (wire:put-string buffer "main")))
+               (send-message socket 6 2
+                             (lambda (buffer)
+                               (wire:put-object buffer 12)
+                               (wire:put-string buffer "Main window")))
+               (send-message socket 7 1
+                             (lambda (buffer)
+                               (wire:put-new-id buffer 8)
+                               (wire:put-object buffer 10)))
+               (run-server display)
+               (let ((toplevel (server-object display 12))
+                     (surface (server-object display 10))
+                     (object (server-object display 8)))
+                 (ok (string= "main" (srv:xdg-toplevel-tag toplevel))
+                     "set_toplevel_tag records the client's tag")
+                 (ok (string= "Main window"
+                              (srv:xdg-toplevel-description toplevel))
+                     "set_toplevel_description records the description")
+                 (ok (typep object 'srv:wp-content-type-v1)
+                     "get_surface_content_type creates a content-type object")
+                 (ok (eq surface (srv:wp-content-type-v1-surface object))
+                     "pointing at the surface it was made for")
+                 (ok (eq :none (srv:surface-content-type surface))
+                     "which starts with content type none"))
+               (send-message socket 8 1 (lambda (buffer) (wire:put-uint buffer 2)))
+               (send-message socket 10 6 nil)
+               (run-server display)
+               (ok (eq :video (srv:surface-content-type (server-object display 10)))
+                   "set_content_type 2 plus commit makes the surface :video")
+               (send-message socket 8 1 (lambda (buffer) (wire:put-uint buffer 1)))
+               (run-server display)
+               (ok (eq :video (srv:surface-content-type (server-object display 10)))
+                   "a pending change does not apply before commit")
+               (send-message socket 10 6 nil)
+               (run-server display)
+               (ok (eq :photo (srv:surface-content-type (server-object display 10)))
+                   "and applies at the next commit")
+               (send-message socket 8 0 nil)
+               (run-server display)
+               (ok (eq :photo (srv:surface-content-type (server-object display 10)))
+                   "destroying the object waits for the next commit to revert")
+               (send-message socket 10 6 nil)
+               (run-server display)
+               (ok (eq :none (srv:surface-content-type (server-object display 10)))
+                   "and reverts to none at that commit")))
+        (ffi:close-fd socket)))))
+
 (deftest a-resize-drag-sends-one-configure-per-cycle
   ;; A drag calls REQUEST-TOPLEVEL-SIZE once per motion event -- a thousand times a
   ;; second -- and each configure makes a client allocate a buffer the size of the

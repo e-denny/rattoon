@@ -30,6 +30,7 @@ be presented.  Returns NIL."
   (forget-surface-color-management surface)
   (forget-surface-tearing-control surface)
   (forget-surface-background-effect surface)
+  (forget-surface-content-type surface)
   (forget-surface-pointer-constraints surface)
   (forget-surface-touch-points surface)
   (forget-surface-syncobj surface)

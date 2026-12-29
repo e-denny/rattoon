@@ -1176,6 +1176,65 @@
       (ok (equal '(:border-width 0) (getf second :decoration))
           "a rule's chrome overrides are their own plist"))))
 
+(deftest window-rule-match-and-placement-keys-validate
+  (with-compositor (compositor)
+    (load-text compositor
+               "(add-window-rule :app-id '((:regex \"^firefox$\") \"chromium\")
+  :match '(:title (:regex \"picture\" :case-insensitive t)
+           :xdg-tag \"main\" :content-type :video :is-dialog t
+           :at-startup t :output \"output-1\" :workspace 2 :layout :dwindle
+           :is-focused t :is-floating nil :is-fullscreen t
+           :is-maximized t :is-maximized-to-edges nil :is-scratchpad nil
+           :is-alone t :is-only-window nil)
+  :size-fraction '(:width 1/2 :height 3/5)
+  :position '(:anchor :bottom-left :x 32 :y 24)
+  :fullscreen t :maximize t :maximize-to-edges nil :focused nil
+  :attach-to-parent t :scrolling-extent 1/2 :scrolling-extent-px 800
+  :scrolling-column \"browsers\" :scrolling-column-order 10
+  :column-display :tabbed :opacity 0.8
+  :decoration '(:radius 0))
+(add-window-rule :app-id \"plain\" :workspace 3 :float t)")
+    (let ((rule (first (rattoon:compositor-rules compositor)))
+          (plain (second (rattoon:compositor-rules compositor))))
+      (ok (equal '((:regex "^firefox$" :case-insensitive nil) "chromium")
+                 (getf rule :app-id))
+          "an app id is an array of exact strings and regex forms")
+      (ok (equal :video (first (getf (getf rule :match) :content-type)))
+          "a content type selector is canonicalized to a keyword list")
+      (ok (equal '(2) (getf (getf rule :match) :workspace))
+          "a workspace position selector is a canonical list")
+      (ok (equal '(:width 1/2 :height 3/5) (getf rule :size-fraction))
+          "a fractional size is kept as a width/height plist")
+      (ok (equal '(:anchor :bottom-left :x 32 :y 24) (getf rule :position))
+          "a position is a canonical anchor plist")
+      (ok (eq nil (getf rule :focused))
+          "an explicit :focused nil is preserved")
+      (ok (eq t (getf rule :attach-to-parent))
+          "and parent attachment is stored as a boolean")
+      (ok (equal '(1/2) (list (getf rule :scrolling-extent)))
+          "the scrolling extent fraction is kept")
+      (ok (= 800 (getf rule :scrolling-extent-px)))
+      (ok (string= "browsers" (getf rule :scrolling-column)))
+      (ok (= 10 (getf rule :scrolling-column-order)))
+      (ok (eq :tabbed (getf rule :column-display)))
+      (ok (string= "plain" (getf plain :app-id))
+          "a plain string app id stays a string"))
+    (dolist (text '("(add-window-rule :match '(:is-pinned t) :workspace \"2\")"
+                    "(add-window-rule :match '(:is-cast-target t) :workspace \"2\")"
+                    "(add-window-rule :app-id \"demo\" :pinned t)"
+                    "(add-window-rule :app-id '(:regex \"[\") :workspace \"2\")"
+                    "(add-window-rule :app-id \"demo\" :size-fraction '(0 1))"
+                    "(add-window-rule :app-id \"demo\" :position '(:anchor :middle))"
+                    "(add-window-rule :app-id \"demo\" :scrolling-column-order 2)"
+                    "(add-window-rule :app-id \"demo\" :match '(:content-type :audio))"
+                    "(add-window-rule :app-id \"demo\" :match '(:workspace 0))"
+                    "(add-window-rule :app-id \"demo\" :match '(:app-id \"other\"))"
+                    "(add-window-rule :app-id \"demo\" :scrolling-extent 1.5)"
+                    "(add-window-rule :app-id \"demo\" :match '(:unknown t))"))
+      (let ((condition (load-fails compositor text)))
+        (ok condition
+            (format nil "~S is refused at load" text))))))
+
 (deftest layer-rules-are-kept
   (with-compositor (compositor)
     (load-text compositor

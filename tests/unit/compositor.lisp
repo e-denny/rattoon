@@ -54,6 +54,18 @@ BODY, whatever it does."
          (ignore-errors (uiop:delete-directory-tree (pathname ,directory)
                                                     :validate t))))))
 
+(deftest the-tag-and-content-type-managers-are-offered
+  ;; Window rules read both pieces of metadata, so every framework compositor
+  ;; advertises the two eventless manager globals.
+  (with-core-compositor (compositor)
+    (let ((globals (mapcar #'srv:global-interface
+                           (srv:display-globals
+                            (cf:compositor-display compositor)))))
+      (ok (member "xdg_toplevel_tag_manager_v1" globals :test #'string=)
+          "xdg_toplevel_tag_manager_v1 is a global")
+      (ok (member "wp_content_type_manager_v1" globals :test #'string=)
+          "wp_content_type_manager_v1 is a global"))))
+
 (deftest a-compositor-is-built-with-an-explicit-memory-target
   (with-core-compositor (compositor :target t)
     (ok (typep compositor 'cf:compositor))

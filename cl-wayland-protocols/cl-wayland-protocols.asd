@@ -52,7 +52,11 @@ system is written by hand."
          (:module "drm-lease"
           :components ((:wayland-protocol "drm-lease-v1")))
          (:module "security-context"
-          :components ((:wayland-protocol "security-context-v1")))))
+          :components ((:wayland-protocol "security-context-v1")))
+         (:module "content-type"
+          :components ((:wayland-protocol "content-type-v1")))
+         (:module "xdg-toplevel-tag"
+          :components ((:wayland-protocol "xdg-toplevel-tag-v1")))))
        (:module "unstable"
         :components
         ((:module "xdg-decoration"

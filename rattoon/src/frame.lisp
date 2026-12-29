@@ -39,6 +39,14 @@ order and never needs to know the shape of the tree above them."))
    (decoration :initarg :decoration :initform nil :accessor frame-decoration)
    (decoration-nodes :initform nil :accessor frame-decoration-nodes)
    (extent :initarg :extent :initform nil :accessor frame-extent)
+   ;; Initial pixel width a rule asks for this frame's scrolling column, before
+   ;; the group's own drag width and the fractional extent; NIL means none.
+   (extent-pixels :initform nil :accessor frame-extent-pixels)
+   ;; A window rule's named scrolling column and its order inside that column.
+   ;; Both are per-frame metadata so consuming or expelling a frame keeps the
+   ;; column identity with the frames that still belong to it.
+   (column-name :initform nil :accessor frame-column-name)
+   (column-order :initform nil :accessor frame-column-order)
    (maximized-p :initform nil :accessor frame-maximized-p)
    ;; Whether a maximized frame fills the output's usable area without struts, gaps or
    ;; borders (the :edges client-maximize mode), rather than the group's area inside the
@@ -68,10 +76,11 @@ the first layout.
 
 DECORATION is the DECORATION the frame draws with, resolved from the configuration
 when a client joins it; DECORATION-NODES are the scene nodes that draw it, created on
-first use.  EXTENT is the fraction of its region's width a scrolling column asks for, or
-NIL for "whatever the layout says", which is what keeps the setting with the column when
-the focus moves off it.  Both live with the frame, so hiding a group hides its chrome with its
-clients and a frame that is thrown away takes its nodes with it.  MAXIMIZED-P is the
+first use.  EXTENT is the fraction of its region's width a scrolling column asks for,
+EXTENT-PIXELS an explicit pixel width that takes precedence over the fraction, and
+COLUMN-NAME/COLUMN-ORDER are the named scrolling column a rule groups windows into;
+NIL leaves the layout's own answer.  All of them live with the frame, so hiding a group
+hides its chrome with its clients and a frame that is thrown away takes its nodes with it.  MAXIMIZED-P is the
 frame's own: a maximized frame is given the group's whole area and the other frames are
 hidden behind it, so every tab of the frame is maximized together and a layout pass
 restores the arrangement by recomputing it rather than by remembering it.

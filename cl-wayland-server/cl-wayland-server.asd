@@ -45,6 +45,8 @@ Not a libwayland-server binding: the wire format and the object model are ours."
                ;; objects this file defines.
                (:file "src/tablet")
                (:file "src/xdg-decoration")
+               (:file "src/xdg-toplevel-tag")
+               (:file "src/content-type")
                (:file "src/layer-shell")
                (:file "src/idle-inhibit")
                (:file "src/keyboard-shortcuts-inhibit")

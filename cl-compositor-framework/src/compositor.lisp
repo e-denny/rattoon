@@ -1090,6 +1090,10 @@ global stays at version 3 rather than naming a device that does not exist."
                     :interface "zxdg_decoration_manager_v1"
                     :version 1
                     :resource-class 'srv:zxdg-decoration-manager-v1)
+    ;; Window tags and content type are advisory metadata a window rule can match
+    ;; on; both globals carry no events and are always safe to offer.
+    (srv:add-xdg-toplevel-tag-manager-global display)
+    (srv:add-content-type-manager-global display)
     ;; Layer surfaces: panels, wallpapers, notifications and lock screens.  The
     ;; protocol's state machine is the server's; where a surface goes is this
     ;; compositor's placement policy, in LAYER-SHELL.LISP.

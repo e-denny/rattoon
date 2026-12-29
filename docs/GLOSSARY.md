@@ -463,7 +463,7 @@ A **Frame** maximized to the output's **Usable area** without struts, layout mar
 _Avoid_: fullscreen, borderless maximize
 
 **Window rule**:
-A first-match rule, matched on app id or title, that assigns a new **Window** to a **Region**, **Group**, **Layout**, **Floating frame** or size on an **Output**; an optional reapply applies it to existing windows.
+A first-match rule whose selectors match app id or title (exact, array or `(:regex ...)`), an xdg tag or content type, a parented dialog, startup time, destination output/workspace/layout, or live window state, and that assigns a new **Window** to a **Region**, **Group**, **Layout**, **Floating frame**, fractional or pixel size, anchor position, scrolling column/display or fullscreen/maximize/focus state on an **Output**, or supplies live chrome and opacity; `:reapply` re-applies its placement keys to existing windows (D319).
 _Avoid_: placement rule, rule (unqualified)
 
 **Layer rule**:

@@ -912,32 +912,88 @@ which is what a hand that stays on the mouse expects.
   configuration and the session no longer holds the description it started with.
 
 **`ADD-WINDOW-RULE` names a window and where it goes.**  A rule matches a new
-window on what its client says about itself -- `:app-id`, the application id, and `:title`,
-what the window calls itself -- and says where it belongs:
+window on selectors and says where it belongs.  Top-level `:app-id` and `:title` are
+shorthand for the identity selectors; all the other selectors live in a `:match` plist,
+which keeps them distinct from the placement keys of the same names (`:output`,
+`:workspace`, `:layout`):
 
 ```lisp
 (add-window-rule :app-id "firefox" :workspace "2" :layout :master)
 (add-window-rule :title "Picture-in-Picture" :workspace "media" :float t)
 (add-window-rule :app-id "org.gnome.Nautilus" :region "right" :workspace "files")
+
+(add-window-rule :app-id '((:regex "^mpv$") "celluloid") :float t
+                 :size-fraction '(:width 1/2 :height 3/5)
+                 :position '(:anchor :bottom-right :x 20 :y 20))
+(add-window-rule :match '(:layout :scrolling :is-alone t)
+                 :maximize t)
+(add-window-rule :match '(:is-focused t) :opacity 0.9)
 ```
 
+A string matcher compares the value exactly, case-insensitively for `:app-id`, `:title`
+and `:output` and case-sensitively for `:xdg-tag` and `:workspace`.  A list is an array
+whose entries are strings or regex forms and any entry matching is enough; an empty array
+places no constraint.  `(:regex PATTERN [:case-insensitive t])` uses the built-in regex
+reader: literals, `.`, `^`, `$`, character classes with ranges and negation, `*`, `+`,
+`?`, grouping and alternation; a pattern matches any part unless it anchors itself with
+`^`/`$`.  Plain `:app-id "firefox"` keeps rattoon's exact-string behaviour;
+`(:regex "firefox")` matches any app id containing it and `(:regex "^firefox$")` matches
+only that app id.  A rule with no selector still matches nothing -- the deliberate
+difference from Umbriel's match-all rule -- and the first matching rule in file order
+decides; later rules never merge into it.
+
+Selectors are:
+
+- `:output` matches the output's connector name or description; `:workspace` matches a
+group's exact name or one-based position on its output (a string or an integer); `:layout`
+matches the layout name (`:master`, `:dwindle`, `:scrolling`, `:stacking`, `:monocle`,
+`:floating` or a configured layout) or a list of names.
+- `:xdg-tag` (from `xdg_toplevel_tag_v1`), `:content-type` (`:none`, `:photo`, `:video`,
+`:game` from `content_type_v1` or a list of them), `:is-dialog` (the toplevel named a
+parent), and `:at-startup` (the session's first sixty seconds).
+- `:is-focused`, `:is-floating`, `:is-fullscreen`, `:is-maximized`,
+`:is-maximized-to-edges`, `:is-scratchpad`, `:is-alone` and `:is-only-window`.  The
+state selectors are read live: a window rule's `:decoration` and `:opacity` resolve
+again whenever focus, maximize/fullscreen, floating, scratchpad or workspace changes
+settle the screen.  `:is-alone` counts tiled windows (in a scrolling group, every
+window in the one column matches); `:is-only-window` includes floating windows.
+`:is-pinned` and `:is-cast-target` are refused by name until rattoon has pinned or
+cast-target state.
+
+For an opening window, the destination its placement keys would give it is previewed
+before `:output`, `:workspace` and `:layout` selectors are tested, so a rule that also
+moves the window matches where it lands.  Placement keys are:
+
+- `:output`, `:region`, integer/string `:workspace`, `:layout` (and layout options) and
+  `:float` as before; a name the running tree does not have is ignored rather than
+  refusing the launch.
+- `:size` in logical pixels ("800x600" or `(800 600)`) and `:size-fraction` as a pair
+  `(1/2 3/5)` or plist `(:width 1/2 :height 3/5)`; pixel size wins when both are given,
+  and an omitted fraction axis keeps the frame's current size.  `:position` anchors a
+  floating frame with `(:anchor NAME :x DX :y DY)`, where the nine anchors are `:center`,
+  `:top-left`, `:top-right`, `:bottom-left`, `:bottom-right`, `:top`, `:bottom`, `:left`
+  and `:right`, and right/bottom anchors measure inward from those edges.  A size rule
+  belongs with `:float t`: a tiled window's size is the arrangement's.
+- `:scrolling-extent` (0.1 to 1; the existing cap stays until a column wider than the
+  viewport is supported), `:scrolling-extent-px` (logical pixels, clamped by the layout
+  to the region), `:scrolling-column` (a name local to the group that stacks matching
+  windows in one column), `:scrolling-column-order` (sort key inside that column) and
+  `:column-display` (`:normal` or `:tabbed` for the column the window opens in).
+- `:fullscreen t`, `:maximize t` and `:maximize-to-edges t` open the window in that state;
+  `:focused nil` leaves the keyboard where it was; `:attach-to-parent t` puts a child
+  with a live parent toplevel in its parent's group instead of the rule's destination
+  (rattoon's default is nil, preserving previous behaviour; it does not yet follow later
+  parent moves or treat modal/Xwayland tools specially).  `:pinned` is refused by name
+  because rattoon has no pinned windows.
+- `:reapply t` re-applies every placement key to the windows already on screen with the
+  keyboard left where it was, exactly as a launch gets them (D157, D188, D207).
+
 `:region` sends the window to a named side of a split even when another region has the
-keyboard, which is the point of writing a rule, and `:output` sends it to another screen --
-the region name is then looked up on that output, so two outputs may each have a `main`.  An
-output or region name the session does not have is ignored; the first rule in file order that matches
-decides and a later one never overrides it, so a specific rule belongs above a general one.
-`:workspace` names a group of the destination region and falls back to the group the region is
-showing; `:layout` is given to that group, which is per-group state, so the next window the rule
-sends there is arranged the same way; `:float t` puts the window in a floating frame of the
-group instead of a tile, and `:size` gives that frame the size the rule names -- `:size
-"800x600"` or `:size (800 600)` -- so a dialog opens at the size it is meant to have.  A rule
-with a size should also say `:float t`: a tiled window's size is the arrangement's.  Both
-matchers compare the whole string case-insensitively -- there are no patterns yet -- and a rule
-with neither names no window, so it matches nothing.  A name the running tree does not have is ignored rather than
-refusing the launch, so a rule that outlives a configuration change still places the window.  A
-rule is about a **new** window unless it says `:reapply t`, in which case applying a
-configuration puts the windows it names where it says -- the same region, group, layout, float
-and size a launch gets -- with the keyboard left where it was (D157, D188, D207).
+keyboard, and `:output` sends it to another screen -- the region name is then looked up
+on that output, so two outputs may each have a `main`.  Placement keys apply once when
+the window opens; decoration and opacity keys follow the window live.  The
+`xdg_toplevel_tag_manager_v1` and `wp_content_type_manager_v1` globals are always
+offered for the tag and content-type metadata (D319).
 
 **`ADD-LAYER-RULE` names a layer surface and the layer it is drawn in.**  Layers are not
 windows and do not map, so their placement has its own setter: a rule matches the namespace
