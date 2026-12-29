@@ -1127,9 +1127,13 @@ answer: a zero size means "compositor assigns it", and only the compositor knows
   keyboard, `on-demand` is focusable by click, and `none` never is.  A window cannot take the
   keyboard from an exclusive surface, which is the lock-screen and password-prompt rule.
 
-One output is the framework's model today, so an exclusive zone is the whole output's.  Full
-layer rules -- a namespace choosing a layer, a named bar's placement -- remain the roadmap's
-"layer rules" item and need a configuration consumer.
+A layer rule consumer uses the five policy generics: `effective-layer`,
+`effective-exclusive-zone`, `layer-surface-hidden-p`, `layer-surface-dim-behind` (a black rect
+with that alpha beneath the layer node, sized to its output) and
+`layer-surface-block-capture-p`.  Capture exclusion is refreshed from the layer surface to its
+sub-surfaces and popups, marked on the scene nodes, and `wlr_screencopy` renders a scratch pass
+with `SCENE-DRAW-LIST :EXCLUDE-CAPTURE T` when any node is marked, so a block-capture layer is
+visible on screen but absent from screenshots and recordings (D322).
 
 **keyboard-shortcuts-inhibit** (D280): the server's
 `cl-wayland-server/src/keyboard-shortcuts-inhibit.lisp` implements
@@ -1391,7 +1395,9 @@ into the output's through a per-item colour transform (D259).
 `cl-wayland-server/src/wlr-screencopy.lisp`; the compositor answers two questions, both
 implemented here from the target: `screencopy-output-geometry` (layout size and scale, so
 the buffer is the target's device size) and `screencopy-frame-octets` (the pixels, after a
-due frame is rendered).  Writing into a client's pixels is the one place this server maps a
+due frame is rendered; when a node is marked capture-excluded by a layer rule, a scratch
+target is drawn with `SCENE-DRAW-LIST :EXCLUDE-CAPTURE T` instead of copying the visible
+target, D322).  Writing into a client's pixels is the one place this server maps a
 `wl_shm` pool read-write, on demand and dropped on a resize or release.  Two limits are the
 protocol's own answers rather than omissions: `copy_with_damage` reports the whole
 rectangle because there is no per-manager damage log, and `overlay_cursor` cannot be

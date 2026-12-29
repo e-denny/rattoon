@@ -1042,38 +1042,63 @@ the window opens; appearance, decoration and opacity keys follow the window live
 `xdg_toplevel_tag_manager_v1` and `wp_content_type_manager_v1` globals are always
 offered for the tag and content-type metadata (D319).
 
-**`ADD-LAYER-RULE` names a layer surface and the layer it is drawn in.**  Layers are not
-windows and do not map, so their placement has its own setter: a rule matches the namespace
-a client asked the layer shell for and puts it in one of the four layers the protocol
-defines:
+**`ADD-LAYER-RULE` names a layer surface, the layer it is drawn in, and its visual and
+capture policy.**  Layers are not windows and do not map, so their policy has its own
+setter: a rule matches the namespace a client asked the layer shell for and puts it in one
+of the four layers the protocol defines, or configures that layer's dimming, blur or
+capture exclusion (D180, D189, D322):
 
 ```lisp
 (add-layer-rule :namespace "waybar" :layer :top)
 (add-layer-rule :namespace "swaybg" :layer :background)
+
+(add-layer-rule :namespace '((:regex "^noctalia-(bar|notification)$") "waybar")
+                :layer :top :blur t :blur-popups t :blur-ignore-alpha 0.4)
+(add-layer-rule :match '(:layer :overlay :at-startup t) :dim-behind 1/3)
+(add-layer-rule :namespace "notification" :layer :overlay :block-capture t)
 ```
 
-The namespace is the client's own string, compared exactly and case-sensitively, and the
-first matching rule wins.  A surface no rule names keeps the layer it asked for.  The layer
-is read at the moment of stacking and of the usable-area arithmetic, so a rule also decides
-which side of an ordinary window the surface is on (D180).
+A `:namespace` matcher is an exact, case-sensitive string, a `(:regex PATTERN
+[:case-insensitive t])` form searching any part of the namespace, or an array of either
+whose entries may match.  `:output` is a connector name (`"DP-1"`, case-insensitive), a
+matcher, or omitted/`"*"` for every output.  The optional `:match` plist carries the same
+`:namespace` and `:output` selectors plus `:layer` (the layer the client asked for) and
+`:at-startup` (the session's first sixty seconds); a rule with no selector matches nothing.
+The first matching rule in file order decides and later rules never merge into it, keeping
+rattoon's first-match-wins rule rather than Umbriel's accumulating layer rules.  A surface
+no rule names keeps the layer it asked for.  The layer is read at the moment of stacking
+and of the usable-area arithmetic, so a rule also decides which side of an ordinary window
+the surface is on (D180).
 
-Three more keys make a rule about one output and one policy (D189):
+Selectors aside, the keys are:
 
-- `:output` names a connector (`"DP-1"`); omitted or `"*"` is every output.  Two bars with
-  one namespace can then be configured differently, and the comparison is against the
-  output the surface is actually on.
-- `:exclusive` decides whether the client's exclusive zone counts: absent or `t` honours
-  it, `nil` ignores it, so a panel that draws over the layout instead of beside it
-  reserves nothing.
+- `:layer` overrides the client's layer (`:background`, `:bottom`, `:top` or `:overlay`).
+- `:exclusive` decides whether the client's exclusive zone counts: absent or `t` (or
+  `:client`) honours it, `nil` or `:ignore` ignores it, so a panel that draws over the
+  layout instead of beside it reserves nothing.
 - `:hide t` is smart hide: while a visible window on the surface's output is fullscreen,
   the bar is hidden and its zone stops counting, so the fullscreen window gets the whole
   output; the bar returns when fullscreen ends.  A fullscreen window in a hidden group
   hides nothing.
+- `:dim-behind` (0 to 1, default 0) puts an input-transparent black rect with that alpha
+  directly beneath the layer's node, covering the layer's output; the layer, its popups
+  and surfaces above it keep their brightness, and several dimming layers stack.
+- `:blur` (`t`/`nil`) blurs the layer surface's whole rectangle with the session blur
+  radius (`SET-BLUR :RADIUS`, subject to `:enabled`); with no `:blur` key the surface
+  keeps the client-requested region path and `:client-requests` policy it had before.
+  `:blur-popups` does the same for descendant XDG popups, `:blur-ignore-alpha` (0 to 1,
+  default 0) masks the rule-based blur where the layer's content is more transparent than
+  the threshold, and `:blur-optimized` overrides the renderer's `:optimized` entry.
+- `:block-capture t` leaves the layer surface, its sub-surfaces and its popups out of
+  `wlr_screencopy` screenshots and recordings while the screen still shows them; captures
+  render a scratch pass without the excluded nodes so what is underneath shows through.
+- `:hide`, `:blur t`, `:blur nil`, `:block-capture` and `:dim-behind` are validated by
+  `ADD-LAYER-RULE` and reach `--check-config`; reload resets all rules.
 
-The two policy answers are framework generics
-(`effective-exclusive-zone`, `layer-surface-hidden-p`) that the usable area, the
-placement and the arrangement all read, so a hidden bar's pixels and its reserved space
-change together.
+The policy answers are framework generics (`effective-layer`, `effective-exclusive-zone`,
+`layer-surface-hidden-p`, `layer-surface-dim-behind`, `layer-surface-block-capture-p`)
+that the usable area, the placement, the arrangement, the blur sync and the capture path
+all read, so a hidden or dimmed bar's pixels and its reserved space change together.
 
 **A bar's exclusive zone shrinks the layout.**  An `exclusive` layer surface anchored to an
 edge reserves that edge, and this compositor's region tree is rebuilt around the area that

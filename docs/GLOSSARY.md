@@ -467,7 +467,7 @@ A first-match rule whose selectors match app id or title (exact, array or `(:reg
 _Avoid_: placement rule, rule (unqualified)
 
 **Layer rule**:
-A first-match rule keyed by a **Layer surface**'s namespace that overrides its **Layer**, whether its **Exclusive zone** counts, or whether it hides for fullscreen on a named **Output**.
+A first-match rule whose selectors match a **Layer surface**'s namespace (exact, array or `(:regex ...)`), requested layer, output and startup time, and that overrides its **Layer**, whether its **Exclusive zone** counts, whether it smart-hides for fullscreen on an **Output**, dims below it (`:dim-behind`), blurs it and its popups (`:blur`, `:blur-popups`, `:blur-ignore-alpha`, `:blur-optimized`), or leaves it and its descendants out of captures (`:block-capture`) (D322).
 _Avoid_: rule (unqualified)
 
 **Decoration**:

@@ -557,6 +557,11 @@ to when a window has no title."
 (defparameter *at-startup-seconds* 60
   "How long a session counts as starting up for a rule's :AT-STARTUP selector.")
 
+(defun startup-period-p (compositor)
+  "True while COMPOSITOR is inside its first *AT-STARTUP-SECONDS* seconds."
+  (let ((start (and compositor (compositor-start-time compositor))))
+    (and start (< (- (ffi:monotonic-seconds) start) *at-startup-seconds*))))
+
 (defun surface-xdg-tag (surface)
   "The xdg_toplevel_tag_v1 tag SURFACE's client set, or NIL."
   (let ((toplevel (surface-toplevel surface)))
@@ -701,9 +706,7 @@ helper runs; here only the rule's output/region/workspace keys decide."
         (frame (getf context :frame)))
     (case key
       (:is-dialog (not (null (surface-parent-window surface))))
-      (:at-startup
-       (let ((start (compositor-start-time compositor)))
-         (and start (< (- (ffi:monotonic-seconds) start) *at-startup-seconds*))))
+      (:at-startup (startup-period-p compositor))
       (:is-focused
        (eq surface (first (cf:compositor-focus-stack compositor))))
       (:is-floating
@@ -941,60 +944,162 @@ value; zero leaves every blur unmasked, preserving rattoon's pre-D321 picture (D
       (getf rule :blur-ignore-alpha)
       0.0d0))
 
+(defun layer-shell-surface-p (surface)
+  "SURFACE's layer-shell object when SURFACE is a layer surface, else NIL."
+  (let ((shell (and surface (srv:surface-shell-surface surface))))
+    (and (typep shell 'srv:zwlr-layer-surface-v1) shell)))
+
+(defun popup-layer-surface (popup)
+  "The layer surface POPUP belongs to, through nested popups, or NIL."
+  (loop with current = popup
+        with limit = 16
+        while (and current (plusp limit))
+        do (let ((layer (srv:xdg-popup-layer-parent current)))
+             (when layer (return-from popup-layer-surface layer)))
+           (let* ((parent (srv:xdg-popup-parent current))
+                  (role (and parent (srv:xdg-surface-role parent))))
+             (if (typep role 'srv:xdg-popup)
+                 (setf current role)
+                 (return-from popup-layer-surface nil)))
+           (decf limit))
+  nil)
+
+(defun surface-rule-layer-surface (surface)
+  "The layer surface a layer rule matches for SURFACE, or NIL when it has none.
+
+A layer surface is itself; a popup resolves through its parent chain to the layer
+surface that owns it, so a rule's :BLUR-POPUPS and :BLOCK-CAPTURE reach a bar's
+menu; a window or roleless surface answers NIL (D322)."
+  (or (layer-shell-surface-p surface)
+      (let* ((shell (and surface (srv:surface-shell-surface surface)))
+             (role (and shell (srv:xdg-surface-role shell))))
+        (when (typep role 'srv:xdg-popup)
+          (popup-layer-surface role)))))
+
+(defun layer-blur-radius (compositor)
+  "The backdrop blur radius COMPOSITOR draws a rule-blurred layer surface with.
+
+The session master switch and SET-BLUR's radius decide it; a layer surface has no
+decoration of its own, so SET-DECORATION's :BLUR frame override does not apply here
+(D322)."
+  (if (not (blur-enabled-p compositor))
+      0
+      (let ((settings (blur-settings-of compositor)))
+        (max 0 (if settings (blur-settings-radius settings) 0)))))
+
+(defun layer-blur-options (compositor rule)
+  "COMPOSITOR's blur renderer controls with layer RULE's :BLUR-OPTIMIZED override."
+  (let ((options (blur-render-options compositor)))
+    (if (and rule (option-present-p rule :blur-optimized))
+        (let ((copy (copy-list options)))
+          (setf (getf copy :optimized) (getf rule :blur-optimized))
+          copy)
+        options)))
+
+(defun layer-blur-alpha-threshold (rule)
+  "The alpha threshold layer RULE sets for its blur, or 0 when it names none."
+  (if (and rule (option-present-p rule :blur-ignore-alpha))
+      (getf rule :blur-ignore-alpha)
+      0.0d0))
+
+(defun set-buffer-node-blur (node radius options threshold whole-p)
+  "Write the four blur slots of buffer NODE in one place."
+  (setf (scene:buffer-node-blur node) radius
+        (scene:buffer-node-blur-options node) (and (plusp radius) options)
+        (scene:buffer-node-blur-whole-p node) (and (plusp radius) whole-p)
+        (scene:buffer-node-blur-alpha-threshold node)
+        (if (plusp radius) threshold 0.0d0)))
+
+(defun sync-layer-surface-blur (compositor surface layer-surface node)
+  "Apply a layer rule's blur to SURFACE's buffer NODE.
+
+A layer rule's :BLUR T blurs the whole surface rectangle with the session radius
+and the rule's :BLUR-IGNORE-ALPHA threshold; :BLUR NIL turns blur off.  With no
+:BLUR key the surface keeps the client-requested region path and the session
+:CLIENT-REQUESTS policy, as it did before layer rules had blur keys.  A descendant
+popup follows the same rule's :BLUR-POPUPS (D322)."
+  (let* ((settings (blur-settings-of compositor))
+         (enabled (and settings (blur-settings-enabled settings)))
+         (direct-p (not (null (layer-shell-surface-p surface))))
+         (rule (layer-rule-for-surface compositor layer-surface))
+         (key (if direct-p :blur :blur-popups))
+         (options (layer-blur-options compositor rule))
+         (radius (layer-blur-radius compositor))
+         (threshold (layer-blur-alpha-threshold rule)))
+    (cond
+      ((not enabled)
+       (set-buffer-node-blur node 0 nil 0.0d0 nil))
+      ((and rule (option-present-p rule key))
+       (if (getf rule key)
+           (if (plusp radius)
+               (set-buffer-node-blur node radius options threshold t)
+               (set-buffer-node-blur node 0 nil 0.0d0 nil))
+           (set-buffer-node-blur node 0 nil 0.0d0 nil)))
+      ((window-client-blur-requests compositor rule)
+       (let ((client-radius (max 0 (if settings (blur-settings-radius settings) 0))))
+         (set-buffer-node-blur node client-radius options 0.0d0 nil)))
+      (t
+       (set-buffer-node-blur node 0 nil 0.0d0 nil))))
+  surface)
+
 (defun sync-surface-client-blur (compositor surface)
-  "Apply COMPOSITOR's blur policy and window rule to SURFACE's scene node.
+  "Apply COMPOSITOR's blur policy and window or layer rule to SURFACE's scene node.
 
 The server owns the surface's committed ext_background_effect_v1 region; this puts
 the session radius and renderer options on the buffer node when the master switch and
 the surface's window rule allow it, and zero otherwise (D317, D320).  A popup whose
 window rule sets :BLUR-POPUPS blurs its whole rectangle with the window's effective
 blur radius instead, and a rule's :BLUR-CLIENT-REQUESTS overrides the session policy
-for the window and its popups.  A surface with no node yet is left alone.  Returns
-SURFACE."
+for the window and its popups.  A layer surface and its descendant popups follow the
+layer rule's :BLUR, :BLUR-POPUPS, :BLUR-IGNORE-ALPHA and :BLUR-OPTIMIZED keys (D322).
+A surface with no node yet is left alone.  Returns SURFACE."
   (let ((node (and surface (cf:surface-scene-node surface))))
     (when (typep node 'scene:buffer-node)
-      (let* ((settings (blur-settings-of compositor))
-             (enabled (and settings (blur-settings-enabled settings)))
-             (rule-surface (surface-rule-window surface))
-             (rule (and rule-surface (matching-rule rule-surface compositor)))
-             (popup-p (and rule-surface (not (eq rule-surface surface))))
-             (popup-blur (and popup-p rule
-                              (option-present-p rule :blur-popups)
-                              (getf rule :blur-popups)))
-             (threshold (window-blur-alpha-threshold rule))
-             (options (and rule-surface
-                           (window-blur-options compositor rule-surface :rule rule))))
-        (cond
-          ((not enabled)
-           (setf (scene:buffer-node-blur node) 0
-                 (scene:buffer-node-blur-options node) nil
-                 (scene:buffer-node-blur-whole-p node) nil
-                 (scene:buffer-node-blur-alpha-threshold node) 0.0d0))
-          (popup-blur
-           (let* ((decoration (decoration-for-window rule-surface compositor))
-                  (radius (effective-blur-radius compositor decoration)))
-             (if (plusp radius)
-                 (setf (scene:buffer-node-blur node) radius
-                       (scene:buffer-node-blur-options node) options
-                       (scene:buffer-node-blur-whole-p node) t
-                       (scene:buffer-node-blur-alpha-threshold node) threshold)
+      (let ((layer-surface (surface-rule-layer-surface surface)))
+        (if layer-surface
+            (sync-layer-surface-blur compositor surface layer-surface node)
+            (let* ((settings (blur-settings-of compositor))
+                   (enabled (and settings (blur-settings-enabled settings)))
+                   (rule-surface (surface-rule-window surface))
+                   (rule (and rule-surface (matching-rule rule-surface compositor)))
+                   (popup-p (and rule-surface (not (eq rule-surface surface))))
+                   (popup-blur (and popup-p rule
+                                    (option-present-p rule :blur-popups)
+                                    (getf rule :blur-popups)))
+                   (threshold (window-blur-alpha-threshold rule))
+                   (options (and rule-surface
+                                 (window-blur-options compositor rule-surface :rule rule))))
+              (cond
+                ((not enabled)
                  (setf (scene:buffer-node-blur node) 0
                        (scene:buffer-node-blur-options node) nil
                        (scene:buffer-node-blur-whole-p node) nil
-                       (scene:buffer-node-blur-alpha-threshold node) 0.0d0))))
-          ((window-client-blur-requests compositor rule)
-           (let ((radius (max 0 (if settings (blur-settings-radius settings) 0))))
-             (setf (scene:buffer-node-blur node) radius
-                   (scene:buffer-node-blur-options node)
-                   (and (plusp radius) options)
-                   (scene:buffer-node-blur-whole-p node) nil
-                   (scene:buffer-node-blur-alpha-threshold node)
-                   (if (plusp radius) threshold 0.0d0))))
-          (t
-           (setf (scene:buffer-node-blur node) 0
-                 (scene:buffer-node-blur-options node) nil
-                 (scene:buffer-node-blur-whole-p node) nil
-                 (scene:buffer-node-blur-alpha-threshold node) 0.0d0)))))
+                       (scene:buffer-node-blur-alpha-threshold node) 0.0d0))
+                (popup-blur
+                 (let* ((decoration (decoration-for-window rule-surface compositor))
+                        (radius (effective-blur-radius compositor decoration)))
+                   (if (plusp radius)
+                       (setf (scene:buffer-node-blur node) radius
+                             (scene:buffer-node-blur-options node) options
+                             (scene:buffer-node-blur-whole-p node) t
+                             (scene:buffer-node-blur-alpha-threshold node) threshold)
+                       (setf (scene:buffer-node-blur node) 0
+                             (scene:buffer-node-blur-options node) nil
+                             (scene:buffer-node-blur-whole-p node) nil
+                             (scene:buffer-node-blur-alpha-threshold node) 0.0d0))))
+                ((window-client-blur-requests compositor rule)
+                 (let ((radius (max 0 (if settings (blur-settings-radius settings) 0))))
+                   (setf (scene:buffer-node-blur node) radius
+                         (scene:buffer-node-blur-options node)
+                         (and (plusp radius) options)
+                         (scene:buffer-node-blur-whole-p node) nil
+                         (scene:buffer-node-blur-alpha-threshold node)
+                         (if (plusp radius) threshold 0.0d0))))
+                (t
+                 (setf (scene:buffer-node-blur node) 0
+                       (scene:buffer-node-blur-options node) nil
+                       (scene:buffer-node-blur-whole-p node) nil
+                       (scene:buffer-node-blur-alpha-threshold node) 0.0d0)))))))
     surface))
 
 (defun sync-all-surface-client-blur (compositor)
@@ -2476,26 +2581,75 @@ owner, then the output events go out and one region fit and layout follow (D292)
     (apply-layout compositor)
     compositor))
 
-(defun layer-rule-for (compositor namespace &optional output)
+(defun layer-output-matcher-matches-p (wanted actual)
+  "True when layer-rule output matcher WANTED matches output name ACTUAL.
+
+A string compares case-insensitively, `\"*\"` matches every output, a regex form
+searches and a list is an array whose entries may match.  This keeps the older
+:OUTPUT \"*\" spelling while accepting the same matcher vocabulary as namespaces."
+  (cond
+    ((null wanted) t)
+    ((stringp wanted)
+     (if (string= wanted "*")
+         t
+         (and actual (string-equal wanted actual))))
+    ((regex-form-p wanted)
+     (and actual
+          (regex-matches-p (second wanted) actual
+                           :case-insensitive (getf (cddr wanted) :case-insensitive))))
+    ((config-proper-list-p wanted)
+     (some (lambda (entry) (layer-output-matcher-matches-p entry actual)) wanted))
+    (t nil)))
+
+(defun layer-rule-match-selectors (rule)
+  "RULE's selector plist, combining top-level keys with its :MATCH plist."
+  (append (when (option-present-p rule :namespace)
+            (list :namespace (getf rule :namespace)))
+          (when (option-present-p rule :output)
+            (list :output (getf rule :output)))
+          (when (option-present-p rule :at-startup)
+            (list :at-startup (getf rule :at-startup)))
+          (copy-list (getf rule :match))))
+
+(defun layer-rule-matches-p (rule compositor namespace output layer)
+  "True when layer RULE names NAMESPACE on OUTPUT with client layer LAYER."
+  (let ((selectors (layer-rule-match-selectors rule)))
+    (and selectors
+         (loop for (key value) on selectors by #'cddr
+               always (case key
+                        (:namespace
+                         (and (stringp namespace)
+                              (matcher-matches-p value namespace
+                                                 :case-insensitive nil)))
+                        (:output
+                         (layer-output-matcher-matches-p
+                          value (and output (cf:output-name output))))
+                        (:layer
+                         (rule-keyword-list-matches-p value layer))
+                        (:at-startup
+                         (eq (and value t)
+                             (and (startup-period-p compositor) t)))
+                        (otherwise nil))))))
+
+(defun layer-rule-for (compositor namespace &optional output layer)
   "The first layer rule of COMPOSITOR matching NAMESPACE on OUTPUT, or NIL.
 
-NAMESPACE is the string the client asked the layer shell for, compared case-sensitively
-because namespaces are the client's own protocol identifiers.  A rule's :OUTPUT is a
-connector label, or NIL or \"*\" for every output; compare it to the output the surface
-is on, so two bars with one namespace can be configured differently.  The first matching
-rule wins, as window rules do."
+NAMESPACE is the string the client asked the layer shell for: a plain string is
+exact and case-sensitive, `(:regex PATTERN ...)` searches, and a list is an array
+whose entries may match.  A rule's :OUTPUT is a connector label, a matcher, or
+NIL/\"*\" for every output.  LAYER is the layer the client asked for, which a
+:MATCH '(:LAYER ...) selector compares; the rule's own :LAYER key is the layer
+override, not a selector.  :AT-STARTUP matches inside the first sixty seconds, as
+window rules do.  A rule with no selector matches nothing, and the first matching
+rule wins -- unlike Umbriel, whose layer rules accumulate."
   (when namespace
     (find-if (lambda (rule)
-               (and (string= namespace (getf rule :namespace))
-                    (let ((wanted (getf rule :output)))
-                      (or (null wanted)
-                          (string= wanted "*")
-                          (and output (string-equal wanted (cf:output-name output)))))))
+               (layer-rule-matches-p rule compositor namespace output layer))
              (compositor-layer-rules compositor))))
 
-(defun layer-rule-layer (compositor namespace &optional output)
+(defun layer-rule-layer (compositor namespace &optional output layer)
   "The layer a layer rule gives NAMESPACE on OUTPUT, or NIL when no rule names it."
-  (let ((rule (layer-rule-for compositor namespace output)))
+  (let ((rule (layer-rule-for compositor namespace output layer)))
     (and rule (getf rule :layer))))
 
 (defun layer-rule-output (compositor layer-surface)
@@ -2503,6 +2657,28 @@ rule wins, as window rules do."
   (declare (ignore compositor))
   (let ((surface (srv:zwlr-layer-surface-v1-surface layer-surface)))
     (and surface (cf:surface-output surface))))
+
+(defun layer-rule-for-surface (compositor layer-surface)
+  "The first layer rule of COMPOSITOR that names LAYER-SURFACE, or NIL."
+  (layer-rule-for compositor
+                  (srv:zwlr-layer-surface-v1-namespace layer-surface)
+                  (layer-rule-output compositor layer-surface)
+                  (srv:layer-surface-layer layer-surface)))
+
+(defmethod cf:layer-surface-dim-behind ((compositor rattoon-compositor)
+                                        (layer-surface srv:zwlr-layer-surface-v1))
+  "The darkening a layer rule asks for beneath this surface, 0 to 1."
+  (let ((rule (layer-rule-for-surface compositor layer-surface)))
+    (if (and rule (option-present-p rule :dim-behind))
+        (max 0d0 (min 1d0 (float (getf rule :dim-behind) 1d0)))
+        0d0)))
+
+(defmethod cf:layer-surface-block-capture-p
+    ((compositor rattoon-compositor) (layer-surface srv:zwlr-layer-surface-v1))
+  "Whether a layer rule leaves this surface out of captures."
+  (let ((rule (layer-rule-for-surface compositor layer-surface)))
+    (and rule (option-present-p rule :block-capture)
+         (getf rule :block-capture) t)))
 
 (defun model-output-for (compositor framework-output)
   "COMPOSITOR's model output for the framework output FRAMEWORK-OUTPUT, or NIL."
@@ -2592,7 +2768,8 @@ and stacking, the usable area and keyboard interactivity all follow the answer. 
 that names an output applies only on that output."
   (or (layer-rule-layer compositor
                         (srv:zwlr-layer-surface-v1-namespace layer-surface)
-                        (layer-rule-output compositor layer-surface))
+                        (layer-rule-output compositor layer-surface)
+                        (srv:layer-surface-layer layer-surface))
       (call-next-method)))
 
 (defmethod cf:effective-exclusive-zone ((compositor rattoon-compositor)
@@ -2603,9 +2780,7 @@ A rule with :EXCLUSIVE NIL draws the surface over the layout rather than beside 
 auto-hiding panel's own choice of zone cannot be trusted to describe a session's policy --
 and a smart-hidden bar reserves nothing, because the space it would take is the space a
 fullscreen window is using."
-  (let* ((rule (layer-rule-for compositor
-                               (srv:zwlr-layer-surface-v1-namespace layer-surface)
-                               (layer-rule-output compositor layer-surface)))
+  (let* ((rule (layer-rule-for-surface compositor layer-surface))
          (hidden (cf:layer-surface-hidden-p compositor layer-surface)))
     (cond
       (hidden 0)
@@ -2619,9 +2794,7 @@ fullscreen window is using."
 The rule that says :HIDE T is the compositor's decision, not the client's: the client is
 still configured and still owns its buffer, and the bar comes back when fullscreen ends."
   (let* ((output (layer-rule-output compositor layer-surface))
-         (rule (layer-rule-for compositor
-                               (srv:zwlr-layer-surface-v1-namespace layer-surface)
-                               output)))
+         (rule (layer-rule-for-surface compositor layer-surface)))
     (and rule (getf rule :hide) output
          (output-fullscreen-window-p compositor output))))
 
@@ -4015,12 +4188,25 @@ refused by name until the effects subsystem exists (D320).
     rule))
 
 (defun add-layer-rule (&rest options)
-  "Add a rule for a layer surface's namespace, and return the rule.
+  "Add a rule for layer surfaces and return the rule.
 
-OPTIONS are :namespace, :layer (:background, :bottom, :top or :overlay), :output,
-:exclusive and :hide.  The first matching rule wins, as a window rule does."
-  (let ((compositor (config-compositor))
-        (rule (copy-list options)))
+OPTIONS take selectors :namespace (exact string, `(:regex PATTERN ...)` or an
+array of matchers), :output (connector name, matcher, or \"*\"), and a :match
+plist with :namespace, :layer (the client's requested layer), :output and
+:at-startup.  A rule with no selector matches nothing.  The action keys are :layer
+(:background, :bottom, :top or :overlay), :exclusive (:client honors the client's
+zone, :ignore draws over the layout), :hide (smart-hide for a fullscreen window),
+:dim-behind (0 to 1 darkening beneath the layer on its output), :blur (whole-surface
+backdrop blur), :blur-popups (descendant popups), :blur-ignore-alpha (0 to 1 alpha
+threshold for rule blur), :blur-optimized and :block-capture (leave the layer and
+its descendants out of screenshots and recordings).  The first matching rule wins,
+as a window rule does; later rules do not merge into it (D322).
+
+    (add-layer-rule :namespace '(:regex \"^noctalia-(bar|notification)\") :blur t)
+    (add-layer-rule :match '(:layer :overlay :at-startup t) :dim-behind 1/3)
+    (add-layer-rule :namespace \"notification\" :block-capture t)"
+  (let* ((compositor (config-compositor))
+         (rule (normalize-layer-rule-options options)))
     (setf (compositor-layer-rules compositor)
           (append (compositor-layer-rules compositor) (list rule)))
     (cf:arrange-layer-surfaces compositor)

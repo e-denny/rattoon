@@ -577,12 +577,24 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 (add-window-rule :app-id "gcr-prompter" :float t)
 
 ;;; Layers: the bar on top and smart-hidden for a fullscreen window, the wallpaper behind
-;;; everything.  A layer rule takes :namespace, :layer (:background, :bottom, :top or
-;;; :overlay), :output (a connector name, or omitted/"*" for every output), :exclusive
-;;; (:client honours the client's zone, :ignore draws over the layout) and :hide t.
+;;; everything.  A layer rule takes :namespace (exact string, (:regex PATTERN) or an array
+;;; of matchers), :match '(:layer :top :at-startup t), :layer (:background, :bottom, :top
+;;; or :overlay), :output (a connector name, matcher, or omitted/"*" for every output),
+;;; :exclusive (:client honours the client's zone, :ignore draws over the layout),
+;;; :hide t, :dim-behind (0..1 darkening beneath the layer), :blur t, :blur-popups t,
+;;; :blur-ignore-alpha (0..1), :blur-optimized and :block-capture t (leave the layer and
+;;; its descendants out of screenshots and recordings).
 (add-layer-rule :namespace "waybar" :layer :top :hide t)
 (add-layer-rule :namespace "swaybg" :layer :background)
 ;; (add-layer-rule :namespace "waybar" :layer :top :output "eDP-1" :exclusive :client)
+;; (add-layer-rule :namespace "waybar" :layer :top :exclusive :ignore)
+;; (add-layer-rule :namespace '((:regex "^noctalia-(bar|notification)$") "waybar")
+;;                 :layer :top :blur t :blur-popups t :blur-ignore-alpha 0.4
+;;                 :blur-optimized nil)
+;; (add-layer-rule :match '(:namespace (:regex "^noctalia-bar-") :layer :top
+;;                          :output "DP-1" :at-startup t)
+;;                 :dim-behind 1/3)
+;; (add-layer-rule :namespace "notification" :layer :overlay :block-capture t)
 
 ;;; The idle policy: ask for a lock after five minutes and blank the screen after ten,
 ;;; the delays measured from the last input.  The lock program is an ext-session-lock

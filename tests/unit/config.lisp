@@ -1313,6 +1313,49 @@
     (ok (eq :top (rattoon:layer-rule-layer compositor "waybar")))
     (ok (eq :background (rattoon:layer-rule-layer compositor "swaybg")))))
 
+(deftest layer-rule-options-are-normalized-and-validated
+  (with-compositor (compositor)
+    (load-text compositor "
+(add-layer-rule :namespace '((:regex \"^noctalia-(bar|notification)$\") \"waybar\")
+                :layer :top :exclusive nil :hide t :dim-behind 0.4
+                :blur t :blur-popups t :blur-ignore-alpha 0.25
+                :blur-optimized nil :block-capture t)
+(add-layer-rule :match '(:layer :overlay :at-startup t) :output \"DP-1\" :blur nil)")
+    (let ((rules (rattoon:compositor-layer-rules compositor)))
+      (ok (= 2 (length rules)) "both rules are kept")
+      (let ((rule (first rules)))
+        (ok (equal '((:regex "^noctalia-(bar|notification)$" :case-insensitive nil)
+                     "waybar")
+                   (getf rule :namespace))
+            "a namespace may be a regex or an array of matchers")
+        (ok (eq :top (getf rule :layer)))
+        (ok (eq :ignore (getf rule :exclusive)) "nil normalizes to ignoring the zone")
+        (ok (eq t (getf rule :hide)))
+        (ok (< (abs (- 0.4d0 (getf rule :dim-behind))) 1d-6))
+        (ok (eq t (getf rule :blur)))
+        (ok (eq t (getf rule :blur-popups)))
+        (ok (< (abs (- 0.25d0 (getf rule :blur-ignore-alpha))) 1d-6))
+        (ok (eq nil (getf rule :blur-optimized)))
+        (ok (eq t (getf rule :block-capture))))
+      (let ((rule (second rules)))
+        (ok (equal '(:layer :overlay :at-startup t) (getf rule :match))
+            "the :match plist keeps its layer and startup selectors")
+        (ok (string= "DP-1" (getf rule :output)))
+        (ok (eq nil (getf rule :blur))))
+    (dolist (text (list
+                   "(add-layer-rule :namespace \"x\" :dim-behind 1.5)"
+                   "(add-layer-rule :namespace \"x\" :dim-behind :half)"
+                   "(add-layer-rule :namespace \"x\" :blur-ignore-alpha -0.1)"
+                   "(add-layer-rule :namespace \"x\" :layer :middle)"
+                   "(add-layer-rule :namespace \"x\" :match '(:layer :middle))"
+                   "(add-layer-rule :namespace \"x\" :match '(:not-a-selector t))"
+                   "(add-layer-rule :namespace \"x\" :match '(:namespace \"y\"))"
+                   "(add-layer-rule :namespace \"x\" :exclusive :sometimes)"
+                   "(add-layer-rule :namespace \"x\" :bogus t)"
+                   "(add-layer-rule :namespace 42)"))
+      (ok (load-fails compositor text)
+          (format nil "~S is refused at load" text))))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Keys
 ;;; ---------------------------------------------------------------------------

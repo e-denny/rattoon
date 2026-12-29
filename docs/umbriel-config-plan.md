@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-28; D321).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-29; D322).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -79,8 +79,18 @@ a numeric client-alpha mask in both renderers, `:pinned` and `:is-pinned` open a
 floating frames stacked above normal windows, `:is-cast-target` reads a live capture
 mark set through the cast-target tracking seam (no window-capture protocol producer
 yet), `:attach-to-parent` follows later parent region/group moves, and
-`:scrolling-extent` accepts 0.1 to 4 viewports. The four shader-effect keys remain
-refused by name until an effects subsystem exists. The remaining Phase 0 decisions
+`:scrolling-extent` accepts 0.1 to 4 viewports. Phase 4.5 (layer rules) is implemented
+and verified in D322
+(`docs/adr/0322-layer-rule-matching-dim-behind-blur-and-capture-protection.md`) except
+for the effects and corner-radius keys that wait on the effects subsystem: layer rules
+gain regex/array namespace matching, a `:match` plist with `:namespace`, `:layer`,
+`:output` and `:at-startup`, `:dim-behind` (a black rect beneath the layer node covering
+its output), the `:blur`, `:blur-popups`, `:blur-ignore-alpha` and `:blur-optimized`
+keys, and `:block-capture` (leave the layer and its descendants out of screencopy by
+rendering a scratch capture pass); `:exclusive` now honours `nil`/`:ignore` as documented
+and `:client`/`t` as honouring, and first-match-wins is preserved. The four shader-effect
+keys remain refused by name until an effects subsystem exists. The remaining Phase 0
+decisions
 (`Mod` alias and the scope of later phases) are still open; each slice needs explicit
 selection and design confirmation before implementation.
 
@@ -157,7 +167,9 @@ Rat-toon's current config surface (for reference):
   :wrap-focus :scroll-switches-tabs :middle-click-closes` (D314).
 - `add-window-rule` `:app-id :title :output :region :workspace :float :size :reapply
   :decoration :layout :opacity` plus layout options; first match wins.
-- `add-layer-rule` `:namespace :layer :output :exclusive :hide`; first match wins.
+- `add-layer-rule` `:namespace :match :layer :output :exclusive :hide :dim-behind
+  :blur :blur-popups :blur-ignore-alpha :blur-optimized :block-capture`; first match
+  wins (D322).
 - `set-animations` (all event tables, curves, drag physics, custom effects),
   `define-curve`, `define-effect`.
 - `set-idle-policy` `:timeout :blank :lock-command`.
@@ -314,8 +326,8 @@ rattoon does not have yet.
 | appearance: `blur`, `blur_popups`, `blur_client_requests`, `blur_ignore_alpha`, `blur_optimized`, `dim_behind`, border/corner/shadow/title-bar keys, `backdrop_effect`, `border_effect`, `window_effect`, `border_effect_unfocused` | `:opacity`; `:decoration` plist covers border/outer border/radius/corner shape/shadow/colours/blur radius/title-bar/tab-bar/button overrides; top-level `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha` (0..1, default 0), `:blur-optimized`, `:dim-behind` (D320, D321); effect keys refused by name | yes except effect keys (no effects subsystem yet); `:blur-ignore-alpha` default 0 vs Umbriel 0.4 |
 | behaviour: `confine_pointer`, `allow_shortcuts_inhibit`, `background_render`, `block_capture`, `focus_on_activate`, `windowed_fullscreen`, `touchpad_scroll_factor`, `vrr`, `tearing`, `hdr` | none | feature; no config keys |
 | rule combination | first match wins; later rules never override | deliberate difference from Umbriel's accumulate/later-wins, settled in D319 |
-| `[[layer_rule]] match.namespace` regex/array, `match.layer`, `match.at_startup` | `:namespace` exact string, `:layer`, `:output` | partial; no regex/array/at_startup |
-| layer rule `dim_behind`, `blur`, `blur_popups`, `blur_ignore_alpha`, `blur_optimized`, `block_capture` | `:exclusive`, `:hide` only | feature |
+| `[[layer_rule]] match.namespace` regex/array, `match.layer`, `match.at_startup` | `:namespace` exact/regex/array, `:match` plist with `:namespace`/`:layer`/`:output`/`:at-startup`; `:layer` top-level is the action override | yes (D322); rattoon keeps first-match-wins unlike Umbriel's accumulation |
+| layer rule `dim_behind`, `blur`, `blur_popups`, `blur_ignore_alpha`, `blur_optimized`, `block_capture` | `:dim-behind`, `:blur`, `:blur-popups`, `:blur-ignore-alpha`, `:blur-optimized`, `:block-capture` (D322); `:match` with `:namespace` regex/array, `:layer`, `:output`, `:at-startup`; first-match-wins | yes except effect keys and corner radius (D322) |
 
 ### 1.7 Keybinds
 
@@ -737,9 +749,14 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      `:focus-on-activate`, `:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr`,
      `:tearing`, `:hdr`. Split into small slices; output VRR/tearing policy exists after
      Phase 1.
-5. [ ] **Layer rules**
-   - [ ] Regex/array namespace matching, `:at-startup`, `:dim-behind`, blur keys,
-     `:block-capture`; preserve `:exclusive`/`:hide`/`:output`.
+5. [x] **Layer rules — DONE (D322, verified; ADR 0322).**
+   - [x] Regex/array namespace matching, `:match` with `:namespace`/`:layer`/`:output`/
+     `:at-startup`, `:dim-behind`, `:blur`, `:blur-popups`, `:blur-ignore-alpha`,
+     `:blur-optimized` and `:block-capture`; preserve `:exclusive`/`:hide`/`:output` and
+     first-match-wins.  `:exclusive nil` now normalizes to ignore and `:client`/`:t`
+     honours.  The `:backdrop-effect`/`:corner-radius` keys remain feature gaps waiting
+     on the effects subsystem; `block-capture` excludes sub-surfaces and popups and
+     renders a scratch capture pass.
 
 ### Phase 5 — Input, pointer, focus and cursor
 
@@ -867,7 +884,9 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0320-window-rule-appearance-keys.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0322-layer-rule-matching-dim-behind-blur-and-capture-protection.md`
+   for Phase 4.5 layer rules; `docs/adr/0321-blur-alpha-pinned-cast-target-and-parent-following.md`
+   for Phase 4.1–4.3 follow-ups; `docs/adr/0320-window-rule-appearance-keys.md`
    for Phase 4.3 window rule appearance keys; `docs/adr/0319-window-rule-matching-and-placement-keys.md`
    for Phase 4.1/4.2 window rule selectors and placement keys; `docs/adr/0318-a-direct-configure-supersedes-a-queued-coalesced-size.md`
    for the title-bar maximize configure fix; `docs/adr/0317-blur-renderer-controls-and-client-requested-blur.md`
@@ -890,14 +909,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D321 and this plan document are
-   committed; at the time of writing D321 is the latest slice.
+2. Check `git status`/`git log` for whether D296–D322 and this plan document are
+   committed; at the time of writing D322 is the latest slice.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (`Mod` alias for Phase 6, or the scope of later phases).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D321 is the latest existing number; the next is
-   D322), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D322 is the latest existing number; the next is
+   D323), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -905,11 +924,15 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 4.5 layer rule matching (regex/array namespace, `:at-startup`, `:dim-behind`,
-   blur keys) is ready to design; Phase 4.4 behaviour keys need their underlying policy
-   first, and the shader-effect keys wait on an effects subsystem.  Phase 3.1's stacking
-   `:drop-zones` is a feature gap until region placement exists; a window-capture
-   protocol producer for the `:is-cast-target` tracking seam also remains future work.
+1. Phase 4.4 behaviour keys need their underlying policy first; Phase 5 input/pointer/
+   focus/cursor config-only keys (`:numlock-toggle`, focus/cursor toggles that framework
+   seams already support) are the next config-shaped slices, and Phase 6 key binding
+   model (`:unbind`, `:repeat`, `:cooldown-ms`, `:allow-when-locked`/`inhibited` and the
+   table form) is ready to design once the Phase 0 `Mod` alias question is settled.
+   Layer-rule effect keys and `:corner-radius` wait on an effects subsystem; Phase 3.1's
+   stacking `:drop-zones` is a feature gap until region placement exists; a
+   window-capture protocol producer for the `:is-cast-target` tracking seam also remains
+   future work.
 2. Later phases from the gap matrix (Phase 5 input/pointer/focus/cursor, Phase 6 key
    binding model, Phase 7 scratchpads/overview/switcher, Phase 8 general/events/security
    extras), each with its own ADR.

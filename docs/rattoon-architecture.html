@@ -924,7 +924,7 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <tr><td><code>cf:on-pointer-motion</code> / <code>on-pointer-button</code> / <code>on-pointer-axis</code></td><td><code>inject-pointer-motion</code>, <code>inject-pointer-button</code>, <code>inject-pointer-axis</code> before seat or client</td><td>motion no-op; button click-to-focus + raise + forward; axis NIL (client's)</td><td>pointer: follow-the-mouse timer, cursor shape, drag modifier, boundary/floating gesture detection, scroll-as-binding; call-next-method for falls-through</td></tr>
       <tr><td><code>cf:switcher-key</code> / <code>switcher-pointer-press</code></td><td><code>handle-key</code> / <code>inject-pointer-button</code></td><td>none (no overlay)</td><td>overview/Alt+Tab modal handling; <code>:around</code> methods for pointer button/motion</td></tr>
       <tr><td><code>cf.grab:grab-*</code></td><td><code>inject-pointer-motion/button</code> when a grab is active</td><td>base move/resize/popup grabs; <code>grab-ended</code> once</td><td><code>boundary-grab</code> and <code>floating-grab</code> subclasses write region ratio/group setting/frame rect; cursor override</td></tr>
-      <tr><td><code>cf:effective-layer</code> / <code>effective-exclusive-zone</code> / <code>layer-surface-hidden-p</code></td><td>layer-shell arrangement, usable-area arithmetic, stacking</td><td>request's layer/zone; visible</td><td>layer rules by namespace/output, smart-hide for fullscreen, <code>:exclusive nil</code>; usable area change triggers tree resize</td></tr>
+      <tr><td><code>cf:effective-layer</code> / <code>effective-exclusive-zone</code> / <code>layer-surface-hidden-p</code> / <code>layer-surface-dim-behind</code> / <code>layer-surface-block-capture-p</code></td><td>layer-shell arrangement, usable-area arithmetic, stacking, capture</td><td>request's layer/zone; visible; no dim; captured</td><td>layer rules by namespace/layer/output/startup, smart-hide for fullscreen, <code>:exclusive</code>, <code>:dim-behind</code> rect, <code>:block-capture</code> exclusion with scratch capture pass, blur keys; usable area change triggers tree resize (D322)</td></tr>
       <tr><td><code>srv:toplevel-decoration-mode-answer</code> / <code>-changed</code></td><td>decoration negotiation and mode request</td><td>agree with client</td><td>session <code>:client-side</code> override, <code>:prefer-no-csd</code> asks for server-side (<code>:client-side</code> wins); re-layout frame chrome and configure on change</td></tr>
       <tr><td><code>srv:toplevel-fullscreen-requested/ended</code>, <code>maximize-requested</code>, <code>minimize-requested</code></td><td>xdg_toplevel requests / foreign-toplevel</td><td>log + no layout</td><td>configure output size/origin, frame maximized state, minimized list, layer refresh</td></tr>
       <tr><td><code>cf:request-session-lock</code></td><td>idle timeout, key binding, logind monitor</td><td>none</td><td>spawn configured <code>:lock-command</code> through env with session WAYLAND_DISPLAY/XDG_RUNTIME_DIR, supervise exit</td></tr>
@@ -1209,10 +1209,12 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <code>layer-usable-area</code>, which rattoon reads to rebuild its region tree
       (<code>sync-usable-area</code>, <code>refresh-layer-layout</code>). A framework output
       geometry change arrives through <code>cf:output-geometry-changed</code> and
-      <code>set-output-geometry</code> (D292). The three policy generics
-      <code>effective-layer</code>, <code>effective-exclusive-zone</code> and
-      <code>layer-surface-hidden-p</code> are rattoon's hooks for layer rules and
-      smart-hide.</li>
+      <code>set-output-geometry</code> (D292). The five policy generics
+      <code>effective-layer</code>, <code>effective-exclusive-zone</code>,
+      <code>layer-surface-hidden-p</code>, <code>layer-surface-dim-behind</code> and
+      <code>layer-surface-block-capture-p</code> are rattoon's hooks for layer rules,
+      smart-hide, dimming and capture exclusion (D322); layer blur keys reach the buffer
+      node through <code>sync-surface-client-blur</code>.</li>
     <li><strong>Subsurfaces:</strong> <code>wl_subsurface</code> state is
       double-buffered on the parent; a synchronized child's commit only caches state and
       the parent's commit makes it current (<code>surface-subsurfaces-commit</code>). The
@@ -2495,7 +2497,9 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <code>define-key</code> expands to <code>define-key-binding</code> which calls
       <code>cf:add-keybinding</code> and records <code>(key . modifiers)</code> on
       <code>compositor-config-bindings</code> for reload removal;
-      <code>add-window-rule</code>/<code>add-layer-rule</code> append plists in file order;
+      <code>add-window-rule</code>/<code>add-layer-rule</code> normalize and append plists in file order
+      (layer rules accept matcher selectors, <code>:match</code>, <code>:dim-behind</code>,
+      the blur keys and <code>:block-capture</code>, D322);
       <code>set-decoration</code> sets <code>compositor-decoration</code> (including
       <code>:drag-opacity</code> and <code>:corner-shape</code>) and resolves client-side /
       prefer-no-csd policy plus the session <code>:opaque-fullscreen</code> flag

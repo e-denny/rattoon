@@ -773,6 +773,30 @@ caller frees."
               (ok (eq :ready status) "the capture completed")
               (values frame width height stride pool))))))))
 
+(deftest a-capture-leaves-out-a-block-capture-node
+  (with-screencopy-compositor (compositor :width 16 :height 12
+                                          :background #xFF102030)
+    (let* ((scene (cf:compositor-scene compositor))
+           (node (cf.scene:scene-add-node scene
+                                          (cf.scene:make-rect-node 16 12 #xFF00FF00)
+                                          :x 0 :y 0))
+           (output (make-instance 'cf:cf-output
+                                  :client nil :id 77 :interface nil :version 1
+                                  :compositor compositor
+                                  :state (cf:compositor-primary-output compositor))))
+      (setf (cf.scene:node-capture-excluded-p node) t)
+      (multiple-value-bind (octets width height stride)
+          (srv:screencopy-frame-octets output)
+        (declare (ignore height stride))
+        (ok (= #xFF102030 (pixel octets width 0 0))
+            "the capture shows the background behind an excluded node"))
+      (setf (cf.scene:node-capture-excluded-p node) nil)
+      (multiple-value-bind (octets width height stride)
+          (srv:screencopy-frame-octets output)
+        (declare (ignore height stride))
+        (ok (= #xFF00FF00 (pixel octets width 0 0))
+            "and draws the node when it is not excluded")))))
+
 (deftest the-client-library-captures-the-frame
   (with-screencopy-compositor (compositor :width 16 :height 12
                                           :background #xFF405060)

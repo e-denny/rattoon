@@ -954,6 +954,40 @@ the scene node."
       (ok (null (cf:surface-scene-node surface))
           "the node is gone, so the surface is no longer drawn"))))
 
+(defclass dimming-layer-compositor (cf:compositor) ())
+
+(defmethod cf:layer-surface-dim-behind ((compositor dimming-layer-compositor)
+                                        layer-surface)
+  (declare (ignore compositor layer-surface))
+  1/2)
+
+(defmethod cf:layer-surface-block-capture-p ((compositor dimming-layer-compositor)
+                                             layer-surface)
+  (declare (ignore compositor layer-surface))
+  t)
+
+(deftest a-layer-surface-policy-dims-below-and-blocks-capture
+  (with-layer-compositor (compositor :width 1000 :height 600
+                                     :class 'dimming-layer-compositor)
+    (let* ((layer (fake-layer-surface compositor :layer :top :zone 0
+                                                  :anchor 9 :width 200 :height 100))
+           (surface (srv:zwlr-layer-surface-v1-surface layer)))
+      (cf:arrange-layer-surfaces compositor)
+      (let* ((scene (cf:compositor-scene compositor))
+             (node (cf:surface-scene-node surface))
+             (children (scene:node-children (scene:scene-root scene)))
+             (dim (nth (1- (position node children)) children)))
+        (ok (typep dim 'scene:rect-node)
+            "a positive dim-behind puts a rect directly beneath the layer node")
+        (ok (= #x80000000 (scene:rect-node-color dim)))
+        (ok (equal '(0 0 1000 600)
+                   (list (scene:node-x dim) (scene:node-y dim)
+                         (scene:node-width dim) (scene:node-height dim)))
+            "covering the layer's output")
+        (ok (not (scene:node-hit-test-p dim)))
+        (ok (scene:node-capture-excluded-p node)
+            "and the layer node is marked capture-excluded")))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; A real client against the compositor that advertises the global
 ;;;

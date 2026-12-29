@@ -780,6 +780,7 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:scene-render
    #:scene-render-items
    #:scene-draw-list
+   #:scene-capture-excluded-p
    #:collect-draw-items
    #:scene-background-region
    #:scene-damage-between
@@ -824,6 +825,7 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:set-node-size
    #:node-visible-p
    #:node-hit-test-p
+   #:node-capture-excluded-p
    #:node-opacity
    #:node-scale-x
    #:node-scale-y
@@ -1988,6 +1990,8 @@ have reported.")
    #:effective-layer
    #:effective-exclusive-zone
    #:layer-surface-hidden-p
+   #:layer-surface-dim-behind
+   #:layer-surface-block-capture-p
    #:usable-area-changed
    #:compositor-usable-area
    #:layer-surface-placement
@@ -2524,6 +2528,8 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:effective-layer
                 #:effective-exclusive-zone
                 #:layer-surface-hidden-p
+                #:layer-surface-dim-behind
+                #:layer-surface-block-capture-p
                 #:usable-area-changed
                 #:compositor-usable-area
                 #:layer-surface-placement
@@ -2878,6 +2884,8 @@ defines it.")
    #:effective-layer
    #:effective-exclusive-zone
    #:layer-surface-hidden-p
+   #:layer-surface-dim-behind
+   #:layer-surface-block-capture-p
    #:usable-area-changed
    #:compositor-usable-area
    #:layer-surface-placement

@@ -211,6 +211,30 @@ it the size it would have.")
     (declare (ignore compositor layer-surface))
     nil))
 
+(defgeneric layer-surface-dim-behind (compositor layer-surface)
+  (:documentation
+   "How much the area below LAYER-SURFACE on COMPOSITOR is darkened, 0 to 1.
+
+The default is 0, no darkening.  A compositor that configures layers by namespace
+answers with its rule's `:dim-behind` value here; the arrangement keeps a black
+rectangle with that alpha directly beneath the layer's node, covering the layer's
+output, and hides it when the layer is hidden or unmapped (D322).")
+  (:method ((compositor compositor) (layer-surface srv:zwlr-layer-surface-v1))
+    (declare (ignore compositor layer-surface))
+    0))
+
+(defgeneric layer-surface-block-capture-p (compositor layer-surface)
+  (:documentation
+   "Whether COMPOSITOR leaves LAYER-SURFACE out of screenshots and recordings.
+
+The default is NIL.  A compositor that configures layers by namespace answers with
+its rule's `:block-capture` flag; capture exclusion is propagated to the layer's
+sub-surfaces and popups, and a capture draw list skips the marked nodes while the
+screen still shows them (D322).")
+  (:method ((compositor compositor) (layer-surface srv:zwlr-layer-surface-v1))
+    (declare (ignore compositor layer-surface))
+    nil))
+
 (defgeneric usable-area-changed (compositor output x y width height)
   (:documentation
    "OUTPUT's usable area -- the rectangle its exclusive zones leave -- is now X, Y,
@@ -271,13 +295,96 @@ which the protocol leaves undefined, and the function never moves a non-layer no
 ;;; Arranging
 ;;; ---------------------------------------------------------------------------
 
+(defun sync-layer-dim-node (compositor surface layer-surface node hidden)
+  "Keep SURFACE's layer dimming rect in step with its rule and placement.
+
+NODE is the layer surface's scene node, or NIL before it has mapped; HIDDEN is
+LAYER-SURFACE-HIDDEN-P's answer.  A positive dimming value puts a black rect with
+that alpha directly beneath NODE and sized to the layer's output, so the layer,
+its popups and surfaces above it stay bright while everything below darkens;
+zero, hidden or unmapped removes the rect (D322)."
+  (let ((dim-node (surface-layer-dim-node surface))
+        (dim (max 0d0 (min 1d0 (float (layer-surface-dim-behind compositor layer-surface)
+                                      1d0)))))
+    (if (or (null node) hidden (not (plusp dim)))
+        (progn
+          (when dim-node
+            (scene:scene-remove-node dim-node)
+            (setf (surface-layer-dim-node surface) nil))
+          nil)
+        (let ((output (layer-surface-output-state compositor layer-surface)))
+          (unless dim-node
+            (setf dim-node (scene:make-rect-node 1 1 0)
+                  (scene:node-hit-test-p dim-node) nil
+                  (surface-layer-dim-node surface) dim-node))
+          (setf (scene:node-width dim-node) (output-width output)
+                (scene:node-height dim-node) (output-height output)
+                (scene:rect-node-color dim-node)
+                (logior (ash (round (* 255 dim)) 24) 0)
+                (scene:node-visible-p dim-node) t)
+          (scene:scene-place-node-below (compositor-scene compositor) dim-node
+                                        :below node
+                                        :x (output-x output) :y (output-y output))
+          dim-node))))
+
+(defun popup-layer-surface (popup)
+  "The layer surface POPUP belongs to, through however many nested popups, or NIL."
+  (loop with current = popup
+        with limit = 16
+        while (and current (plusp limit))
+        do (let ((layer (srv:xdg-popup-layer-parent current)))
+             (when layer (return-from popup-layer-surface layer)))
+           (let* ((parent (srv:xdg-popup-parent current))
+                  (role (and parent (srv:xdg-surface-role parent))))
+             (if (typep role 'srv:xdg-popup)
+                 (setf current role)
+                 (return-from popup-layer-surface nil)))
+           (decf limit))
+  nil)
+
+(defun surface-capture-excluded-p (compositor surface &optional (depth 0))
+  "Whether SURFACE is excluded from capture in COMPOSITOR under a layer rule.
+
+A layer surface asks LAYER-SURFACE-BLOCK-CAPTURE-P; a sub-surface inherits its
+parent's answer; a popup inherits the layer surface at the far end of its popup
+parent chain.  A window popup has no layer ancestor and is never excluded here."
+  (when (< depth 32)
+    (let ((shell (srv:surface-shell-surface surface)))
+      (cond
+        ((typep shell 'srv:zwlr-layer-surface-v1)
+         (and (layer-surface-block-capture-p compositor shell) t))
+        ((srv:surface-subsurface surface)
+         (let ((subsurface (srv:surface-subsurface surface)))
+           (surface-capture-excluded-p
+            compositor (srv:subsurface-parent subsurface) (1+ depth))))
+        (t
+         (let ((role (and shell (srv:xdg-surface-role shell))))
+           (when (typep role 'srv:xdg-popup)
+             (let ((layer (popup-layer-surface role)))
+               (and layer (layer-surface-block-capture-p compositor layer) t)))))))))
+
+(defun sync-capture-exclusions (compositor)
+  "Refresh every surface node's capture-exclusion flag from COMPOSITOR's layer rules.
+
+Called by the arrangement and before every frame, so a rule change, a mapped popup
+or a sub-surface added later gets the same answer as its layer surface (D322)."
+  (when (typep compositor 'compositor)
+    (dolist (surface (compositor-surfaces compositor))
+      (let ((node (surface-scene-node surface)))
+        (when node
+          (setf (scene:node-capture-excluded-p node)
+                (and (surface-capture-excluded-p compositor surface) t))))))
+  compositor)
+
 (defun arrange-layer-surfaces (compositor)
   "Place every mapped layer surface of COMPOSITOR and configure a changed size.
 
 Each surface is stacked by layer and moved to its rectangle on its own output; one
 whose decided size differs from the size it was last configured with is sent a
 configure, and the CONFIGURE-LAYER-SURFACE call is what decides that, so a commit that
-changed only a buffer costs no protocol traffic.  Returns true when any node moved."
+changed only a buffer costs no protocol traffic.  A surface whose rule asks for
+dimming gets a black rect directly beneath its node sized to its output.  Returns
+true when any node moved."
   (let ((moved nil))
     (dolist (surface (compositor-surfaces compositor))
       (let ((layer-surface (srv:surface-shell-surface surface)))
@@ -308,6 +415,10 @@ changed only a buffer costs no protocol traffic.  Returns true when any node mov
                      (setf moved t))
                    (stack-layer-surface compositor node
                                         (effective-layer compositor layer-surface))))))
+            (sync-layer-dim-node compositor surface layer-surface
+                                 (and (srv:surface-mapped-p surface)
+                                      (surface-scene-node surface))
+                                 (layer-surface-hidden-p compositor layer-surface))
             (srv:configure-layer-surface layer-surface width height)))))
     ;; The zones are layer-shell state, so an arrangement is the only place that can
     ;; notice the area a window policy is allowed to use changing -- per output, because
@@ -318,6 +429,7 @@ changed only a buffer costs no protocol traffic.  Returns true when any node mov
         (unless (equal (list x y width height) (output-usable-area output))
           (setf (output-usable-area output) (list x y width height))
           (usable-area-changed compositor output x y width height))))
+    (sync-capture-exclusions compositor)
     moved))
 
 ;;; ---------------------------------------------------------------------------

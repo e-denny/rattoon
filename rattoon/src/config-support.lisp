@@ -1024,6 +1024,88 @@ booleans; the caller splits layout options away first."
   (loop for (option value) on plist by #'cddr
         when (eq option key) return t))
 
+;;; ---------------------------------------------------------------------------
+;;; Layer-rule vocabulary
+;;; ---------------------------------------------------------------------------
+
+(defparameter +layer-rule-match-keys+
+  '(:namespace :layer :output :at-startup)
+  "The selectors a layer rule's :MATCH plist accepts.")
+
+(defun parse-layer-value (value key)
+  "VALUE as one of the four layer-shell layers for KEY, or NIL."
+  (when (or (keywordp value) (stringp value) (symbolp value))
+    (let ((keyword (config-keyword value)))
+      (and (member keyword '(:background :bottom :top :overlay))
+           keyword))))
+
+(defun normalize-layer-rule-match (value)
+  "Validate VALUE as a layer rule :MATCH plist and return it canonicalized."
+  (unless (and (config-proper-list-p value) (evenp (length value)))
+    (error ":match must be a plist of layer-rule selectors, not ~S" value))
+  (let ((result '()))
+    (loop for (key selector) on value by #'cddr
+          do (case key
+               ((:namespace :output)
+                (setf result (append result
+                                     (list key (normalize-rule-matcher-value selector key)))))
+               (:layer
+                (setf result
+                      (append result
+                              (list key
+                                    (or (parse-layer-value selector key)
+                                        (error ":match :layer must be :background, :bottom, :top or :overlay, not ~S"
+                                               selector))))))
+               (:at-startup
+                (setf result (append result (list key (and selector t)))))
+               (otherwise
+                (error "unknown layer-rule selector ~S; :match accepts ~{~S~^, ~}"
+                       key +layer-rule-match-keys+))))
+    result))
+
+(defun normalize-layer-rule-options (options)
+  "Validate and canonicalize the OPTIONS plist of ADD-LAYER-RULE."
+  (let ((rule (copy-list options)))
+    (loop for (key value) on options by #'cddr
+          do (case key
+               ((:namespace :output)
+                (setf (getf rule key) (normalize-rule-matcher-value value key)))
+               (:match
+                (setf (getf rule :match) (normalize-layer-rule-match value)))
+               (:layer
+                (setf (getf rule :layer)
+                      (or (parse-layer-value value key)
+                          (error ":layer must be :background, :bottom, :top or :overlay, not ~S"
+                                 value))))
+               (:exclusive
+                (setf (getf rule :exclusive)
+                      (let ((keyword (cond ((null value) :ignore)
+                                           ((eq value t) :client)
+                                           ((or (keywordp value) (stringp value)
+                                                (symbolp value))
+                                            (config-keyword value))
+                                           (t nil))))
+                        (cond ((eq keyword :client) :client)
+                              ((eq keyword :ignore) :ignore)
+                              (t (error ":exclusive must be :client or :ignore, not ~S"
+                                        value))))))
+               ((:hide :blur :blur-popups :blur-optimized :block-capture :at-startup)
+                (setf (getf rule key) (and value t)))
+               ((:dim-behind :blur-ignore-alpha)
+                (unless (and (realp value) (<= 0 value 1))
+                  (error "~S must be a number from 0 to 1, not ~S" key value))
+                (setf (getf rule key) (float value 1d0)))
+               (otherwise
+                (error "unknown layer-rule option ~S; ADD-LAYER-RULE takes :namespace, :match, :layer, :output, :exclusive, :hide, :dim-behind, :blur, :blur-popups, :blur-ignore-alpha, :blur-optimized, :block-capture and :at-startup"
+                       key))))
+    (let ((match (getf rule :match)))
+      (when match
+        (dolist (key '(:namespace :output :at-startup))
+          (when (and (option-present-p rule key)
+                     (option-present-p match key))
+            (error "~S cannot be given both at the top level and inside :match" key)))))
+    rule))
+
 (defun config-layout-spec (type options)
   "The layout spec TYPE and OPTIONS describe, or NIL when neither is given.
 

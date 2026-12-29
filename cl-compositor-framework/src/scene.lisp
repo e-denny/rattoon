@@ -97,7 +97,11 @@ bitmap, or normalized rest-footprint coordinates for a shadow."
    ;; Whether the pointer can land on the node.  A compositor's own chrome -- a
    ;; frame's border, a bar, an accent -- is drawn but is not something to click,
    ;; and a node that is not hit is passed through to whatever it covers.
-   (hit-test-p :initform t :accessor node-hit-test-p))
+   (hit-test-p :initform t :accessor node-hit-test-p)
+   ;; Whether a screenshot or recording leaves the node out while the screen still
+   ;; shows it: a layer rule's :BLOCK-CAPTURE marks the layer surface and its
+   ;; descendants, and a capture draw list excludes them (D322).
+   (capture-excluded-p :initform nil :accessor node-capture-excluded-p))
   (:documentation
    "Anything that occupies a place in an output's tree.
 
@@ -1740,6 +1744,7 @@ absent buffer, a zero threshold or a missing mask rectangle leaves the blur unma
                                                               (base-effect nil)
                                                               (base-effect-progress 1.0)
                                                               (apply-node-clips t)
+                                                              (exclude-capture nil)
                                                               (output-color-description nil))
   "Push NODE's subtree's draw items onto ITEMS, back to front; return ITEMS.
 
@@ -1752,8 +1757,11 @@ window in the middle of a group must not take the items collected before it with
 it, which is why the accumulator is returned outside the visibility test rather
 than as the body of it.  INCLUDE-HIDDEN is for the one caller that is not drawing
 a frame: a window's picture is taken from nodes the screen is not showing, because
-a window on another workspace is exactly what an overlay is for."
-  (when (or include-hidden (node-visible-p node))
+a window on another workspace is exactly what an overlay is for.  EXCLUDE-CAPTURE
+drops a node marked CAPTURE-EXCLUDED-P together with its subtree, for a capture
+draw list that leaves block-capture layers out (D322)."
+  (when (and (or include-hidden (node-visible-p node))
+             (not (and exclude-capture (node-capture-excluded-p node))))
     (let* ((own-sx (if (plusp (node-scale-x node)) (node-scale-x node) 1.0))
            (own-sy (if (plusp (node-scale-y node)) (node-scale-y node) 1.0))
            (layer-sx base-scale-x)
@@ -1779,6 +1787,7 @@ a window on another workspace is exactly what an overlay is for."
                                            :base-effect effect
                                            :base-effect-progress effect-progress
                                            :apply-node-clips nil
+                                           :exclude-capture exclude-capture
                                            :output-color-description output-color-description))))
         ((buffer-node-p node)
          (let* ((surface (buffer-node-surface node))
@@ -1992,8 +2001,19 @@ is the single-output case and allocates nothing."
        (< (draw-item-y item) (+ y height))
        (< y (+ (draw-item-y item) (draw-item-height item)))))
 
+(defun tree-capture-excluded-p (node)
+  "Whether NODE or any node in its subtree is excluded from capture."
+  (or (node-capture-excluded-p node)
+      (and (typep node 'tree-node)
+           (some #'tree-capture-excluded-p (node-children node)))))
+
+(defun scene-capture-excluded-p (scene)
+  "Whether SCENE holds any node marked CAPTURE-EXCLUDED-P."
+  (or (tree-capture-excluded-p (scene-root scene))
+      (tree-capture-excluded-p (scene-overlay scene))))
+
 (defun scene-draw-list (scene &key (scale nil) origin-x origin-y clip
-                                     output-color-description)
+                                     output-color-description exclude-capture)
   "Return every draw item the scene would draw this frame, back to front, in
 device pixels.
 
@@ -2009,17 +2029,21 @@ how one shared scene is drawn as several outputs.  An output at (1280, 0) draws
 origin (1280, 0) with the clip (0, 0, its own device width and height), so an
 item on another output lands outside the clip and is dropped rather than drawn
 at a negative coordinate.  Both default to the whole scene at the origin, which
-is the single-output frame."
+is the single-output frame.  EXCLUDE-CAPTURE leaves out every node marked
+CAPTURE-EXCLUDED-P and its subtree, which is how a screen capture sees what is
+underneath a block-capture layer without disturbing the frame on the screen (D322)."
   (let* ((scale (or scale (scene-scale scene)))
          ;; COLLECT-DRAW-ITEMS pushes onto the list it is given and returns the
          ;; new head, so each root is collected into NIL and the result reversed
          ;; into draw order.
          (items (nreverse (collect-draw-items (scene-root scene) 0 0 scale nil
                                               :output-color-description
-                                              output-color-description)))
+                                              output-color-description
+                                              :exclude-capture exclude-capture)))
          (overlay (nreverse (collect-draw-items (scene-overlay scene) 0 0 scale nil
                                                 :output-color-description
-                                                output-color-description)))
+                                                output-color-description
+                                                :exclude-capture exclude-capture)))
          (cursor (make-cursor-item scene scale))
          ;; Appended, not pushed: the cursor is drawn *after* everything in the
          ;; tree, and a pointer that is drawn under a window is a pointer nobody
@@ -2429,7 +2453,7 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
                                (draw-item-width item) (draw-item-height item)
                                :progress (draw-item-effect-progress item)))))))
 
-(defun scene-render-items (scene target &key items damage blank)
+(defun scene-render-items (scene target &key (items nil items-supplied-p) damage blank)
   "Draw ITEMS onto TARGET; return the surfaces to release and present.
 
 ITEMS defaults to SCENE's draw list.  DAMAGE is a region in device pixels, or
@@ -2445,7 +2469,7 @@ back.  What a blank frame is for is the buffer release and the callback, not pix
 The cursor is drawn last and is not returned: the compositor holds a cursor
 image until the client replaces it rather than releasing it per frame, which is
 what cursor images expect."
-  (let* ((items (or items (scene-draw-list scene)))
+  (let* ((items (if items-supplied-p items (scene-draw-list scene)))
          (clips (if blank
                     (make-list (length items) :initial-element :empty)
                     (scene-clip-regions scene items damage)))

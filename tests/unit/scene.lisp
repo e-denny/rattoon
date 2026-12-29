@@ -1301,6 +1301,21 @@ COMPOSITOR supplies the scene.  Returns (values surface node)."
     (ok (equal (list second third first) (scene:node-children (scene:scene-root scene)))
         "with no anchor it goes on top")))
 
+(deftest an-excluded-node-is-left-out-of-a-capture-draw-list
+  (let* ((scene (scene:make-scene 100 100))
+         (under (scene:scene-add-node scene (scene:make-rect-node 50 50 #xFF112233)))
+         (over (scene:scene-add-node scene (scene:make-rect-node 50 50 #xFF445566))))
+    (setf (scene:node-capture-excluded-p over) t)
+    (let ((normal (mapcar #'scene:draw-item-node (scene:scene-draw-list scene)))
+          (capture (mapcar #'scene:draw-item-node
+                           (scene:scene-draw-list scene :exclude-capture t))))
+      (ok (member over normal :test #'eq)
+          "the ordinary draw list keeps the node the screen shows")
+      (ok (member under capture :test #'eq)
+          "a capture still draws what is underneath")
+      (ok (not (member over capture :test #'eq))
+          "and leaves the capture-excluded node out"))))
+
 (deftest an-invisible-node-does-not-take-the-items-before-it-with-it
   ;; A hidden window sits in the middle of a group: the items before it are still
   ;; drawn, and so are the ones after it.  The accumulator is returned outside the

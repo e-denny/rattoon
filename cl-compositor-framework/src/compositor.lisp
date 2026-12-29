@@ -58,7 +58,10 @@
    ;; Where a fullscreen window sat before it took the screen, so leaving
    ;; fullscreen puts a cascaded window back instead of at the origin.  NIL when
    ;; the window is not fullscreen.
-   (fullscreen-origin :initform nil :accessor surface-fullscreen-origin))
+   (fullscreen-origin :initform nil :accessor surface-fullscreen-origin)
+   ;; The darkening rect a layer rule's :DIM-BEHIND puts under this surface's
+   ;; layer node, or NIL when the rule asks for none (D322).
+   (layer-dim-node :initform nil :accessor surface-layer-dim-node))
   (:documentation
    "A server surface plus the state this backend keeps about it.
 
@@ -936,6 +939,49 @@ announced but never given a target by a backend."
               (output-height state)
               (max 1 (output-scale state))))))
 
+(defun capture-excluded-node-present-p (compositor)
+  "Whether COMPOSITOR's scene holds a node excluded from capture."
+  (scene:scene-capture-excluded-p (compositor-scene compositor)))
+
+(defun capture-output-octets (compositor output target)
+  "Render OUTPUT's scene without capture-excluded nodes into a scratch target.
+
+TARGET is OUTPUT's ordinary frame target, used for its device size and renderer.
+The scratch target is filled with the session background and drawn with a capture
+draw list that leaves every node marked CAPTURE-EXCLUDED-P -- and its subtree --
+out, so a block-capture layer disappears while what is underneath shows through
+(D322).  Returns the octets, width, height and stride like a target copy."
+  (let* ((scene (compositor-scene compositor))
+         (scale (output-scale output))
+         (rect (output-device-rect output))
+         (items (scene:scene-draw-list scene
+                                       :scale scale
+                                       :origin-x (output-x output)
+                                       :origin-y (output-y output)
+                                       :clip rect
+                                       :output-color-description
+                                       (output-color-description output)
+                                       :exclude-capture t))
+         (capture (render:make-target (render:target-width target)
+                                      (render:target-height target)
+                                      :renderer (render:target-renderer target))))
+    (unwind-protect
+         (progn
+           (render:fill-target
+            capture
+            (cond ((compositor-locked-p compositor)
+                   (compositor-session-lock-background compositor))
+                  ((compositor-idle-blanked-p compositor)
+                   (compositor-blank-background compositor))
+                  (t (compositor-background compositor))))
+           (scene:scene-render-items scene capture :items items :damage nil
+                                                      :blank nil)
+           (values (render:target-octets-copy capture)
+                   (render:target-width capture)
+                   (render:target-height capture)
+                   (* 4 (render:target-width capture))))
+      (render:destroy-target capture))))
+
 (defmethod srv:screencopy-frame-octets ((output cf-output) &key overlay-cursor)
   "The pixels of the frame this compositor last drew for OUTPUT, or NIL.
 
@@ -943,7 +989,10 @@ A frame that is due is drawn first, so a capture taken between a client's commit
 and the next idle render reports the committed pixels rather than the previous
 ones.  The octets are that output's target, packed row by row, with its own width
 and height in device pixels; a nested session's target is the parent's buffer,
-which is exactly what the parent is showing.
+which is exactly what the parent is showing.  When a node is excluded from
+capture by a layer rule's :BLOCK-CAPTURE, a scratch target is drawn without the
+excluded nodes and its octets answer instead, leaving the visible frame alone
+(D322).
 
 OVERLAY-CURSOR is accepted and not acted on: the frame contains the pointer
 exactly when the scene drew the pointer there, so a capture cannot remove what the
@@ -953,14 +1002,17 @@ renders a capture into a scratch target can honour it."
   (let* ((compositor (cf-output-compositor output))
          (state (cf-output-state output)))
     (when (and state (output-target state))
+      (sync-capture-exclusions compositor)
       (when (compositor-dirty-p compositor)
         (render-frame compositor))
       (let ((target (output-target state)))
         (when target
-          (values (render:target-octets-copy target)
-                  (render:target-width target)
-                  (render:target-height target)
-                  (* 4 (render:target-width target))))))))
+          (if (capture-excluded-node-present-p compositor)
+              (capture-output-octets compositor state target)
+              (values (render:target-octets-copy target)
+                      (render:target-width target)
+                      (render:target-height target)
+                      (* 4 (render:target-width target)))))))))
 
 (defun make-compositor (&key (width 256) (height 256) (scale 1)
                                       (target nil)
@@ -3173,6 +3225,11 @@ message about an object it no longer has."
     (when node
       (scene:scene-remove-node node)
       (setf (surface-scene-node surface) nil))
+    (when (typep surface 'cf-surface)
+      (let ((dim (surface-layer-dim-node surface)))
+        (when dim
+          (scene:scene-remove-node dim)
+          (setf (surface-layer-dim-node surface) nil))))
     (setf (surface-entered-outputs surface) nil)
     (let ((seat (compositor-seat compositor)))
       (let ((had-focus (eq surface (srv:seat-keyboard-focus seat))))
@@ -3433,6 +3490,10 @@ both and gets one release and one frame callback, not two."
     ;; its siblings is the protocol's rather than the window's, so the run is gathered
     ;; around the parent's node here as well.
     (sync-subsurface-nodes compositor)
+    ;; Capture exclusions are a policy answer on whichever surface maps, and a popup
+    ;; or sub-surface inherits its layer ancestor's answer, so the flags are refreshed
+    ;; before the frame reads the tree (D322).
+    (sync-capture-exclusions compositor)
     ;; The tree is final now, so each output reads one list for both its damage and its
     ;; draw: they cannot disagree about what that output's frame contains.
     (let ((frame-info '()))
