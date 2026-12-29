@@ -753,7 +753,7 @@ the order written; an unknown key or value is refused by name."
     :scrolling-column :scrolling-column-order :column-display
     :blur :blur-popups :blur-client-requests :blur-ignore-alpha :blur-optimized
     :dim-behind :block-capture :allow-shortcuts-inhibit :confine-pointer
-    :focus-on-activate :tearing
+    :focus-on-activate :tearing :vrr
     :backdrop-effect :border-effect :window-effect :border-effect-unfocused)
   "The placement, live and appearance keys a window rule accepts outside :MATCH.")
 
@@ -963,6 +963,12 @@ booleans; the caller splits layout options away first."
                   (error ":blur-ignore-alpha must be a number from 0 to 1, not ~S"
                          value))
                 (setf (getf rule :blur-ignore-alpha) (float value 1d0)))
+               (:vrr
+                (let ((parsed (parse-vrr-policy-value value)))
+                  (unless (member parsed '(:disabled :always :fullscreen))
+                    (error ":vrr must be :disabled, :always or :fullscreen, not ~S"
+                           value))
+                  (setf (getf rule :vrr) parsed)))
                ((:backdrop-effect :border-effect :window-effect
                  :border-effect-unfocused)
                 (error "~S is not supported yet: rattoon has no border, window or backdrop shader effects"

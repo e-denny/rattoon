@@ -1223,7 +1223,9 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <code>:focus-on-activate</code> resolves through
       <code>window-surface-focus-on-activate-p</code> in the activation path (D327);
       <code>:tearing</code> resolves through <code>window-surface-presentation-hint</code>
-      in the render path for the focused window (D328);
+      in the render path for the focused window (D328); <code>:vrr</code> overrides the
+      focused window's output VRR policy through <code>update-output-vrr-policy</code> on
+      focus, fullscreen, workspace and config changes (D329);
       layer blur keys reach the buffer node through <code>sync-surface-client-blur</code>.</li>
     <li><strong>Subsurfaces:</strong> <code>wl_subsurface</code> state is
       double-buffered on the parent; a synchronized child's commit only caches state and
@@ -2512,8 +2514,8 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       (layer rules accept matcher selectors, <code>:match</code>, <code>:dim-behind</code>,
       the blur keys and <code>:block-capture</code>, D322; window rules accept
       <code>:block-capture</code> (D323), <code>:allow-shortcuts-inhibit</code> (D325),
-      <code>:confine-pointer</code> (D326), <code>:focus-on-activate</code> (D327) and
-      <code>:tearing</code> (D328));
+      <code>:confine-pointer</code> (D326), <code>:focus-on-activate</code> (D327),
+      <code>:tearing</code> (D328) and <code>:vrr</code> (D329));
       <code>set-decoration</code> sets <code>compositor-decoration</code> (including
       <code>:drag-opacity</code> and <code>:corner-shape</code>) and resolves client-side /
       prefer-no-csd policy plus the session <code>:opaque-fullscreen</code> flag
@@ -2537,7 +2539,9 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       installed once at load (<code>install-event-advice</code>): window mapped, focus
       changed, workspace switched, window closed, overview refresh after removal,
       fullscreen start/end refresh layer layout and re-evaluate output VRR policy; window
-      map/close and workspace switches also re-evaluate it. Extension contexts record hooks/advice/
+      map/close, focus changes and workspace switches also re-evaluate it, and a reload
+      restores an unconfigured output's adaptive-sync request before the new rules run
+      (D329). Extension contexts record hooks/advice/
       packages so reload or <code>plugin-unload</code> can clear them.</li>
     <li><strong>Plugins:</strong> <code>load-plugin</code> creates/uses package
       <code>RATTOON.PLUGIN/&lt;NAME&gt;</code>, loads its file, and records the package in

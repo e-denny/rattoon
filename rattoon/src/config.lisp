@@ -134,13 +134,23 @@ and the session keeps running."
     (dolist (output (compositor-outputs compositor))
       (let ((framework (output-framework output)))
         (when framework
-          (when (and (member (output-name output) vrr-outputs :test #'string-equal)
-                     (cf:output-adaptive-sync-p framework))
-            (cf:set-output-adaptive-sync framework nil))
+          (let ((rule-entry (assoc framework (compositor-vrr-rule-bases compositor)
+                                   :test #'eq)))
+            (if rule-entry
+                ;; A :VRR window rule took an unconfigured output over; restoring its
+                ;; captured base before the next file runs keeps a reload that drops
+                ;; the rule from stranding the output at the rule's request (D329).
+                (let ((base (and (cdr rule-entry) t)))
+                  (unless (eq base (and (cf:output-adaptive-sync-p framework) t))
+                    (cf:set-output-adaptive-sync framework base)))
+                (when (and (member (output-name output) vrr-outputs :test #'string-equal)
+                           (cf:output-adaptive-sync-p framework))
+                  (cf:set-output-adaptive-sync framework nil))))
           (unless (cf:output-tearing-allowed-p framework)
             (setf (cf:output-tearing-allowed-p framework) t))
           (unless (cf:output-direct-scanout-allowed-p framework)
             (setf (cf:output-direct-scanout-allowed-p framework) t)))))
+    (setf (compositor-vrr-rule-bases compositor) nil)
     ;; Enabled is a configuration policy like the pointer picture: a reload that no
     ;; longer disables an output brings it back, and one that still does disables it
     ;; again when its CONFIGURE-OUTPUT form runs.

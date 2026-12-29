@@ -9411,6 +9411,88 @@ would have committed."
         (ok (eq :async (cf:window-surface-presentation-hint compositor game))
             "a reload without the rule restores the client's hint")))))
 
+(deftest window-rule-vrr-overrides-the-output-policy-while-focused
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (let ((output (first (cf:compositor-outputs compositor))))
+      ;; An output with no :vrr configuration has its previous adaptive-sync request
+      ;; captured while a rule overrides it, so losing focus restores that state.
+      (cf:set-output-adaptive-sync output t)
+      (apply-rule-config compositor
+                         "(add-window-rule :app-id \"game\" :vrr :disabled)")
+      (multiple-value-bind (game node toplevel) (fake-window compositor :app-id "game")
+        (declare (ignore node toplevel))
+        (multiple-value-bind (other) (fake-window compositor :app-id "other")
+          (cf:focus-surface compositor game)
+          (ok (not (cf:output-adaptive-sync-p output))
+              "a focused window's :vrr :disabled overrides an unconfigured output")
+          (cf:focus-surface compositor other)
+          (ok (cf:output-adaptive-sync-p output)
+              "losing focus restores the output's previous adaptive-sync state")
+          (cf:focus-surface compositor game)
+          (apply-rule-config compositor
+                             "(add-window-rule :app-id \"game\" :vrr :always)")
+          (ok (cf:output-adaptive-sync-p output)
+              "a focused window's :vrr :always turns adaptive sync on")
+          (cf:focus-surface compositor other)
+          (ok (cf:output-adaptive-sync-p output)
+              "off-focus returns to the pre-rule state, not off")
+          (apply-rule-config compositor
+                             "(configure-output \"output-1\" :vrr :disabled)
+(add-window-rule :app-id \"game\" :vrr :always)")
+          (cf:focus-surface compositor game)
+          (ok (cf:output-adaptive-sync-p output)
+              "the rule wins over the output's :disabled policy while focused")
+          (cf:focus-surface compositor other)
+          (ok (not (cf:output-adaptive-sync-p output))
+              "an unfocused window leaves the configured :disabled policy")
+          (apply-rule-config compositor
+                             "(configure-output \"output-1\" :vrr :always)
+(add-window-rule :app-id \"game\" :vrr :disabled)")
+          (cf:focus-surface compositor game)
+          (ok (not (cf:output-adaptive-sync-p output))
+              "the rule's :disabled wins over the output's :always policy while focused")
+          (cf:focus-surface compositor other)
+          (ok (cf:output-adaptive-sync-p output)
+              "the configured :always policy returns when focus leaves")
+          (apply-rule-config compositor
+                             "(configure-output \"output-1\" :vrr :disabled)
+(add-window-rule :app-id \"game\" :vrr :always)")
+          (cf:focus-surface compositor game)
+          (multiple-value-bind (popup popup-node) (fake-popup compositor game)
+            (declare (ignore popup-node))
+            (cf:focus-surface compositor popup)
+            (ok (cf:output-adaptive-sync-p output)
+                "a focused popup resolves to its toplevel window's rule")))))))
+
+(deftest window-rule-vrr-fullscreen-follows-the-focused-window
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (let ((output (first (cf:compositor-outputs compositor))))
+      (apply-rule-config compositor
+                         "(configure-output \"output-1\" :vrr :always)
+(add-window-rule :app-id \"game\" :vrr :fullscreen)")
+      (multiple-value-bind (game game-node game-toplevel)
+          (fake-window compositor :app-id "game")
+        (declare (ignore game-node))
+        (multiple-value-bind (other other-node other-toplevel)
+            (fake-window compositor :app-id "other")
+          (declare (ignore other-node))
+          (cf:focus-surface compositor game)
+          (ok (not (cf:output-adaptive-sync-p output))
+              "a focused non-fullscreen window's :vrr :fullscreen turns adaptive sync off")
+          (srv:toplevel-fullscreen-requested other other-toplevel nil)
+          (ok (not (cf:output-adaptive-sync-p output))
+              "another fullscreen window does not satisfy the focused window's rule")
+          (srv:toplevel-fullscreen-requested game game-toplevel nil)
+          (ok (cf:output-adaptive-sync-p output)
+              "the rule's :fullscreen follows the focused window into fullscreen")
+          (srv:unset-toplevel-fullscreen game-toplevel)
+          (srv:toplevel-fullscreen-ended game game-toplevel)
+          (ok (not (cf:output-adaptive-sync-p output))
+              "leaving fullscreen turns it off again")
+          (cf:focus-surface compositor other)
+          (ok (cf:output-adaptive-sync-p output)
+              "a window without the key resumes the configured :always policy"))))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing the display
 ;;;

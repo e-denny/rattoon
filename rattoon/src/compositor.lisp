@@ -257,6 +257,11 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    ;; naming a match and a destination; ON-NEW-TOPLEVEL is what reads them.  They live on
    ;; the compositor because placement is the compositor's question, not a file's.
    (rules :initform nil :accessor compositor-rules)
+   ;; The adaptive-sync state a focused-window :VRR rule overrode on an output whose
+   ;; configuration names no :VRR policy, as an alist keyed by framework output.  The
+   ;; override lasts only while the window has keyboard focus, so the base is what the
+   ;; output returns to when the rule stops applying (D329).
+   (vrr-rule-bases :initform nil :accessor compositor-vrr-rule-bases)
    ;; Window surfaces currently captured by a window share or window screenshot,
    ;; as a list of surfaces (D321).  Whole-output and region screencopy never add
    ;; to it; a future window-capture protocol marks the window it captures through
@@ -883,6 +888,22 @@ so a rule's :BLUR-CLIENT-REQUESTS and :BLUR-POPUPS reach the menu with its windo
                                    (srv:xdg-toplevel-shell-surface toplevel))))
          (and toplevel-shell (srv:xdg-surface-surface toplevel-shell))))
       (t nil))))
+
+(defun rule-window-for-surface (surface)
+  "The toplevel window a rule matches for SURFACE, walking subsurfaces and popups.
+
+A toplevel is its own window; a subsurface resolves through its parent chain and a
+popup to the toplevel it belongs to, so a focused popup or subsurface follows the
+same rule as the window it belongs to (D320, D328).  A layer popup or a roleless
+surface answers NIL."
+  (loop with current = surface
+        while current
+        do (let ((window (surface-rule-window current)))
+             (when window (return window)))
+           (let* ((subsurface (srv:surface-subsurface current))
+                  (parent (and subsurface
+                               (srv:subsurface-parent subsurface))))
+             (setf current parent))))
 
 (defun window-blur-options (compositor window &key rule)
   "COMPOSITOR's blur renderer controls with WINDOW's rule override, if any.
@@ -2715,24 +2736,15 @@ window.  A window whose rule omits the key, is not focused or is not a toplevel 
 the client's committed hint.  The rule resolves live, so a selector change or a
 reload changes the next frame, and the output's own :TEARING gate still has the final
 say in the framework (D328)."
-  (labels ((rule-window (candidate)
-             (loop with current = candidate
-                   while current
-                   do (let ((window (surface-rule-window current)))
-                        (when window (return window)))
-                      (let* ((subsurface (srv:surface-subsurface current))
-                             (parent (and subsurface
-                                          (srv:subsurface-parent subsurface))))
-                        (setf current parent)))))
-    (let* ((window (rule-window surface))
-           (seat (cf:compositor-seat compositor))
-           (focused (and seat (srv:seat-keyboard-focus seat)))
-           (focused-window (and focused (rule-window focused)))
-           (rule (and window (matching-rule window compositor))))
-      (if (and window focused-window (eq window focused-window)
-               rule (option-present-p rule :tearing))
-          (if (getf rule :tearing) :async :vsync)
-          (call-next-method)))))
+  (let* ((window (rule-window-for-surface surface))
+         (seat (cf:compositor-seat compositor))
+         (focused (and seat (srv:seat-keyboard-focus seat)))
+         (focused-window (and focused (rule-window-for-surface focused)))
+         (rule (and window (matching-rule window compositor))))
+    (if (and window focused-window (eq window focused-window)
+             rule (option-present-p rule :tearing))
+        (if (getf rule :tearing) :async :vsync)
+        (call-next-method))))
 
 (defmethod cf:window-surface-focus-on-activate-p
     ((compositor rattoon-compositor) (surface cf:cf-surface))
@@ -2844,25 +2856,97 @@ smart-hide bar), while :FULLSCREEN-ANY asks every group on the output (D297)."
     (:fullscreen-any (output-any-fullscreen-window-p compositor output))
     (t nil)))
 
-(defun refresh-output-vrr-policy (&optional (compositor *compositor*))
-  "Re-evaluate each configured output's VRR policy and program its adaptive sync.
+(defun focused-window-rule-vrr (compositor output)
+  "Return (values POLICY WINDOW) for a focused window's :VRR rule on OUTPUT.
 
-Only an output whose configuration named :VRR (directly or through :ADAPTIVE-SYNC) is
-touched; an output nobody configured keeps whatever the backend or output management
-set.  Called when the configuration is applied, when a window maps or leaves a group,
-when fullscreen starts or ends, and when a group switch changes what is showing, which
-are the moments a fullscreen window can enter or leave an output's groups.  Returns
-COMPOSITOR."
+OUTPUT is a framework output.  The focused surface resolves through a popup or
+subsurface chain to its toplevel window; a rule's :VRR applies only while that window
+has keyboard focus and its surface belongs to OUTPUT.  Returns NIL when no focused
+window, no matching rule or no rule :VRR key applies (D329)."
+  (let* ((seat (cf:compositor-seat compositor))
+         (focused (and seat (srv:seat-keyboard-focus seat)))
+         (window (and focused (rule-window-for-surface focused))))
+    (when (and window (eq (cf:surface-output window) output))
+      (let ((rule (matching-rule window compositor)))
+        (when (and rule (option-present-p rule :vrr))
+          (values (getf rule :vrr) window))))))
+
+(defun rule-vrr-enabled-p (window policy)
+  "Whether the rule :VRR POLICY wants variable refresh for WINDOW.
+
+Unlike the output's :FULLSCREEN policy, a window rule's :FULLSCREEN follows the
+focused window's own fullscreen state (D329)."
+  (case policy
+    (:always t)
+    (:disabled nil)
+    (:fullscreen
+     (let ((toplevel (and window (window-toplevel window))))
+       (and toplevel (srv:xdg-toplevel-fullscreen-p toplevel) t)))
+    (t nil)))
+
+(defun update-output-vrr-policy (compositor output)
+  "Bring OUTPUT's adaptive sync in line with its focused-window rule or :VRR option.
+
+A focused window's matching :VRR rule overrides OUTPUT's configured policy while the
+window has keyboard focus.  An output whose configuration names no :VRR policy but a
+rule takes over remembers its previous adaptive-sync request as a base, so losing
+focus, unfocusing via reload or removing the rule restores the backend or output-
+management state rather than forcing it off; a configured output recomputes its own
+policy.  An output with neither a rule nor a :VRR option is left untouched.  Returns
+true when the framework output's adaptive-sync request changed (D297, D329)."
+  (let ((framework (output-framework output)))
+    (when framework
+      (let* ((options (configured-output-options compositor output))
+             (configured-p (and (member :vrr options) t)))
+        (when configured-p
+          (setf (compositor-vrr-rule-bases compositor)
+                (remove framework (compositor-vrr-rule-bases compositor)
+                        :key #'car :test #'eq)))
+        (multiple-value-bind (rule-policy window)
+            (focused-window-rule-vrr compositor framework)
+          (let ((wanted nil) (managed nil))
+            (cond
+              (rule-policy
+               (setf wanted (and (rule-vrr-enabled-p window rule-policy) t)
+                     managed t)
+               (unless configured-p
+                 (unless (assoc framework (compositor-vrr-rule-bases compositor)
+                                :test #'eq)
+                   (push (cons framework
+                               (and (cf:output-adaptive-sync-p framework) t))
+                         (compositor-vrr-rule-bases compositor)))))
+              (t
+               (let ((entry (assoc framework (compositor-vrr-rule-bases compositor)
+                                   :test #'eq)))
+                 (when entry
+                   (setf wanted (cdr entry)
+                         managed t)
+                   (setf (compositor-vrr-rule-bases compositor)
+                         (remove framework (compositor-vrr-rule-bases compositor)
+                                 :key #'car :test #'eq))))
+               (when configured-p
+                 (setf wanted (and (output-vrr-enabled-p
+                                    compositor framework (getf options :vrr))
+                                   t)
+                       managed t))))
+            (when managed
+              (unless (eq wanted (and (cf:output-adaptive-sync-p framework) t))
+                (cf:set-output-adaptive-sync framework wanted)
+                t))))))))
+
+(defun refresh-output-vrr-policy (&optional (compositor *compositor*))
+  "Re-evaluate each output's VRR policy and program its adaptive sync.
+
+A configured output's :VRR policy (directly or through :ADAPTIVE-SYNC) is applied,
+and a focused window's matching :VRR rule overrides it while the window has keyboard
+focus; an output nobody configured is touched only while a rule applies, with its
+previous adaptive-sync request restored afterwards.  Called when the configuration is
+applied, when a window maps or leaves a group, when focus, fullscreen or a workspace
+changes, which are the moments a fullscreen or focused window can enter or leave an
+output's groups.  Returns COMPOSITOR."
   (when (typep compositor 'rattoon-compositor)
     (dolist (output (compositor-outputs compositor))
-      (let ((framework (output-framework output))
-            (options (configured-output-options compositor output)))
-        (when (and framework (member :vrr options))
-          (let ((wanted (and (output-vrr-enabled-p compositor framework
-                                                    (getf options :vrr))
-                             t)))
-            (unless (eq wanted (and (cf:output-adaptive-sync-p framework) t))
-              (cf:set-output-adaptive-sync framework wanted)))))))
+      (update-output-vrr-policy compositor output)))
   compositor)
 
 (defmethod cf:effective-layer ((compositor rattoon-compositor)
@@ -3863,13 +3947,8 @@ path (D292)."
           (unless (eq scanout (cf:output-direct-scanout-allowed-p framework))
             (setf (cf:output-direct-scanout-allowed-p framework) scanout)
             (setf changed t)))
-        (when (member :vrr options)
-          (let ((wanted (and (output-vrr-enabled-p compositor framework
-                                                    (getf options :vrr))
-                             t)))
-            (unless (eq wanted (and (cf:output-adaptive-sync-p framework) t))
-              (cf:set-output-adaptive-sync framework wanted)
-              (setf changed t))))))
+        (when (update-output-vrr-policy compositor output)
+          (setf changed t))))
     ;; Per-output workspace policy (D315).  :MIN-WORKSPACES is a floor on a dynamic
     ;; inventory, so it switches the output's leaves to :dynamic and makes the groups
     ;; exist; :CYCLIC-WORKSPACES and :WORKSPACE-AXIS are remembered on the leaves, with
@@ -4270,7 +4349,9 @@ honour this window's keyboard-shortcuts inhibitor, default t), :confine-pointer 
 (keep the pointer inside the window while it has keyboard focus), :focus-on-activate
 nil (do not let an activation request focus and reveal the window; default t),
 :tearing t (ask for asynchronous presentation while the window has keyboard focus;
-nil vetoes the client's async request) and
+nil vetoes the client's async request), :vrr :disabled/:always/:fullscreen (override
+the output's VRR policy while the window has keyboard focus; :fullscreen follows the
+window's own fullscreen state) and
 :reapply; every other key is a layout option.  Rules are tried in the order they were added and the first match wins, so a
 specific rule belongs above a general one.  A rule with :reapply t re-applies its
 placement keys to windows already on screen now.  A :pinned t window opens floating and
@@ -4285,6 +4366,7 @@ subsystem exists (D320, D323).
     (add-window-rule :app-id \"mpv\" :blur nil :dim-behind 1/2)
     (add-window-rule :app-id \"secret\" :block-capture t)
     (add-window-rule :app-id \"game\" :confine-pointer t :tearing t)
+    (add-window-rule :app-id \"steam_app_123\" :vrr :always)
     (add-window-rule :title \"Picture-in-Picture\" :focus-on-activate nil)"
   (let* ((compositor (config-compositor))
          (normalized (normalize-window-rule-options options))
@@ -4302,6 +4384,7 @@ subsystem exists (D320, D323).
     (setf (compositor-rules compositor)
           (append (compositor-rules compositor) (list rule)))
     (reapply-window-rules compositor)
+    (refresh-output-vrr-policy compositor)
     rule))
 
 (defun add-layer-rule (&rest options)

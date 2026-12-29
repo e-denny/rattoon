@@ -480,6 +480,9 @@ bookkeeping.  A check passes NIL and removes the hooks it installed when it retu
           ;; supervisor the previous file started, while one that named the same
           ;; settings kept it running throughout.
           (rattoon::sync-xwayland compositor)
+          ;; A focused window's :VRR rule may have been added or replaced by this file;
+          ;; re-evaluating here also restores an output whose rule went away (D329).
+          (rattoon::refresh-output-vrr-policy compositor)
           compositor)
       (config-error (condition)
         (ignore-errors (clear-extension *extension-context*))
@@ -574,7 +577,8 @@ same position can be unloaded without leaving the event wiring unwrapped."
                       (rattoon::refresh-output-vrr-policy compositor)))
               (list 'cf:focus-surface :after
                     (lambda (compositor surface)
-                      (run-hooks *focus-changed-hook* surface compositor)))
+                      (run-hooks *focus-changed-hook* surface compositor)
+                      (rattoon::refresh-output-vrr-policy compositor)))
               (list 'rattoon:switch-workspace :around
                     (lambda (original &rest arguments)
                       (let ((group (apply original arguments)))

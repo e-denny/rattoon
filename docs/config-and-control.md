@@ -709,8 +709,13 @@ feature policy, and `:adaptive-sync t|nil` is still accepted as the `:always`/`:
 alias; the output records `cf:output-adaptive-sync-p` and the VT backend programs the
 connector's `VRR_ENABLED` property, remembering the request across a VT switch.  `:fullscreen`
 evaluates against the groups the output is showing and `:fullscreen-any` against every group
-on it, updated on config apply, window map/close, fullscreen entry/exit and workspace
-switches.  Clients using `wp_tearing_control_v1` mark a surface as suitable for asynchronous
+on it, updated on config apply, window map/close, focus, fullscreen entry/exit and workspace
+switches.  A focused window's matching `:vrr` rule overrides that output policy while the
+window has keyboard focus: `:always` forces adaptive sync on, `:disabled` turns it off, and
+`:fullscreen` follows the focused window's own fullscreen state rather than the output's
+shown groups.  An unconfigured output restores its previous adaptive-sync request when the
+rule stops applying or a reload drops it; a configured output recomputes its `:vrr` policy
+(D329).  Clients using `wp_tearing_control_v1` mark a surface as suitable for asynchronous
 presentation; a frame is flipped asynchronously when the output's `:tearing` gate (default
 true) allows it, every surface drawn on the output asks for it, and the card advertises the
 async-flip capability, with a refused async flip falling back to a normal one.  A focused
@@ -949,6 +954,7 @@ which keeps them distinct from the placement keys of the same names (`:output`,
 (add-window-rule :app-id "secret-app" :block-capture t)
 (add-window-rule :app-id "game" :allow-shortcuts-inhibit nil :tearing t)
 (add-window-rule :app-id "steam_app_123" :confine-pointer t)
+(add-window-rule :app-id "steam_app_123" :vrr :always :tearing t)
 (add-window-rule :title "Picture-in-Picture" :focus-on-activate nil)
 ```
 
@@ -1087,14 +1093,24 @@ as `SET-DECORATION`.  The top-level appearance keys sit beside `:opacity`:
   drawn surface asks still apply, so a panel or another synchronised surface keeps the
   frame synchronous; this is a policy override, not a promise that hardware will accept
   an async flip (D328).
+- `:vrr` (`:disabled`/`:always`/`:fullscreen`, default unset) overrides the output's
+  VRR policy while a matching window has keyboard focus, including a focused popup of
+  the window.  `:always` requests adaptive sync and `:disabled` turns it off; `:fullscreen`
+  follows that window's own fullscreen state, not the output's shown groups, so an
+  unfocused or non-fullscreen focused window with `:fullscreen` turns adaptive sync off
+  even when the output's policy is `:always`.  The rule resolves live; an output whose
+  configuration names no `:vrr` policy has its previous adaptive-sync request restored
+  when focus leaves or a reload drops the rule, while a configured output recomputes its
+  own policy.  The string spellings are accepted and `:fullscreen-any` is not a rule
+  policy (D329).
 
 `:backdrop-effect`, `:border-effect`, `:window-effect` and
 `:border-effect-unfocused` are still refused by name until rattoon has a shader-effect
 subsystem to name.  The remaining behaviour keys in Phase 4.4 (`:background-render`,
-`:windowed-fullscreen`, `:touchpad-scroll-factor`, `:vrr` and `:hdr`)
+`:windowed-fullscreen`, `:touchpad-scroll-factor` and `:hdr`)
 remain unimplemented; `:block-capture` is implemented in D323,
 `:allow-shortcuts-inhibit` in D325, `:confine-pointer` in D326,
-`:focus-on-activate` in D327 and `:tearing` in D328.
+`:focus-on-activate` in D327, `:tearing` in D328 and `:vrr` in D329.
 
 `:region` sends the window to a named side of a split even when another region has the
 keyboard, and `:output` sends it to another screen -- the region name is then looked up

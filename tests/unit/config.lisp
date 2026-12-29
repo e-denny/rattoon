@@ -1390,6 +1390,31 @@
                (null (getf (second rules) :tearing)))
           "an explicit :tearing nil is kept and distinguishable from absent"))))
 
+(deftest window-rule-vrr-validates
+  (with-compositor (compositor)
+    (load-text compositor
+               "(add-window-rule :app-id \"game\" :vrr :always)
+(add-window-rule :app-id \"video\" :vrr \"fullscreen\")
+(add-window-rule :app-id \"office\" :vrr :disabled)
+(add-window-rule :app-id \"plain\")")
+    (let ((rules (rattoon:compositor-rules compositor)))
+      (ok (eq :always (getf (first rules) :vrr))
+          ":vrr :always is stored as a keyword")
+      (ok (eq :fullscreen (getf (second rules) :vrr))
+          "a string VRR policy is normalized")
+      (ok (eq :disabled (getf (third rules) :vrr))
+          ":vrr :disabled is kept")
+      (ok (not (member :vrr (fourth rules)))
+          "an omitted :vrr key stays absent so the output policy applies"))
+    (dolist (text '("(add-window-rule :app-id \"demo\" :vrr :sometimes)"
+                    "(add-window-rule :app-id \"demo\" :vrr :fullscreen-any)"
+                    "(add-window-rule :app-id \"demo\" :vrr nil)"))
+      (let ((condition (load-fails compositor text)))
+        (ok condition
+            (format nil "~S is refused at load" text))
+        (ok (search "vrr" (rattoon:config-error-detail condition))
+            "the refusal names :vrr")))))
+
 (deftest layer-rules-are-kept
   (with-compositor (compositor)
     (load-text compositor
