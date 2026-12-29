@@ -1171,7 +1171,7 @@ details.slot-more[open] summary { margin-bottom: 4px; }
     <thead><tr><th>Stage</th><th>Code</th><th>What changes</th></tr></thead>
     <tbody>
       <tr><td>Default node + cascade</td><td><code>cf:on-new-toplevel</code> default method, <code>output-for-new-window</code>, <code>scene-add-node</code></td><td>Picks output under pointer, creates <code>buffer-node</code>, sets <code>surface-output</code>, announces foreign-toplevel, raises into window band</td></tr>
-      <tr><td>Placement policy</td><td><code>place-new-window</code> → <code>matching-rule</code> → <code>rule-destination</code></td><td>First matching window rule may name output, region, group, layout, float, size, pinned state and placement keys; appearance keys update live, including blur switches, popup blur, client-request override, blur alpha masking, dim-behind and capture exclusion (D319, D320, D321, D323); unknown names are ignored</td></tr>
+      <tr><td>Placement policy</td><td><code>place-new-window</code> → <code>matching-rule</code> → <code>rule-destination</code></td><td>First matching window rule may name output, region, group, layout, float, size, pinned state and placement keys; appearance keys update live, including blur switches, popup blur, client-request override, blur alpha masking, dim-behind and capture exclusion (D319, D320, D321, D323), and behaviour keys cover windowed fullscreen, touchpad scroll factor and background rendering while hidden (D330, D331, D332); unknown names are ignored</td></tr>
       <tr><td>Membership</td><td><code>assign-client</code></td><td>Selects destination group; removes client from other regions, and other groups if <code>:desktops</code>; adds to frame (or <code>workspace-add-window</code>); focus + <code>cf:focus-surface</code>; prune dynamic groups; ensure empty group ahead</td></tr>
       <tr><td>Arrangement</td><td><code>apply-layout</code> → <code>settle-screen</code> → <code>shown-frames</code> → <code>workspace-frame-rects</code> → <code>settle-group</code></td><td><code>shown-frames</code> runs <code>layout-frame-rects(layout, group, x,y,w,h)</code> once per selected group; <code>workspace-visible-clients</code> applies <code>layout-display</code>; <code>settle-group</code> consumes the Shown-frame records; returns the frame arrangement</td></tr>
       <tr><td>Chrome and configure</td><td><code>settle-group</code> → → <code>place-window</code> → <code>srv:request-toplevel-size</code> → <code>sync-frame-decoration</code></td><td>Resolves decoration before geometry; computes frame and content rects once; sets node position; asks client for content size; paints chrome from the same rects; requests frame</td></tr>
@@ -1223,7 +1223,13 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <code>:focus-on-activate</code> resolves through
       <code>window-surface-focus-on-activate-p</code> in the activation path (D327);
       <code>:tearing</code> resolves through <code>window-surface-presentation-hint</code>
-      in the render path for the focused window (D328); <code>:vrr</code> overrides the
+      in the render path for the focused window (D328); <code>:windowed-fullscreen</code>
+      goes through <code>window-surface-windowed-fullscreen-p</code> at request time while
+      placement <code>:fullscreen</code> stays real (D330); <code>:touchpad-scroll-factor</code>
+      scales touchpad axes through <code>window-surface-touchpad-scroll-factor</code> (D331);
+      <code>:background-render</code> and the xdg-shell v6 suspended state go through
+      <code>window-surface-background-render-p</code> and <code>sync-window-suspensions</code>
+      (D332); <code>:vrr</code> overrides the
       focused window's output VRR policy through <code>update-output-vrr-policy</code> on
       focus, fullscreen, workspace and config changes (D329);
       layer blur keys reach the buffer node through <code>sync-surface-client-blur</code>.</li>
@@ -2515,7 +2521,10 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       the blur keys and <code>:block-capture</code>, D322; window rules accept
       <code>:block-capture</code> (D323), <code>:allow-shortcuts-inhibit</code> (D325),
       <code>:confine-pointer</code> (D326), <code>:focus-on-activate</code> (D327),
-      <code>:tearing</code> (D328) and <code>:vrr</code> (D329));
+      <code>:tearing</code> (D328), <code>:vrr</code> (D329),
+      <code>:windowed-fullscreen</code> (D330), <code>:touchpad-scroll-factor</code> (D331)
+      and <code>:background-render</code> (D332); <code>:hdr</code> stays refused until an
+      HDR output policy exists);
       <code>set-decoration</code> sets <code>compositor-decoration</code> (including
       <code>:drag-opacity</code> and <code>:corner-shape</code>) and resolves client-side /
       prefer-no-csd policy plus the session <code>:opaque-fullscreen</code> flag

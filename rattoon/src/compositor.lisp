@@ -1449,11 +1449,15 @@ column's first frame as a tab instead of stacking a new frame beside it."
             t))))))
 
 (defun apply-fullscreen-rule (client rule)
-  "Put CLIENT fullscreen when RULE asks for it, and return true when it changed."
+  "Put CLIENT in real fullscreen when RULE asks for it, and return true when it changed.
+
+A placement rule's :FULLSCREEN selects real fullscreen even when the window's rule
+also asks for :WINDOWED-FULLSCREEN, which only shapes the client's own requests
+(D330)."
   (when (and (option-present-p rule :fullscreen) (getf rule :fullscreen))
     (let ((toplevel (window-toplevel client)))
-      (when (and toplevel (not (srv:xdg-toplevel-fullscreen-p toplevel)))
-        (srv:toplevel-fullscreen-requested client toplevel nil)
+      (when (and toplevel (not (client-fullscreen-p client)))
+        (cf:enter-toplevel-fullscreen client toplevel nil)
         t))))
 
 (defun apply-pinned-rule (client rule compositor)
@@ -2746,6 +2750,51 @@ say in the framework (D328)."
         (if (getf rule :tearing) :async :vsync)
         (call-next-method))))
 
+(defmethod cf:window-surface-background-render-p
+    ((compositor rattoon-compositor) (surface cf:cf-surface))
+  "Whether a window rule keeps SURFACE's window drawing while hidden.
+
+A matching rule's :BACKGROUND-RENDER true keeps the window out of the suspended state
+while the compositor hides it on another workspace, behind another tab, in the
+scratchpad or under an opaque window, so its frame callbacks keep running.  The rule
+resolves live on the frame that notices the visibility, and a reload adopts or drops
+the state (D332)."
+  (let ((rule (and (surface-toplevel surface)
+                   (matching-rule surface compositor))))
+    (and rule (option-present-p rule :background-render)
+         (getf rule :background-render) t)))
+
+(defmethod cf:window-surface-windowed-fullscreen-p
+    ((compositor rattoon-compositor) (surface cf:cf-surface))
+  "Whether a client's fullscreen request for SURFACE should be windowed.
+
+A matching rule's :WINDOWED-FULLSCREEN true keeps the client's fullscreen state in its
+ordinary slot, size and chrome, leaving panels and neighbouring windows in place.  The
+policy is asked when a request arrives and resolves the rule live then, so a reload
+changes the next request rather than an active fullscreen mode; a placement rule's
+:FULLSCREEN and an already active real fullscreen still select real fullscreen.  A
+window without the key, a non-toplevel surface or a rule that omits the key keeps the
+ordinary request path (D330)."
+  (let ((rule (and (surface-toplevel surface)
+                   (matching-rule surface compositor))))
+    (and rule (option-present-p rule :windowed-fullscreen)
+         (getf rule :windowed-fullscreen) t)))
+
+(defmethod cf:window-surface-touchpad-scroll-factor
+    ((compositor rattoon-compositor) (surface cf:cf-surface))
+  "The touchpad scroll multiplier for the window behind SURFACE.
+
+A matching rule's :TOUCHPAD-SCROLL-FACTOR multiplies touchpad scroll events delivered
+to the window, including a popup or sub-surface resolved through its parent chain.  It
+is asked live at each scroll event, so a selector change or reload changes the next
+event; a window with no matching rule or no key keeps one, and the framework leaves
+mouse wheels and continuous scrolling alone (D331)."
+  (let* ((window (rule-window-for-surface surface))
+         (rule (and window (matching-rule window compositor))))
+    (if (and rule (option-present-p rule :touchpad-scroll-factor))
+        (float (getf rule :touchpad-scroll-factor) 1d0)
+        1.0d0)))
+
 (defmethod cf:window-surface-focus-on-activate-p
     ((compositor rattoon-compositor) (surface cf:cf-surface))
   "Whether a matching window rule lets an activation request focus and reveal this window.
@@ -2805,43 +2854,41 @@ belong to (D323)."
         :key #'output-framework :test #'eq))
 
 (defun output-fullscreen-window-p (compositor output)
-  "Whether a visible window on OUTPUT is fullscreen.
+  "Whether a visible window on OUTPUT is in real fullscreen.
 
 OUTPUT is a framework output.  Only the groups a region is showing are looked at: a
 fullscreen window in a group nobody can see is not what a bar should hide for.  A window
 with no output of its own is on the primary one, so it hides the primary output's
-smart-hide bar and no other."
+smart-hide bar and no other.  A windowed fullscreen keeps an ordinary slot and leaves
+panels visible, so it is not a fullscreen window here (D330)."
   (let ((model (model-output-for compositor output)))
     (when model
       (dolist (region (region-leaves (first (output-regions model))))
         (let ((group (region-selection region)))
           (when group
             (dolist (window (workspace-windows group))
-              (let ((toplevel (window-toplevel window)))
-                (when (and toplevel
-                           (srv:xdg-toplevel-fullscreen-p toplevel)
-                           (srv:surface-mapped-p window)
-                           (eq (cf:surface-output window) output))
-                  (return-from output-fullscreen-window-p t)))))))))
+              (when (and (client-fullscreen-p window)
+                         (srv:surface-mapped-p window)
+                         (eq (cf:surface-output window) output))
+                (return-from output-fullscreen-window-p t))))))))
   nil)
 
 (defun output-any-fullscreen-window-p (compositor output)
-  "Whether any group on OUTPUT, shown or not, holds a mapped fullscreen window.
+  "Whether any group on OUTPUT, shown or not, holds a mapped real-fullscreen window.
 
 OUTPUT is a framework output, as in OUTPUT-FULLSCREEN-WINDOW-P.  Every group of every
 region leaf counts, because :FULLSCREEN-ANY keeps adaptive sync on across a switch away
-from the fullscreen window's group and back (D297)."
+from the fullscreen window's group and back (D297).  A windowed fullscreen window does
+not ask for fullscreen output policy."
   (let ((model (model-output-for compositor output)))
     (when model
       (dolist (region (region-leaves (first (output-regions model))))
         (loop for group across (region-groups region)
               do (dolist (window (workspace-windows group))
-                   (let ((toplevel (window-toplevel window)))
-                     (when (and toplevel
-                                (srv:xdg-toplevel-fullscreen-p toplevel)
-                                (srv:surface-mapped-p window)
-                                (eq (cf:surface-output window) output))
-                       (return-from output-any-fullscreen-window-p t))))))))
+                   (when (and (client-fullscreen-p window)
+                              (srv:surface-mapped-p window)
+                              (eq (cf:surface-output window) output))
+                     (return-from output-any-fullscreen-window-p t)))))))
   nil)
 
 (defun output-vrr-enabled-p (compositor output policy)
@@ -2875,13 +2922,12 @@ window, no matching rule or no rule :VRR key applies (D329)."
   "Whether the rule :VRR POLICY wants variable refresh for WINDOW.
 
 Unlike the output's :FULLSCREEN policy, a window rule's :FULLSCREEN follows the
-focused window's own fullscreen state (D329)."
+focused window's own real fullscreen state (D329); a windowed fullscreen window keeps
+its ordinary slot and does not count (D330)."
   (case policy
     (:always t)
     (:disabled nil)
-    (:fullscreen
-     (let ((toplevel (and window (window-toplevel window))))
-       (and toplevel (srv:xdg-toplevel-fullscreen-p toplevel) t)))
+    (:fullscreen (and (client-fullscreen-p window) t))
     (t nil)))
 
 (defun update-output-vrr-policy (compositor output)
@@ -4351,14 +4397,19 @@ nil (do not let an activation request focus and reveal the window; default t),
 :tearing t (ask for asynchronous presentation while the window has keyboard focus;
 nil vetoes the client's async request), :vrr :disabled/:always/:fullscreen (override
 the output's VRR policy while the window has keyboard focus; :fullscreen follows the
-window's own fullscreen state) and
-:reapply; every other key is a layout option.  Rules are tried in the order they were added and the first match wins, so a
+window's own fullscreen state), :windowed-fullscreen t (a client's fullscreen request
+keeps its ordinary slot, size and chrome; placement :fullscreen still selects real
+fullscreen), :touchpad-scroll-factor 0.1..10 (multiply touchpad scrolls delivered to
+the window; mouse wheels are unaffected) and
+:background-render t (keep drawing while hidden instead of being told its repaint is
+suspended), :reapply; every other key is a layout option.  Rules are tried in the order they were added and the first match wins, so a
 specific rule belongs above a general one.  A rule with :reapply t re-applies its
 placement keys to windows already on screen now.  A :pinned t window opens floating and
 pinned above normal windows; a child whose rule sets :attach-to-parent t follows later
 moves of its parent.  The shader-effect keys (:backdrop-effect, :border-effect,
 :window-effect, :border-effect-unfocused) are refused by name until the effects
-subsystem exists (D320, D323).
+subsystem exists (D320, D323); :hdr is refused by name until rattoon has an HDR output
+policy and colour subsystem (D332).
 
     (add-window-rule :app-id \"firefox\" :workspace \"2\")
     (add-window-rule :title \"Picture-in-Picture\" :float t :size '(640 360))
@@ -4385,6 +4436,8 @@ subsystem exists (D320, D323).
           (append (compositor-rules compositor) (list rule)))
     (reapply-window-rules compositor)
     (refresh-output-vrr-policy compositor)
+    ;; A :BACKGROUND-RENDER rule changes suspension on the next frame, so ask for one.
+    (cf:request-frame compositor)
     rule))
 
 (defun add-layer-rule (&rest options)

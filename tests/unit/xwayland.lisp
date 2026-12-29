@@ -194,14 +194,14 @@ before returning a process, which is how a launcher that cannot exec is simulate
              (parse-integer (uiop:read-file-string live-lock) :junk-allowed t))
           "the lock now carries this process's pid"))))
 
-(deftest the-compositor-offers-xdg-shell-two
+(deftest the-compositor-offers-xdg-shell-six
   (with-xwayland-session (session compositor)
     (let ((global (find "xdg_wm_base"
                         (srv:display-globals (cf:compositor-display compositor))
                         :key #'srv:global-interface :test #'string=)))
       (ok global "the xdg_wm_base global is advertised")
-      (ok (= 2 (srv:global-version global))
-          "at version 2, the minimum xwayland-satellite can bind"))))
+      (ok (= 6 (srv:global-version global))
+          "at version 6, which carries the suspended state, above xwayland-satellite's minimum"))))
 
 (deftest a-configuration-file-enables-and-disables-xwayland
   (with-xwayland-session (session compositor)

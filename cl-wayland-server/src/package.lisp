@@ -1236,8 +1236,9 @@ transitions and error replies the protocol requires.")
                 #:xdg-toplevel.set-minimized
                 #:xdg-toplevel.configure
                 #:xdg-toplevel.close
-                ;; Popups and positioners.  At version 1 a popup gets one
-                ;; configure and is never repositioned.
+                #:xdg-toplevel.wm-capabilities
+                ;; Popups and positioners.  At version 1 a popup gets one configure;
+                ;; since version 3 it can also be repositioned from a new positioner.
                 #:xdg-positioner.destroy
                 #:xdg-positioner.set-size
                 #:xdg-positioner.set-anchor-rect
@@ -1245,17 +1246,28 @@ transitions and error replies the protocol requires.")
                 #:xdg-positioner.set-gravity
                 #:xdg-positioner.set-constraint-adjustment
                 #:xdg-positioner.set-offset
+                #:xdg-positioner.set-reactive
+                #:xdg-positioner.set-parent-size
+                #:xdg-positioner.set-parent-configure
                 #:xdg-popup.destroy
                 #:xdg-popup.grab
+                #:xdg-popup.reposition
                 #:xdg-popup.configure
                 #:xdg-popup.popup-done
+                #:xdg-popup.repositioned
                 ;; The opcodes of the xdg-shell events the server sends.
                 #:+xdg-wm-base-ping+
                 #:+xdg-surface-configure+
                 #:+xdg-toplevel-configure+
                 #:+xdg-toplevel-close+
+                #:+xdg-toplevel-wm-capabilities+
                 #:+xdg-popup-configure+
                 #:+xdg-popup-popup-done+
+                #:+xdg-popup-repositioned+
+                #:+xdg-toplevel-wm-capabilities-window-menu+
+                #:+xdg-toplevel-wm-capabilities-maximize+
+                #:+xdg-toplevel-wm-capabilities-fullscreen+
+                #:+xdg-toplevel-wm-capabilities-minimize+
                 ;; The xdg_wm_base.error codes.
                 #:+xdg-wm-base-error-role+
                 #:+xdg-wm-base-error-defunct-surfaces+
@@ -1305,7 +1317,8 @@ transitions and error replies the protocol requires.")
                 ;; The xdg_toplevel.state enum.
                 #:+xdg-toplevel-state-maximized+
                 #:+xdg-toplevel-state-fullscreen+
-                #:+xdg-toplevel-state-activated+)
+                #:+xdg-toplevel-state-activated+
+                #:+xdg-toplevel-state-suspended+)
   (:export
    ;; Conditions.  SERVER-ERROR is the root, and every other condition here
    ;; descends from it.
@@ -1838,12 +1851,15 @@ transitions and error replies the protocol requires.")
    #:toplevel-minimize-requested
    #:set-toplevel-minimized
    #:clear-toplevel-minimized
+   #:set-toplevel-suspended
+   #:xdg-toplevel-suspended-p
    #:toplevel-state-array
    #:toplevel-move-requested
    #:toplevel-resize-requested
    #:grab-request-acceptable-p
    #:valid-serial-p
    #:+xdg-toplevel-state-activated+
+   #:+xdg-toplevel-state-suspended+
    ;; Seats and input at version 4: the seat, its pointer, keyboard and touch,
    ;; and the focus state that routes events to one surface.
    #:+seat-version+

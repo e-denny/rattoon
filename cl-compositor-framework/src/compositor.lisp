@@ -59,6 +59,11 @@
    ;; fullscreen puts a cascaded window back instead of at the origin.  NIL when
    ;; the window is not fullscreen.
    (fullscreen-origin :initform nil :accessor surface-fullscreen-origin)
+   ;; Whether the client's fullscreen state is windowed: the client was told it is
+   ;; fullscreen but keeps its ordinary slot, size and chrome (D330).  Unlike
+   ;; FULLSCREEN-ORIGIN this records the mode of an active fullscreen state, so it
+   ;; is cleared when the client leaves fullscreen and survives rule reloads.
+   (windowed-fullscreen-p :initform nil :accessor surface-windowed-fullscreen-p)
    ;; The darkening rect a layer rule's :DIM-BEHIND puts under this surface's
    ;; layer node, or NIL when the rule asks for none (D322).
    (layer-dim-node :initform nil :accessor surface-layer-dim-node))
@@ -1151,11 +1156,12 @@ global stays at version 3 rather than naming a device that does not exist."
                                :scanout-formats scanout-formats
                                :scanout-device scanout-device
                                :main-device main-device)
-    ;; xdg_wm_base version 2 adds only the tiled_left/right/top/bottom state values,
-    ;; with no new request or event; xwayland-satellite 0.8 requires at least 2.
+    ;; xdg_wm_base version 6 lets a window be told its repaint is suspended (state
+    ;; value 9) and carries the version-3 reposition and version-5 capabilities the
+    ;; protocol requires along with it; xwayland-satellite 0.8 requires at least 2.
     (srv:add-global display
                                :interface "xdg_wm_base"
-                               :version 2
+                               :version 6
                                :resource-class 'srv:xdg-wm-base
                                :bind (lambda (resource)
                                        (setf (compositor-shells compositor)
@@ -1513,39 +1519,93 @@ answer as \"no policy to ask\"."
   "The COMPOSITOR that owns SURFACE, or NIL while it has no owner."
   (surface-compositor surface))
 
+(defgeneric window-surface-windowed-fullscreen-p (compositor window-surface)
+  (:documentation
+   "Whether a client's fullscreen request for WINDOW-SURFACE should be windowed.
+
+A true answer leaves the client in ordinary layout and chrome: it receives the
+fullscreen configure state at its current size, its position and frame are not
+changed, and the panels and neighbours stay where they are.  The policy is asked
+only when the request arrives, so reloading a rule never changes an active mode.
+The default is NIL, which preserves the ordinary fullscreen request path (D330).")
+  (:method ((compositor compositor) window-surface)
+    (declare (ignore compositor window-surface))
+    nil))
+
+(defun enter-toplevel-windowed-fullscreen (surface toplevel)
+  "Enter windowed fullscreen for TOPLEVEL, keeping the window's slot and return true.
+
+SURFACE is the wl_surface behind TOPLEVEL.  The client is told fullscreen at its
+current configure size, so it can draw fullscreen content inside its ordinary frame,
+and the scene node is not moved.  The mode is recorded on SURFACE until the client
+leaves fullscreen; it is not cleared by a rule reload (D330)."
+  (let ((compositor (fullscreen-compositor-of surface)))
+    (setf (surface-windowed-fullscreen-p surface) t)
+    (multiple-value-bind (width height) (srv:toplevel-wanted-size toplevel)
+      (srv:set-toplevel-fullscreen toplevel width height))
+    (srv:notify-foreign-toplevel-state toplevel)
+    (when compositor (request-frame compositor))
+    t))
+
+(defun enter-toplevel-fullscreen (surface toplevel &optional output)
+  "Put TOPLEVEL into real fullscreen on OUTPUT or its own output; return true.
+
+OUTPUT is the wl_output resource the client named, or NIL for the window's output.
+SURFACE is the wl_surface behind TOPLEVEL.  This is the ordinary fullscreen path
+shared by client requests and by a placement rule, which can still ask for real
+fullscreen on a window whose rule would make a client request windowed (D330)."
+  (let ((compositor (fullscreen-compositor-of surface)))
+    (when compositor
+      (let ((state (or (and output (cf-output-state output))
+                       (surface-output surface))))
+        (setf (surface-output surface) state
+              (surface-windowed-fullscreen-p surface) nil)
+        (multiple-value-bind (usable-x usable-y usable-width usable-height)
+            (layer-usable-area compositor :output state)
+          (let ((node (surface-scene-node surface)))
+            (when (and node (null (surface-fullscreen-origin surface)))
+              (setf (surface-fullscreen-origin surface)
+                    (multiple-value-list (scene:node-position node)))
+              (scene:set-node-position node usable-x usable-y))
+            (srv:set-toplevel-fullscreen toplevel usable-width usable-height)
+            (srv:log-message :info "client ~D: surface ~D fullscreen at ~Dx~D~@[ (~D, ~D)~] on ~A"
+                             (srv:client-id (srv:resource-client surface))
+                             (srv:resource-id surface)
+                             usable-width usable-height
+                             (unless (and (zerop usable-x) (zerop usable-y))
+                               usable-x)
+                             (unless (and (zerop usable-x) (zerop usable-y))
+                               usable-y)
+                             (output-name state))
+            (srv:notify-foreign-toplevel-state toplevel)
+            (request-frame compositor)
+            t))))))
+
 (defmethod srv:toplevel-fullscreen-requested ((surface cf-surface) toplevel output)
   "A client asked for the screen: put its window in the usable area of its output.
 
 OUTPUT is the wl_output the client named, or NIL for 'the one it is on'.  A fullscreen
 window fills the area the layer shells leave on that output, so a bar stays visible and
 the window's top row is not under it.  A compositor that would rather give the whole
-output to the client specialises this and asks for the output's size instead."
+output to the client specialises this and asks for the output's size instead.
+
+When the window is not already fullscreen and the compositor's
+WINDOW-SURFACE-WINDOWED-FULLSCREEN-P policy says so, the client receives fullscreen
+state at its ordinary size and the window stays in its layout slot (D330).  An active
+real fullscreen remains real, and an active windowed fullscreen remains windowed, even
+when a reload changes the rule that chose it."
   (let ((compositor (fullscreen-compositor-of surface)))
-    (if (null compositor)
-        (call-next-method)
-        (let ((state (or (and output (cf-output-state output))
-                         (surface-output surface))))
-          (setf (surface-output surface) state)
-          (multiple-value-bind (usable-x usable-y usable-width usable-height)
-              (layer-usable-area compositor :output state)
-            (let ((node (surface-scene-node surface)))
-              (when (and node (null (surface-fullscreen-origin surface)))
-                (setf (surface-fullscreen-origin surface)
-                      (multiple-value-list (scene:node-position node)))
-                (scene:set-node-position node usable-x usable-y))
-              (srv:set-toplevel-fullscreen toplevel usable-width usable-height)
-              (srv:log-message :info "client ~D: surface ~D fullscreen at ~Dx~D~@[ (~D, ~D)~] on ~A"
-                               (srv:client-id (srv:resource-client surface))
-                               (srv:resource-id surface)
-                               usable-width usable-height
-                               (unless (and (zerop usable-x) (zerop usable-y))
-                                 usable-x)
-                               (unless (and (zerop usable-x) (zerop usable-y))
-                                 usable-y)
-                               (output-name state))
-              (srv:notify-foreign-toplevel-state toplevel)
-              (request-frame compositor)
-              t))))))
+    (cond
+      ((null compositor) (call-next-method))
+      ((and (srv:xdg-toplevel-fullscreen-p toplevel)
+            (surface-windowed-fullscreen-p surface))
+       (enter-toplevel-windowed-fullscreen surface toplevel))
+      ((srv:xdg-toplevel-fullscreen-p toplevel)
+       (enter-toplevel-fullscreen surface toplevel output))
+      ((window-surface-windowed-fullscreen-p compositor surface)
+       (enter-toplevel-windowed-fullscreen surface toplevel))
+      (t
+       (enter-toplevel-fullscreen surface toplevel output)))))
 
 (defmethod srv:toplevel-fullscreen-ended ((surface cf-surface) toplevel)
   (let ((compositor (fullscreen-compositor-of surface))
@@ -1553,7 +1613,8 @@ output to the client specialises this and asks for the output's size instead."
         (node (surface-scene-node surface)))
     (when (and node origin)
       (scene:set-node-position node (first origin) (second origin)))
-    (setf (surface-fullscreen-origin surface) nil)
+    (setf (surface-fullscreen-origin surface) nil
+          (surface-windowed-fullscreen-p surface) nil)
     (srv:notify-foreign-toplevel-state toplevel)
     (when compositor (request-frame compositor))
     nil))
@@ -3309,15 +3370,25 @@ and is what the client's version-5 axis framing reports; the default is :CONTINU
 which is the honest answer for a caller that does not know.  The compositor's own
 policy is asked first (ON-POINTER-AXIS), and a true answer means the scroll was the
 compositor's and the focused client must not hear it; otherwise the client gets it.  A
-locked session has no policy: the scroll is the lock client's, like every other input
-event.  Returns true when the client did not hear it, which is what a test of a scroll
-binding reads."
+touchpad scroll delivered to the pointer-focused client is multiplied by that window's
+WINDOW-SURFACE-TOUCHPAD-SCROLL-FACTOR (D331), while a wheel or continuous scroll is
+not.  A locked session has no policy: the scroll is the lock client's, like every other
+input event.  Returns true when the client did not hear it, which is what a test of a
+scroll binding reads."
   (note-input-activity compositor)
   (note-cursor-pointer-use compositor)
-  (if (or (compositor-locked-p compositor)
-          (not (on-pointer-axis compositor axis value)))
-      (srv:send-pointer-axis (compositor-seat compositor) axis value :source source)
-      t))
+  (let ((seat (compositor-seat compositor)))
+    (if (or (compositor-locked-p compositor)
+            (not (on-pointer-axis compositor axis value)))
+        (let* ((focus (srv:seat-pointer-focus seat))
+               (factor (if (and focus (touchpad-axis-source-p source))
+                           (window-surface-touchpad-scroll-factor compositor focus)
+                           1))
+               (delivered (if (= factor 1)
+                              value
+                              (* value factor))))
+          (srv:send-pointer-axis seat axis delivered :source source))
+        t)))
 
 (defun client-output (compositor client)
   "The primary output's wl_output resource that CLIENT bound, or NIL.
@@ -3619,6 +3690,45 @@ once, after every such output has completed, with the latest timestamp reported.
               (incf (compositor-presented-count compositor)))))))
   output)
 
+(defun sync-window-suspensions (compositor painted visible-surfaces)
+  "Update each mapped toplevel's suspended state and return hidden background windows.
+
+PAINTED is the outputs that drew a frame this time and VISIBLE-SURFACES the surfaces
+with a non-empty clip on them.  A window that is not visible is told its repaint is
+suspended unless its compositor's WINDOW-SURFACE-BACKGROUND-RENDER-P policy keeps it
+running, in which case it is returned so RENDER-FRAME releases its buffer and fires its
+frame callbacks.  A locked or blanked session and a powered-off output leave windows
+unsuspended; an enabled output that did not paint this frame is left unchanged (D332)."
+  (let ((elevated (or (compositor-locked-p compositor)
+                      (compositor-idle-blanked-p compositor)))
+        (background '()))
+    (dolist (surface (compositor-surfaces compositor))
+      (when (and (srv:surface-mapped-p surface) (window-surface-p surface))
+        (let* ((output (surface-output-of compositor surface))
+               (skip (and (not elevated) output (output-enabled-p output)
+                          (not (member output painted :test #'eq))))
+               (visible (member surface visible-surfaces :test #'eq))
+               (background-p (and (not elevated) output
+                                  (output-enabled-p output)
+                                  (window-surface-background-render-p
+                                   compositor surface)))
+               (wanted (cond
+                         (elevated nil)
+                         ((or (null output) (not (output-enabled-p output))) nil)
+                         (skip :unchanged)
+                         (visible nil)
+                         (background-p nil)
+                         (t t))))
+          (unless (eq wanted :unchanged)
+            (let* ((shell (srv:surface-shell-surface surface))
+                   (role (and shell (srv:xdg-surface-role shell))))
+              (when (typep role 'srv:xdg-toplevel)
+                (srv:set-toplevel-suspended role wanted)
+                (when (and background-p (not visible)
+                           (member output painted :test #'eq))
+                  (push surface background))))))))
+    (nreverse background)))
+
 (defun render-frame (compositor)
   "Draw the scene, present the frame, and fire the callbacks; returns the target.
 
@@ -3681,9 +3791,10 @@ both and gets one release and one frame callback, not two."
     (sync-capture-exclusions compositor)
     ;; The tree is final now, so each output reads one list for both its damage and its
     ;; draw: they cannot disagree about what that output's frame contains.
-    (let ((frame-info '()))
+    (let ((frame-info '())
+          (visible-surfaces '()))
       (dolist (output (compositor-outputs compositor))
-        (multiple-value-bind (drawn frame-target deferred presentation-time)
+        (multiple-value-bind (drawn frame-target deferred presentation-time visible)
             (render-output-frame compositor output)
           (when frame-target
             (push output painted)
@@ -3691,7 +3802,11 @@ both and gets one release and one frame callback, not two."
           (when (eq output (compositor-primary-output compositor))
             (setf target frame-target))
           (dolist (surface drawn)
-            (pushnew surface surfaces :test #'eq))))
+            (pushnew surface surfaces :test #'eq))
+          (dolist (surface visible)
+            (pushnew surface visible-surfaces :test #'eq))))
+      (dolist (surface (sync-window-suspensions compositor painted visible-surfaces))
+        (pushnew surface surfaces :test #'eq))
       ;; The clients' damage is consumed for the outputs that painted it, and only for
       ;; those.  An output that could not draw -- a nested session whose parent has not
       ;; released a buffer yet -- has painted nothing, so nothing has been paid: the
@@ -3753,6 +3868,36 @@ both and gets one release and one frame callback, not two."
     (setf (compositor-surfaces compositor)
           (remove-if #'srv:resource-destroyed-p (compositor-surfaces compositor)))
     target))
+
+(defgeneric window-surface-background-render-p (compositor window-surface)
+  (:documentation
+   "Whether WINDOW-SURFACE should keep drawing while it is hidden or occluded.
+
+A true answer leaves the window unsuspended and keeps its frame callbacks and buffer
+releases flowing while the compositor does not show it, so a client that ties work to
+drawing keeps running at the cost of the CPU and GPU time it spends.  The default NIL
+lets the framework tell a hidden or occluded window that its repaint is suspended
+(D332).")
+  (:method ((compositor compositor) window-surface)
+    (declare (ignore compositor window-surface))
+    nil))
+
+(defgeneric window-surface-touchpad-scroll-factor (compositor window-surface)
+  (:documentation
+   "The multiplier applied to a touchpad scroll delivered to WINDOW-SURFACE.
+
+The value is multiplied into a pointer axis value whose source is a touchpad
+(:finger or the backend's :scroll-finger spelling).  Mouse wheels and continuous
+sources are unaffected.  The default is one, preserving the device's amount; a
+compositor can resolve a live per-window rule, and the answer is asked at each
+event so a reload takes effect on the next touchpad scroll (D331).")
+  (:method ((compositor compositor) window-surface)
+    (declare (ignore compositor window-surface))
+    1.0d0))
+
+(defun touchpad-axis-source-p (source)
+  "Whether SOURCE names a touchpad scroll rather than a wheel or continuous scroll."
+  (member source '(:finger :scroll-finger) :test #'eq))
 
 (defgeneric window-surface-presentation-hint (compositor window-surface)
   (:documentation
@@ -3828,6 +3973,8 @@ nothing, which is what the framework itself owns."
            ;; release and a callback rather than a repaint.  The items are still the list
            ;; the release walk uses, so no client stalls waiting for a buffer back.
            (blanked (compositor-idle-blanked-p compositor))
+           (visible (unless (or blanked (compositor-locked-p compositor))
+                      (scene:scene-visible-surfaces scene scene-items)))
            (items (unless blanked scene-items))
            ;; FRAME-DAMAGE asks the repairer itself, because the question it answers --
            ;; what of the debt the paint will not cover -- needs the change as well as
@@ -3919,7 +4066,7 @@ nothing, which is what the framework itself owns."
         (incf (compositor-partial-frame-count compositor)))
       (setf (compositor-last-damage compositor)
             (if full :full (render:region-bounds damage)))
-      (values (nreverse drawn) target deferred presentation-time))))
+      (values (nreverse drawn) target deferred presentation-time visible))))
 
 (defun reclamp-windows (compositor)
   "Keep every window inside its own output after the output changed size; returns how

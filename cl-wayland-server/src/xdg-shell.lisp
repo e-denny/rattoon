@@ -138,6 +138,18 @@ makes a stale ack detectable.  Returns the serial, or NIL when the shell is gone
          (serial (display-next-serial (resource-display shell)))
          (toplevel (xdg-surface-role shell)))
     (when (and toplevel (not (resource-destroyed-p toplevel)))
+      ;; xdg-shell v5 requires wm_capabilities once before the first configure, and
+      ;; this server implements every capability it lists (D332).
+      (when (and (>= (resource-version shell) 5)
+                 (not (xdg-toplevel-wm-capabilities-sent-p toplevel)))
+        (xdg-toplevel.wm-capabilities
+         toplevel
+         (encode-u32-array
+          (list +xdg-toplevel-wm-capabilities-window-menu+
+                +xdg-toplevel-wm-capabilities-maximize+
+                +xdg-toplevel-wm-capabilities-fullscreen+
+                +xdg-toplevel-wm-capabilities-minimize+)))
+        (setf (xdg-toplevel-wm-capabilities-sent-p toplevel) t))
       (xdg-toplevel.configure toplevel width height (encode-u32-array states))
       (setf (xdg-toplevel-configure-count toplevel)
             (1+ (xdg-toplevel-configure-count toplevel))
@@ -467,6 +479,24 @@ of 'adjust as you can'; disconnecting the client over it is not."
 
 (defmethod xdg-positioner.set-offset ((positioner xdg-positioner) x y)
   (setf (xdg-positioner-offset positioner) (list x y)))
+
+(defmethod xdg-positioner.set-reactive ((positioner xdg-positioner))
+  "Remember that POSITIONER asks for reactive reconstraining (v3)."
+  (setf (xdg-positioner-reactive-p positioner) t))
+
+(defmethod xdg-positioner.set-parent-size ((positioner xdg-positioner)
+                                           width height)
+  "Remember the parent size a version-3 positioner is tuned against."
+  (when (or (minusp width) (minusp height))
+    (protocol-error (resource-client positioner) (resource-id positioner)
+                    +xdg-positioner-error-invalid-input+
+                    "parent size ~Dx~D has a negative side" width height))
+  (setf (xdg-positioner-parent-size positioner) (list width height)))
+
+(defmethod xdg-positioner.set-parent-configure ((positioner xdg-positioner)
+                                                serial)
+  "Remember the parent configure serial a version-3 positioner answers."
+  (setf (xdg-positioner-parent-configure positioner) serial))
 
 (defun positioner-complete-p (positioner)
   "Whether POSITIONER is complete enough to place a popup.
@@ -1023,15 +1053,22 @@ logs it: a server with no window model has nothing to hide.")
   "The complete xdg_toplevel.state array for TOPLEVEL, as this compositor sees it.
 
 The list is recomputed on every configure and never patched (docs/framework.md §6):
-fullscreen, maximized and activated as the compositor has configured them.  A
+fullscreen, maximized and activated as the compositor has configured them, and
+suspended for a client whose xdg_surface was created at version 6 or newer.  A
 configure that dropped one of them would tell a focused fullscreen client it is
-neither.  Returns the list of state values, possibly empty."
-  (append (when (xdg-toplevel-fullscreen-p toplevel)
-            (list +xdg-toplevel-state-fullscreen+))
-          (when (xdg-toplevel-maximized-p toplevel)
-            (list +xdg-toplevel-state-maximized+))
-          (when (xdg-toplevel-activated-p toplevel)
-            (list +xdg-toplevel-state-activated+))))
+neither, or a suspended client that it should draw again.  Returns the list of state
+values, possibly empty."
+  (let* ((shell (xdg-toplevel-shell-surface toplevel))
+         (suspended-supported (and shell (>= (resource-version shell) 6))))
+    (append (when (xdg-toplevel-fullscreen-p toplevel)
+              (list +xdg-toplevel-state-fullscreen+))
+            (when (xdg-toplevel-maximized-p toplevel)
+              (list +xdg-toplevel-state-maximized+))
+            (when (xdg-toplevel-activated-p toplevel)
+              (list +xdg-toplevel-state-activated+))
+            (when (and suspended-supported
+                       (xdg-toplevel-suspended-p toplevel))
+              (list +xdg-toplevel-state-suspended+)))))
 
 (defun set-toplevel-fullscreen (toplevel width height)
   "Configure TOPLEVEL fullscreen at WIDTH x HEIGHT, remembering what to restore.
@@ -1100,6 +1137,27 @@ having a state change."
                       :width (max 0 width)
                       :height (max 0 height)
                       :states (toplevel-state-array toplevel)))))
+
+(defun set-toplevel-suspended (toplevel suspended)
+  "Record whether TOPLEVEL's repaint is suspended and configure it when it maps.
+
+SUSPENDED true means the compositor has hidden or occluded the window and asks the
+client to stop drawing; NIL asks it to keep drawing.  The state is recomputed into
+every configure, and a mapped client whose xdg_surface is version 6 or newer is
+configured at once so it learns the change.  Older clients cannot see the state
+value, so their state is recorded without a configure.  Returns TOPLEVEL."
+  (let* ((shell (xdg-toplevel-shell-surface toplevel))
+         (wanted (and suspended t)))
+    (when (and shell (shell-alive-p shell))
+      (unless (eq wanted (xdg-toplevel-suspended-p toplevel))
+        (setf (xdg-toplevel-suspended-p toplevel) wanted)
+        (when (and (>= (resource-version shell) 6)
+                   (xdg-surface-mapped-p shell))
+          (multiple-value-bind (width height) (toplevel-wanted-size toplevel)
+            (send-configure shell
+                            :width width :height height
+                            :states (toplevel-state-array toplevel))))))
+    (xdg-toplevel-suspended-p toplevel)))
 
 (defun set-toplevel-minimized (toplevel)
   "Record TOPLEVEL as minimized and tell every taskbar; returns true when it changed.
@@ -1419,6 +1477,33 @@ cannot be honored, so it is refused."
                     (resource-id popup) serial (not (null seat)))
        (dismiss-popup popup :reason :grab-refused)
        nil))))
+
+(defmethod xdg-popup.reposition ((popup xdg-popup) positioner token)
+  "Reposition POPUP from POSITIONER and send repositioned, configure and commit.
+
+A complete positioner replaces the popup's copied rule, and the compositor computes
+the new placement from the current constraint box.  The repositioned event precedes
+the configure pair, which is the order a version-3 client expects.  Signals
+invalid_positioner when the positioner lacks a size or anchor rectangle."
+  (let ((shell (xdg-popup-shell-surface popup)))
+    (when (and shell (shell-alive-p shell))
+      (unless (positioner-complete-p positioner)
+        (let ((wm-base (xdg-surface-wm-base shell)))
+          (protocol-error (resource-client popup)
+                          (if wm-base (resource-id wm-base) (resource-id popup))
+                          +xdg-wm-base-error-invalid-positioner+
+                          "the reposition positioner has no size, or no anchor rectangle")))
+      (setf (xdg-popup-rule popup) (positioner-rule positioner))
+      (let* ((surface (xdg-surface-surface shell))
+             (parent (or (xdg-popup-parent popup)
+                         (xdg-popup-layer-parent popup))))
+        (when parent
+          (multiple-value-bind (x y width height)
+              (place-popup (xdg-popup-rule popup)
+                           (and surface (popup-constraint-box surface popup)))
+            (xdg-popup.repositioned popup token)
+            (send-popup-configure popup x y width height))))))
+  nil)
 
 (defun dismiss-popup (popup &key (reason :dismissed))
   "Take POPUP off the screen and tell its client with xdg_popup.popup_done.

@@ -41,7 +41,7 @@ decomposition is the part worth copying.
 | `cf.types.compositor`, `.surface`, `.region` | `wlr_compositor`, `wlr_surface` | 2 | core protocol objects + surface state machine; advertised at version 4, so `damage_buffer` is converted at commit and a buffer a surface still shows outlives its resource (D178) |
 | `cf.types.output` | `wlr_output` protocol side | 2 | `wl_output`, `zxdg_output_v1` |
 | `cf.types.seat`, `.cursor` | `wlr_seat`, `wlr_cursor` | 3 | focus, capabilities, pointer/keyboard/touch, cursor; touch injection and libinput translation in `src/touch.lisp` (D281) |
-| `cf.types.xdg-shell` | `wlr_xdg_shell` | 3 | policy over the v1 state machine in `cl-wayland-server`; popups and positioners in 3f (D44); the global is advertised at v2, whose only addition is the tiled state values xwayland-satellite requires (D262) |
+| `cf.types.xdg-shell` | `wlr_xdg_shell` | 3 | policy over the v1 state machine in `cl-wayland-server`; popups and positioners in 3f (D44); the global is advertised at v6 for tiled, suspended, popup reposition, capabilities and wm_capabilities (D262, D332) |
 | `cf.types.subcompositor` | `wlr_subcompositor` | 3 | the state machine and commit rule are `cl-wayland-server/src/subcompositor.lisp` (D177); the scene gathers a surface's sub-surfaces around its node every frame, so a window's place stays the compositor's |
 | `cf.types.layer-shell` | `wlr_layer_shell_v1` | 6 | panels, notifications, exclusive zones; the state machine is `cl-wayland-server/src/layer-shell.lisp`, the placement policy `cf.compositor`'s `src/layer-shell.lisp`, with the two policy seams a compositor answers -- `effective-layer`, `effective-exclusive-zone` and `layer-surface-hidden-p` (D180, D189) |
 | `cf.types.data-device` | `wlr_data_device_manager` | 6 | the v3 protocol (selection + DnD) lives in `cl-wayland-server/src/data-device.lisp` and is published by the compositor (D64); primary selection and data-control are beside it in `primary-selection.lisp` and `data-control.lisp` (D165), sharing one source interface; the drag icon surface is recorded and not drawn (D64) |
@@ -918,7 +918,10 @@ and framework seam landed with D281.*
   when the keyboard-focused window answers a rectangle and the pointer is already inside
   it, `cf:inject-pointer-motion` clamps the cursor into that rectangle after any client
   confine constraint; a grab, an active locked pointer and a locked session suspend it,
-  and rattoon's method answers the frame's outer rectangle (D326).
+  and rattoon's method answers the frame's outer rectangle (D326).  `cf:inject-pointer-axis`
+  applies `cf:window-surface-touchpad-scroll-factor` to a touchpad scroll delivered to the
+  pointer-focused surface; rattoon's method resolves the `:touchpad-scroll-factor` rule live
+  for the window behind a popup or sub-surface too (D331).
   `wp_relative_pointer_v1` shares its pointer's
   focus: `cf:inject-pointer-motion` passes the device's own deltas (`:dx`/`:dy` and the
   unaccelerated pair, which libinput reads from
@@ -1029,7 +1032,7 @@ and framework seam landed with D281.*
 These are the modules where "looks done" and "correct" diverge most, so the contracts are
 written down and tested:
 
-**xdg-shell** — *v1 requests implemented in phase 3, in `cl-wayland-server/src/xdg-shell.lisp`, with the global advertised at version 2 (D262).* The
+**xdg-shell** — *v1 requests implemented in phase 3, in `cl-wayland-server/src/xdg-shell.lisp`, with the global advertised at version 6 (D262, D332).* The
 protocol state machine lives with the protocol, next to `wl_surface` and `wl_shm`, because it is
 wire semantics and every compositor built on the server needs it; `cf.types.xdg-shell` is the
 part still to come, and it will hold *policy* (map/unmap events, layout, activation) as a
@@ -1060,8 +1063,20 @@ subclass that specialises the same hooks. What is implemented:
   `toplevel-minimize-requested`) and the protocol layer sends the configure those hooks name
   with `set-toplevel-fullscreen`, `set-toplevel-maximized` or, for minimize, records the state
   that a taskbar reads.  A compositor with no layout answers the default, which logs and does
-  nothing.  `close-toplevel` and `set-toplevel-activated` are the remaining hooks a window
+  nothing.  `set-toplevel-suspended` records whether the client's repaint is suspended and,
+  for a mapped xdg_surface at version 6 or newer, configures at the wanted size with the
+  complete state array; older clients record the bit and see their state array unchanged
+  (D332).  `close-toplevel` and `set-toplevel-activated` are the remaining hooks a window
   manager calls.
+- **`:windowed-fullscreen` policy**: `window-surface-windowed-fullscreen-p` is consulted
+  when a client requests fullscreen.  The default NIL takes the ordinary real-fullscreen
+  path (`enter-toplevel-fullscreen`).  A true answer enters windowed fullscreen
+  (`surface-windowed-fullscreen-p` recorded on the surface): the client receives
+  fullscreen state at its current configure size while its node, slot and chrome stay
+  ordinary, and `toplevel-fullscreen-ended` clears the recorded mode.  A repeated request
+  keeps an active windowed or real mode, and an already real-fullscreen window is never
+  turned windowed.  Rattoon's policy resolves the `:windowed-fullscreen` rule live at
+  request time (D330).
 - Titles, app ids, parents and min/max size hints are stored and validated (`invalid_size`,
   `invalid_parent`, `invalid_resize_edge`), so a rule engine or taskbar has something true to
   read.
@@ -1086,15 +1101,18 @@ subclass that specialises the same hooks. What is implemented:
   compositor that draws frames uses it to lay them out again. The mode in force is kept on
   the toplevel next to the requested one, so the drawing side follows the answer rather than
   the request.
-- **Popups and positioners** are implemented at version 1; the global advertises version 2
-  for the tiled state values only, with no newer request supported. `get_popup` copies the positioner's rules (so the client may reuse or destroy the
-  positioner at once), refuses an incomplete one (`invalid_positioner`), a parent with no role
-  or the popup's own surface (`invalid_popup_parent`), and a second role
-  (`already_constructed`). The placement arithmetic is pure (`positioner-place`): anchor point,
-  gravity, then the constraint adjustment in the order the spec fixes — flip (kept only if the
-  flipped position is inside), slide, resize — against a box the *compositor* supplies
-  (`popup-constraint-box`, expressed in the parent's window-geometry space, because that is the
-  space `xdg_popup.configure`'s x and y are in). A v1 popup is configured once.
+- **Popups and positioners** are implemented through the advertised version 6: `get_popup`
+  copies the positioner's rules (so the client may reuse or destroy the positioner at once),
+  refuses an incomplete one (`invalid_positioner`), a parent with no role or the popup's own
+  surface (`invalid_popup_parent`), and a second role (`already_constructed`).  Version-3
+  `set_reactive`, `set_parent_size` and `set_parent_configure` are accepted, and
+  `xdg_popup.reposition` replaces the copied rule and sends `repositioned`, `configure` and
+  `xdg_surface.configure` in that order.  The placement arithmetic is pure (`positioner-place`):
+  anchor point, gravity, then the constraint adjustment in the order the spec fixes — flip
+  (kept only if the flipped position is inside), slide, resize — against a box the *compositor*
+  supplies (`popup-constraint-box`, expressed in the parent's window-geometry space, because
+  that is the space `xdg_popup.configure`'s x and y are in).  A v1 popup is configured once;
+  a later reposition reconfigures it from the new positioner (D332).
 - **Popup stacking and lifetime**: creation order is stacking order (`xdg-toplevel-popups`),
   which is what makes "the client may only destroy the topmost popup"
   (`not_the_topmost_popup`) answerable. A popup that is taken off the screen gets
@@ -1106,11 +1124,12 @@ subclass that specialises the same hooks. What is implemented:
   the release of a press it was not sent. Escape dismisses (the keyboard half of the dialog in
   `xdg_popup.grab`), and a grab is refused — and therefore the popup dismissed — when its serial
   is not one this display issued.
-- **Not yet**: `reposition` and reactive positioning (v3+, so the request is refused and the
-  version ceiling remains 2), decoration negotiation, configure bounds and `wm_capabilities`
-  (v4/v5).  A popup whose parent
-  is supplied by another protocol is supported for the layer shell: `zwlr_layer_surface_v1.get_popup`
-  adopts it and `popup-parent-surface` gives placement the layer surface's wl_surface.
+- **Not yet**: `configure_bounds` (v4, optional) and the v7 constrained state values; the
+  global stops at version 6.  Version-5 `wm_capabilities` is sent once before a toplevel's
+  first configure with window-menu, maximize, fullscreen and minimize.  A popup whose parent
+  is supplied by another protocol is supported for the layer shell:
+  `zwlr_layer_surface_v1.get_popup` adopts it and `popup-parent-surface` gives placement the
+  layer surface's wl_surface.
 - `move`/`resize` requests start grabs only if the serial is valid and the surface has focus.
 
 **layer-shell**: anchors, margins, exclusive zones (reserve space before placing content),
@@ -1156,6 +1175,21 @@ flag live (D327).  Presentation tearing goes through
 `wp_tearing_control_v1` hint): `render-output-frame` asks it for every drawn surface,
 so rattoon's method lets a focused window's `:tearing` rule request `:async` or veto it
 with `:vsync` while the output's `:tearing` gate still has the final say (D328).
+Fullscreen requests go through `window-surface-windowed-fullscreen-p` (default NIL):
+a true answer configures the client fullscreen at its ordinary size and records
+`surface-windowed-fullscreen-p` without moving the window, while the placement
+`:fullscreen` path calls `enter-toplevel-fullscreen` for real fullscreen (D330).
+Touchpad scroll delivery goes through `window-surface-touchpad-scroll-factor` (default
+1.0): `inject-pointer-axis` multiplies a `:finger`/`:scroll-finger` value by the
+pointer-focused surface's answer before `send-pointer-axis`, leaving wheels,
+continuous sources and compositor-consumed scroll bindings alone (D331).
+`window-surface-background-render-p` (default NIL) drives the xdg-shell v6 suspended
+state: `render-output-frame` computes visible surfaces with
+`scene-visible-surfaces`, `sync-window-suspensions` configures every hidden or covered
+mapped toplevel suspended unless the policy keeps it running, and hidden
+background-render windows are added to the frame's release/present list so their frame
+callbacks keep firing; a locked or blanked session and a disabled output leave windows
+unsuspended (D332).
 
 **keyboard-shortcuts-inhibit** (D280): the server's
 `cl-wayland-server/src/keyboard-shortcuts-inhibit.lisp` implements

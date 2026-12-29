@@ -2453,6 +2453,24 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
                                (draw-item-width item) (draw-item-height item)
                                :progress (draw-item-effect-progress item)))))))
 
+(defun scene-visible-surfaces (scene items)
+  "Return the surfaces with at least one draw item that is not fully clipped.
+
+ITEMS is a draw list and SCENE the scene its clip arithmetic reads.  A surface whose
+node is hidden, outside the output or completely covered by opaque items has no item
+with a non-empty clip, which is what a compositor asks to suspend a hidden or occluded
+window; a partially visible surface counts as visible (D332)."
+  (let ((clips (scene-clip-regions scene items nil))
+        (surfaces '()))
+    (loop for item in items
+          for clip in clips
+          do (when (and (eq :buffer (draw-item-kind item))
+                        (not (eq clip :empty)))
+               (let ((surface (draw-item-surface item)))
+                 (when (and surface (not (member surface surfaces :test #'eq)))
+                   (push surface surfaces)))))
+    surfaces))
+
 (defun scene-render-items (scene target &key (items nil items-supplied-p) damage blank)
   "Draw ITEMS onto TARGET; return the surfaces to release and present.
 

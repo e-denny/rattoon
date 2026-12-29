@@ -744,6 +744,15 @@ of an unnoticed mistake."))
    (restore-size :initform nil :accessor xdg-toplevel-restore-size)
    (activated-p :initform nil :accessor xdg-toplevel-activated-p)
    (minimized-p :initform nil :accessor xdg-toplevel-minimized-p)
+   ;; Whether the compositor told the client its repaint is suspended (xdg-shell
+   ;; v6): a hidden, occluded or otherwise off-screen window that the session is not
+   ;; keeping running for its own policy.  Omitted from the configure state array
+   ;; for a client bound below version 6.
+   (suspended-p :initform nil :accessor xdg-toplevel-suspended-p)
+   ;; True once the version-5 wm_capabilities event has been sent before the first
+   ;; configure; the protocol allows it once per toplevel.
+   (wm-capabilities-sent-p :initform nil
+                           :accessor xdg-toplevel-wm-capabilities-sent-p)
    ;; The last configure, for tests and for the REPL.
    (configure-count :initform 0 :accessor xdg-toplevel-configure-count)
    (configure-width :initform 0 :accessor xdg-toplevel-configure-width)
@@ -790,7 +799,14 @@ where its buffer offset puts it, which is a known limit of this server."))
    (anchor :initform 0 :accessor xdg-positioner-anchor)
    (gravity :initform 0 :accessor xdg-positioner-gravity)
    (constraint-adjustment :initform 0 :accessor xdg-positioner-constraint-adjustment)
-   (offset :initform '(0 0) :accessor xdg-positioner-offset))
+   (offset :initform '(0 0) :accessor xdg-positioner-offset)
+   ;; Version-3 reactive positioning state.  The placement arithmetic here uses one
+   ;; positionator snapshot per request, so these are accepted and remembered for a
+   ;; client that reconstructs its rule; the server does not recompute popup
+   ;; positions behind the client's back.
+   (reactive-p :initform nil :accessor xdg-positioner-reactive-p)
+   (parent-size :initform nil :accessor xdg-positioner-parent-size)
+   (parent-configure :initform nil :accessor xdg-positioner-parent-configure))
   (:documentation
    "xdg_positioner: the rules for placing one child surface, and nothing else.
 

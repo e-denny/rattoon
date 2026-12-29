@@ -710,7 +710,8 @@ alias; the output records `cf:output-adaptive-sync-p` and the VT backend program
 connector's `VRR_ENABLED` property, remembering the request across a VT switch.  `:fullscreen`
 evaluates against the groups the output is showing and `:fullscreen-any` against every group
 on it, updated on config apply, window map/close, focus, fullscreen entry/exit and workspace
-switches.  A focused window's matching `:vrr` rule overrides that output policy while the
+switches.  A windowed-fullscreen window keeps its ordinary slot and does not trigger the
+output's `:fullscreen` policy (D330).  A focused window's matching `:vrr` rule overrides that output policy while the
 window has keyboard focus: `:always` forces adaptive sync on, `:disabled` turns it off, and
 `:fullscreen` follows the focused window's own fullscreen state rather than the output's
 shown groups.  An unconfigured output restores its previous adaptive-sync request when the
@@ -956,6 +957,9 @@ which keeps them distinct from the placement keys of the same names (`:output`,
 (add-window-rule :app-id "steam_app_123" :confine-pointer t)
 (add-window-rule :app-id "steam_app_123" :vrr :always :tearing t)
 (add-window-rule :title "Picture-in-Picture" :focus-on-activate nil)
+(add-window-rule :app-id "firefox" :windowed-fullscreen t)
+(add-window-rule :app-id "org.pwmt.zathura" :touchpad-scroll-factor 2)
+(add-window-rule :app-id "obs" :background-render t)
 ```
 
 A string matcher compares the value exactly, case-insensitively for `:app-id`, `:title`
@@ -1098,19 +1102,43 @@ as `SET-DECORATION`.  The top-level appearance keys sit beside `:opacity`:
   the window.  `:always` requests adaptive sync and `:disabled` turns it off; `:fullscreen`
   follows that window's own fullscreen state, not the output's shown groups, so an
   unfocused or non-fullscreen focused window with `:fullscreen` turns adaptive sync off
-  even when the output's policy is `:always`.  The rule resolves live; an output whose
-  configuration names no `:vrr` policy has its previous adaptive-sync request restored
-  when focus leaves or a reload drops the rule, while a configured output recomputes its
-  own policy.  The string spellings are accepted and `:fullscreen-any` is not a rule
-  policy (D329).
+  even when the output's policy is `:always`.  A windowed fullscreen window keeps its
+  ordinary slot and does not count as fullscreen here (D330).  The rule resolves live; an
+  output whose configuration names no `:vrr` policy has its previous adaptive-sync request
+  restored when focus leaves or a reload drops the rule, while a configured output
+  recomputes its own policy.  The string spellings are accepted and `:fullscreen-any` is
+  not a rule policy (D329).
+- `:windowed-fullscreen` (`t`/`nil`, default `nil`) makes a matching window's client
+  fullscreen request -- including one made while opening -- receive fullscreen state
+  while the window keeps its ordinary slot, size, position, border and chrome, so panels
+  and neighbours stay visible.  The policy is resolved when the request arrives, so a
+  selector change or reload affects the next request and leaves an active mode alone;
+  leaving fullscreen from the client clears the mode.  The compositor's placement
+  `:fullscreen t` and an already real-fullscreen window still select real fullscreen, and
+  a repeated request keeps an active windowed or real mode as it is (D330).  Rattoon has
+  no manual windowed-fullscreen toggle action.
+- `:touchpad-scroll-factor` (0.1 to 10, default unset) multiplies touchpad scroll events
+  delivered to the matching window, including a popup or sub-surface resolved through
+  its parent chain; mouse wheels and continuous scrolling sources are unaffected, and the
+  factor resolves live on each event.  Umbriel also multiplies this with a session
+  `input.touchpad.scroll_factor`; rattoon has no session setter yet, so this is the whole
+  multiplier until Phase 5.2 (D331).
+- `:background-render` (`t`/`nil`, default `nil`) keeps a matching window drawing while it
+  is hidden on another workspace, behind a hidden tab, in a hidden scratchpad, scrolled
+  out of view or fully covered by an opaque window.  Normally such a window is configured
+  with the xdg-shell v6 `suspended` state and may stop drawing; with `t` it is not
+  suspended and the compositor keeps releasing its buffers and firing its frame callbacks
+  while it stays hidden.  A locked or blanked session and a powered-off output leave
+  windows unsuspended, and the rule resolves live on the next frame (D332).
 
 `:backdrop-effect`, `:border-effect`, `:window-effect` and
 `:border-effect-unfocused` are still refused by name until rattoon has a shader-effect
-subsystem to name.  The remaining behaviour keys in Phase 4.4 (`:background-render`,
-`:windowed-fullscreen`, `:touchpad-scroll-factor` and `:hdr`)
-remain unimplemented; `:block-capture` is implemented in D323,
-`:allow-shortcuts-inhibit` in D325, `:confine-pointer` in D326,
-`:focus-on-activate` in D327, `:tearing` in D328 and `:vrr` in D329.
+subsystem to name, and `:hdr` is refused by name until rattoon has an HDR output policy
+and colour subsystem (Phase 9).  Phase 4.4's other behaviour keys are implemented:
+`:block-capture` in D323, `:allow-shortcuts-inhibit` in D325,
+`:confine-pointer` in D326, `:focus-on-activate` in D327, `:tearing` in D328,
+`:vrr` in D329, `:windowed-fullscreen` in D330, `:touchpad-scroll-factor` in D331 and
+`:background-render` in D332.
 
 `:region` sends the window to a named side of a split even when another region has the
 keyboard, and `:output` sends it to another screen -- the region name is then looked up

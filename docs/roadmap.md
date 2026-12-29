@@ -253,15 +253,15 @@ compositor is open below.
       (serial bookkeeping, `invalid_serial`, `unconfigured_buffer`, `already_constructed`,
       `defunct_role_object`)
 - [x] `xdg_toplevel` configure size/states, title, app_id, min/max, close
-      (`configure_bounds`/`wm_capabilities` wait for a higher version; the global is v2,
-      whose only addition is the tiled state values, D262)
+      (`wm_capabilities` at v5 and suspended state at v6; the global is v6, D332; the
+      optional configure_bounds event is still unsent)
 - [x] `move`/`resize` requests with serial validation, and grabs behind them (phase 3d, D33)
 - [x] `set_activated` driving a configure with the `activated` state (focus and click-to-focus
       call `set-toplevel-activated`, and the gate asserts the state array either way)
 - [x] `xdg_popup` + `xdg_positioner` at v1 (phase 3f, D44): placement by the positioner's
       rules against a compositor-supplied box, `popup_done`, topmost-popup ordering, and an
-      explicit grab dismissed by a click outside or by Escape. `reposition`/reactive positioning
-      and v3+ wait for a version bump (phase 6)
+      explicit grab dismissed by a click outside or by Escape. Version-3 reactive positioning
+      and `xdg_popup.reposition` landed with the v6 bump (D332)
 - [x] `cf.types.xdg-shell`: map/unmap events, layout placement, activation policy
       (the policy lives in `cf.compositor`'s hooks rather than a separate
       module: `on-new-toplevel`, `on-surface-commit`, `on-surface-pruned`,
@@ -1077,8 +1077,8 @@ Session
       setter controls it, children get `DISPLAY` (also published with `WAYLAND_DISPLAY`),
       a crashed satellite is restarted with backoff, and stopping or disabling releases the
       socket and lock.  `xdg_wm_base` is advertised at version 2, the minimum the satellite
-      binds; `scripts/xwayland-gate.sh` exercises the real satellite and `xprop` on demand,
-      after a crash and through teardown (16 checks).
+      binds (the global is v6 since D332); `scripts/xwayland-gate.sh` exercises the real
+      satellite and `xprop` on demand, after a crash and through teardown (16 checks).
 - [x] pointer constraints (`pointer-constraints-unstable-v1`) and relative pointer
       (`relative-pointer-unstable-v1`) (D266, D267).
       `zwp_pointer_constraints_v1` version 1 adds `zwp_locked_pointer_v1` and

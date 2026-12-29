@@ -1415,6 +1415,60 @@
         (ok (search "vrr" (rattoon:config-error-detail condition))
             "the refusal names :vrr")))))
 
+(deftest window-rule-windowed-fullscreen-validates
+  (with-compositor (compositor)
+    (load-text compositor
+               "(add-window-rule :app-id \"browser\" :windowed-fullscreen t)
+(add-window-rule :app-id \"video\" :windowed-fullscreen nil)")
+    (let ((rules (rattoon:compositor-rules compositor)))
+      (ok (eq t (getf (first rules) :windowed-fullscreen))
+          ":windowed-fullscreen t is stored as a boolean")
+      (ok (and (member :windowed-fullscreen (second rules))
+               (null (getf (second rules) :windowed-fullscreen)))
+          "an explicit :windowed-fullscreen nil is kept and distinguishable from absent"))))
+
+(deftest window-rule-touchpad-scroll-factor-validates
+  (with-compositor (compositor)
+    (load-text compositor
+               "(add-window-rule :app-id \"zathura\" :touchpad-scroll-factor 2.0)
+(add-window-rule :app-id \"slow\" :touchpad-scroll-factor 0.1)
+(add-window-rule :app-id \"plain\")")
+    (let ((rules (rattoon:compositor-rules compositor)))
+      (ok (< (abs (- 2.0d0 (getf (first rules) :touchpad-scroll-factor))) 1d-6)
+          ":touchpad-scroll-factor is stored as a number")
+      (ok (< (abs (- 0.1d0 (getf (second rules) :touchpad-scroll-factor))) 1d-6)
+          "the lower bound is accepted")
+      (ok (not (member :touchpad-scroll-factor (third rules)))
+          "an omitted factor stays absent"))
+    (dolist (text '("(add-window-rule :app-id \"demo\" :touchpad-scroll-factor 0.05)"
+                    "(add-window-rule :app-id \"demo\" :touchpad-scroll-factor 10.5)"
+                    "(add-window-rule :app-id \"demo\" :touchpad-scroll-factor nil)"))
+      (let ((condition (load-fails compositor text)))
+        (ok condition
+            (format nil "~S is refused at load" text))
+        (ok (search "touchpad-scroll-factor" (rattoon:config-error-detail condition))
+            "the refusal names :touchpad-scroll-factor")))))
+
+(deftest window-rule-background-render-validates
+  (with-compositor (compositor)
+    (load-text compositor
+               "(add-window-rule :app-id \"obs\" :background-render t)
+(add-window-rule :app-id \"plain\" :background-render nil)")
+    (let ((rules (rattoon:compositor-rules compositor)))
+      (ok (eq t (getf (first rules) :background-render))
+          ":background-render t is stored as a boolean")
+      (ok (and (member :background-render (second rules))
+               (null (getf (second rules) :background-render)))
+          "an explicit :background-render nil is kept and distinguishable from absent"))))
+
+(deftest window-rule-hdr-is-refused-by-name
+  (with-compositor (compositor)
+    (let ((condition (load-fails
+                      compositor "(add-window-rule :app-id \"game\" :hdr :on)")))
+      (ok condition ":hdr is refused at load")
+      (ok (search "hdr" (rattoon:config-error-detail condition))
+          "the refusal names :hdr"))))
+
 (deftest layer-rules-are-kept
   (with-compositor (compositor)
     (load-text compositor

@@ -177,11 +177,17 @@ reaching the wire."
 (defmethod xdg-toplevel.close ((toplevel xdg-toplevel))
   (send-event toplevel +xdg-toplevel-close+))
 
+(defmethod xdg-toplevel.wm-capabilities ((toplevel xdg-toplevel) capabilities)
+  (send-event toplevel +xdg-toplevel-wm-capabilities+ capabilities))
+
 (defmethod xdg-popup.configure ((popup xdg-popup) x y width height)
   (send-event popup +xdg-popup-configure+ x y width height))
 
 (defmethod xdg-popup.popup-done ((popup xdg-popup))
   (send-event popup +xdg-popup-popup-done+))
+
+(defmethod xdg-popup.repositioned ((popup xdg-popup) token)
+  (send-event popup +xdg-popup-repositioned+ token))
 
 (defmethod xdg-wm-base.ping ((wm-base xdg-wm-base) serial)
   (send-event wm-base +xdg-wm-base-ping+ serial))

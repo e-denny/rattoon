@@ -780,6 +780,7 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:scene-render
    #:scene-render-items
    #:scene-draw-list
+   #:scene-visible-surfaces
    #:scene-capture-excluded-p
    #:collect-draw-items
    #:scene-background-region
@@ -2001,7 +2002,12 @@ have reported.")
    #:window-surface-allow-shortcuts-inhibit-p
    #:window-surface-confinement-rect
    #:window-surface-focus-on-activate-p
+   #:window-surface-windowed-fullscreen-p
+   #:window-surface-background-render-p
+   #:window-surface-touchpad-scroll-factor
    #:window-surface-presentation-hint
+   #:surface-windowed-fullscreen-p
+   #:enter-toplevel-fullscreen
    #:surface-capture-nodes
    #:usable-area-changed
    #:compositor-usable-area
@@ -2550,7 +2556,13 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:window-surface-allow-shortcuts-inhibit-p
                 #:window-surface-confinement-rect
                 #:window-surface-focus-on-activate-p
+                #:window-surface-windowed-fullscreen-p
+                #:window-surface-background-render-p
+   #:window-surface-background-render-p
+                #:window-surface-touchpad-scroll-factor
                 #:window-surface-presentation-hint
+                #:surface-windowed-fullscreen-p
+                #:enter-toplevel-fullscreen
                 #:surface-capture-nodes
                 #:usable-area-changed
                 #:compositor-usable-area
@@ -2917,7 +2929,12 @@ defines it.")
    #:window-surface-allow-shortcuts-inhibit-p
    #:window-surface-confinement-rect
    #:window-surface-focus-on-activate-p
+   #:window-surface-windowed-fullscreen-p
+   #:window-surface-background-render-p
+   #:window-surface-touchpad-scroll-factor
    #:window-surface-presentation-hint
+   #:surface-windowed-fullscreen-p
+   #:enter-toplevel-fullscreen
    #:surface-capture-nodes
    #:usable-area-changed
    #:compositor-usable-area

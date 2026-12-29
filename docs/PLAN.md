@@ -299,7 +299,8 @@ grabs —, 3e — the client library and the nested backend —, the exit slice,
 3f — `xdg_popup` + `xdg_positioner` — met; a nested window on a foreign compositor is what is
 left of the phase):**
 `xdg-shell` requests at v1 are implemented in `cl-wayland-server/src/xdg-shell.lisp`, with
-the global advertised at v2 for the tiled state values `xwayland-satellite` needs (D262):
+the global advertised at v6 for the tiled, suspended, reposition and capabilities support
+(D262, D332):
 `xdg_wm_base`
 (ping/pong, `defunct_surfaces`), `xdg_surface` (initial configure after the first commit,
 serial bookkeeping, `ack_configure`, `invalid_serial`, `defunct_role_object`,

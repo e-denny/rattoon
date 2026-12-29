@@ -547,11 +547,18 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; keyboard focus (nil vetoes the client's async request; omitted follows the
 ;;; client, and the output's :tearing gate still applies), and :vrr :disabled,
 ;;; :always or :fullscreen overrides the output's VRR policy while the window has
-;;; keyboard focus (:fullscreen follows the window's own fullscreen state).  :decoration carries
+;;; keyboard focus (:fullscreen follows the window's own fullscreen state).
+;;; :windowed-fullscreen t keeps a client's fullscreen request inside the window's
+;;; ordinary slot, size and chrome (the client sees fullscreen state; a placement
+;;; :fullscreen still selects real fullscreen); :touchpad-scroll-factor (0.1..10)
+;;; multiplies touchpad scroll speed for the window (mouse wheels are unaffected);
+;;; :background-render t keeps a hidden or covered window drawing instead of telling
+;;; it its repaint is suspended.  :decoration carries
 ;;; the rest of
 ;;; the chrome (outer border, shadow, radius, title bar).  The shader-effect keys
 ;;; (:backdrop-effect, :border-effect, :window-effect, :border-effect-unfocused) are
-;;; still refused by name until an effects subsystem exists.
+;;; still refused by name until an effects subsystem exists, and :hdr is refused
+;;; until rattoon has an HDR output policy.
 ;;; A toolkit window that draws its own header bar and never negotiates
 ;;; zxdg_decoration_manager_v1 -- GTK does not -- shows that bar *and* this file's bar.
 ;;; :bar :never gives it the frame's border alone, so the window wears one title bar.
@@ -574,6 +581,9 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (add-window-rule :app-id "game" :allow-shortcuts-inhibit nil)
 ;; (add-window-rule :app-id "steam_app_123" :confine-pointer t :tearing t)
 ;; (add-window-rule :app-id "steam_app_123" :vrr :always :tearing t)
+;; (add-window-rule :app-id "firefox" :windowed-fullscreen t)
+;; (add-window-rule :app-id "org.pwmt.zathura" :touchpad-scroll-factor 2)
+;; (add-window-rule :app-id "obs" :background-render t)
 ;; (add-window-rule :title "Picture-in-Picture" :focus-on-activate nil)
 ;; (add-window-rule :app-id "pin" :pinned t :size '(480 320))
 ;; (add-window-rule :match '(:is-pinned t) :opacity 0.95)

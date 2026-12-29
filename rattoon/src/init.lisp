@@ -483,6 +483,9 @@ bookkeeping.  A check passes NIL and removes the hooks it installed when it retu
           ;; A focused window's :VRR rule may have been added or replaced by this file;
           ;; re-evaluating here also restores an output whose rule went away (D329).
           (rattoon::refresh-output-vrr-policy compositor)
+          ;; A reload may have added or dropped a :BACKGROUND-RENDER rule; ask for a
+          ;; frame so the suspended state is reconciled (D332).
+          (cf:request-frame compositor)
           compositor)
       (config-error (condition)
         (ignore-errors (clear-extension *extension-context*))

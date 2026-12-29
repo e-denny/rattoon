@@ -992,16 +992,21 @@ answered :SERVER-SIDE, and not merely for one that has no preference."
          (eq (srv:xdg-toplevel-decoration-mode-in-force toplevel) :server-side))))
 
 (defun client-fullscreen-p (client)
-  "True when CLIENT's xdg_toplevel has been configured fullscreen.
+  "True when CLIENT's xdg_toplevel is in real fullscreen.
 
 A client with no surface or no toplevel role answers NIL, so an empty frame or a
-non-toplevel surface is never fullscreen.  The answer is the protocol state the
-compositor set, not a client request that was refused."
+non-toplevel surface is never fullscreen.  A windowed fullscreen keeps the client's
+fullscreen state and ordinary slot, size and chrome, so the compositor's layout,
+decoration, smart-hide and focused-window policies treat it as an ordinary window
+(D330).  The answer is the protocol state the compositor set, not a client request
+that was refused."
   (let* ((shell (and (typep client 'srv:surface)
                      (srv:surface-shell-surface client)))
          (toplevel (and shell (srv:xdg-surface-role shell))))
     (and (typep toplevel 'srv:xdg-toplevel)
-         (srv:xdg-toplevel-fullscreen-p toplevel))))
+         (srv:xdg-toplevel-fullscreen-p toplevel)
+         (not (and (typep client 'cf:cf-surface)
+                   (cf:surface-windowed-fullscreen-p client))))))
 
 (defun frame-fullscreen-p (frame)
   "True when FRAME's shown client is fullscreen."

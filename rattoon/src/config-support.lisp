@@ -753,7 +753,8 @@ the order written; an unknown key or value is refused by name."
     :scrolling-column :scrolling-column-order :column-display
     :blur :blur-popups :blur-client-requests :blur-ignore-alpha :blur-optimized
     :dim-behind :block-capture :allow-shortcuts-inhibit :confine-pointer
-    :focus-on-activate :tearing :vrr
+    :focus-on-activate :tearing :vrr :windowed-fullscreen :touchpad-scroll-factor
+    :background-render
     :backdrop-effect :border-effect :window-effect :border-effect-unfocused)
   "The placement, live and appearance keys a window rule accepts outside :MATCH.")
 
@@ -956,13 +957,19 @@ booleans; the caller splits layout options away first."
                ((:reapply :float :fullscreen :maximize :maximize-to-edges :focused
                  :pinned :attach-to-parent :blur :blur-popups :blur-client-requests
                  :blur-optimized :block-capture :allow-shortcuts-inhibit
-                 :confine-pointer :focus-on-activate :tearing)
+                 :confine-pointer :focus-on-activate :tearing :windowed-fullscreen
+                 :background-render)
                 (setf (getf rule key) (and value t)))
                (:blur-ignore-alpha
                 (unless (and (realp value) (<= 0 value 1))
                   (error ":blur-ignore-alpha must be a number from 0 to 1, not ~S"
                          value))
                 (setf (getf rule :blur-ignore-alpha) (float value 1d0)))
+               (:touchpad-scroll-factor
+                (unless (and (realp value) (<= 0.1 value 10))
+                  (error ":touchpad-scroll-factor must be a number from 0.1 to 10, not ~S"
+                         value))
+                (setf (getf rule :touchpad-scroll-factor) (float value 1d0)))
                (:vrr
                 (let ((parsed (parse-vrr-policy-value value)))
                   (unless (member parsed '(:disabled :always :fullscreen))
@@ -973,6 +980,8 @@ booleans; the caller splits layout options away first."
                  :border-effect-unfocused)
                 (error "~S is not supported yet: rattoon has no border, window or backdrop shader effects"
                        key))
+               (:hdr
+                (error ":hdr is not supported yet: rattoon has no HDR output policy (HDR/colour is a Phase 9 subsystem)"))
                (:dim-behind
                 (unless (and (realp value) (<= 0 value 1))
                   (error ":dim-behind must be a number from 0 to 1, not ~S" value))

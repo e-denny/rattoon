@@ -472,8 +472,20 @@ A **Frame** maximized to the output's **Usable area** without struts, layout mar
 _Avoid_: fullscreen, borderless maximize
 
 **Window rule**:
-A first-match rule whose selectors match app id or title (exact, array or `(:regex ...)`), an xdg tag or content type, a parented dialog, startup time, destination output/workspace/layout, or live window state — including pinned and cast-target state — and that assigns a new **Window** to a **Region**, **Group**, **Layout**, **Floating frame**, fractional or pixel size, anchor position, scrolling column/display, pin state or fullscreen/maximize/focus state on an **Output**, or supplies live appearance keys (`:opacity`, `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha`, `:blur-optimized`, `:dim-behind`, `:block-capture`, and the `:decoration` plist) or the live behaviour flags `:allow-shortcuts-inhibit`, `:confine-pointer`, `:focus-on-activate`, `:tearing` and `:vrr` (D325, D326, D327, D328, D329); `:reapply` re-applies its placement keys to existing windows (D319, D320, D321, D323, D325, D326, D327, D328, D329).
+A first-match rule whose selectors match app id or title (exact, array or `(:regex ...)`), an xdg tag or content type, a parented dialog, startup time, destination output/workspace/layout, or live window state — including pinned and cast-target state — and that assigns a new **Window** to a **Region**, **Group**, **Layout**, **Floating frame**, fractional or pixel size, anchor position, scrolling column/display, pin state or fullscreen/maximize/focus state on an **Output**, or supplies live appearance keys (`:opacity`, `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha`, `:blur-optimized`, `:dim-behind`, `:block-capture`, and the `:decoration` plist) or the live behaviour keys `:allow-shortcuts-inhibit`, `:confine-pointer`, `:focus-on-activate`, `:tearing`, `:vrr`, `:windowed-fullscreen`, `:touchpad-scroll-factor` and `:background-render` (D325, D326, D327, D328, D329, D330, D331, D332); `:reapply` re-applies its placement keys to existing windows (D319, D320, D321, D323, D325, D326, D327, D328, D329, D330, D331, D332).  The shader-effect keys and `:hdr` are refused by name until their subsystems exist.
 _Avoid_: placement rule, rule (unqualified)
+
+**Windowed fullscreen**:
+The `:windowed-fullscreen t` **Window rule**: a client's fullscreen request tells the client it is fullscreen at its ordinary size so it draws fullscreen content inside its normal slot, size, border and place in the layout, leaving panels and neighbours visible; a placement `:fullscreen t`, an already real-fullscreen window and leaving/re-requesting fullscreen follow real fullscreen, and a reload changes only future requests (D330).
+_Avoid_: fake fullscreen, maximize
+
+**Touchpad scroll factor**:
+The `:touchpad-scroll-factor` **Window rule** (0.1 to 10.0), a live multiplier on `wl_pointer` axis amounts delivered from a touchpad to the matching window and its popups; mouse wheels and continuous sources are unaffected (D331).
+_Avoid_: scroll speed, wheel factor
+
+**Suspended window**:
+An xdg_toplevel that the compositor has hidden on another workspace or tab, in a scratchpad, scrolled out of view or covered by an opaque window: the xdg-shell v6 `suspended` state is configured so the client may stop drawing.  A `:background-render t` **Window rule** keeps the window unsuspended and keeps its frame callbacks and buffer releases flowing; a locked or blanked session and a powered-off output leave windows unsuspended (D332).
+_Avoid_: minimised (that is a **Group** list), hidden tab
 
 **Layer rule**:
 A first-match rule whose selectors match a **Layer surface**'s namespace (exact, array or `(:regex ...)`), requested layer, output and startup time, and that overrides its **Layer**, whether its **Exclusive zone** counts, whether it smart-hides for fullscreen on an **Output**, dims below it (`:dim-behind`), blurs it and its popups (`:blur`, `:blur-popups`, `:blur-ignore-alpha`, `:blur-optimized`), or leaves it and its descendants out of captures (`:block-capture`) (D322).

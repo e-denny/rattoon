@@ -97,6 +97,17 @@ tests."
 (defmethod xdg:xdg-surface.configure ((shell recording-shell) serial)
   (push serial (recording-shell-configures shell)))
 
+(defmethod xdg:xdg-toplevel.wm-capabilities ((toplevel recording-toplevel) capabilities)
+  (declare (ignore toplevel capabilities))
+  nil)
+
+(defclass recording-callback (srv:callback) ()
+  (:documentation "A wl_callback that records nothing instead of writing to a socket."))
+
+(defmethod srv::wl-callback.done ((callback recording-callback) data)
+  (declare (ignore callback data))
+  nil)
+
 (defun configure-shapes (toplevel)
   "The configures TOPLEVEL recorded, newest first.
 
@@ -109,6 +120,49 @@ protocol carries."
                                        (ash (aref states (+ i 1)) 8)
                                        (ash (aref states (+ i 2)) 16)
                                        (ash (aref states (+ i 3)) 24))))))
+
+(defclass recording-pointer (srv:pointer)
+  ((axes :initform nil :accessor recording-pointer-axes))
+  (:documentation "A wl_pointer that records axis events instead of writing to a socket."))
+
+(defmethod srv::wl-pointer.axis ((pointer recording-pointer) time axis value)
+  (declare (ignore time))
+  (push (list axis value) (recording-pointer-axes pointer)))
+
+(defmethod srv::wl-pointer.axis-source ((pointer recording-pointer) source)
+  (declare (ignore pointer source))
+  nil)
+
+(defmethod srv::wl-pointer.axis-stop ((pointer recording-pointer) time axis)
+  (declare (ignore pointer time axis))
+  nil)
+
+(defmethod srv::wl-pointer.axis-discrete ((pointer recording-pointer) axis discrete)
+  (declare (ignore pointer axis discrete))
+  nil)
+
+(defmethod srv::wl-pointer.frame ((pointer recording-pointer))
+  (declare (ignore pointer))
+  nil)
+
+(defun record-pointer-for (compositor surface)
+  "Point COMPOSITOR's seat at SURFACE and return a pointer that records its axes.
+
+The pointer and its seat binding belong to SURFACE's client and the pointer's
+surface slot names SURFACE, which is the seat's delivery condition in
+SEND-POINTER-AXIS.  No enter or leave is sent, because the recording pointer has no
+socket to write them to."
+  (let* ((seat (cf:compositor-seat compositor))
+         (client (srv:resource-client surface))
+         (binding (make-instance 'srv:seat-resource
+                                 :client client :id 60 :interface nil :version 5))
+         (pointer (make-instance 'recording-pointer
+                                 :client client :id 61 :interface nil :version 5)))
+    (setf (srv:pointer-surface pointer) surface
+          (srv:seat-resource-pointers binding) (list pointer)
+          (srv:seat-bindings seat) (list binding)
+          (srv:seat-pointer-focus seat) surface)
+    pointer))
 
 (defun make-mapped-buffer (width height)
   "A wl_shm buffer whose pool is mapped, so a frame can be drawn from it.
@@ -159,7 +213,7 @@ that reads them back is the renderer's, not this file's."
             (ash (aref octets (+ offset 1)) 8)
             (aref octets offset))))
 
-(defun fake-window (compositor &key (width 200) (height 150) app-id title)
+(defun fake-window (compositor &key (width 200) (height 150) app-id title (version 1))
   "A mapped toplevel given to COMPOSITOR's placement policy.
 
 Returns (values surface node toplevel shell).  The surface carries a buffer of WIDTH
@@ -177,9 +231,9 @@ which is the link WL_COMPOSITOR.CREATE_SURFACE makes in a real session."
                                :surface-class 'cf.compositor:cf-surface
                                :core compositor))
          (shell (make-instance 'recording-shell
-                               :client client :id 11 :interface nil :version 1))
+                               :client client :id 11 :interface nil :version version))
          (toplevel (make-instance 'recording-toplevel
-                                  :client client :id 12 :interface nil :version 1)))
+                                  :client client :id 12 :interface nil :version version)))
     (setf (srv:surface-owner surface) owner
           (srv:surface-current-buffer surface) buffer
           (srv:surface-mapped-p surface) t
@@ -9492,6 +9546,228 @@ would have committed."
           (cf:focus-surface compositor other)
           (ok (cf:output-adaptive-sync-p output)
               "a window without the key resumes the configured :always policy"))))))
+
+(deftest window-rule-windowed-fullscreen-keeps-the-window-in-its-slot
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-gaps :width 0 :margin 0)
+(set-decoration :border-width 0 :bar :never)
+(add-window-rule :app-id \"browser\" :windowed-fullscreen t)")
+    (multiple-value-bind (browser browser-node browser-toplevel)
+        (fake-window compositor :app-id "browser")
+      (declare (ignore browser-node))
+      (multiple-value-bind (other other-node other-toplevel)
+          (fake-window compositor :app-id "other")
+        (declare (ignore other other-toplevel))
+        (rattoon:apply-layout compositor)
+        (let* ((frame (rattoon:window-frame browser compositor))
+               (rect-before (rattoon:frame-rect frame))
+               (configures-before (length (recording-toplevel-configures
+                                           browser-toplevel))))
+          (ok (cf:window-surface-windowed-fullscreen-p compositor browser)
+              "the rule asks for windowed fullscreen")
+          (ok (srv:toplevel-fullscreen-requested browser browser-toplevel nil)
+              "the client's fullscreen request is honoured")
+          (ok (srv:xdg-toplevel-fullscreen-p browser-toplevel)
+              "the client is told fullscreen")
+          (ok (cf:surface-windowed-fullscreen-p browser)
+              "the surface records windowed fullscreen")
+          (ok (not (rattoon::client-fullscreen-p browser))
+              "the compositor does not treat the window as real fullscreen")
+          (ok (> (length (recording-toplevel-configures browser-toplevel))
+                 configures-before)
+              "a configure is sent")
+          (destructuring-bind (width height states)
+              (first (configure-shapes browser-toplevel))
+            (ok (member xdg:+xdg-toplevel-state-fullscreen+ states)
+                "the configure carries the fullscreen state")
+            (ok (not (and (= 800 width) (= 600 height)))
+                "at the window's ordinary size, not the output's"))
+          (ok (not (rattoon::frame-fullscreen-p frame))
+              "the frame stays in the layout")
+          (ok (equal rect-before (rattoon:frame-rect frame))
+              "and keeps its slot rectangle")
+          (ok (null (rattoon::workspace-fullscreen-frame
+                     (rattoon:current-workspace compositor)))
+              "no fullscreen frame is shown")
+          (ok (scene:node-visible-p other-node)
+              "neighbouring windows stay visible")
+          (apply-rule-config compositor
+                             "(set-gaps :width 0 :margin 0)
+(set-decoration :border-width 0 :bar :never)")
+          (ok (cf:surface-windowed-fullscreen-p browser)
+              "a reload that drops the rule leaves the active mode alone")
+          (srv:unset-toplevel-fullscreen browser-toplevel)
+          (srv:toplevel-fullscreen-ended browser browser-toplevel)
+          (ok (not (srv:xdg-toplevel-fullscreen-p browser-toplevel))
+              "the client's unset_fullscreen leaves fullscreen")
+          (ok (not (cf:surface-windowed-fullscreen-p browser))
+              "and clears the windowed mode")
+          (ok (srv:toplevel-fullscreen-requested browser browser-toplevel nil)
+              "the next request is handled again")
+          (ok (and (srv:xdg-toplevel-fullscreen-p browser-toplevel)
+                   (not (cf:surface-windowed-fullscreen-p browser)))
+              "with the rule dropped it selects ordinary real fullscreen")
+          (ok (rattoon::frame-fullscreen-p
+               (rattoon:window-frame browser compositor))
+              "and the frame fills the output")
+          (srv:unset-toplevel-fullscreen browser-toplevel)
+          (srv:toplevel-fullscreen-ended browser browser-toplevel))))
+    (apply-rule-config compositor
+                       "(set-gaps :width 0 :margin 0)
+(set-decoration :border-width 0 :bar :never)
+(add-window-rule :app-id \"forced\" :windowed-fullscreen t :fullscreen t)")
+    (multiple-value-bind (forced forced-node forced-toplevel)
+        (fake-window compositor :app-id "forced")
+      (declare (ignore forced-node))
+      (ok (srv:xdg-toplevel-fullscreen-p forced-toplevel)
+          "a placement rule's :fullscreen opens the client fullscreen")
+      (ok (not (cf:surface-windowed-fullscreen-p forced))
+          "as real fullscreen even when the same rule asks for windowed")
+      (ok (rattoon::frame-fullscreen-p (rattoon:window-frame forced compositor))
+          "and the frame fills the output")
+      (ok (srv:toplevel-fullscreen-requested forced forced-toplevel nil)
+          "a repeated client request is answered")
+      (ok (not (cf:surface-windowed-fullscreen-p forced))
+          "and keeps an already real-fullscreen window real"))))
+
+(deftest window-rule-touchpad-scroll-factor-multiplies-touchpad-axis
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-gaps :width 40 :margin 40)
+(set-decoration :border-width 0 :bar :never)
+(add-window-rule :app-id \"zathura\" :touchpad-scroll-factor 2)")
+    (multiple-value-bind (zathura zathura-node) (fake-window compositor :app-id "zathura")
+      (declare (ignore zathura-node))
+      (multiple-value-bind (other other-node) (fake-window compositor :app-id "other")
+        (declare (ignore other-node))
+        (rattoon:apply-layout compositor)
+        (scene:set-node-position (scene:scene-cursor (cf:compositor-scene compositor))
+                                 20 150)
+        (ok (= 2.0d0 (cf:window-surface-touchpad-scroll-factor compositor zathura))
+            "the rule's factor applies to the matching window")
+        (ok (= 1.0d0 (cf:window-surface-touchpad-scroll-factor compositor other))
+            "a window without the key keeps one")
+        (multiple-value-bind (popup popup-node) (fake-popup compositor zathura)
+          (declare (ignore popup-node))
+          (ok (= 2.0d0 (cf:window-surface-touchpad-scroll-factor compositor popup))
+              "a popup resolves to its toplevel's rule"))
+        (let ((pointer (record-pointer-for compositor zathura)))
+          (cf:inject-pointer-axis compositor :vertical 30 :source :finger)
+          (ok (= 60 (second (first (recording-pointer-axes pointer))))
+              "the touchpad scroll is delivered to the client multiplied by the window's factor")
+          (setf (recording-pointer-axes pointer) nil)
+          (cf:inject-pointer-axis compositor :horizontal -20 :source :finger)
+          (ok (= -40 (second (first (recording-pointer-axes pointer))))
+              "horizontal and negative amounts scale too")
+          (setf (recording-pointer-axes pointer) nil)
+          (cf:inject-pointer-axis compositor :vertical 15 :source :wheel)
+          (ok (= 15 (second (first (recording-pointer-axes pointer))))
+              "a mouse wheel is unaffected")
+          (setf (recording-pointer-axes pointer) nil)
+          (cf:inject-pointer-axis compositor :vertical 30 :source :continuous)
+          (ok (= 30 (second (first (recording-pointer-axes pointer))))
+              "and a continuous source is unaffected")
+          (let ((other-pointer (record-pointer-for compositor other)))
+            (setf (recording-pointer-axes other-pointer) nil)
+            (cf:inject-pointer-axis compositor :vertical 30 :source :finger)
+            (ok (= 30 (second (first (recording-pointer-axes other-pointer))))
+                "another window's touchpad scroll keeps the device amount"))
+          (apply-rule-config compositor
+                             "(set-gaps :width 40 :margin 40)
+(set-decoration :border-width 0 :bar :never)")
+          (setf (srv:seat-pointer-focus (cf:compositor-seat compositor)) zathura
+                (srv:seat-bindings (cf:compositor-seat compositor)) nil)
+          (let ((pointer (record-pointer-for compositor zathura)))
+            (setf (recording-pointer-axes pointer) nil)
+            (cf:inject-pointer-axis compositor :vertical 30 :source :finger)
+            (ok (= 30 (second (first (recording-pointer-axes pointer))))
+                "a reload without the rule restores factor one")))))))
+
+(deftest window-rule-background-render-keeps-hidden-windows-drawing
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 2)
+    (multiple-value-bind (obs obs-node obs-toplevel obs-shell)
+        (fake-window compositor :app-id "obs" :version 6)
+      (declare (ignore obs-node))
+      (setf (srv:xdg-surface-mapped-p obs-shell) t
+            (cf:compositor-surfaces compositor)
+            (append (cf:compositor-surfaces compositor) (list obs)))
+      (rattoon:apply-layout compositor)
+      (cf:render-frame compositor)
+      (ok (not (srv:xdg-toplevel-suspended-p obs-toplevel))
+          "a visible window is not suspended")
+      (setf (srv:surface-committed-callbacks obs)
+            (list (make-instance 'recording-callback
+                                 :client (srv:resource-client obs)
+                                 :id 70
+                                 :interface (resolve-interface "wl_callback")
+                                 :version 1)))
+      (rattoon:switch-workspace 1 :compositor compositor)
+      (cf:render-frame compositor)
+      (ok (srv:xdg-toplevel-suspended-p obs-toplevel)
+          "a hidden window is told its repaint is suspended")
+      (ok (member xdg:+xdg-toplevel-state-suspended+
+                  (third (first (configure-shapes obs-toplevel))))
+          "the configure carries the suspended state")
+      (ok (srv:surface-committed-callbacks obs)
+          "and its frame callback waits while suspended")
+      (apply-rule-config compositor
+                         "(add-window-rule :app-id \"obs\" :background-render t)")
+      (cf:render-frame compositor)
+      (ok (not (srv:xdg-toplevel-suspended-p obs-toplevel))
+          "with :background-render the hidden window is not suspended")
+      (ok (not (member xdg:+xdg-toplevel-state-suspended+
+                       (third (first (configure-shapes obs-toplevel)))))
+          "and its configure clears the suspended state")
+      (ok (null (srv:surface-committed-callbacks obs))
+          "the hidden window's frame callback fires so it keeps drawing")
+      (apply-rule-config compositor "")
+      (cf:render-frame compositor)
+      (ok (srv:xdg-toplevel-suspended-p obs-toplevel)
+          "a reload without the rule suspends the hidden window again")
+      (rattoon:switch-workspace 0 :compositor compositor)
+      (cf:render-frame compositor)
+      (ok (not (srv:xdg-toplevel-suspended-p obs-toplevel))
+          "showing the window again clears the suspended state"))))
+
+(deftest a-covered-window-is-suspended-until-background-render-asks-otherwise
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(set-gaps :width 0 :margin 0)
+(set-decoration :border-width 0 :bar :never)
+(add-window-rule :app-id \"lower\" :float t :size '(300 200)
+  :position '(:anchor :center))
+(add-window-rule :app-id \"cover\" :float t :size '(300 200)
+  :position '(:anchor :center))")
+    (multiple-value-bind (lower lower-node lower-toplevel lower-shell)
+        (fake-window compositor :app-id "lower" :width 300 :height 200 :version 6)
+      (declare (ignore lower-node))
+      (multiple-value-bind (cover cover-node cover-toplevel cover-shell)
+          (fake-window compositor :app-id "cover" :width 300 :height 200 :version 6)
+        (declare (ignore cover cover-node cover-toplevel))
+        (setf (srv:xdg-surface-mapped-p lower-shell) t
+              (srv:xdg-surface-mapped-p cover-shell) t
+              (cf:compositor-surfaces compositor)
+              (append (cf:compositor-surfaces compositor) (list lower cover)))
+        ;; Both buffers are full opaque regions, so the later window hides the first.
+        (setf (srv:surface-opaque-region lower) '((0 0 300 200))
+              (srv:surface-opaque-region cover) '((0 0 300 200)))
+        (rattoon:apply-layout compositor)
+        (cf:render-frame compositor)
+        (ok (srv:xdg-toplevel-suspended-p lower-toplevel)
+            "a window completely covered by an opaque window is suspended")
+        (apply-rule-config compositor
+                           "(set-gaps :width 0 :margin 0)
+(set-decoration :border-width 0 :bar :never)
+(add-window-rule :app-id \"lower\" :background-render t :float t
+  :size '(300 200) :position '(:anchor :center))
+(add-window-rule :app-id \"cover\" :float t :size '(300 200)
+  :position '(:anchor :center))")
+        (setf (srv:surface-opaque-region lower) '((0 0 300 200))
+              (srv:surface-opaque-region cover) '((0 0 300 200)))
+        (cf:render-frame compositor)
+        (ok (not (srv:xdg-toplevel-suspended-p lower-toplevel))
+            ":background-render keeps a covered window running")))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Publishing the display
