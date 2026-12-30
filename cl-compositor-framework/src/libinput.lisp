@@ -1945,7 +1945,14 @@ focused client, and a tablet event takes the path a tablet from a test does."
                    :scale (or (field :scale) 1d0)
                    :rotation (or (field :rotation) 0d0)
                    :cancelled (field :cancelled)))
-        ((:device-added :device-removed :tablet-tool :tablet-pad)
+        (:device-added
+         ;; A physical keyboard appearing is the moment the initial Num Lock state
+         ;; can be settled, unless a keyboard section already did it (D333).
+         (when (member :keyboard (field :caps))
+           (cf:note-keyboard-device compositor))
+         (cf:handle-tablet-input compositor kind payload))
+        (:device-removed (cf:handle-tablet-input compositor kind payload))
+        ((:tablet-tool :tablet-pad)
          (cf:handle-tablet-input compositor kind payload))
         ((:touch-down :touch-motion :touch-up :touch-frame :touch-cancel)
          (cf:handle-touch-input compositor kind payload))

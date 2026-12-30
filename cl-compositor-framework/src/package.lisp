@@ -627,6 +627,7 @@ updates per key.  XKB keycodes are evdev plus 8 and are computed, never stored."
    #:keymap-options
    #:keymap-min-keycode
    #:keymap-max-keycode
+   #:keymap-layout-count
    ;; Names and codes
    #:keycode
    #:xkb-keycode
@@ -648,6 +649,9 @@ updates per key.  XKB keycodes are evdev plus 8 and are computed, never stored."
    #:modifiers-group
    #:modifiers-keysym
    #:modifiers-keysym-name
+   #:set-modifiers-state
+   #:set-modifiers-layout
+   #:set-lock-key
    #:update-modifiers
    #:+modifier-shift+
    #:+modifier-lock+
@@ -1929,6 +1933,10 @@ have reported.")
    #:compositor-shells
    #:compositor-seat
    #:compositor-modifiers
+   #:compositor-layout-tracking
+   #:compositor-numlock-toggle-p
+   #:set-keyboard-policy
+   #:note-keyboard-device
    #:compositor-scene
    #:compositor-cursor-x
    #:compositor-cursor-y
@@ -2484,6 +2492,10 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:compositor-shells
                 #:compositor-seat
                 #:compositor-modifiers
+                #:compositor-layout-tracking
+                #:compositor-numlock-toggle-p
+                #:set-keyboard-policy
+                #:note-keyboard-device
                 #:compositor-scene
                 #:compositor-cursor-x
                 #:compositor-cursor-y
@@ -2855,6 +2867,10 @@ defines it.")
    #:compositor-shells
    #:compositor-seat
    #:compositor-modifiers
+   #:compositor-layout-tracking
+   #:compositor-numlock-toggle-p
+   #:set-keyboard-policy
+   #:note-keyboard-device
    #:compositor-scene
    #:compositor-renderer
    #:compositor-cursor-x

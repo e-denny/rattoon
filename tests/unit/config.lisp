@@ -1186,6 +1186,58 @@
       (ok (search "hide-timeout" (rattoon:config-error-detail negative))
           "the refused timeout is named"))))
 
+(deftest a-keyboard-section-sets-numlock-and-layout-tracking
+  (with-compositor (compositor)
+    (let ((numlock (input:key-modifier-mask "Num_Lock")))
+      (ok (zerop (logand numlock
+                         (input:modifiers-locked (cf:compositor-modifiers compositor))))
+          "a session with no keyboard section leaves Num Lock alone")
+      (load-text compositor
+                 "(set-keyboard :layout \"us,de\" :options '(\"grp:alt_shift_toggle\")
+                              :numlock-toggle t :track-layout :window)")
+      (ok (eq t (cf:compositor-numlock-toggle-p compositor)))
+      (ok (eq :window (cf:compositor-layout-tracking compositor)))
+      (ok (= 2 (input:keymap-layout-count (cf:compositor-keymap compositor)))
+          "both layouts are in the compiled keymap")
+      (ok (plusp (logand numlock
+                         (input:modifiers-locked (cf:compositor-modifiers compositor))))
+          "Num Lock is turned on for the first keyboard")
+      ;; Turning the lock off with its key and reloading must not turn it back on:
+      ;; lock keys survive reloads and the toggle only seeds the initial state.
+      (cf:inject-key compositor "Num_Lock" :pressed)
+      (cf:inject-key compositor "Num_Lock" :released)
+      (ok (zerop (logand numlock
+                         (input:modifiers-locked (cf:compositor-modifiers compositor)))))
+      (load-text compositor
+                 "(set-keyboard :layout \"us,de\" :options '(\"grp:alt_shift_toggle\")
+                              :numlock-toggle t :track-layout :window)")
+      (ok (zerop (logand numlock
+                         (input:modifiers-locked (cf:compositor-modifiers compositor))))
+          "a reload does not toggle Num Lock back on")
+      (load-text compositor "(set-keyboard :layout \"us\")")
+      (ok (eq :global (cf:compositor-layout-tracking compositor))
+          "omitting :track-layout returns to the session-wide layout")
+      (ok (null (cf:compositor-numlock-toggle-p compositor))
+          "and omitting :numlock-toggle resets the policy to its NIL default"))))
+
+(deftest a-keyboard-section-after-the-first-keyboard-does-not-change-locks
+  (with-compositor (compositor)
+    (let ((numlock (input:key-modifier-mask "Num_Lock")))
+      (cf:note-keyboard-device compositor)
+      (load-text compositor "(set-keyboard :numlock-toggle t)")
+      (ok (zerop (logand numlock
+                         (input:modifiers-locked (cf:compositor-modifiers compositor))))
+          "the initial lock state was already settled by the first keyboard"))))
+
+(deftest set-keyboard-refuses-unknown-options-and-bad-track-layout
+  (with-compositor (compositor)
+    (let ((unknown (load-fails compositor "(set-keyboard :bogus t)")))
+      (ok (search "BOGUS" (rattoon:config-error-detail unknown))
+          "the refused key is named"))
+    (let ((bad (load-fails compositor "(set-keyboard :track-layout :keyboard)")))
+      (ok (search "track-layout" (rattoon:config-error-detail bad))
+          "the refused tracking mode names :track-layout"))))
+
 (deftest environment-variables-are-a-session-alist
   (with-compositor (compositor)
     (load-text compositor

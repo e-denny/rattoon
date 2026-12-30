@@ -1283,15 +1283,31 @@ twice finds the work already done."
 
 (defun set-keyboard (&rest options)
   "Set the keyboard: :rules, :model, :layout, :variant, :options, :repeat-rate,
-:repeat-delay.
+:repeat-delay, :numlock-toggle, :track-layout.
 
 The XKB names are the ones a keymap is compiled from, so a German layout is one setting
 rather than two.  :OPTIONS may be a list of XKB options as well as the comma-separated
-string XKB itself takes.  A layout the library refuses is logged and leaves the previous
-keymap working, because a typo in a layout should not cost the keyboard; returns true
+string XKB itself takes.  :NUMLOCK-TOGGLE, NIL by default (Umbriel's own default is
+true), turns Num Lock on for the first keyboard in the session: lock keys are shared by
+every keyboard and survive reloads and hotplug, so this only seeds the initial state.
+:TRACK-LAYOUT is :GLOBAL (the default, one layout for the session) or :WINDOW (each
+window remembers its own layout; panels and popups keep the current layout, a window
+that has never had focus starts on the first layout, and a reload clears the remembered
+layouts).  A layout the library refuses is logged and leaves the previous keymap and
+policy working, because a typo in a layout should not cost the keyboard; returns true
 when a keymap was installed."
   (let* ((compositor (config-compositor))
-         (plist (copy-list options)))
+         (plist (copy-list options))
+         (track-layout (getf plist :track-layout :global))
+         (numlock-toggle (and (getf plist :numlock-toggle) t)))
+    (loop for cell on plist by #'cddr
+          for key = (first cell)
+          unless (member key '(:rules :model :layout :variant :options
+                                :repeat-rate :repeat-delay :numlock-toggle
+                                :track-layout))
+            do (error "unknown keyboard option ~S" key))
+    (unless (member track-layout '(:global :window))
+      (error ":track-layout must be :global or :window, not ~S" track-layout))
     (when (config-proper-list-p (getf plist :options))
       (setf (getf plist :options)
             (format nil "~{~A~^,~}" (getf plist :options))))
@@ -1305,6 +1321,9 @@ when a keymap was installed."
           (cf:install-keymap compositor keymap
                              :repeat-rate (getf plist :repeat-rate)
                              :repeat-delay (getf plist :repeat-delay))
+          (cf:set-keyboard-policy compositor
+                                  :numlock-toggle numlock-toggle
+                                  :track-layout track-layout)
           t)
       (input:keymap-error (condition)
         (srv:log-message :warn "config: the keyboard was not installed: ~A" condition)

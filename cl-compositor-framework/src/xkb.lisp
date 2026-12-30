@@ -120,6 +120,14 @@
 (cffi:defcfun ("xkb_state_serialize_layout" %state-serialize-layout) :uint32
   (state :pointer) (components :int))
 
+(cffi:defcfun ("xkb_state_update_mask" %state-update-mask) :void
+  (state :pointer) (depressed-mods :uint32) (latched-mods :uint32)
+  (locked-mods :uint32) (depressed-layout :uint32) (latched-layout :uint32)
+  (locked-layout :uint32))
+
+(cffi:defcfun ("xkb_keymap_num_layouts" %keymap-num-layouts) :uint32
+  (keymap :pointer))
+
 (defconstant +format-text-v1+ 1)
 (defconstant +no-symbol+ 0)
 (defconstant +key-up+ 0)
@@ -567,8 +575,10 @@ applies to the same codes.
 
 A MODIFIERS whose state has been freed is left alone."
   (when (modifiers-state modifiers)
+    ;; The keycode comes from the keymap this state was built over, not the
+    ;; session default: a configured layout can put a keysym on another code.
     (%state-update-key (modifiers-state modifiers)
-                       (xkb-keycode name)
+                       (xkb-keycode name (modifiers-keymap modifiers))
                        (if pressed-p +key-down+ +key-up+)))
   modifiers)
 
@@ -597,6 +607,76 @@ Returns 0 when MODIFIERS' state has been freed."
   (if (modifiers-state modifiers)
       (%state-serialize-layout (modifiers-state modifiers) +state-layout-effective+)
       0))
+
+(defun keymap-layout-count (keymap)
+  "How many layouts KEYMAP defines, at least one.
+
+KEYMAP is a compiled keymap.  A single-layout keymap answers 1; a map compiled from
+\"us,de\" answers 2."
+  (max 1 (%keymap-num-layouts (keymap-pointer keymap))))
+
+(defun set-modifiers-state (modifiers &key
+                            (depressed (modifiers-depressed modifiers))
+                            (latched (modifiers-latched modifiers))
+                            (locked (modifiers-locked modifiers))
+                            (layout (modifiers-group modifiers)))
+  "Set MODIFIERS' serialized masks and effective layout in one update.
+
+DEPRESSED, LATCHED and LOCKED default to the current masks and LAYOUT to the current
+effective group.  LAYOUT is a zero-based index into MODIFIERS' keymap and signals an
+error when out of range.  A freed MODIFIERS is left alone.  Returns MODIFIERS."
+  (when (modifiers-state modifiers)
+    (let ((count (keymap-layout-count (modifiers-keymap modifiers))))
+      (unless (and (integerp layout) (<= 0 layout) (< layout count))
+        (error "layout index ~S is out of range 0..~D for this keymap"
+               layout (1- count)))
+      (%state-update-mask (modifiers-state modifiers)
+                          depressed latched locked
+                          0 0 layout)))
+  modifiers)
+
+(defun set-modifiers-layout (modifiers layout)
+  "Set MODIFIERS' effective layout to LAYOUT, preserving its masks, and return it.
+
+LAYOUT is a zero-based layout index; the masks and locked layout updates from the
+keymap stay as they are."
+  (set-modifiers-state modifiers :layout layout))
+
+(defun lock-key-mask (name &optional (keymap (default-keymap)))
+  "The locked-modifier mask tapping the key NAME leaves in KEYMAP, or 0.
+
+The keymap decides which modifier a lock key controls: a key that toggles no lock
+state returns 0."
+  (let* ((sym (keysym name))
+         (code (and sym (gethash sym (codes-by-keysym keymap)))))
+    (if (null code)
+        0
+        (let ((state (%state-new (keymap-pointer keymap))))
+          (unwind-protect
+               (progn
+                 (%state-update-key state (+ 8 code) +key-down+)
+                 (%state-update-key state (+ 8 code) +key-up+)
+                 (%state-serialize-mods state +state-mods-locked+))
+            (%state-unref state))))))
+
+(defun set-lock-key (modifiers name on-p)
+  "Turn the lock state the key NAME controls on or off in MODIFIERS.
+
+NAME is a keysym name such as \"Num_Lock\" or \"Caps_Lock\"; ON-P true locks the
+modifier the keymap gives that lock key and NIL unlocks it, leaving the other locked
+bits, the held modifiers and the layout untouched.  A freed MODIFIERS is left alone.
+Returns MODIFIERS."
+  (when (modifiers-state modifiers)
+    (let* ((mask (lock-key-mask name (modifiers-keymap modifiers)))
+           (locked (modifiers-locked modifiers))
+           (next (if on-p (logior locked mask) (logandc2 locked mask))))
+      (unless (= next locked)
+        (set-modifiers-state modifiers
+                             :depressed (modifiers-depressed modifiers)
+                             :latched (modifiers-latched modifiers)
+                             :locked next
+                             :layout (modifiers-group modifiers)))))
+  modifiers)
 
 (defun modifiers-keysym (modifiers code)
   "The keysym CODE produces in MODIFIERS' current state, or NIL.

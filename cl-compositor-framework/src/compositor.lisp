@@ -370,6 +370,20 @@ are what COMPOSITOR-OUTPUTS holds."))
    ;; device that arrives later is configured from it.
    (pointer-settings :initform nil :accessor compositor-pointer-settings)
    (modifiers :initform (input:make-modifiers) :accessor compositor-modifiers)
+   ;; Whether the session's one layout follows the focused window (:GLOBAL, the
+   ;; default) or each toplevel remembers its own (:WINDOW).  In :WINDOW mode a
+   ;; panel or popup keeps the current layout, a window that has never had focus
+   ;; starts on layout 0, and a configuration load forgets the remembered layouts
+   ;; (D333).  WINDOW-LAYOUTS is the per-toplevel group table.
+   (layout-tracking :initform :global :accessor compositor-layout-tracking)
+   (window-layouts :initform (make-hash-table :test #'eq)
+                   :accessor compositor-window-layouts)
+   ;; Whether SET-KEYBOARD-POLICY asked for Num Lock on the first keyboard, and
+   ;; whether the initial lock state has already been settled.  Lock keys are shared
+   ;; by every keyboard and survive reloads and hotplug, so the initial state is
+   ;; applied once and never toggled back on by a later load (D333).
+   (numlock-toggle-p :initform nil :accessor compositor-numlock-toggle-p)
+   (keyboard-initialised-p :initform nil :accessor compositor-keyboard-initialised-p)
    ;; The windows, most recently focused first.  *History*, not draw order: it answers
    ;; who gets the keys when the focused window goes away, and what Alt+Tab visits.
    ;; Popups are never in it; a cursor surface never is.
@@ -2586,6 +2600,14 @@ it: keyboard focus and pointer focus answer different questions, and a window th
 maps under a resting pointer must not teleport it.  A compositor that wants
 hover-to-focus calls UPDATE-POINTER from its motion handling instead."
   (let ((seat (compositor-seat compositor)))
+    ;; Per-window layout tracking is part of moving the keyboard: remember the
+    ;; outgoing window's group and restore the incoming window's (or group 0) before
+    ;; the seat sends enter, because enter carries the current modifiers (D333).
+    ;; Panels and popups are not tracked and keep the current layout.
+    (track-keyboard-layout-focus compositor
+                                  (and seat (srv:seat-keyboard-focus seat))
+                                  surface)
+    (sync-seat-modifiers compositor)
     (srv:set-keyboard-focus seat surface)
     ;; Whatever the focus was *about* -- a window, or the window a menu belongs to --
     ;; is now the most recently focused one.
@@ -2782,24 +2804,143 @@ it asks nothing."
         (when (typep toplevel 'srv:xdg-toplevel)
           (srv:request-toplevel-size toplevel width height))))))
 
+(defun sync-seat-modifiers (compositor &key notify)
+  "Copy COMPOSITOR's modifier state to its seat and return COMPOSITOR.
+
+NOTIFY true sends wl_keyboard.modifiers to the focused client's keyboards through the
+server, which also records the state; NIL updates the seat's slots silently so the next
+wl_keyboard.enter carries the right modifiers.  Keeps the seat's echo of the keymap's
+state in step when focus changes layouts or a reload resets the layout (D333)."
+  (let ((seat (compositor-seat compositor))
+        (modifiers (compositor-modifiers compositor)))
+    (when seat
+      (let ((depressed (input:modifiers-depressed modifiers))
+            (latched (input:modifiers-latched modifiers))
+            (locked (input:modifiers-locked modifiers))
+            (group (input:modifiers-group modifiers)))
+        (if notify
+            (srv:send-keyboard-modifiers seat
+                                         :mods-depressed depressed
+                                         :mods-latched latched
+                                         :mods-locked locked
+                                         :group group)
+            (setf (srv:seat-mods-depressed seat) depressed
+                  (srv:seat-mods-latched seat) latched
+                  (srv:seat-mods-locked seat) locked
+                  (srv:seat-group seat) group)))))
+  compositor)
+
+(defun set-compositor-layout-group (compositor group &key notify)
+  "Set COMPOSITOR's effective layout to GROUP and return the index applied.
+
+GROUP is clamped to the layout count of COMPOSITOR's effective keymap, so clearing
+tracking after a keymap loses a layout cannot ask xkbcommon for an index that does not
+exist.  NOTIFY true updates the seat and sends wl_keyboard.modifiers to the focused
+client; NIL leaves that to the caller (a focus change sends it as part of enter)."
+  (let* ((modifiers (compositor-modifiers compositor))
+         (keymap (compositor-effective-keymap compositor))
+         (count (input:keymap-layout-count keymap))
+         (target (max 0 (min (or group 0) (1- count)))))
+    (unless (= target (input:modifiers-group modifiers))
+      (input:set-modifiers-layout modifiers target))
+    (when notify
+      (sync-seat-modifiers compositor :notify t))
+    target))
+
+(defun track-keyboard-layout-focus (compositor old new)
+  "Apply per-window keyboard layout tracking for a focus move from OLD to NEW.
+
+When COMPOSITOR is tracking layouts per window, OLD (when it is a toplevel) saves its
+current group, and NEW (when it is a toplevel) restores its remembered group or starts
+on layout 0 if it has never had focus.  Popups, layer surfaces and NIL focus are not
+tracked and keep the current layout, so a panel or menu taking focus does not reset a
+window's layout.  Returns true when tracking is active, NIL otherwise."
+  (when (and (eq (compositor-layout-tracking compositor) :window)
+             (not (eq old new)))
+    (let ((layouts (compositor-window-layouts compositor))
+          (modifiers (compositor-modifiers compositor)))
+      (when (window-surface-p old)
+        (setf (gethash old layouts) (input:modifiers-group modifiers)))
+      (when (window-surface-p new)
+        (multiple-value-bind (stored present-p) (gethash new layouts)
+          (let ((target (if present-p stored 0)))
+            (setf (gethash new layouts) target)
+            (set-compositor-layout-group compositor target)))))
+    t))
+
+(defun set-keyboard-policy (compositor &key (numlock-toggle nil)
+                                          (track-layout :global))
+  "Configure COMPOSITOR's keyboard layout tracking and initial Num Lock.
+
+TRACK-LAYOUT is :GLOBAL (one layout for the session, the default) or :WINDOW (each
+toplevel remembers its own layout across focus changes).  In :WINDOW mode every call
+starts with no remembered layouts and resets the current layout to the first one, which
+is how a reload clears the remembered layouts (D333).  NUMLOCK-TOGGLE, NIL by default
+here and unlike Umbriel's true, turns Num Lock on the first time a keyboard section or
+the first physical keyboard settles the initial lock state; later calls and reloads do
+not change the lock because lock keys are shared and survive them.  Returns COMPOSITOR."
+  (unless (member track-layout '(:global :window))
+    (error ":track-layout must be :global or :window, not ~S" track-layout))
+  (setf (compositor-layout-tracking compositor) track-layout
+        (compositor-numlock-toggle-p compositor) (and numlock-toggle t))
+  (clrhash (compositor-window-layouts compositor))
+  (when (eq track-layout :window)
+    (set-compositor-layout-group compositor 0 :notify t))
+  (when (and numlock-toggle (not (compositor-keyboard-initialised-p compositor)))
+    (input:set-lock-key (compositor-modifiers compositor) "Num_Lock" t)
+    (setf (compositor-keyboard-initialised-p compositor) t)
+    (sync-seat-modifiers compositor :notify t))
+  compositor)
+
+(defun note-keyboard-device (compositor)
+  "Note that a physical keyboard appeared and settle the initial Num Lock once.
+
+Called when a backend sees the first keyboard device.  Lock keys are shared by every
+keyboard and survive hotplug and reloads, so the configured :numlock-toggle applies
+only while the initial state is still open; a keyboard section arriving after the first
+keyboard does not change the locks already in force (D333).  Returns COMPOSITOR."
+  (unless (compositor-keyboard-initialised-p compositor)
+    (when (compositor-numlock-toggle-p compositor)
+      (input:set-lock-key (compositor-modifiers compositor) "Num_Lock" t)
+      (sync-seat-modifiers compositor :notify t))
+    (setf (compositor-keyboard-initialised-p compositor) t))
+  compositor)
+
 (defun install-keymap (compositor keymap &key repeat-rate repeat-delay)
   "Give COMPOSITOR KEYMAP, the layout its seat and its pointer path read; returns COMPOSITOR.
 
 KEYMAP is a CF.INPUT keymap, which is what COMPILE-KEYMAP answers.  The seat's keymap
 text goes to every keyboard now present and to every keyboard a client binds later, and
 the compositor's own key handling uses the same object, so a binding and the key a client
-sees cannot disagree about the layout.  REPEAT-RATE and REPEAT-DELAY are keys per second
+sees cannot disagree about the layout.  The modifier state is rebuilt over KEYMAP and
+carries the held, locked and layout state across, so a keymap change does not release
+Num Lock or lose the active layout.  REPEAT-RATE and REPEAT-DELAY are keys per second
 and the milliseconds before the first repeat; either may be NIL, which leaves the seat's
 current value.  A keymap the compositor installed before is freed unless it is the
 session's shared default, which is still in use everywhere else."
-  (let ((previous (compositor-keymap compositor)))
+  (let ((previous (compositor-keymap compositor))
+        (old-modifiers (compositor-modifiers compositor)))
     (setf (compositor-keymap compositor) keymap)
+    ;; The old xkb_state references the old keymap, so it goes before the keymap is
+    ;; unreffed; the new state starts with the same locks and layout (D333).
+    (when old-modifiers
+      (let* ((new-modifiers (input:make-modifiers keymap))
+             (count (input:keymap-layout-count keymap))
+             (layout (max 0 (min (input:modifiers-group old-modifiers) (1- count)))))
+        (input:set-modifiers-state new-modifiers
+                                   :depressed (input:modifiers-depressed old-modifiers)
+                                   :latched (input:modifiers-latched old-modifiers)
+                                   :locked (input:modifiers-locked old-modifiers)
+                                   :layout layout)
+        (setf (compositor-modifiers compositor) new-modifiers)
+        (input:unref-modifiers old-modifiers)))
     (when (and previous (not (eq previous keymap)) (not (eq previous (input:default-keymap))))
       (ignore-errors (input:unref-keymap previous))))
   (let ((seat (compositor-seat compositor)))
     (when (and seat keymap)
       (srv:set-seat-keymap seat (input:keymap-text keymap)
                            :repeat-rate repeat-rate :repeat-delay repeat-delay)))
+  (sync-seat-modifiers compositor)
   (setf (compositor-dirty-p compositor) t)
   compositor)
 
@@ -3492,6 +3633,7 @@ message about an object it no longer has."
         ;; The window leaves the history whether or not it had the keys: an unmapped
         ;; window is not something Alt+Tab may return to.
         (focus-stack-forget compositor surface)
+        (remhash surface (compositor-window-layouts compositor))
         (when had-focus
           ;; Clear the seat's claim first, without events when the surface is gone
           ;; ("a destroyed surface's client is on its way out"), and then hand the keys

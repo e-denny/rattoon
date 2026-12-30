@@ -5543,6 +5543,80 @@ the groups its region starts with."
       (ok (eq before (cf:compositor-keymap compositor))
           "a typo in a layout is logged, and the working keymap stays"))))
 
+(defun toggle-keyboard-layout (compositor)
+  "Toggle COMPOSITOR's XKB layout group with the configured Alt+Shift option."
+  (cf:inject-key compositor "Alt_L" :pressed)
+  (cf:inject-key compositor "Shift_L" :pressed)
+  (cf:inject-key compositor "Alt_L" :released)
+  (cf:inject-key compositor "Shift_L" :released))
+
+(deftest per-window-layout-tracking-restores-each-window
+  (with-rattoon (compositor :width 800 :height 600)
+    (let* ((first (fake-window compositor :width 300 :height 200))
+           (second (fake-window compositor :width 300 :height 200))
+           (seat (cf:compositor-seat compositor)))
+      (apply-rule-config
+       compositor
+       "(set-keyboard :layout \"us,de\" :options '(\"grp:alt_shift_toggle\")
+                      :track-layout :window)")
+      (cf:focus-surface compositor first)
+      (ok (= 0 (input:modifiers-group (cf:compositor-modifiers compositor)))
+          "a window that has never had focus starts on the first layout")
+      (toggle-keyboard-layout compositor)
+      (ok (= 1 (input:modifiers-group (cf:compositor-modifiers compositor)))
+          "the focused window can change its layout")
+      (cf:focus-surface compositor second)
+      (ok (= 0 (input:modifiers-group (cf:compositor-modifiers compositor)))
+          "another window starts on the first layout")
+      (ok (= 0 (srv:seat-group seat))
+          "and its enter carries that layout")
+      (toggle-keyboard-layout compositor)
+      (cf:focus-surface compositor first)
+      (ok (= 1 (input:modifiers-group (cf:compositor-modifiers compositor)))
+          "the first window gets its remembered layout back")
+      (ok (= 1 (srv:seat-group seat))
+          "and the seat goes with it")
+      (cf:focus-surface compositor second)
+      (ok (= 1 (input:modifiers-group (cf:compositor-modifiers compositor)))
+          "the second window remembers its own too")
+      ;; A popup or panel taking focus keeps the current layout rather than starting
+      ;; on layout 0 or being remembered as a window.
+      (multiple-value-bind (popup) (fake-popup compositor second)
+        (cf:focus-surface compositor popup)
+        (ok (= 1 (input:modifiers-group (cf:compositor-modifiers compositor)))
+            "a popup keeps the current layout"))
+      (let ((layer (add-fake-layer-surface compositor :namespace "waybar")))
+        (cf:focus-surface compositor (srv:zwlr-layer-surface-v1-surface layer))
+        (ok (= 1 (input:modifiers-group (cf:compositor-modifiers compositor)))
+            "a panel keeps the current layout"))
+      (cf:focus-surface compositor second)
+      (ok (= 1 (input:modifiers-group (cf:compositor-modifiers compositor)))
+          "and the window's own layout is unchanged")
+      ;; A reload clears the remembered layouts and starts again on the first one.
+      (apply-rule-config
+       compositor
+       "(set-keyboard :layout \"us,de\" :options '(\"grp:alt_shift_toggle\")
+                      :track-layout :window)")
+      (ok (= 0 (input:modifiers-group (cf:compositor-modifiers compositor)))
+          "a reload resets the active layout to the first one")
+      (cf:focus-surface compositor first)
+      (ok (= 0 (input:modifiers-group (cf:compositor-modifiers compositor)))
+          "and forgets the first window's remembered layout")
+      (cf:focus-surface compositor second)
+      (ok (= 0 (input:modifiers-group (cf:compositor-modifiers compositor)))
+          "and the second window's too")
+      ;; Omitting :track-layout returns to one layout for the session.
+      (apply-rule-config
+       compositor
+       "(set-keyboard :layout \"us,de\" :options '(\"grp:alt_shift_toggle\"))")
+      (ok (eq :global (cf:compositor-layout-tracking compositor)))
+      (cf:focus-surface compositor first)
+      (toggle-keyboard-layout compositor)
+      (ok (= 1 (input:modifiers-group (cf:compositor-modifiers compositor))))
+      (cf:focus-surface compositor second)
+      (ok (= 1 (input:modifiers-group (cf:compositor-modifiers compositor)))
+          "in global mode every window shares the layout"))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; The pointer: what the mice are told, and who the keyboard follows
 ;;;

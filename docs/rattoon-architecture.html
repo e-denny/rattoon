@@ -2392,6 +2392,10 @@ details.slot-more[open] summary { margin-bottom: 4px; }
     and activated state; rattoon's <code>sync-focused-window</code> reconciles the model
     (<code>workspace-focused</code>) after click, follow-the-mouse or activation, re-runs
     layout for layouts whose geometry depends on focus (scrolling), and re-syncs chrome.
+    <code>SET-KEYBOARD</code>'s <code>:track-layout :window</code> makes focus moves save
+    and restore each window's XKB layout group in <code>cf:compositor</code> while popups
+    and panels keep the current one, and its <code>:numlock-toggle</code> seeds the shared
+    Num Lock state once for the first keyboard (D333).
   </p>
 </section>
 

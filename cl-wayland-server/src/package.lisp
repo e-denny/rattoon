@@ -1924,6 +1924,7 @@ transitions and error replies the protocol requires.")
    #:set-keyboard-focus
    #:set-pointer-focus
    #:send-key-event
+   #:send-keyboard-modifiers
    #:send-pointer-motion
    #:send-pointer-button
    #:send-pointer-axis

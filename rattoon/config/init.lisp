@@ -39,9 +39,15 @@
 ;; (configure-output "eDP-1" :vrr :fullscreen :tearing nil)
 ;; The keyboard's XKB names are :rules, :model, :layout, :variant and :options (a list
 ;; or a comma-separated string); :repeat-rate is keys per second and :repeat-delay the
-;; milliseconds before the first repeat.
+;; milliseconds before the first repeat.  :numlock-toggle t turns Num Lock on for the
+;; first keyboard (default nil here, unlike Umbriel's true; lock keys are shared and
+;; survive reloads and hotplug).  :track-layout is :global (default, one layout for the
+;; session) or :window (each window remembers its own layout; panels and popups keep the
+;; current layout, a new window starts on the first layout, and a reload clears them).
 ;; (set-keyboard :layout "us" :variant "colemak" :repeat-rate 25 :repeat-delay 600)
 ;; (set-keyboard :layout "us" :options '("compose:ralt" "caps:escape"))
+;; (set-keyboard :layout "us,de" :options '("grp:alt_shift_toggle")
+;;               :track-layout :window :numlock-toggle t)
 
 ;;; The pointer's picture.  The built-in shapes are 16 pixels; a bigger size is crisper on
 ;;; a large screen, and a theme draws the names X toolkits ask for from the files under

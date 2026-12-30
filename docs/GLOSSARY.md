@@ -357,6 +357,14 @@ _Avoid_: global shortcut
 The XKB keymap compiled per **Seat** for the session's layout and rules and sent to clients; it answers key names, codes and modifiers.
 _Avoid_: keyboard layout (when the compiled map is meant)
 
+**Keyboard layout tracking**:
+The `:track-layout` choice on `SET-KEYBOARD`: `:global` (the default, one layout for the session) or `:window` (each window remembers its own layout across focus changes; panels and popups keep the current layout, a window that has never had focus starts on the first layout, and a reload clears the remembered layouts) (D333).
+_Avoid_: per-window keymap, layout cache
+
+**Num Lock toggle**:
+The `:numlock-toggle` choice on `SET-KEYBOARD` (default `nil` in rattoon, unlike Umbriel's `true`): `t` turns Num Lock on for the first keyboard. Lock keys are shared by every keyboard and survive reloads and hotplug, so the toggle only seeds the initial lock state (D333).
+_Avoid_: lock policy, led switch
+
 **Injection**:
 The **Framework** seam that feeds synthetic pointer, keyboard, touch or tablet events into a **Seat** as if from a **Backend**; tests and the **Nested backend** use it.
 _Avoid_: simulation, mock input

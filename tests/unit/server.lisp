@@ -1831,6 +1831,45 @@ keymap event."
                (ok (equal (list 1) (srv:seat-pressed-keys seat)))))
         (ffi:close-fd socket)))))
 
+(deftest a-modifiers-resend-carries-the-seat-layout-without-a-key
+  (with-seat-display (display)
+    (let ((socket (raw-connect display))
+          (seat (seat-of display)))
+      (unwind-protect
+           (progn
+             (bind-seat display socket)
+             (send-message socket 4 1 (lambda (buffer) (wire:put-new-id buffer 5)))
+             (run-server display)
+             (read-events-and-fds socket)                ; keymap + repeat_info
+             (let ((surface (fresh-surface display socket)))
+               (srv:set-keyboard-focus seat surface)
+               (run-server display)
+               (read-events socket)                      ; enter + modifiers
+               (let ((serial (srv:send-keyboard-modifiers seat
+                                                          :mods-locked 16 :group 1)))
+                 (ok (integerp serial))
+                 (run-server display)
+                 (let ((events (read-events socket)))
+                   (ok (= 1 (length events)) "one modifiers event, no key")
+                   (destructuring-bind ((id op reader)) events
+                     (ok (= 5 id))
+                     (ok (= 4 op) "wl_keyboard.modifiers is opcode 4")
+                     (ok (= serial (wire:read-uint reader)))
+                     (ok (zerop (wire:read-uint reader)) "depressed")
+                     (ok (zerop (wire:read-uint reader)) "latched")
+                     (ok (= 16 (wire:read-uint reader)) "locked")
+                     (ok (= 1 (wire:read-uint reader)) "group")))
+                 (ok (= 1 (srv:seat-group seat)))
+                 (ok (= 16 (srv:seat-mods-locked seat))))
+               ;; No focus still records the state a later enter will carry.
+               (srv:set-keyboard-focus seat nil)
+               (run-server display)
+               (read-events socket)
+               (ok (null (srv:send-keyboard-modifiers seat :group 0)))
+               (ok (= 0 (srv:seat-group seat))
+                   "the seat records the state even with no focus")))
+        (ffi:close-fd socket)))))
+
 (deftest pointer-events-follow-the-pointer-focus
   (with-seat-display (display)
     (let ((socket (raw-connect display))

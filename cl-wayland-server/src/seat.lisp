@@ -396,6 +396,36 @@ later enter carries an array that agrees with what was sent."
                                    mods-locked group)))
         serial))))
 
+(defun send-keyboard-modifiers (seat &key serial
+                                (mods-depressed (seat-mods-depressed seat))
+                                (mods-latched (seat-mods-latched seat))
+                                (mods-locked (seat-mods-locked seat))
+                                (group (seat-group seat)))
+  "Record SEAT's modifier state and send wl_keyboard.modifiers to the focused client.
+
+MODS-DEPRESSED, MODS-LATCHED, MODS-LOCKED and GROUP default to the seat's current
+values, which makes the call a re-send.  The state is recorded even when nothing has
+keyboard focus, so a later wl_keyboard.enter carries it; the event itself goes to
+the keyboards of the client that owns the focused surface with one fresh serial.
+Returns the serial, or NIL when no keyboard heard it."
+  (setf (seat-mods-depressed seat) mods-depressed
+        (seat-mods-latched seat) mods-latched
+        (seat-mods-locked seat) mods-locked
+        (seat-group seat) group)
+  (let* ((surface (seat-keyboard-focus seat))
+         (keyboards
+           (when surface
+             (remove-if-not (lambda (keyboard)
+                              (eq surface (keyboard-surface keyboard)))
+                            (seat-keyboard-for-client
+                             seat (resource-client surface))))))
+    (when keyboards
+      (let ((serial (or serial (display-next-serial (seat-display seat)))))
+        (dolist (keyboard keyboards)
+          (wl-keyboard.modifiers keyboard serial mods-depressed mods-latched
+                                 mods-locked group))
+        serial))))
+
 (defun send-pointer-motion (seat x y &key (time (seat-time)))
   "Move the pointer to (X, Y) in focus-surface coordinates.
 

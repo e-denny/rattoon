@@ -1006,6 +1006,22 @@ and framework seam landed with D281.*
   Alt binding silently. A layout the session names but the rules do not have is signalled by
   `compile-keymap`; the *session's* keymap falls back to `evdev`/`pc105`/`us` with a line on
   stderr rather than stopping a compositor over a preference.
+- **Layout tracking and lock keys** (D333): `modifiers` exposes `set-modifiers-state`,
+  `set-modifiers-layout` and `set-lock-key` (with `keymap-layout-count`), all built over
+  `xkb_state_update_mask`; `set-lock-key` discovers the locked mask a key controls by
+  tapping it in a throwaway state, so Num Lock and Caps Lock need no hard-coded modifier
+  bit. `set-keyboard-policy` stores `:global` or `:window` layout tracking and the
+  initial `:numlock-toggle`, and `note-keyboard-device` settles the initial lock state
+  once when the first physical keyboard appears (or when a keyboard section asks first);
+  lock keys are shared by every keyboard and survive reloads and hotplug. In `:window`
+  mode `track-keyboard-layout-focus` saves the outgoing toplevel's group in a per-seat
+  table and restores the incoming toplevel's remembered group (or layout 0); popups and
+  layer surfaces are not tracked and keep the current layout. `focus-surface` syncs the
+  seat's modifier state before `set-keyboard-focus`, so the client's `wl_keyboard.enter`
+  carries the restored group; `srv:send-keyboard-modifiers` is the modifier-only resend
+  used when a reload resets the layout without a key event. `install-keymap` rebuilds
+  the xkb state over the new keymap and carries the held, locked and layout state across
+  before freeing the old keymap.
 - **Input without a device**: `send-key-event` and `send-pointer-motion`/`-button`/`-axis` are
   the seam a backend calls; the compositor core exposes them as `cf:inject-*` so a test can type
   at a real client, and `cf.backend.libinput` calls the same four functions from real events

@@ -244,6 +244,48 @@ whether BODY returns or signals.  Returns the value of BODY."
                "the next tap unlocks it"))
       (input:unref-modifiers modifiers))))
 
+(deftest a-modifier-state-can-switch-layouts-and-preserve-masks
+  (with-keymap (keymap :rules "evdev" :model "pc105" :layout "us,de"
+                       :options "grp:alt_shift_toggle")
+    (ok (= 2 (input:keymap-layout-count keymap)))
+    (let ((modifiers (input:make-modifiers keymap)))
+      (unwind-protect
+           (progn
+             (input:update-modifiers modifiers "Shift_L" t)
+             (input:set-modifiers-layout modifiers 1)
+             (ok (= 1 (input:modifiers-group modifiers))
+                 "the effective layout moves to the requested group")
+             (ok (= input:+modifier-shift+ (input:modifiers-depressed modifiers))
+                 "held modifiers survive a layout change")
+             (ok (signals (input:set-modifiers-layout modifiers 2) 'error)
+                 "an index past the keymap's layouts is refused")
+             (input:update-modifiers modifiers "Shift_L" nil)
+             (input:set-modifiers-layout modifiers 0)
+             (ok (= 0 (input:modifiers-group modifiers))))
+        (input:unref-modifiers modifiers)))))
+
+(deftest a-lock-key-can-be-set-without-touching-the-layout
+  (with-keymap (keymap :rules "evdev" :model "pc105" :layout "us,de")
+    (let* ((modifiers (input:make-modifiers keymap))
+           (numlock (input:key-modifier-mask "Num_Lock" keymap)))
+      (ok (plusp numlock) "Num_Lock maps to a modifier in this keymap")
+      (unwind-protect
+           (progn
+             (input:set-modifiers-layout modifiers 1)
+             (input:update-modifiers modifiers "Shift_L" t)
+             (input:set-lock-key modifiers "Num_Lock" t)
+             (ok (plusp (logand numlock (input:modifiers-locked modifiers)))
+                 "Num Lock is locked")
+             (ok (= 1 (input:modifiers-group modifiers))
+                 "the layout is preserved")
+             (ok (= input:+modifier-shift+ (input:modifiers-depressed modifiers))
+                 "and so is a held modifier")
+             (input:set-lock-key modifiers "Num_Lock" nil)
+             (ok (zerop (logand numlock (input:modifiers-locked modifiers)))
+                 "clearing the lock key unlocks it")
+             (input:update-modifiers modifiers "Shift_L" nil))
+        (input:unref-modifiers modifiers)))))
+
 (deftest the-state-says-what-a-key-types-now
   ;; KEY-NAME-FOR-CODE names the *key*; this names what it produces in the current
   ;; state, which is what a client's own keymap would make of the same code.

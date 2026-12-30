@@ -859,6 +859,24 @@ region then means that output's region:
 (add-window-rule :app-id "org.gnome.Nautilus" :output "eDP-1" :region "aux")
 ```
 
+**`SET-KEYBOARD` names the layout and how it follows focus.**  Its XKB keys are
+`:rules`, `:model`, `:layout`, `:variant` and `:options` (a list or a comma-separated
+string), with `:repeat-rate` in keys per second and `:repeat-delay` in milliseconds;
+`:layout` may name several layouts (`"us,de"`) switched by an XKB option such as
+`grp:alt_shift_toggle`.  `:numlock-toggle t` turns Num Lock on for the first keyboard:
+lock keys are shared by every keyboard and survive reloads and hotplug, so the toggle
+only seeds the initial state (the default is `nil` here, unlike Umbriel's `true`).
+`:track-layout` is `:global` (the default: one layout for the session) or `:window`
+(each window remembers its own layout when focus moves; panels and popups keep the
+current layout, a window that has never had focus starts on the first layout, and a
+reload clears the remembered layouts).  A keymap that does not compile is logged and
+leaves the previous keyboard in place (D333).
+
+```lisp
+(set-keyboard :layout "us,de" :options '("grp:alt_shift_toggle")
+              :track-layout :window :numlock-toggle t)
+```
+
 **`SET-POINTER` names what the mouse does.**  Its device keys are libinput's
 own: `:accel-speed` is a number from -1 to 1 with 0 the device's speed, `:accel-profile` is
 `:flat` or `:adaptive`, and `:natural-scroll` decides the scrolling direction for every
