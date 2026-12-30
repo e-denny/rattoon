@@ -1,6 +1,6 @@
 # Workspace and layout redesign — plan
 
-**Status:** first slice (section 1, the model) implemented; slices 2–7 remain.
+**Status:** slices 1–2 implemented; slices 3–7 remain.
 **Scope:** rattoon's workspace/layout model, configuration surface, commands, state
 handling, tests and docs.
 
@@ -88,36 +88,36 @@ handling, tests and docs.
 
 ### 2. Membership, types, rules and outputs
 
-- [ ] Replace the region `grouping` field with per-workspace `type`.
-- [ ] Rework `assign-client`/`move-client` to enforce type rules:
+- [x] Replace the region `grouping` field with per-workspace `type`.
+- [x] Rework `assign-client`/`move-client` to enforce type rules:
       - `:desktop` destination clears every membership the client has;
       - `:group` destination clears any desktop membership and keeps other group
         memberships;
       - a client is never tiled in two workspaces of the same output simultaneously,
         and only one selected workspace per output draws it.
-- [ ] Rework membership queries (`window-membership`, `client-slots`,
+- [x] Rework membership queries (`window-membership`, `client-slots`,
       `client-displayed-p`, `window-context`, `shown-frames`, etc.) to return
       workspaces/frames instead of regions.
-- [ ] Add workspace designator resolution accepting object, name, or positive number,
+- [x] Add workspace designator resolution accepting object, name, or positive number,
       plus `:next`/`:previous`; use it consistently in `switch-workspace`,
       `move-window-to-workspace`, `create-workspace`, `delete-workspace`,
       `set-workspace-layout` and rule selectors.
-- [ ] Enforce the output ownership invariant in both directions:
+- [x] Enforce the output ownership invariant in both directions:
       - refuse moving a workspace to another output when any client in it belongs to
         another workspace (which would be on the old output);
       - refuse tagging/moving a client into a workspace on another output while that
         client remains in a workspace on the first output;
       - error messages name the client and the conflicting workspace.
-- [ ] Add/verify an explicit command to move a workspace to another output, and make
+- [x] Add/verify an explicit command to move a workspace to another output, and make
       `set-workspaces :cross-output-switch :pull` follow the same invariant.
-- [ ] On output removal, carry the removed output's workspaces together to the
+- [x] On output removal, carry the removed output's workspaces together to the
       remaining output (preserving clients, types, layouts, names and numbers); on
       hotplug restore the declared workspaces for that connector as before.
-- [ ] Keep `set-workspaces` session policy (`:back-and-forth`, `:empty-above`,
+- [x] Keep `set-workspaces` session policy (`:back-and-forth`, `:empty-above`,
       `:skip-empty`, `:cross-output-switch`) and per-output `:cyclic-workspaces` /
       `:workspace-axis`; drop region-leaf lifecycle/minimum fields in favour of
       workspace persistence and the one-empty-workspace floor.
-- [ ] Revisit `configure-output :min-workspaces` and `:region`-era workspace options:
+- [x] Revisit `configure-output :min-workspaces` and `:region`-era workspace options:
       remove or replace with declared workspace declarations so there is one way to
       specify the workspace set.
 

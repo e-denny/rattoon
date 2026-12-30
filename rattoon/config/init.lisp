@@ -446,9 +446,9 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; front, :skip-empty skips empty ones when stepping, and :cross-output-switch is
 ;;; :focus (show the other monitor) or :pull (bring the workspace here).
 ;; (set-workspaces :back-and-forth t :skip-empty t :cross-output-switch :focus)
-;;; Per output: :min-workspaces makes the output dynamic with that floor,
-;;; :cyclic-workspaces wraps or clamps stepping, :workspace-axis orders the overview.
-;; (configure-output "eDP-1" :min-workspaces 4 :cyclic-workspaces t :workspace-axis :vertical)
+;;; Per output: :cyclic-workspaces wraps or clamps stepping, :workspace-axis orders the
+;;; overview; the workspace set itself comes from DEFINE-WORKSPACE declarations.
+;; (configure-output "eDP-1" :cyclic-workspaces t :workspace-axis :vertical)
 
 ;;; Chrome: two-pixel rounded borders, a title bar that asks the client whether it draws
 ;;; its own, and the colours the active and inactive frames use.  :prefer-no-csd t asks

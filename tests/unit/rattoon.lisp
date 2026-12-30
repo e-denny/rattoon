@@ -58,19 +58,18 @@
     path))
 
 (defmacro with-rattoon ((compositor &key (width 1000) (height 600)
-                                      (workspace-count 3) grouping lifecycle minimum)
+                                      (workspace-count 3))
                         &body body)
   "A headless rattoon session on a private socket, with a quiet server.
 
 The state file is off, so a test never writes to the person's own state, and no
-configuration file is read.  COMPOSITOR is bound to the session's compositor, which
-is what BODY exercises; stopping the session and removing the directory are the
-macro's business.  WIDTH and HEIGHT are the output's size, WORKSPACE-COUNT the
-groups the region starts with, GROUPING its grouping model, LIFECYCLE its group
-lifecycle, and MINIMUM the groups it keeps.  Shaped text is off for the whole body,
-so a title is drawn in the 5x7 bitmap font and a pixel assertion does not depend on
-the fonts installed on the machine running the tests; the shaped path has its own
-tests."
+configuration file is read.  COMPOSITOR is bound to the session's compositor, which is
+what BODY exercises; stopping the session and removing the directory are the
+macro's business.  WIDTH and HEIGHT are the output's size and WORKSPACE-COUNT the
+workspaces the output starts with; each workspace's type and persistence are per
+workspace.  Shaped text is off for the whole body, so a title is drawn in the 5x7
+bitmap font and a pixel assertion does not depend on the fonts installed on the
+machine running the tests; the shaped path has its own tests."
   (let ((directory (gensym "DIRECTORY"))
         (session (gensym "SESSION")))
     `(let ((,directory (make-test-directory))
@@ -81,9 +80,6 @@ tests."
                               :mode :headless
                               :width ,width :height ,height
                               :workspace-count ,workspace-count
-                              :grouping (or ,grouping :desktops)
-                              :lifecycle (or ,lifecycle :fixed)
-                              :minimum (or ,minimum 1)
                               :display-name "rattoon-test-0"
                               :runtime-dir ,directory
                               :state-file nil
@@ -751,7 +747,8 @@ to go out."
             "while the filed window is in group 2")))))
 
 (deftest in-a-tag-region-filing-a-window-adds-a-tag
-  (with-rattoon (compositor :workspace-count 3 :grouping :tags)
+  (with-rattoon (compositor :workspace-count 3)
+    (set-workspaces-type (rattoon:focused-output compositor) :group)
     (let ((window (fake-window compositor)))
       (rattoon:move-window-to-workspace "2" :follow nil :compositor compositor)
       (ok (member window (rattoon:workspace-windows
@@ -1393,8 +1390,61 @@ to go out."
         (ok (rattoon:client-displayed-p surface compositor)
             "and switching tags keeps it displayed once")))))
 
+(deftest mixed-desktop-and-group-workspaces-enforce-type-rules
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
+    (let* ((output (rattoon:focused-output compositor))
+           (desktop (rattoon:output-workspace output "1"))
+           (group (rattoon:output-workspace output "2"))
+           (other-group (rattoon:output-workspace output "3")))
+      (setf (rattoon:workspace-type desktop) :desktop
+            (rattoon:workspace-type group) :group
+            (rattoon:workspace-type other-group) :group)
+      (let ((window (fake-window compositor)))
+        (ok (equal (list desktop)
+                   (mapcar #'first (rattoon:client-slots window compositor)))
+            "a launch into a desktop starts with exactly that membership")
+        (rattoon:assign-client :client window :workspace group :focus nil
+                               :compositor compositor)
+        (ok (equal (list group)
+                   (mapcar #'first (rattoon:client-slots window compositor)))
+            "assigning to a group removes the desktop membership")
+        (rattoon:assign-client :client window :workspace other-group :focus nil
+                               :compositor compositor)
+        (ok (= 2 (length (rattoon:client-slots window compositor)))
+            "assigning to a second group keeps the first group membership")
+        (ok (member group (mapcar #'first (rattoon:client-slots window compositor))
+                    :test #'eq)
+            "so the client is arranged in both groups")
+        (rattoon:assign-client :client window :workspace desktop :focus nil
+                               :compositor compositor)
+        (ok (equal (list desktop)
+                   (mapcar #'first (rattoon:client-slots window compositor)))
+            "assigning back to a desktop clears every group membership")))))
+
+(deftest workspace-designator-resolves-directions-and-missing-selectors
+  (with-rattoon (compositor :workspace-count 3)
+    (let* ((output (rattoon:focused-output compositor))
+           (one (rattoon:output-workspace output "1"))
+           (two (rattoon:output-workspace output "2"))
+           (three (rattoon:output-workspace output "3")))
+      (rattoon:output-select output one)
+      (ok (eq two (rattoon:workspace-designator :next compositor))
+          ":next steps from the selected workspace")
+      (ok (eq three (rattoon:workspace-designator :previous compositor))
+          ":previous wraps to the workspace before the first")
+      (ok (eq three (rattoon:workspace-designator 3 compositor))
+          "a positive number resolves to that workspace")
+      (ok (eq two (rattoon:workspace-designator "2" compositor))
+          "a name resolves to that workspace")
+      (ok (null (rattoon:workspace-designator "missing" compositor nil :errorp nil))
+          "a missing selector answers NIL when asked not to signal")
+      (rattoon:set-workspace-layout 2 :monocle)
+      (ok (eq :monocle (rattoon:layout-name (rattoon:workspace-layout two)))
+          "SET-WORKSPACE-LAYOUT accepts a positive number"))))
+
 (deftest one-membership-lookup-answers-tags-and-floating-together
-  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2 :grouping :tags)
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (set-workspaces-type (rattoon:focused-output compositor) :group)
     (multiple-value-bind (surface node) (fake-window compositor :width 200 :height 150)
       (declare (ignore node))
       (let* ((region (rattoon:focused-output compositor))
@@ -1687,9 +1737,9 @@ to go out."
 ;;; ---------------------------------------------------------------------------
 
 (deftest a-launch-into-the-last-dynamic-group-keeps-one-empty-ahead
-  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1
-                            :lifecycle :dynamic :minimum 1)
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
     (let ((region (rattoon:focused-output compositor)))
+      (setf (rattoon:workspace-persistent (rattoon:output-selection region)) nil)
       (multiple-value-bind (surface) (fake-window compositor)
         (ok (member surface
                     (rattoon:workspace-windows (rattoon:output-workspace region "1"))
@@ -1701,9 +1751,9 @@ to go out."
             "the group ahead is empty, waiting")))))
 
 (deftest closing-the-last-client-of-a-dynamic-group-removes-it
-  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1
-                            :lifecycle :dynamic :minimum 1)
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
     (let ((region (rattoon:focused-output compositor)))
+      (setf (rattoon:workspace-persistent (rattoon:output-selection region)) nil)
       (multiple-value-bind (surface) (fake-window compositor)
         ;; The client moves to the group created ahead; the group it leaves is empty and
         ;; is not on screen, so a dynamic region drops it.
@@ -1738,10 +1788,10 @@ to go out."
             "a fixed region keeps the group it was made with even when empty")))))
 
 (deftest moving-the-last-client-out-of-a-dynamic-group-removes-it
-  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1
-                            :lifecycle :dynamic :minimum 1)
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
     (let* ((region (rattoon:focused-output compositor))
            (one (rattoon:output-workspace region "1")))
+      (setf (rattoon:workspace-persistent one) nil)
       (multiple-value-bind (surface) (fake-window compositor)
         (ok (= 2 (rattoon:output-workspace-count region))
             "the launch left an empty group ahead")
@@ -2356,6 +2406,19 @@ the group and the frame of each column."
             "and into that named workspace")
         (ok (null (rattoon:workspace-windows (rattoon:output-workspace output "1")))
             "while the workspace that had the focus stayed empty")))))
+
+(deftest a-rule-selects-a-workspace-by-positive-number
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
+    (apply-rule-config compositor
+                       "(add-window-rule :app-id \"numbered\" :workspace 2)")
+    (multiple-value-bind (surface) (fake-window compositor :app-id "numbered")
+      (ok (string= "2" (current-group-name compositor))
+          "the rule selects the workspace by its positive number")
+      (ok (member surface
+                  (rattoon:workspace-windows
+                   (rattoon:workspace-named "2" compositor))
+                  :test #'eq)
+          "and puts the window there"))))
 
 (deftest a-rule-names-the-group-a-window-joins
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
@@ -11081,8 +11144,10 @@ the point of the fake is that nobody has to remember to pass anything."
           "and previous clamps at the first"))))
 
 (deftest empty-above-keeps-a-leading-empty-dynamic-workspace
-  (with-rattoon (compositor :width 400 :height 300 :workspace-count 2
-                            :lifecycle :dynamic :minimum 1)
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 2)
+    (dolist (workspace (coerce (rattoon:output-workspaces
+                                (rattoon:focused-output compositor)) 'list))
+      (setf (rattoon:workspace-persistent workspace) nil))
     (apply-rule-config compositor "(set-workspaces :empty-above t)")
     (let ((occupied (rattoon:current-workspace compositor)))
       (fake-window compositor :title "one")
@@ -11143,6 +11208,195 @@ the point of the fake is that nobody has to remember to pass anything."
             ":pull moves the workspace onto the current monitor")
         (ok (null (rattoon:output-workspace second "chat"))
             "and leaves no copy behind on the other monitor")))))
+
+(deftest a-group-assignment-refuses-to-split-a-client-across-outputs
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (let* ((first (rattoon:focused-output compositor))
+           (second (rattoon:add-output :compositor compositor :name "SECOND-1"
+                                       :width 400 :height 300 :workspace-count 2))
+           (first-group (rattoon:output-workspace first "1"))
+           (second-group (rattoon:output-workspace second "1")))
+      (setf (rattoon:workspace-type first-group) :group
+            (rattoon:workspace-type second-group) :group)
+      (let ((window (fake-window compositor)))
+        (let ((message (handler-case
+                           (progn
+                             (rattoon:assign-client :client window :workspace second-group
+                                                    :focus nil :compositor compositor)
+                             nil)
+                         (error (condition) (princ-to-string condition)))))
+          (ok message "a group assignment on another output is refused")
+          (ok (search (rattoon:workspace-name first-group) message)
+              "the error names the conflicting workspace")
+          (ok (search (format nil "surface ~D" (srv:resource-id window)) message)
+              "and names the client")
+          (ok (equal (list first-group)
+                     (mapcar #'first (rattoon:client-slots window compositor)))
+              "the client's memberships are unchanged")
+          (ok (eq first (rattoon:workspace-output
+                         (first (first (rattoon:client-slots window compositor)))))
+              "and it is still on its original output"))))))
+
+(deftest a-desktop-move-across-outputs-clears-the-old-memberships
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (let* ((first (rattoon:focused-output compositor))
+           (second (rattoon:add-output :compositor compositor :name "SECOND-1"
+                                       :width 400 :height 300 :workspace-count 2))
+           (first-group (rattoon:output-workspace first "1"))
+           (second-desktop (rattoon:output-workspace second "2")))
+      (setf (rattoon:workspace-type first-group) :group
+            (rattoon:workspace-type second-desktop) :desktop)
+      (let ((window (fake-window compositor)))
+        (rattoon:assign-client :client window :workspace second-desktop :focus nil
+                               :compositor compositor)
+        (ok (equal (list second-desktop)
+                   (mapcar #'first (rattoon:client-slots window compositor)))
+            "moving to a desktop on another output clears the old group membership")
+        (ok (eq second (rattoon:workspace-output second-desktop))
+            "and lands the client on the destination output's workspace")))))
+
+(deftest moving-a-workspace-with-a-shared-client-is-refused
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (let* ((first (rattoon:focused-output compositor))
+           (second (rattoon:add-output :compositor compositor :name "SECOND-1"
+                                       :width 400 :height 300 :workspace-count 1))
+           (one (rattoon:output-add-workspace first :name "shared" :number 10
+                                              :type :group :persistent t))
+           (two (rattoon:output-add-workspace first :name "other" :number 11
+                                              :type :group :persistent t)))
+      (let ((window (fake-window compositor)))
+        (rattoon:assign-client :client window :workspace one :focus nil
+                               :compositor compositor)
+        (rattoon:assign-client :client window :workspace two :focus nil
+                               :compositor compositor)
+        (let ((message (handler-case
+                           (progn
+                             (rattoon:move-workspace-to-output one second
+                                                               :compositor compositor)
+                             nil)
+                         (error (condition) (princ-to-string condition)))))
+          (ok message "moving a workspace whose client is shared is refused")
+          (ok (search "other" message) "the error names the conflicting workspace")
+          (ok (search (format nil "surface ~D" (srv:resource-id window)) message)
+              "and names the client")
+          (ok (eq first (rattoon:workspace-output one))
+              "the workspace stays on its source output")
+          (ok (= 2 (length (rattoon:client-slots window compositor)))
+              "the client keeps both memberships"))))))
+
+(deftest an-explicit-workspace-move-carries-clients-type-layout-name-and-number
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (let* ((first (rattoon:focused-output compositor))
+           (second (rattoon:add-output :compositor compositor :name "SECOND-1"
+                                       :width 400 :height 300 :workspace-count 1))
+           (workspace (rattoon:output-add-workspace
+                       first :name "moved" :number 10 :type :group
+                       :layout (rattoon:make-dwindle-layout) :persistent t)))
+      (let ((window (fake-window compositor)))
+        (rattoon:assign-client :client window :workspace workspace :focus nil
+                               :compositor compositor)
+        (ok (eq workspace
+                (rattoon:move-workspace-to-output "moved" "SECOND-1"
+                                                  :compositor compositor))
+            "the explicit move returns the same workspace object")
+        (ok (eq second (rattoon:workspace-output workspace))
+            "it now belongs to the destination output")
+        (ok (eq workspace (rattoon:output-workspace second "moved"))
+            "with the same name it is found on the destination")
+        (ok (= 10 (rattoon:workspace-number workspace))
+            "its number is preserved")
+        (ok (eq :group (rattoon:workspace-type workspace))
+            "its type is preserved")
+        (ok (eq :dwindle (rattoon:layout-name (rattoon:workspace-layout workspace)))
+            "its layout is preserved")
+        (ok (member window (rattoon:workspace-windows workspace))
+            "its client came with it")
+        (ok (null (rattoon:output-workspace first "moved"))
+            "the source output no longer has it")
+        (ok (>= (rattoon:output-workspace-count first) 1)
+            "and the source output keeps at least one workspace")))))
+
+(deftest moving-a-workspace-onto-a-destination-clash-is-refused
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (let* ((first (rattoon:focused-output compositor))
+           (second (rattoon:add-output :compositor compositor :name "SECOND-1"
+                                       :width 400 :height 300 :workspace-count 2))
+           (one (rattoon:output-workspace first "1")))
+      (let ((message (handler-case
+                         (progn
+                           (rattoon:move-workspace-to-output one second :compositor compositor)
+                           nil)
+                       (error (condition) (princ-to-string condition)))))
+        (ok (search "already has workspace" message)
+            "a destination with the same name or number refuses the move")
+        (ok (eq first (rattoon:workspace-output one))
+            "and the source keeps the workspace")))))
+
+(deftest cross-output-pull-refuses-a-workspace-with-a-shared-client
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (let* ((first (rattoon:focused-output compositor))
+           (second (rattoon:add-output :compositor compositor :name "SECOND-1"
+                                       :width 400 :height 300 :workspace-count 1))
+           (chat (rattoon:output-add-workspace second :name "chat" :number 10
+                                                :type :group :persistent t))
+           (tag (rattoon:output-add-workspace second :name "tag" :number 11
+                                               :type :group :persistent t)))
+      (let ((window (fake-window compositor)))
+        (rattoon:assign-client :client window :workspace chat :focus nil
+                               :compositor compositor)
+        (rattoon:assign-client :client window :workspace tag :focus nil
+                               :compositor compositor)
+        (apply-rule-config compositor "(set-workspaces :cross-output-switch :pull)")
+        (setf (rattoon:focused-output compositor) first)
+        (let ((message (handler-case
+                           (progn
+                             (rattoon:switch-workspace "chat" :compositor compositor)
+                             nil)
+                         (error (condition) (princ-to-string condition)))))
+          (ok message ":pull refuses a workspace whose client is shared")
+          (ok (eq second (rattoon:workspace-output chat))
+              "the workspace stays on its original output")
+          (ok (= 2 (length (rattoon:client-slots window compositor)))
+              "and the client keeps every membership"))))))
+
+(deftest removing-an-output-carries-all-its-workspaces-together
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (let* ((first (rattoon:focused-output compositor))
+           (second (rattoon:add-output :compositor compositor :name "SECOND-1"
+                                       :width 400 :height 300 :workspace-count 1))
+           (one (rattoon:output-add-workspace
+                 second :name "g1" :number 20 :type :group
+                 :layout (rattoon:make-dwindle-layout) :persistent t))
+           (two (rattoon:output-add-workspace
+                 second :name "g2" :number 21 :type :group :persistent t)))
+      (let ((window (fake-window compositor)))
+        (rattoon:assign-client :client window :workspace one :focus nil
+                               :compositor compositor)
+        (rattoon:assign-client :client window :workspace two :focus nil
+                               :compositor compositor)
+        (ok (= 2 (length (rattoon:client-slots window compositor)))
+            "the client starts in both group workspaces of the removed output")
+        (rattoon:remove-output second compositor)
+        (ok (eq first (rattoon:workspace-output one))
+            "the first workspace moved to the surviving output")
+        (ok (eq first (rattoon:workspace-output two))
+            "the second workspace moved with it")
+        (ok (eq one (rattoon:output-workspace first "g1"))
+            "with its name preserved")
+        (ok (eq two (rattoon:output-workspace first "g2")))
+        (ok (= 20 (rattoon:workspace-number one))
+            "and its number preserved")
+        (ok (eq :group (rattoon:workspace-type one))
+            "and its type preserved")
+        (ok (eq :dwindle (rattoon:layout-name (rattoon:workspace-layout one)))
+            "and its layout preserved")
+        (ok (= 2 (length (rattoon:client-slots window compositor)))
+            "the client keeps both memberships together")
+        (ok (and (member one (mapcar #'first (rattoon:client-slots window compositor))
+                         :test #'eq)
+                 (member two (mapcar #'first (rattoon:client-slots window compositor))
+                         :test #'eq))
+            "in the carried workspaces")))))
 
 (deftest a-home-workspace-follows-its-output-when-it-leaves-and-returns
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 2)

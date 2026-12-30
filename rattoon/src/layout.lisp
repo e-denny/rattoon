@@ -454,21 +454,46 @@ policy for the workspace it names; the session-wide keys stay session-wide."
     spec))
 
 (defun set-workspace-layout (workspace type &rest options)
-  "Give every group called WORKSPACE the layout TYPE with OPTIONS.
+  "Give WORKSPACE the layout TYPE with OPTIONS, and return the layout spec.
 
     (set-workspace-layout \"4\" :scrolling :extent-presets '(1/3 1/2 2/3 1))
 
-The spec is remembered, so a workspace created later with that name gets it too."
+WORKSPACE is a workspace, a name, a positive workspace number, or :NEXT/:PREVIOUS,
+resolved across the session: a name or number applies to every workspace that carries
+it, while an object or a directional selector names one workspace.  The spec is
+remembered under the name (a selector's own name, or a resolved workspace's name), so a
+workspace created later with that name gets it too."
   (let* ((compositor (config-compositor))
-         (name (config-group-name workspace))
-         (spec (config-layout-spec type options)))
-    (setf (compositor-workspace-layout-specs compositor)
-          (acons name spec
-                 (remove name (compositor-workspace-layout-specs compositor)
-                         :key #'car :test #'string=)))
-    (dolist (group (compositor-groups compositor))
-      (when (string= (workspace-name group) name)
-        (set-workspace-layout-object group spec compositor)))
+         (spec (config-layout-spec type options))
+         (named (or (and (or (stringp workspace) (symbolp workspace))
+                         (config-group-name workspace))
+                    (and (integerp workspace)
+                         (format nil "~D" workspace))))
+         (targets
+           (cond
+             ((typep workspace 'workspace)
+              (list (workspace-designator workspace compositor)))
+             ((member workspace '(:next :previous) :test #'eq)
+              (list (workspace-designator workspace compositor)))
+             ((or (stringp workspace) (symbolp workspace))
+              (let ((name (config-group-name workspace)))
+                (remove-if-not (lambda (group)
+                                 (string= (workspace-name group) name))
+                               (compositor-groups compositor))))
+             ((integerp workspace)
+              (remove-if-not (lambda (group)
+                               (eql (workspace-number group) workspace))
+                             (compositor-groups compositor)))
+             (t
+              (list (workspace-designator workspace compositor))))))
+    (let ((name (or named (and targets (workspace-name (first targets))))))
+      (when name
+        (setf (compositor-workspace-layout-specs compositor)
+              (acons name spec
+                     (remove name (compositor-workspace-layout-specs compositor)
+                             :key #'car :test #'string=)))))
+    (dolist (group targets)
+      (set-workspace-layout-object group spec compositor))
     (apply-layout compositor)
     spec))
 

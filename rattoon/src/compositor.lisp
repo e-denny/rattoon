@@ -46,13 +46,8 @@ that is running rather than naming it on every call.")
    (workspaces :initarg :workspaces :initform #() :accessor output-workspaces)
    (selection :initform nil :accessor output-selection)
    (previous-selection :initform nil :accessor output-previous-selection)
-   ;; Per-output workspace policy.  A named workspace declaration may override
-   ;; persistence per workspace; these are the defaults for undeclared workspaces.
-   (lifecycle :initarg :lifecycle :initform :fixed :accessor output-lifecycle)
-   (minimum :initarg :minimum :initform 1 :accessor output-minimum)
-   (base-lifecycle :initarg :base-lifecycle :initform :fixed
-                   :accessor output-base-lifecycle)
-   (base-minimum :initarg :base-minimum :initform 1 :accessor output-base-minimum)
+   ;; Per-output workspace stepping and overview policy.  Workspace persistence and
+   ;; type live on each workspace, not on the output.
    (cyclic-workspaces :initarg :cyclic-workspaces :initform nil
                       :accessor output-cyclic-workspaces)
    (cyclic-workspaces-explicit-p :initarg :cyclic-workspaces-explicit-p
@@ -60,8 +55,6 @@ that is running rather than naming it on every call.")
                                  :accessor output-cyclic-workspaces-explicit-p)
    (workspace-axis :initarg :workspace-axis :initform :unset
                    :accessor output-workspace-axis)
-   (default-workspace-type :initarg :default-workspace-type :initform :desktop
-                           :accessor output-default-workspace-type)
    ;; The usable rectangle the layout fills, as (X Y WIDTH HEIGHT), kept up to date by
    ;; SYNC-USABLE-AREA from the layer-shell area and the session's struts.
    (layout-area :initarg :layout-area :initform nil :accessor output-layout-area)
@@ -204,8 +197,7 @@ output-management seam already does (D282)."
   value)
 
 (defun make-rattoon-output (&key (name "output-1") (x 0) (y 0) (width 1280) (height 800)
-                                 (scale 1) (workspace-count 9) (grouping :desktops)
-                                 (lifecycle :fixed) (minimum 1) layout framework screen
+                                 (scale 1) (workspace-count 9) layout framework screen
                                  virtual-p)
   "An output named NAME at X, Y, WIDTH by HEIGHT, with WORKSPACE-COUNT workspaces.
 
@@ -213,37 +205,25 @@ X and Y place the output in the compositor's layout space and default to the ori
 a second output beside the first is at its right-hand edge.  FRAMEWORK is the framework
 output this model describes, or NIL for one only this model knows.  The output holds
 WORKSPACE-COUNT workspaces named \"1\" through the count, numbered 1 through the count,
-each with LAYOUT (master-and-stack when NIL).  GROUPING is :DESKTOPS by default, making
-each workspace a desktop; :TAGS makes each one a group workspace a client may belong to
-several of.  LIFECYCLE is :FIXED (the default: every workspace stays, empty or not) or
-:DYNAMIC (a workspace is created when a launch needs one and removed once its last
-client has gone, down to MINIMUM workspaces).  WORKSPACE-COUNT must be positive.
-Returns the output."
+each a persistent :DESKTOP workspace with LAYOUT (master-and-stack when NIL).  A
+workspace's type and persistence are per workspace: a declaration or command may make a
+workspace :GROUP, or dynamic by clearing its persistence.  WORKSPACE-COUNT must be
+positive.  Returns the output."
   (unless (and (integerp workspace-count) (plusp workspace-count))
     (error "WORKSPACE-COUNT must be a positive integer, not ~S" workspace-count))
-  (unless (member grouping '(:desktops :tags))
-    (error "GROUPING must be :DESKTOPS or :TAGS, not ~S" grouping))
-  (unless (member lifecycle '(:fixed :dynamic))
-    (error "LIFECYCLE must be :FIXED or :DYNAMIC, not ~S" lifecycle))
-  (unless (and (integerp minimum) (<= 1 minimum workspace-count))
-    (error "MINIMUM must be between 1 and WORKSPACE-COUNT (~D), not ~S"
-           workspace-count minimum))
-  (let* ((type (if (eq grouping :tags) :group :desktop))
-         (output (make-instance 'rattoon-output
-                                :name name :x x :y y :width width :height height
-                                :scale scale
-                                :framework framework
-                                :virtual-p (and virtual-p t)
-                                :lifecycle lifecycle :minimum minimum
-                                :base-lifecycle lifecycle :base-minimum minimum
-                                :default-workspace-type type
-                                :layout-area (list x y width height))))
+  (let ((output (make-instance 'rattoon-output
+                               :name name :x x :y y :width width :height height
+                               :scale scale
+                               :framework framework
+                               :virtual-p (and virtual-p t)
+                               :layout-area (list x y width height))))
     (setf (output-screen output) screen)
     (loop for index below workspace-count
           do (output-add-workspace output
                                    :name (format nil "~D" (1+ index))
                                    :number (1+ index)
-                                   :type type
+                                   :type :desktop
+                                   :persistent t
                                    ;; Each workspace owns its layout object; a shared
                                    ;; object would make changing one workspace's policy
                                    ;; change every workspace.
@@ -520,8 +500,7 @@ output; the model here separates output, workspace and frame so that a second ou
 another object, not a rewrite."))
 
 (defun initialize-rattoon (compositor &key width height (workspace-count 9)
-                                          (grouping :desktops) (lifecycle :fixed)
-                                          (minimum 1) state-file restore-workspace
+                                          state-file restore-workspace
                                           (name "output-1"))
   "Give COMPOSITOR its output, workspaces, bindings and remembered state.
 
@@ -546,19 +525,13 @@ Makes COMPOSITOR *COMPOSITOR* and returns it."
                                 :height (cf:output-height framework)
                                 :scale (cf:output-scale framework)
                                 :workspace-count workspace-count
-                                :grouping grouping
-                                :lifecycle lifecycle
-                                :minimum minimum
                                 :framework framework))))
     (setf (compositor-outputs compositor)
           (or outputs
               ;; A compositor made without a framework output -- a test that only
               ;; exercises the model -- still gets the one output it asked for.
               (list (make-rattoon-output :name name :width width :height height
-                                         :workspace-count workspace-count
-                                         :grouping grouping
-                                         :lifecycle lifecycle
-                                         :minimum minimum)))
+                                         :workspace-count workspace-count)))
           (focused-output compositor) (first (compositor-outputs compositor))
           (compositor-state-file compositor) state-file)
     (when (and state-file restore-workspace)
@@ -570,7 +543,6 @@ Makes COMPOSITOR *COMPOSITOR* and returns it."
     (setf *compositor* compositor)))
 
 (defun make-rattoon (&key (width 1280) (height 800) (scale 1) (workspace-count 9)
-                          (grouping :desktops) (lifecycle :fixed) (minimum 1)
                           (output-name "output-1")
                           (target t)
                           (background #xFF000000)
@@ -589,8 +561,8 @@ WIDTH and HEIGHT are the output's size in layout coordinates and default to 1280
 0xAARRGGBB colour the screen is cleared to.  DISPLAY-NAME defaults to \"rattoon-1\"
 rather than wayland-0, because a compositor is commonly started inside another
 session whose socket already owns wayland-0; RUNTIME-DIR defaults to
-$XDG_RUNTIME_DIR, and RENDERER defaults to the reference renderer.  GROUPING is the
-output's grouping model: :DESKTOPS (the default) or :TAGS.
+$XDG_RUNTIME_DIR, and RENDERER defaults to the reference renderer.  Each workspace's
+type (:DESKTOP or :GROUP) is per workspace; the initial set is :DESKTOP.
 
 SCANOUT-FORMATS, SCANOUT-DEVICE and MAIN-DEVICE describe the primary plane and the
 GPU when a session has them; a session that renders into memory passes none of them.
@@ -616,8 +588,7 @@ the compositor."
     :main-device main-device
     :compositor-class 'rattoon-compositor)
    :width width :height height :workspace-count workspace-count
-   :grouping grouping :lifecycle lifecycle :minimum minimum :state-file state-file
-   :restore-workspace restore-workspace
+   :state-file state-file :restore-workspace restore-workspace
    :name output-name))
 
 ;;; ---------------------------------------------------------------------------
@@ -784,7 +755,9 @@ helper runs; here only the rule's output and workspace keys decide."
          (output (or wanted-output default-output))
          (named (and rule (option-present-p rule :workspace)
                     (getf rule :workspace)))
-         (workspace (or (and output named (output-workspace output named))
+         (workspace (or (and output named
+                             (workspace-designator named compositor output
+                                                   :errorp nil))
                         (and output (output-selection output)))))
     (list :output output :workspace workspace :group workspace :frame nil)))
 
@@ -1318,10 +1291,12 @@ live in the parent's workspace, ignoring the placement destination keys."
          (named (and rule (option-present-p rule :workspace)
                     (getf rule :workspace)))
          (workspace (or (and output named
-                             (or (output-workspace output named)
-                                 (and (or (stringp named) (symbolp named))
-                                      (output-create-declared-workspace
-                                       output (string named) compositor))))
+                             (workspace-designator named compositor output
+                                                   :errorp nil))
+                        (and output named
+                             (or (stringp named) (symbolp named))
+                             (output-create-declared-workspace
+                              output (string named) compositor))
                         (and output (output-selection output)))))
     workspace))
 
@@ -1692,30 +1667,56 @@ about."
              (error "no output named ~S; the outputs are ~{~A~^, ~}"
                     name (mapcar #'output-name (compositor-outputs compositor))))))))
 
-(defun workspace-designator (workspace &optional (compositor *compositor*) output)
+(defun workspace-designator (workspace &optional (compositor *compositor*) output
+                                       &key (errorp t))
   "WORKSPACE as a workspace object: the object itself, its name, or its number.
 
-NIL stays NIL.  OUTPUT, an output or its name, narrows a selector to that output; when
-it is omitted the focused output is searched, then every output.  A selector with no
-workspace behind it is an error naming the workspaces there are."
+NIL stays NIL.  :NEXT and :PREVIOUS step from the selected workspace of OUTPUT, or the
+focused output when OUTPUT is omitted.  OUTPUT, an output or its name, narrows a name
+or number to that output; when it is omitted the focused output is searched, then
+every output.  A selector with no workspace behind it is an error naming the
+workspaces there are, unless ERRORP is NIL, which answers NIL so a rule can fall back
+to the selected workspace."
   (cond
     ((null workspace) nil)
-    ((typep workspace 'workspace) workspace)
-    (t (let* ((output (output-designator output compositor))
-              (found (or (and output (output-workspace output workspace))
-                         (and (null output)
-                              (or (and (focused-output compositor)
-                                       (output-workspace (focused-output compositor)
-                                                         workspace))
-                                  (loop for candidate in (compositor-outputs compositor)
-                                        thereis (output-workspace candidate workspace)))))))
-         (or found
-             (error "no workspace named or numbered ~S~@[ on output ~S~]; the workspaces are ~{~A~^, ~}"
-                    workspace (and output (output-name output))
-                    (loop for candidate in (if output
-                                               (list output)
-                                               (compositor-outputs compositor))
-                          append (output-workspace-names candidate))))))))
+    ((typep workspace 'workspace)
+     (let ((wanted (and output (output-designator output compositor))))
+       (cond ((or (null wanted) (eq (workspace-output workspace) wanted))
+              workspace)
+             (errorp
+              (error "workspace ~S is not on output ~S"
+                     (workspace-name workspace) (output-name wanted)))
+             (t nil))))
+    ((member workspace '(:next :previous) :test #'eq)
+     (let* ((wanted (or (and output (output-designator output compositor))
+                        (focused-output compositor)))
+            (found (and wanted
+                        (switch-workspace-by wanted
+                                             (if (eq workspace :next) 1 -1)
+                                             compositor))))
+       (or found
+           (when errorp
+             (error "output ~S has no workspace to step to"
+                    (and wanted (output-name wanted)))))))
+    (t
+     (let* ((wanted (and output (output-designator output compositor)))
+            (found (or (and wanted (output-workspace wanted workspace))
+                       (and (null wanted)
+                            (or (and (focused-output compositor)
+                                     (output-workspace (focused-output compositor)
+                                                       workspace))
+                                (loop for candidate in (compositor-outputs compositor)
+                                      thereis (output-workspace candidate workspace)))))))
+       (cond
+         (found found)
+         ((not errorp) nil)
+         (t
+          (error "no workspace named or numbered ~S~@[ on output ~S~]; the workspaces are ~{~A~^, ~}"
+                 workspace (and wanted (output-name wanted))
+                 (loop for candidate in (if wanted
+                                            (list wanted)
+                                            (compositor-outputs compositor))
+                       append (output-workspace-names candidate)))))))))
 
 (defun group-designator (group &optional (compositor *compositor*))
   "GROUP as a WORKSPACE: the object itself, a name, a number, or NIL.
@@ -1732,20 +1733,18 @@ with no workspace behind it is an error."
 (defun add-output (&key (compositor *compositor*) (name nil) (x nil) (y nil)
                         (width nil) (height nil) (scale 1) (description nil)
                         (target t) screen (restore-windows t) virtual-p
-                        (workspace-count 9) (grouping :desktops)
-                        (lifecycle :fixed) (minimum 1))
+                        (workspace-count 9))
   "Give COMPOSITOR another output, with workspaces of its own; return it.
 
 The framework output is made first -- it is the thing with a target, a scale and a
 wl_output global -- and the model's RATTOON-OUTPUT is built around it, positioned at the
 framework output's own place.  NAME defaults to the framework output's name, X to just
-right of the last output, and WIDTH, HEIGHT, WORKSPACE-COUNT, GROUPING, LIFECYCLE and
-MINIMUM mean what they mean in MAKE-RATTOON-OUTPUT.  DESCRIPTION is what the framework
-says the output is, and TARGET is the symbol T for a target the framework makes, an
-existing target for a backend that owns one, or NIL for an output whose frames a
-backend prepares -- which is what a card driving several connectors needs.  The new
-output's usable area is announced like any other's, so a bar that maps on it shrinks
-its layout and no other.
+right of the last output, and WIDTH, HEIGHT and WORKSPACE-COUNT mean what they mean in
+MAKE-RATTOON-OUTPUT.  DESCRIPTION is what the framework says the output is, and TARGET
+is the symbol T for a target the framework makes, an existing target for a backend that
+owns one, or NIL for an output whose frames a backend prepares -- which is what a card
+driving several connectors needs.  The new output's usable area is announced like any
+other's, so a bar that maps on it shrinks its layout and no other.
 
 Returns the RATTOON-OUTPUT.  A session started with one output can add a second with a
 single call, which is what a hotplug announcement will do.
@@ -1776,9 +1775,6 @@ workspace that an output of the same name had when it went away (REMEMBER-OUTPUT
                   :height (cf:output-height framework)
                   :scale (cf:output-scale framework)
                   :workspace-count workspace-count
-                  :grouping grouping
-                  :lifecycle lifecycle
-                  :minimum minimum
                   :framework framework
                   :screen screen
                   :virtual-p virtual-p)))
@@ -1798,33 +1794,68 @@ workspace that an output of the same name had when it went away (REMEMBER-OUTPUT
       (restore-output-windows compositor output))
     output))
 
-(defun carry-home-workspaces (compositor output target)
-  "Give TARGET a same-named workspace for every home workspace of OUTPUT.
+(defun merge-workspace-into (target source)
+  "Fold SOURCE workspace into TARGET workspace and return TARGET.
 
-A named workspace with :HOME-OUTPUT equal to OUTPUT's name is carried to the screen the
-output's windows move to, preserving its layout, tab overrides and metadata.  The
-home-output stays recorded so the workspace can return when OUTPUT does.  Returns the
-workspaces created or found."
-  (let ((carried '()))
-    (let ((*applying-workspace-rules* t))
-      (dolist (workspace (coerce (output-workspaces output) 'list))
-        (when (and (workspace-home-output workspace)
-                   (string-equal (workspace-home-output workspace)
-                                 (output-name output)))
-          (let ((new (or (output-workspace target (workspace-name workspace))
-                         (output-add-workspace target
-                                               :name (workspace-name workspace)
-                                               :layout (workspace-layout workspace)))))
-            (unless (eq new workspace)
-              (setf (workspace-layout new) (workspace-layout workspace)
-                    (workspace-tab-options new) (workspace-tab-options workspace)
-                    (workspace-persistent-declared-p new)
-                    (workspace-persistent-declared-p workspace)
-                    (workspace-persistent new) (workspace-persistent workspace)
-                    (workspace-order new) (workspace-order workspace)
-                    (workspace-home-output new) (workspace-home-output workspace)))
-            (push new carried)))))
-    (nreverse carried)))
+Used when an output disappears and a workspace of the removed output has the same name
+or number as one already on the surviving output: two workspaces cannot share a name or
+number on one output, so the removed workspace's clients, type, layout, tabs and
+persistence are carried into the existing workspace.  Clients are moved directly rather
+than through ASSIGN-CLIENT so every group membership the removed workspace held stays a
+membership of TARGET too.  SOURCE's frames and chrome are discarded."
+  (let ((clients (copy-list (workspace-windows source))))
+    (dolist (client clients)
+      (let* ((frame (workspace-frame-of source client))
+             (float (and frame (workspace-floating-frame-p source frame))))
+        (workspace-remove-window source client)
+        (unless (workspace-frame-of target client)
+          (workspace-add-window target client :focus nil :float float)))))
+  (dolist (client (copy-list (workspace-minimized source)))
+    (setf (workspace-minimized source)
+          (remove client (workspace-minimized source) :test #'eq))
+    (pushnew client (workspace-minimized target) :test #'eq))
+  (setf (workspace-type target) (workspace-type source)
+        (workspace-layout target) (workspace-layout source)
+        (workspace-layout-state target) (workspace-layout-state source)
+        (workspace-tab-options target) (workspace-tab-options source)
+        (workspace-persistent-declared-p target)
+        (workspace-persistent-declared-p source)
+        (workspace-persistent target) (workspace-persistent source)
+        (workspace-order target) (or (workspace-order source)
+                                     (workspace-order target))
+        (workspace-home-output target) (or (workspace-home-output source)
+                                           (workspace-home-output target)))
+  (dolist (frame (append (container-frames (workspace-frames source))
+                         (workspace-floating-frames source)))
+    (remove-frame-decoration frame))
+  (setf (workspace-output source) nil)
+  target)
+
+(defun carry-workspaces-to-output (old-workspaces target)
+  "Move every workspace of a removed output onto TARGET and return the discarded ones.
+
+A workspace whose name and number are free on TARGET moves as the same object, keeping
+its clients, type, layout, name and number.  A workspace that collides with a workspace
+already on TARGET is folded into that workspace by MERGE-WORKSPACE-INTO, because one
+output cannot hold two workspaces of the same name or number.  The returned workspaces
+are the merged source objects whose chrome has been discarded."
+  (let ((discarded '()))
+    (dolist (workspace old-workspaces)
+      (let ((conflict (or (output-workspace target (workspace-name workspace))
+                          (output-workspace target (workspace-number workspace)))))
+        (if conflict
+            (progn
+              (merge-workspace-into conflict workspace)
+              (push workspace discarded))
+            (progn
+              (setf (workspace-output workspace) target)
+              (output-insert-workspace target workspace)))))
+    (let ((selection (output-selection target)))
+      (when (and (null selection) (plusp (output-workspace-count target)))
+        (setf (output-selection target) (aref (output-workspaces target) 0))))
+    (dolist (workspace (coerce (output-workspaces target) 'list))
+      (output-show-workspace target workspace (output-selected-p target workspace)))
+    (nreverse discarded)))
 
 (defun prune-returned-home-workspaces (compositor output)
   "Drop empty temporary copies of OUTPUT's home workspaces from other outputs.
@@ -1850,10 +1881,11 @@ output holds a same-named workspace.  Returns the number removed."
 (defun remove-output (output &optional (compositor *compositor*))
   "Take OUTPUT off COMPOSITOR, framework output and model together; return it.
 
-The last output is refused: a compositor always has one to draw into.  The framework
-moves the surfaces that were on it to the primary output, and this model files the
-windows onto the first output that remains by their recorded workspace names; the
-discarded workspace frames' chrome is removed with them."
+The last output is refused: a compositor always has one to draw into.  Every workspace of
+OUTPUT is carried to the first remaining output together, preserving clients, types,
+layouts, names and numbers; a workspace that collides with one already there is merged
+into it.  What the removed output's windows were doing is remembered so a screen of the
+same name that returns gets its declared workspaces and windows back."
   (unless compositor
     (error "REMOVE-OUTPUT needs a running compositor"))
   (when (= 1 (length (compositor-outputs compositor)))
@@ -1862,27 +1894,17 @@ discarded workspace frames' chrome is removed with them."
          (old-workspaces (coerce (output-workspaces output) 'list))
          (target (find-if (lambda (candidate) (not (eq candidate output)))
                           (compositor-outputs compositor))))
-    ;; What the screen was doing is remembered before its windows are filed away, so a
+    ;; What the screen was doing is remembered before its workspaces move, so a
     ;; monitor that comes back is the screen it was rather than a fresh one.
     (remember-output-windows compositor output)
-    ;; A named workspace whose home is this output keeps its name on the receiving
-    ;; screen, so a name binding still reaches it and the windows have a same-named
-    ;; workspace to land in; it returns home when the output comes back (D315).
-    (carry-home-workspaces compositor output target)
-    ;; A window on a screen that is going away has to arrive somewhere: the first
-    ;; remaining screen, by workspace name or the receiving selection.  The discarded
-    ;; workspaces' frame chrome leaves with them.
-    (let ((clients (output-workspace-clients output)))
-      (when framework
-        (let ((global (cf:output-global framework)))
-          (cf:remove-output-global compositor global)))
-      (setf (compositor-outputs compositor)
-            (remove output (compositor-outputs compositor)))
-      (when (eq (focused-output compositor) output)
-        (setf (focused-output compositor) (first (compositor-outputs compositor))))
-      (relocate-clients compositor clients target :discard-workspaces old-workspaces))
-    (dolist (workspace old-workspaces)
-      (setf (workspace-output workspace) nil))
+    (when framework
+      (let ((global (cf:output-global framework)))
+        (cf:remove-output-global compositor global)))
+    (setf (compositor-outputs compositor)
+          (remove output (compositor-outputs compositor)))
+    (when (eq (focused-output compositor) output)
+      (setf (focused-output compositor) (first (compositor-outputs compositor))))
+    (carry-workspaces-to-output old-workspaces target)
     (sync-usable-area compositor)
     (apply-layout compositor)
     output))
@@ -1896,8 +1918,7 @@ discarded workspace frames' chrome is removed with them."
 
 (defun add-virtual-output (&key (compositor (config-compositor)) name
                                 width height mode scale
-                                (workspace-count 9) (grouping :desktops)
-                                (lifecycle :fixed) (minimum 1))
+                                (workspace-count 9))
   "Add a virtual output to COMPOSITOR and return it.
 
 A virtual output is an ordinary framework output rendered into memory -- the
@@ -1906,8 +1927,8 @@ own exclusive zones and cascade -- so it can be placed, targeted by rules
 and captured like a physical screen, but it is not on any card and no connector
 controls its mode.  NAME defaults to the first free \"virtual-N\"; WIDTH and
 HEIGHT default to the last output's, or MODE may name them as \"WIDTHxHEIGHT\" or
-(WIDTH HEIGHT); SCALE may be fractional.  WORKSPACE-COUNT, GROUPING, LIFECYCLE
-and MINIMUM mean what they mean in MAKE-RATTOON-OUTPUT.
+(WIDTH HEIGHT); SCALE may be fractional.  WORKSPACE-COUNT means what it means in
+MAKE-RATTOON-OUTPUT.
 
 The call is idempotent by name so a configuration reload that repeats the same
 declaration does not add a second screen: an existing virtual output is resized
@@ -1939,9 +1960,6 @@ to it, as they do to a screen plugged in later."
                               :width width :height height
                               :scale (or parsed-scale 1)
                               :workspace-count workspace-count
-                              :grouping grouping
-                              :lifecycle lifecycle
-                              :minimum minimum
                               :target t
                               :virtual-p t
                               :restore-windows nil)))
@@ -2161,6 +2179,20 @@ its floating frame rectangle and pinned flag when it moves (D321)."
               (incf moved))))))
     moved))
 
+(defun client-label (client)
+  "A short readable name for CLIENT in an error message.
+
+A protocol surface is named by its client, resource and id so an error about output
+ownership can be matched against a log; anything a test passes as a pseudo-client falls
+back to its printed form."
+  (cond
+    ((and (typep client 'srv:surface)
+          (srv:resource-client client))
+     (format nil "client ~D surface ~D"
+             (srv:client-id (srv:resource-client client))
+             (srv:resource-id client)))
+    (t (format nil "~S" client))))
+
 (defun assign-client (&key client (workspace nil) frame (focus t) float
                         default-display (reason :command)
                         (compositor *compositor*))
@@ -2169,9 +2201,10 @@ its floating frame rectangle and pinned flag when it moves (D321)."
 WORKSPACE defaults to the focused output's selected workspace -- the frame a launch
 means.  A :DESKTOP workspace is exclusive: assigning CLIENT there removes it from every
 other workspace.  A :GROUP workspace is a tag: CLIENT keeps its other group memberships
-on that workspace's output, while any desktop membership or membership on another output
-is removed.  So a client is either on one desktop or in one or more groups, and all of
-its workspaces are on one output.
+on that workspace's output, while any desktop membership is removed.  Because every
+workspace holding a client must be on one output, assigning to a :GROUP workspace while
+CLIENT still belongs to a group workspace on another output is refused with an error
+naming the client and that workspace, leaving every membership unchanged.
 
 FRAME, when given, must be a frame of WORKSPACE and takes the client as a tab; otherwise
 WORKSPACE-ADD-WINDOW decides, which fills the selected empty frame or makes a new one.
@@ -2184,18 +2217,34 @@ the keyboard.  Returns CLIENT."
          (desktop-p (eq (and workspace (workspace-type workspace)) :desktop)))
     (unless (and workspace output (output-workspace-index output workspace))
       (error "~S is not a workspace of the focused output" workspace))
-    (output-select output workspace)
-    (dolist (slot (client-slots client compositor))
-      (let ((slot-workspace (first slot)))
-        (unless (eq slot-workspace workspace)
-          (when (or desktop-p
-                    (not (eq (workspace-output slot-workspace) output))
-                    (eq (workspace-type slot-workspace) :desktop))
-            (workspace-remove-window slot-workspace client)))))
     (when frame
       (unless (or (member frame (container-frames (workspace-frames workspace)) :test #'eq)
                   (member frame (workspace-floating-frames workspace) :test #'eq))
-        (error "~S is not a frame of workspace ~S" frame (workspace-name workspace)))
+        (error "~S is not a frame of workspace ~S" frame (workspace-name workspace))))
+    ;; Check the cross-output invariant before touching the screen or any membership:
+    ;; a group assignment keeps the client's other groups, so one on another output
+    ;; would leave the client shown on two outputs.
+    (when (and client (not desktop-p))
+      (let ((conflict (find-if (lambda (held)
+                                 (and (not (eq held workspace))
+                                      (not (eq (workspace-type held) :desktop))
+                                      (not (eq (workspace-output held) output))))
+                               (client-held-workspaces client compositor))))
+        (when conflict
+          (error "refusing to put ~A into group workspace ~S on output ~S: it still belongs to workspace ~S~@[ on output ~S~]"
+                 (client-label client)
+                 (workspace-name workspace) (output-name output)
+                 (workspace-name conflict)
+                 (and (workspace-output conflict)
+                      (output-name (workspace-output conflict)))))))
+    (output-select output workspace)
+    (dolist (held (client-held-workspaces client compositor))
+      (unless (eq held workspace)
+        (when (or desktop-p
+                  (eq (workspace-type held) :desktop)
+                  (not (eq (workspace-output held) output)))
+          (workspace-remove-window held client))))
+    (when frame
       ;; A frame holds a client once: a move between frames of the same workspace takes
       ;; the client out of the frame it was in, and a frame that empties goes as it would
       ;; have if the client had closed.
@@ -2237,9 +2286,10 @@ the keyboard.  Returns CLIENT."
   "Move CLIENT to WORKSPACE, which is what an overview drag does.
 
 The client leaves every workspace it was in that the destination does not allow:
-everything when WORKSPACE is a desktop, and every desktop or other-output workspace when
-WORKSPACE is a group.  FRAME is the frame to drop it into, as ASSIGN-CLIENT takes it.
-Returns CLIENT."
+everything when WORKSPACE is a desktop, and every desktop workspace when WORKSPACE is a
+group.  A group move that would leave the client also in a group workspace on another
+output is refused by ASSIGN-CLIENT, naming the conflict, with state unchanged.  FRAME is
+the frame to drop it into, as ASSIGN-CLIENT takes it.  Returns CLIENT."
   (assign-client :client client :workspace workspace :frame frame
                  :reason reason :compositor compositor))
 
@@ -3166,7 +3216,7 @@ occupied workspace to land on.  Returns the workspace and selects nothing."
       ((eq policy :legacy)
        (let ((target (mod (+ index step) count)))
          (when (and (= step 1) (= index (1- count)) (= target 0)
-                    (eq (output-lifecycle output) :dynamic)
+                    (output-dynamic-p output)
                     (workspace-windows (output-selection output)))
            (return-from switch-workspace-by (output-add-workspace output)))
          (aref groups target)))
@@ -3185,37 +3235,84 @@ occupied workspace to land on.  Returns the workspace and selects nothing."
                  (when workspace
                    (return-from find-workspace-elsewhere workspace))))))
 
-(defun move-workspace-to-output (compositor workspace target)
-  "Move WORKSPACE, windows and all, to TARGET output and return it.
+(defun output-insert-workspace (output workspace)
+  "Insert WORKSPACE into OUTPUT's ordered workspace set and return it.
 
-Used by SET-WORKSPACES :CROSS-OUTPUT-SWITCH :PULL.  The source output keeps its other
-workspaces (or gets an empty one when this was its last).  A destination that already
-has a workspace with the same name or number refuses the move."
-  (let ((source (workspace-output workspace)))
-    (when (and source (not (eq source target)))
-      (when (or (output-workspace target (workspace-name workspace))
-                (output-workspace target (workspace-number workspace)))
-        (error "the destination output already has a workspace named ~S or numbered ~D"
-               (workspace-name workspace) (workspace-number workspace)))
-      (let ((was-selected (eq workspace (output-selection source))))
-        (when was-selected (show-workspace workspace nil))
-        (when (= 1 (output-workspace-count source))
-          (output-add-workspace source))
-        (setf (output-workspaces source)
-              (remove workspace (output-workspaces source) :test #'eq))
-        (when was-selected
-          (setf (output-selection source)
-                (aref (output-workspaces source)
-                      (min (or (output-workspace-index source workspace) 0)
-                           (1- (output-workspace-count source)))))
-          (when (output-selection source)
-            (show-workspace (output-selection source) t)))
-        (setf (workspace-output workspace) target)
-        (setf (output-workspaces target)
-              (concatenate 'vector (output-workspaces target) (vector workspace)))
-        (output-apply-order target)
-        (apply-layout compositor)
-        workspace))))
+The workspace is already owned by OUTPUT.  An unordered workspace goes where its number
+belongs; OUTPUT-APPLY-ORDER then puts any explicitly ordered workspaces ahead of the
+unordered ones, stably."
+  (let* ((workspaces (output-workspaces output))
+         (slot (if (workspace-order workspace)
+                   (length workspaces)
+                   (output-workspace-slot output (workspace-number workspace)))))
+    (setf (output-workspaces output)
+          (concatenate 'vector
+                       (subseq workspaces 0 slot)
+                       (vector workspace)
+                       (subseq workspaces slot)))
+    (output-apply-order output)
+    workspace))
+
+(defun move-workspace-to-output (workspace target-output &key (compositor *compositor*))
+  "Move WORKSPACE, its clients and its layout, to TARGET-OUTPUT and return it.
+
+WORKSPACE is a workspace, a name or a positive number, resolved by WORKSPACE-DESIGNATOR;
+TARGET-OUTPUT is an output or its name.  The move is refused when any client in WORKSPACE
+also belongs to another workspace, because that would put one client on two outputs at
+once; the error names the client and the conflicting workspace and leaves every
+membership unchanged.  A destination that already has a workspace with the same name or
+number refuses the move too.  The source output keeps at least one workspace (it gets an
+empty one when this was its last), and a workspace that was shown on the source is shown
+on the destination.  Returns the moved workspace."
+  (let* ((workspace (workspace-designator workspace compositor))
+         (target (output-designator target-output compositor))
+         (source (workspace-output workspace)))
+    (unless source
+      (error "workspace ~S has no output" (workspace-name workspace)))
+    (when (eq source target)
+      (return-from move-workspace-to-output workspace))
+    (let ((clash (or (output-workspace target (workspace-name workspace))
+                     (output-workspace target (workspace-number workspace)))))
+      (when clash
+        (error "cannot move workspace ~S to output ~S: it already has workspace ~S numbered ~D"
+               (workspace-name workspace) (output-name target)
+               (workspace-name clash) (workspace-number clash))))
+    (dolist (client (remove-duplicates
+                     (append (workspace-windows workspace)
+                             (workspace-minimized workspace))
+                     :test #'eq))
+      (let ((conflict (find-if (lambda (other) (not (eq other workspace)))
+                               (client-held-workspaces client compositor))))
+        (when conflict
+          (error "cannot move workspace ~S to output ~S: ~A still belongs to workspace ~S~@[ on output ~S~]"
+                 (workspace-name workspace) (output-name target)
+                 (client-label client)
+                 (workspace-name conflict)
+                 (and (workspace-output conflict)
+                      (output-name (workspace-output conflict)))))))
+    (let* ((was-selected (eq workspace (output-selection source)))
+           (index (output-workspace-index source workspace)))
+      (when was-selected (show-workspace workspace nil))
+      (when (= 1 (output-workspace-count source))
+        (output-add-workspace source))
+      (setf (output-workspaces source)
+            (remove workspace (output-workspaces source) :test #'eq))
+      (when (eq workspace (output-previous-selection source))
+        (setf (output-previous-selection source) nil))
+      (when was-selected
+        (let* ((remaining (output-workspaces source))
+               (new-selection (aref remaining
+                                    (max 0 (min (or index 0)
+                                                (1- (length remaining)))))))
+          (setf (output-selection source) new-selection)
+          (show-workspace new-selection t)))
+      (setf (workspace-output workspace) target)
+      (output-insert-workspace target workspace)
+      (if was-selected
+          (select-workspace workspace compositor)
+          (output-show-workspace target workspace nil))
+      (apply-layout compositor)
+      workspace)))
 
 (defun switch-workspace (target &key output (compositor *compositor*))
   "Show TARGET on OUTPUT of COMPOSITOR and return the workspace.
@@ -3239,7 +3336,7 @@ not exist."
                        (find-workspace-elsewhere compositor target-output target))))
     (when foreign
       (if (eq (compositor-cross-output-switch compositor) :pull)
-          (move-workspace-to-output compositor foreign target-output)
+          (move-workspace-to-output foreign target-output :compositor compositor)
           (let ((foreign-output (workspace-output foreign)))
             (setf (focused-output compositor) foreign-output)
             (if (eq foreign (output-selection foreign-output))
@@ -3262,25 +3359,26 @@ not exist."
   "The workspace of OUTPUT that TARGET names, or an error for one it does not have.
 
 TARGET is a WORKSPACE, a name or symbol naming one, a positive workspace number, or :NEXT
-or :PREVIOUS to step from the selected workspace.  A named workspace declared with
-DEFINE-WORKSPACE is created on OUTPUT if it is not there yet.  Returns the WORKSPACE."
-  (typecase target
-    (workspace target)
-    (integer (or (and (plusp target) (output-workspace output target))
-                 (error "no workspace numbered ~D on output ~S"
-                        target (output-name output))))
-    (keyword (ecase target
-               (:next (switch-workspace-by output 1 compositor))
-               (:previous (switch-workspace-by output -1 compositor))))
-    (string (or (output-workspace output target)
-                (and compositor
-                     (output-create-declared-workspace output target compositor))
-                (error "no workspace named ~S on output ~S" target (output-name output))))
-    (symbol (or (output-workspace output (string target))
-                (and compositor
-                     (output-create-declared-workspace output (string target)
-                                                       compositor))
-                (error "no workspace named ~S on output ~S" target (output-name output))))))
+or :PREVIOUS to step from the selected workspace.  The workspace selectors are resolved
+by WORKSPACE-DESIGNATOR for OUTPUT, so this and a cross-output switch agree on what a
+name, number or direction means.  A named workspace declared with DEFINE-WORKSPACE is
+created on OUTPUT if it is not there yet.  Returns the WORKSPACE."
+  (cond
+    ((typep target 'workspace)
+     (or (and (eq (workspace-output target) output) target)
+         (error "workspace ~S is not on output ~S"
+                (workspace-name target) (output-name output))))
+    ((member target '(:next :previous) :test #'eq)
+     (workspace-designator target compositor output))
+    ((integerp target)
+     (workspace-designator target compositor output))
+    ((or (stringp target) (symbolp target))
+     (let ((name (if (stringp target) target (string target))))
+       (or (output-workspace output target)
+           (and compositor
+                (output-create-declared-workspace output name compositor))
+           (workspace-designator target compositor output))))
+    (t (workspace-designator target compositor output))))
 
 (defun select-workspace (workspace &optional (compositor *compositor*))
   "Show WORKSPACE, lay it out, and give its remembered window the keyboard.
@@ -3963,18 +4061,10 @@ path (D292)."
             (setf changed t)))
         (when (update-output-vrr-policy compositor output)
           (setf changed t))))
-    ;; Per-output workspace policy (D315).  :MIN-WORKSPACES is a floor on a dynamic
-    ;; inventory, so it switches the output to :dynamic and makes the workspaces exist;
-    ;; :CYCLIC-WORKSPACES and :WORKSPACE-AXIS are remembered on the output, with
-    ;; BEGIN-CONFIGURATION restoring rattoon's defaults when a reload omits them.
-    (when (member :min-workspaces options)
-      (let ((minimum (getf options :min-workspaces)))
-        (unless (and (eql minimum (output-minimum output))
-                     (eq (output-lifecycle output) :dynamic))
-          (setf (output-lifecycle output) :dynamic
-                (output-minimum output) minimum)
-          (output-ensure-minimum-workspaces output compositor)
-          (setf changed t))))
+    ;; Per-output workspace stepping and overview policy.  :CYCLIC-WORKSPACES and
+    ;; :WORKSPACE-AXIS are remembered on the output, with BEGIN-CONFIGURATION restoring
+    ;; rattoon's defaults when a reload omits them.  The workspace set itself is declared
+    ;; with DEFINE-WORKSPACE rather than an output-level floor.
     (when (member :cyclic-workspaces options)
       (let ((wanted (and (getf options :cyclic-workspaces) t)))
         (unless (and (output-cyclic-workspaces-explicit-p output)
@@ -4014,11 +4104,10 @@ are booleans, both true by default: :TEARING gates the client's wp_tearing_contr
 request for this output, and :DIRECT-SCANOUT NIL makes the VT backend composite instead
 of scanning a fullscreen client's buffer straight to the plane.  :TRANSFORM is not
 accepted yet: the framework records a transform but does not rotate rendered pixels.
-Workspace declarations for this output pass :output NAME to DEFINE-WORKSPACE.
-:MIN-WORKSPACES makes the output :dynamic with that floor (1 to 64),
-:CYCLIC-WORKSPACES wraps or clamps workspace stepping and :WORKSPACE-AXIS is :vertical
-or :horizontal for the overview.  The settings are remembered for a screen with that
-name that appears later."
+Workspace declarations for this output pass :output NAME to DEFINE-WORKSPACE;
+there is no output-level workspace floor.  :CYCLIC-WORKSPACES wraps or clamps workspace
+stepping and :WORKSPACE-AXIS is :vertical or :horizontal for the overview.  The
+settings are remembered for a screen with that name that appears later."
   (let* ((compositor (config-compositor))
          (name (config-name-string name :downcase t))
          (options (copy-list options))
@@ -4071,9 +4160,7 @@ name that appears later."
       (setf (getf options :direct-scanout)
             (and (getf options :direct-scanout) t)))
     (when (member :min-workspaces options)
-      (let ((minimum (getf options :min-workspaces)))
-        (unless (and (integerp minimum) (<= 1 minimum 64))
-          (error ":min-workspaces must be an integer from 1 to 64, not ~S" minimum))))
+      (error ":min-workspaces was removed; declare persistent workspaces with DEFINE-WORKSPACE instead"))
     (when (member :cyclic-workspaces options)
       (setf (getf options :cyclic-workspaces)
             (and (getf options :cyclic-workspaces) t)))
@@ -4349,7 +4436,7 @@ title-bar button colour keys accept colour strings or premultiplied integers."
   "Add a rule for the windows it names, and return the rule.
 
 OPTIONS take selectors -- :app-id, :title and a :match plist with the remaining
-selectors -- and placement keys :output, :region, :workspace, :float, :size,
+selectors -- and placement keys :output, :workspace (a name or positive number), :float, :size,
 :size-fraction, :position, :layout, :fullscreen, :maximize, :maximize-to-edges,
 :focused, :pinned, :attach-to-parent, :scrolling-extent (0.1 to 4),
 :scrolling-extent-px, :scrolling-column, :scrolling-column-order and

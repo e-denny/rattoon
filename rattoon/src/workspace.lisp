@@ -40,8 +40,7 @@ recurse through APPLY-WORKSPACE-RULES forever.")
    ;; DEFINE-WORKSPACE declaration named.  NIL falls back to the session's settings.
    (tab-options :initform nil :accessor workspace-tab-options)
    ;; Named-workspace metadata from DEFINE-WORKSPACE.  PERSISTENT-DECLARED-P says the
-   ;; declaration named a persistence policy, so an empty group is kept or pruned
-   ;; against it instead of the output's lifecycle; ORDER places the group in the
+   ;; declaration named a persistence policy; ORDER places the workspace in its
    ;; output's list; HOME-OUTPUT is the output whose name the workspace belongs to.
    (persistent :initform nil :accessor workspace-persistent)
    (persistent-declared-p :initform nil :accessor workspace-persistent-declared-p)
@@ -74,6 +73,8 @@ HOME-OUTPUT are the named-workspace metadata from DEFINE-WORKSPACE."))
 
 NAME defaults to the empty string and is stored as given.  The workspace starts with one
 empty frame, so a client that arrives has somewhere to go.  Returns the workspace."
+  (unless (member (or type :desktop) '(:desktop :group))
+    (error "a workspace type must be :desktop or :group, not ~S" type))
   (make-instance 'workspace :name (or name "") :number number
                             :type (or type :desktop) :layout layout :output output))
 
@@ -194,16 +195,16 @@ selected, which is the single-display rule seen from the output's side."
                 return index)
         (length workspaces))))
 
-(defun output-add-workspace (output &key name number type layout select index)
+(defun output-add-workspace (output &key name number type layout select index persistent)
   "Add a workspace to OUTPUT and return it.
 
 NAME and NUMBER identify it: a missing number comes from a numeric name or the smallest
 free number, and a missing name is the number written as a string.  NAME and NUMBER must
-each be unique on OUTPUT.  TYPE defaults to OUTPUT's default workspace type (or
-:DESKTOP), and LAYOUT to the session default layout or master-and-stack.  SELECT says
-whether the new workspace becomes the shown one -- false by default.  The workspace is
-placed by number unless INDEX gives a zero-based position instead.  Returns the new
-WORKSPACE."
+each be unique on OUTPUT.  TYPE defaults to :DESKTOP, and LAYOUT to the session default
+layout or master-and-stack.  SELECT says whether the new workspace becomes the shown one
+-- false by default.  The workspace is placed by number unless INDEX gives a zero-based
+position instead.  PERSISTENT true keeps the workspace when empty and false (the default)
+makes it a dynamic workspace that the output may prune.  Returns the new WORKSPACE."
   (let* ((name (and name (if (stringp name) name (string name))))
          (number (cond
                    (number number)
@@ -229,9 +230,10 @@ WORKSPACE."
              (output-name output) name))
     (let ((workspace (make-instance 'workspace
                                     :name name :number number
-                                    :type (or type (output-default-workspace-type output)
-                                              :desktop)
+                                    :type (or type :desktop)
                                     :layout layout :output output)))
+      (when persistent
+        (setf (workspace-persistent workspace) t))
       (setf (output-workspaces output)
             (concatenate 'vector
                          (subseq (output-workspaces output) 0 slot)
@@ -269,29 +271,38 @@ first one when it was the first."
         (setf (output-previous-selection output) nil))
       workspace)))
 
-(defun workspace-prunable-p (workspace output)
-  "Whether an empty WORKSPACE on OUTPUT represents a workspace that may be removed.
+(defun output-dynamic-p (output)
+  "True when OUTPUT has a dynamic workspace inventory.
 
-A DEFINE-WORKSPACE declaration's :PERSISTENT beats OUTPUT's lifecycle both ways:
-persistent T keeps an empty workspace in a :dynamic output, and persistent NIL lets a
-:fixed output remove one once it is empty and no longer shown.  Without a declaration
-only :DYNAMIC outputs prune."
-  (if (workspace-persistent-declared-p workspace)
-      (not (workspace-persistent workspace))
-      (eq (output-lifecycle output) :dynamic)))
+A workspace is dynamic when its PERSISTENT flag is NIL: an undeclared workspace made
+on demand, or a declared workspace whose declaration said :PERSISTENT NIL.  An output
+holding only persistent workspaces is fixed: it wraps at the ends, does not create an
+empty workspace ahead of a launch, and never prunes.  A declared persistent set is
+therefore a fixed inventory, while an output with an on-demand workspace grows and
+prunes around it."
+  (some (lambda (workspace) (not (workspace-persistent workspace)))
+        (coerce (output-workspaces output) 'list)))
+
+(defun workspace-prunable-p (workspace output)
+  "Whether an empty WORKSPACE on OUTPUT may be removed.
+
+Persistence is the sole policy: a persistent workspace stays empty and a dynamic one
+(an undeclared workspace, or one declared :PERSISTENT NIL) is pruned once it is no
+longer shown.  OUTPUT is accepted for symmetry with the other output workspace helpers."
+  (declare (ignore output))
+  (not (workspace-persistent workspace)))
 
 (defun output-prune-workspaces (output &optional (compositor (and (boundp '*compositor*) *compositor*)))
   "Remove the empty workspaces OUTPUT no longer needs, and return the count.
 
-A workspace is removed when it is empty, is not the selected one -- a user sitting in an
-empty workspace is not surprised by it disappearing -- and OUTPUT would still have at
-least MINIMUM workspaces without it.  :EMPTY-ABOVE protects the leading empty workspace.
-Returns how many workspaces were removed."
+A workspace is removed when it is dynamic and empty, is not the selected one -- a user
+sitting in an empty workspace is not surprised by it disappearing -- and OUTPUT would
+still have at least one workspace without it.  :EMPTY-ABOVE protects the leading empty
+workspace.  Returns how many workspaces were removed."
   (let ((removed 0)
-        (minimum (output-minimum output))
         (empty-above (and compositor (compositor-empty-above compositor))))
     (dolist (workspace (coerce (output-workspaces output) 'list))
-      (when (and (> (output-workspace-count output) minimum)
+      (when (and (> (output-workspace-count output) 1)
                  (not (eq workspace (output-selection output)))
                  (null (workspace-windows workspace))
                  (workspace-prunable-p workspace output)
@@ -304,11 +315,12 @@ Returns how many workspaces were removed."
 (defun output-ensure-leading-empty-workspace (output &optional compositor)
   "Make sure OUTPUT has an empty workspace at the front when EMPTY-ABOVE is on.
 
-Only a :DYNAMIC output does anything, because the option is a workspace-inventory policy.
+Only a dynamic output (one holding a non-persistent workspace) does anything,
+because the option is a workspace-inventory policy.
 The leading workspace is empty and stays empty: if the first workspace holds clients a
 new empty workspace is inserted before it.  Returns the leading workspace, or NIL when
 none was needed."
-  (when (and (eq (output-lifecycle output) :dynamic)
+  (when (and (output-dynamic-p output)
              (or (and compositor (compositor-empty-above compositor))
                  (and (boundp '*compositor*) *compositor*
                       (compositor-empty-above *compositor*)))
@@ -328,7 +340,7 @@ This is the create-on-demand half: a launch into the output fills the workspace 
 is in, and the output puts an empty workspace after it.  :FIXED outputs do nothing here.
 Returns the empty workspace, whether it was created or already there, or NIL when nothing
 was needed."
-  (when (eq (output-lifecycle output) :dynamic)
+  (when (output-dynamic-p output)
     (output-ensure-leading-empty-workspace output)
     (let* ((workspaces (coerce (output-workspaces output) 'list))
            (selection (output-selection output))
@@ -375,16 +387,6 @@ without an order keep their relative order.  Returns OUTPUT."
                                         (or (workspace-order workspace)
                                             most-positive-fixnum)))
                     'vector))))
-  output)
-
-(defun output-ensure-minimum-workspaces (output &optional compositor)
-  "Add workspaces to OUTPUT until it holds its MINIMUM count, and return OUTPUT."
-  (let ((compositor (or compositor (and (boundp '*compositor*) *compositor*))))
-    (when compositor
-      (let ((*compositor* compositor)
-            (*applying-workspace-rules* t))
-        (loop while (< (output-workspace-count output) (output-minimum output))
-              do (output-add-workspace output)))))
   output)
 
 (defun workspace-layout-setting (workspace key &optional default)

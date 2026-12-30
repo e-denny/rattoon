@@ -2045,15 +2045,9 @@
 (deftest per-output-workspace-options-are-validated-and-reset
   (with-compositor (compositor)
     (load-text compositor
-               "(configure-output \"output-1\" :min-workspaces 5
-                                 :cyclic-workspaces t :workspace-axis \"horizontal\")")
+               "(configure-output \"output-1\" :cyclic-workspaces t
+                                 :workspace-axis \"horizontal\")")
     (let ((output (rattoon:focused-output compositor)))
-      (ok (eq :dynamic (rattoon:output-lifecycle output))
-          ":min-workspaces makes the output dynamic")
-      (ok (= 5 (rattoon:output-minimum output))
-          "with the floor it named")
-      (ok (= 5 (rattoon:output-workspace-count output))
-          "and the workspaces to match it")
       (ok (eq t (rattoon:output-cyclic-workspaces output))
           ":cyclic-workspaces is stored on the output")
       (ok (rattoon:output-cyclic-workspaces-explicit-p output)
@@ -2062,20 +2056,18 @@
           "and the workspace axis accepts its string spelling"))
     (load-text compositor "(configure-output \"output-1\" :scale 1)")
     (let ((output (rattoon:focused-output compositor)))
-      (ok (eq :fixed (rattoon:output-lifecycle output))
-          "a reload omitting :min-workspaces restores the output's own lifecycle")
-      (ok (= 1 (rattoon:output-minimum output))
-          "and minimum")
       (ok (null (rattoon:output-cyclic-workspaces output))
-          "the cyclic default")
+          "a reload restores the cyclic default")
       (ok (null (rattoon:output-cyclic-workspaces-explicit-p output))
           "is unset again")
       (ok (eq :unset (rattoon:output-workspace-axis output))
           "and the axis is unset"))
     (let ((condition (load-fails compositor
-                                 "(configure-output \"output-1\" :min-workspaces 0)")))
+                                 "(configure-output \"output-1\" :min-workspaces 5)")))
       (ok (search ":min-workspaces" (rattoon:config-error-detail condition))
-          "min-workspaces outside 1..64 is refused by name"))
+          ":min-workspaces is refused by name")
+      (ok (search "DEFINE-WORKSPACE" (rattoon:config-error-detail condition))
+          "and points at workspace declarations instead"))
     (let ((condition (load-fails compositor
                                  "(configure-output \"output-1\" :workspace-axis :diagonal)")))
       (ok (search ":workspace-axis" (rattoon:config-error-detail condition))

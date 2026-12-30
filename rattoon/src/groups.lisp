@@ -20,18 +20,29 @@
 (defun move-window-to-workspace (target &key (follow t) (compositor *compositor*))
   "Move the focused window to the workspace TARGET and return it, or NIL.
 
-TARGET is what SWITCH-WORKSPACE takes: a workspace, a name or positive number, or :NEXT
-or :PREVIOUS.  FOLLOW defaults to true, so the screen shows the workspace the window went
-to; in a :GROUP workspace that also means the window now answers to the new tag as well
-as the ones it had.  A FOLLOW of NIL leaves the screen on the workspace the key was
-pressed in and gives the keyboard back to that workspace's window, which is the 'file
-this one away' half of a pair of keys.  A window in no frame -- minimized, or the
-scratchpad -- has nothing to file and answers NIL."
-  (let* ((output (or (workspace-output (current-workspace compositor))
-                     (focused-output compositor)))
-         (client (focused-window compositor))
-         (workspace (and output (workspace-target output target compositor)))
-         (old (and output (output-selection output))))
+TARGET is anything WORKSPACE-DESIGNATOR accepts: a workspace, a name, a positive number,
+or :NEXT or :PREVIOUS relative to the workspace the key was pressed in.  A declared
+workspace name that is not live yet is created on the current output.  FOLLOW defaults to
+true, so the screen shows the workspace the window went to; in a :GROUP workspace that
+also means the window now answers to the new tag as well as the ones it had.  A FOLLOW of
+NIL leaves the screen on the workspace the key was pressed in and gives the keyboard back
+to that workspace's window, which is the 'file this one away' half of a pair of keys.  A
+window in no frame -- minimized, or the scratchpad -- has nothing to file and answers
+NIL."
+  (let* ((client (focused-window compositor))
+         (old (current-workspace compositor))
+         (output (or (and old (workspace-output old)) (focused-output compositor)))
+         (workspace
+           (cond
+             ((member target '(:next :previous) :test #'eq)
+              (and output (workspace-designator target compositor output)))
+             ((or (stringp target) (symbolp target))
+              (let ((name (if (stringp target) target (string target))))
+                (or (and output (output-workspace output target))
+                    (and output (output-create-declared-workspace output name
+                                                                  compositor))
+                    (workspace-designator target compositor))))
+             (t (workspace-designator target compositor)))))
     (when (and output client workspace (not (eq workspace old)))
       (assign-client :client client :workspace workspace
                      :focus follow :compositor compositor)
@@ -51,31 +62,39 @@ already uses; NUMBER defaults to the lowest free positive number and must be uni
 SELECT defaults to true, because a key that makes a workspace and leaves the screen where
 it was looks like nothing happened.  The output keeps its order.  Returns the WORKSPACE."
   (let* ((output (focused-output compositor))
-         (workspace (and output
-                         (if (and name (output-workspace output (string name)))
-                             (error "the output already has a workspace named ~S" name)
-                             (output-add-workspace output :name name :number number)))))
-    (when workspace
-      (when select
-        (select-workspace workspace compositor))
-      (when (compositor-state-file compositor)
-        (ignore-errors (save-state compositor))))
-    workspace))
+         (clash (and output
+                     (or (and name
+                              (workspace-designator name compositor output :errorp nil))
+                         (and number
+                              (workspace-designator number compositor output
+                                                    :errorp nil))))))
+    (when clash
+      (error "output ~S already has workspace ~S named ~S numbered ~D"
+             (output-name output) (workspace-name clash)
+             (workspace-name clash) (workspace-number clash)))
+    (let ((workspace (and output
+                          (output-add-workspace output :name name :number number))))
+      (when workspace
+        (when select
+          (select-workspace workspace compositor))
+        (when (compositor-state-file compositor)
+          (ignore-errors (save-state compositor))))
+      workspace)))
 
 (defun delete-workspace (&key workspace (compositor *compositor*))
-  "Remove the empty workspace WORKSPACE from the focused output and return it, or NIL.
+  "Remove the empty workspace WORKSPACE and return it, or NIL.
 
-WORKSPACE defaults to the workspace being shown and may be a workspace, a name or a
-positive number.  A workspace that still holds clients is refused, and so is an output's
-last workspace; the caller that means it moves the windows first.  When the deleted
-workspace was the one shown, the workspace before it takes the screen and the keyboard;
-deleting one that was not shown leaves the screen alone."
-  (let* ((output (focused-output compositor))
+WORKSPACE defaults to the workspace being shown on the focused output and may be a
+workspace, a name or a positive number, resolved by WORKSPACE-DESIGNATOR.  A workspace
+that still holds clients is refused, and so is an output's last workspace; the caller
+that means it moves the windows first.  When the deleted workspace was the one shown, the
+workspace before it takes the screen and the keyboard; deleting one that was not shown
+leaves the screen alone."
+  (let* ((focused (focused-output compositor))
          (target (if workspace
-                     (if (typep workspace 'workspace)
-                         workspace
-                         (and output (workspace-target output workspace compositor)))
-                     (and output (output-selection output))))
+                     (workspace-designator workspace compositor)
+                     (and focused (output-selection focused))))
+         (output (or (and target (workspace-output target)) focused))
          (shown (and output target (eq target (output-selection output))))
          (removed (and output target (output-remove-workspace output target))))
     (when removed

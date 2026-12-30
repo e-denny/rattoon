@@ -122,6 +122,22 @@ workspace is for -- and an output selects one workspace at a time, which is what
 displayed at most once."
   (window-membership client compositor))
 
+(defun client-held-workspaces (client &optional (compositor *compositor*))
+  "Every workspace holding CLIENT in a frame or on its minimized list, in output order.
+
+This is the membership set the output-ownership invariant constrains: a client may be
+in several group workspaces of one output, and every one of them has to move together
+when a workspace or output goes away."
+  (let ((workspaces '()))
+    (when (and client compositor)
+      (map-compositor-workspaces
+       (lambda (workspace)
+         (when (or (workspace-frame-of workspace client)
+                   (member client (workspace-minimized workspace) :test #'eq))
+           (push workspace workspaces)))
+       compositor))
+    (nreverse workspaces)))
+
 (defun client-workspace (&optional client (compositor *compositor*))
   "The workspace CLIENT's memberships all live in, or NIL when it is not placed."
   (first (first (window-membership client compositor))))

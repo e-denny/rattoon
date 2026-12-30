@@ -218,7 +218,6 @@
 
 (deftest a-floating-frame-keeps-the-rectangle-it-was-given
   (let* ((output (rattoon:make-rattoon-output :x 600 :y 0 :width 600 :height 400
-                                              :grouping :desktops
                                               :layout (rattoon:make-floating-layout)
                                               :workspace-count 1))
          (group (rattoon:output-selection output)))
@@ -503,7 +502,6 @@ insertion path, so their frames are whatever LAYOUT makes of three clients."
 
 (deftest a-floating-frame-keeps-its-own-rectangle
   (let* ((output (rattoon:make-rattoon-output :width 1000 :height 600
-                                              :grouping :desktops
                                               :layout (rattoon:make-master-stack-layout)
                                               :workspace-count 1))
          (group (rattoon:output-selection output)))
@@ -582,28 +580,30 @@ insertion path, so their frames are whatever LAYOUT makes of three clients."
         "and keeps every workspace it was made with")))
 
 (deftest a-dynamic-output-removes-a-workspace-that-lost-its-last-client
-  (let* ((output (rattoon:make-rattoon-output :workspace-count 3 :lifecycle :dynamic
-                                              :minimum 2))
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 3))
          (two (rattoon:output-workspace output "2")))
+    (setf (rattoon:workspace-persistent two) nil)
     (rattoon:workspace-add-window two 'a)
     (rattoon:workspace-remove-window two 'a)
     (ok (= 1 (rattoon:output-prune-workspaces output))
-        "the empty workspace that is not selected goes")
+        "an empty dynamic workspace that is not selected goes")
     (ok (= 2 (rattoon:output-workspace-count output))
-        "and the output is at its minimum")))
+        "and the persistent workspaces are kept")))
 
-(deftest a-dynamic-output-never-prunes-below-its-minimum
-  (let* ((output (rattoon:make-rattoon-output :workspace-count 3 :lifecycle :dynamic
-                                              :minimum 3)))
-    (ok (zerop (rattoon:output-prune-workspaces output))
-        "three empty workspaces against a minimum of three removes none")
-    (ok (= 3 (rattoon:output-workspace-count output))
-        "so a session can start with empty workspaces on purpose")))
+(deftest a-dynamic-output-never-prunes-below-one-workspace
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 3)))
+    (dolist (workspace (coerce (rattoon:output-workspaces output) 'list))
+      (setf (rattoon:workspace-persistent workspace) nil))
+    (ok (= 2 (rattoon:output-prune-workspaces output))
+        "two empty dynamic workspaces go, leaving the selected one")
+    (ok (= 1 (rattoon:output-workspace-count output))
+        "so a session cannot prune away its last workspace")))
 
 (deftest a-dynamic-output-keeps-the-workspace-being-shown
-  (let* ((output (rattoon:make-rattoon-output :workspace-count 3 :lifecycle :dynamic
-                                              :minimum 1))
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 3))
          (one (rattoon:output-workspace output "1")))
+    (dolist (workspace (coerce (rattoon:output-workspaces output) 'list))
+      (setf (rattoon:workspace-persistent workspace) nil))
     (rattoon:output-select output one)
     (rattoon:workspace-add-window one 'a)
     (rattoon:workspace-remove-window one 'a)
@@ -612,9 +612,9 @@ insertion path, so their frames are whatever LAYOUT makes of three clients."
         "the selected workspace is where the user is, so it stays")))
 
 (deftest a-dynamic-output-keeps-an-empty-workspace-ahead
-  (let* ((output (rattoon:make-rattoon-output :workspace-count 1 :lifecycle :dynamic
-                                              :minimum 1))
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 1))
          (one (rattoon:output-workspace output "1")))
+    (setf (rattoon:workspace-persistent one) nil)
     (rattoon:workspace-add-window one 'a)
     (let ((ahead (rattoon:output-ensure-empty-ahead output)))
       (ok (and ahead (null (rattoon:workspace-windows ahead)))
@@ -672,9 +672,9 @@ plain boolean for the removal that should succeed."
         "and the last workspace cannot")))
 
 (deftest switching-past-the-end-grows-a-dynamic-output
-  (let* ((output (rattoon:make-rattoon-output :workspace-count 2 :lifecycle :dynamic
-                                              :minimum 1))
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 2))
          (two (rattoon:output-workspace output "2")))
+    (setf (rattoon:workspace-persistent two) nil)
     (rattoon:workspace-add-window two 'a)
     (rattoon:output-select output two)
     (let ((next (rattoon::switch-workspace-by output 1)))

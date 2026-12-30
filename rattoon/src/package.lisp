@@ -263,9 +263,6 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:output-selected-p
    #:output-clients
    #:output-show-workspace
-   #:output-default-workspace-type
-   #:output-lifecycle
-   #:output-minimum
    #:output-cyclic-workspaces
    #:output-cyclic-workspaces-explicit-p
    #:output-workspace-axis
@@ -492,6 +489,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:move-window
    ;; filing windows into groups, making and deleting them, and choosing the layout
    #:move-window-to-workspace
+   #:move-workspace-to-output
    #:create-workspace
    #:delete-workspace
    #:set-layout

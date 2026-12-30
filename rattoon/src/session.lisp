@@ -582,11 +582,12 @@ goes back to a single screen asks the backend for the plane again."
 (defun add-vt-screen (session vt-output)
   "Add VT-OUTPUT to SESSION -- a model output, a framework output, hooks -- and return the SCREEN.
 
-The new screen's workspaces start as the first screen's do: the same count, workspace
-type, lifecycle and minimum, read from the first output, so a second monitor is a second
-area rather than a second policy.  The output is placed beside the last one.  The
-backend's hooks are installed on this output alone, because each screen has its own
-scanout buffers and its own flip."
+The new screen's workspaces start as the first screen's do: the same count, read from
+the first output, so a second monitor is a second area rather than a second policy.
+Workspace declarations for the new screen's name apply when it is added, so declared
+workspaces and types come from the configuration rather than being copied.  The output
+is placed beside the last one.  The backend's hooks are installed on this output alone,
+because each screen has its own scanout buffers and its own flip."
   (let* ((compositor (session-compositor session))
          (first-output (first (compositor-outputs compositor)))
          (scale (output-scale first-output))
@@ -606,10 +607,6 @@ scanout buffers and its own flip."
                   :height layout-height
                   :scale scale
                   :workspace-count (output-workspace-count first-output)
-                  :grouping (if (eq (output-default-workspace-type first-output) :group)
-                                :tags :desktops)
-                  :lifecycle (output-lifecycle first-output)
-                  :minimum (output-minimum first-output)
                   :screen vt-output
                   ;; Workspace declarations are applied before the restore, so a
                   ;; returning window has a workspace of its name to go back to.
@@ -817,7 +814,6 @@ how a person asks for the fallback on purpose."
 
 (defun start (&key (mode :headless)
                    width height (scale nil) (workspace-count 9)
-                   (grouping :desktops) (lifecycle :fixed) (minimum 1)
                    (background #xFF000000)
                    (output-name "output-1")
                    display-name
@@ -841,9 +837,8 @@ layout size and SCALE is device pixels per layout coordinate, which may be a fra
 such as 3/2; a mode supplies a default when they are NIL -- 1 for a headless session and
 a VT, and the parent output's own scale for a nested one, so a window inside a scale-2
 compositor is not stretched.  A nested session rounds a fractional SCALE because its
-parent's wl_surface carries an integer buffer scale, and says so in the log.  WORKSPACE-COUNT is how many groups the output starts with, GROUPING is the output's
-grouping model (:DESKTOPS or :TAGS), and LIFECYCLE with MINIMUM says whether that set is
-fixed or grown and pruned as clients come and go (D142, D147).
+parent's wl_surface carries an integer buffer scale, and says so in the log.  WORKSPACE-COUNT is how many workspaces the output starts with; each workspace's type and
+persistence are per workspace, set by declarations or commands.
 BACKGROUND is the premultiplied 0xAARRGGBB colour the frame is cleared to.
 
 OUTPUT-NAME is what the output is called, which is what a configuration's (output ...)
@@ -898,7 +893,6 @@ is missing, the seat is refused, or the screen cannot be programmed."
        (let ((compositor (make-rattoon
                           :width (or width 1280) :height (or height 800)
                           :scale (or scale 1) :workspace-count workspace-count
-                          :grouping grouping :lifecycle lifecycle :minimum minimum
                           :output-name output-name
                           :background background
                           :display-name (or display-name "rattoon-1")
@@ -943,8 +937,6 @@ is missing, the seat is refused, or the screen cannot be programmed."
                (initialize-rattoon (nested:nested-compositor backend)
                                    :width (or width 1280) :height (or height 800)
                                    :workspace-count workspace-count
-                                   :grouping grouping :lifecycle lifecycle
-                                   :minimum minimum
                                    :name output-name
                                    :restore-workspace restore-workspace
                                    :state-file state-path)
@@ -1014,7 +1006,6 @@ is missing, the seat is refused, or the screen cannot be programmed."
                        (make-rattoon
                         :width layout-width :height layout-height
                         :scale layout-scale :workspace-count workspace-count
-                        :grouping grouping :lifecycle lifecycle :minimum minimum
                         :output-name (or (vt:vt-output-connector-name output)
                                          output-name)
                         :target nil
