@@ -1123,6 +1123,39 @@ popup follows the same rule's :BLUR-POPUPS (D322)."
        (set-buffer-node-blur node 0 nil 0.0d0 nil))))
   surface)
 
+(defun sync-surface-rule-effect (compositor surface)
+  "Apply COMPOSITOR's visual effect rules to SURFACE's scene node and return SURFACE.
+
+A matching window rule's :WINDOW-EFFECT is stored on the buffer node as its resting
+effect, so a transition's own effect wins while it runs and the rule's effect returns
+afterwards.  A popup of that window takes the rule's :BACKDROP-EFFECT on its own
+buffer node so the pixels behind the popup are warped before it is composited.  A
+surface with no node yet is left alone (D338)."
+  (let ((node (and surface (cf:surface-scene-node surface))))
+    (when (typep node 'scene:buffer-node)
+      (let* ((window (rule-window-for-surface surface))
+             (rule (and window (matching-rule window compositor)))
+             (effect (and rule (option-present-p rule :window-effect)
+                          (getf rule :window-effect)))
+             (own-rule-window (and surface (surface-rule-window surface)))
+             (popup-p (and own-rule-window (not (eq own-rule-window surface))))
+             (backdrop (and popup-p rule
+                            (option-present-p rule :backdrop-effect)
+                            (getf rule :backdrop-effect))))
+        (setf (scene:node-rule-effect node) effect
+              (scene:buffer-node-backdrop-effect node) backdrop)))
+    surface))
+
+(defun sync-all-surface-rule-effects (compositor)
+  "Refresh every surface's window-rule effect state from COMPOSITOR's rules.
+
+Called from APPLY-LAYOUT so a rule change or reload updates windows already mapped,
+not only future commits (D338).  Returns COMPOSITOR."
+  (when (and compositor (typep compositor 'cf:compositor))
+    (dolist (surface (cf:compositor-surfaces compositor))
+      (sync-surface-rule-effect compositor surface)))
+  compositor)
+
 (defun sync-surface-client-blur (compositor surface)
   "Apply COMPOSITOR's blur policy and window or layer rule to SURFACE's scene node.
 
@@ -1181,6 +1214,7 @@ A surface with no node yet is left alone.  Returns SURFACE."
                        (scene:buffer-node-blur-options node) nil
                        (scene:buffer-node-blur-whole-p node) nil
                        (scene:buffer-node-blur-alpha-threshold node) 0.0d0)))))))
+    (sync-surface-rule-effect compositor surface)
     surface))
 
 (defun sync-all-surface-client-blur (compositor)
@@ -4456,28 +4490,28 @@ selectors -- and placement keys :output, :region, :workspace, :float, :size,
 :focused, :pinned, :attach-to-parent, :scrolling-extent (0.1 to 4),
 :scrolling-extent-px, :scrolling-column, :scrolling-column-order and
 :column-display; appearance keys :opacity, :decoration, :blur, :blur-popups,
-:blur-client-requests, :blur-ignore-alpha (0 to 1), :blur-optimized and :dim-behind;
-:block-capture t (leave the window, its sub-surfaces and its popups out of screenshots
-and recordings while the screen still shows them), :allow-shortcuts-inhibit nil (do not
-honour this window's keyboard-shortcuts inhibitor, default t), :confine-pointer t
-(keep the pointer inside the window while it has keyboard focus), :focus-on-activate
-nil (do not let an activation request focus and reveal the window; default t),
-:tearing t (ask for asynchronous presentation while the window has keyboard focus;
-nil vetoes the client's async request), :vrr :disabled/:always/:fullscreen (override
-the output's VRR policy while the window has keyboard focus; :fullscreen follows the
-window's own fullscreen state), :windowed-fullscreen t (a client's fullscreen request
-keeps its ordinary slot, size and chrome; placement :fullscreen still selects real
-fullscreen), :touchpad-scroll-factor 0.1..10 (multiply touchpad scrolls delivered to
-the window; mouse wheels are unaffected) and
-:background-render t (keep drawing while hidden instead of being told its repaint is
-suspended), :reapply; every other key is a layout option.  Rules are tried in the order they were added and the first match wins, so a
-specific rule belongs above a general one.  A rule with :reapply t re-applies its
-placement keys to windows already on screen now.  A :pinned t window opens floating and
-pinned above normal windows; a child whose rule sets :attach-to-parent t follows later
-moves of its parent.  The shader-effect keys (:backdrop-effect, :border-effect,
-:window-effect, :border-effect-unfocused) are refused by name until the effects
-subsystem exists (D320, D323); :hdr is refused by name until rattoon has an HDR output
-policy and colour subsystem (D332).
+:blur-client-requests, :blur-ignore-alpha (0 to 1), :blur-optimized, :dim-behind and the
+shader-effect keys :backdrop-effect, :border-effect and :window-effect (a registered
+DEFINE-EFFECT name, or :off/NIL to select none) plus :border-effect-unfocused t (let the
+border effect draw without focus); :block-capture t (leave the window, its sub-surfaces
+and its popups out of screenshots and recordings while the screen still shows them),
+:allow-shortcuts-inhibit nil (do not honour this window's keyboard-shortcuts inhibitor,
+default t), :confine-pointer t (keep the pointer inside the window while it has keyboard
+focus), :focus-on-activate nil (do not let an activation request focus and reveal the
+window; default t), :tearing t (ask for asynchronous presentation while the window has
+keyboard focus; nil vetoes the client's async request), :vrr
+:disabled/:always/:fullscreen (override the output's VRR policy while the window has
+keyboard focus; :fullscreen follows the window's own fullscreen state),
+:windowed-fullscreen t (a client's fullscreen request keeps its ordinary slot, size and
+chrome; placement :fullscreen still selects real fullscreen), :touchpad-scroll-factor
+0.1..10 (multiply touchpad scrolls delivered to the window; mouse wheels are unaffected)
+and :background-render t (keep drawing while hidden instead of being told its repaint is
+suspended), :reapply; every other key is a layout option.  Rules are tried in the order
+they were added and the first match wins, so a specific rule belongs above a general one.
+A rule with :reapply t re-applies its placement keys to windows already on screen now.
+A :pinned t window opens floating and pinned above normal windows; a child whose rule
+sets :attach-to-parent t follows later moves of its parent.  :hdr is refused by name
+until rattoon has an HDR output policy and colour subsystem (D332, D338).
 
     (add-window-rule :app-id \"firefox\" :workspace \"2\")
     (add-window-rule :title \"Picture-in-Picture\" :float t :size '(640 360))

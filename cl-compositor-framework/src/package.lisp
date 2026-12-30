@@ -46,6 +46,8 @@ a difference between two frames of one scene is a renderer's own bug.")
    #:renderer
    #:renderer-name
    #:renderer-description
+   #:renderer-scratch-target
+   #:ensure-scratch-target
    #:reference-renderer
    #:*reference-renderer*
    ;; Targets
@@ -70,6 +72,7 @@ a difference between two frames of one scene is a renderer's own bug.")
    #:copy-target-region
    #:target-pixel
    #:fill-target
+   #:clear-target
    #:fill-rect
    #:fill-rounded-rect
    #:fill-rounded-rect-mesh
@@ -77,6 +80,7 @@ a difference between two frames of one scene is a renderer's own bug.")
    #:composite-buffer
    #:composite-bitmap
    #:composite-bitmap-mesh
+   #:composite-target
    #:blur-mask
    #:make-blur-mask
    #:blur-mask-buffer
@@ -90,6 +94,7 @@ a difference between two frames of one scene is a renderer's own bug.")
    #:blur-mask-clip
    #:blur-mask-threshold
    #:blur-mask-uv-matrix
+   #:effect-backdrop
    #:blur-backdrop
    #:fill-shadow-rect
    #:fill-shadow-mesh
@@ -232,6 +237,7 @@ a difference between two frames of one scene is a renderer's own bug.")
                 #:copy-target-region
                 #:target-pixel
                 #:fill-target
+                #:clear-target
                 #:fill-rect
                 #:fill-rounded-rect
                 #:fill-rounded-rect-mesh
@@ -239,6 +245,8 @@ a difference between two frames of one scene is a renderer's own bug.")
                 #:composite-buffer
                 #:composite-bitmap
                 #:composite-bitmap-mesh
+                #:composite-target
+                #:effect-backdrop
                 #:blur-backdrop
                 #:blur-mask-p
                 #:blur-mask-buffer
@@ -322,6 +330,8 @@ picture is shown at.")
                 #:renderer
                 #:renderer-name
                 #:renderer-description
+                #:renderer-scratch-target
+                #:ensure-scratch-target
                 #:render-target
                 #:target-renderer
                 #:target-width
@@ -340,6 +350,7 @@ picture is shown at.")
                 #:copy-target-region
                 #:target-pixel
                 #:fill-target
+                #:clear-target
                 #:fill-rect
                 #:fill-rounded-rect
                 #:fill-rounded-rect-mesh
@@ -347,6 +358,8 @@ picture is shown at.")
                 #:composite-buffer
                 #:composite-bitmap
                 #:composite-bitmap-mesh
+                #:composite-target
+                #:effect-backdrop
                 #:blur-backdrop
                 #:blur-mask-p
                 #:blur-mask-buffer
@@ -818,6 +831,8 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:draw-item-color-transform
    #:draw-item-effect
    #:draw-item-effect-progress
+   #:draw-item-shape-effect
+   #:draw-item-backdrop-effect
    ;; The content damage a client reported for this frame's item, in device pixels
    #:draw-item-damage
    ;; Nodes
@@ -849,6 +864,7 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:buffer-node-blur-options
    #:buffer-node-blur-whole-p
    #:buffer-node-blur-alpha-threshold
+   #:buffer-node-backdrop-effect
    #:rect-node
    #:make-rect-node
    #:rect-node-color
@@ -861,6 +877,8 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:rect-node-blur-mask-threshold
    #:rect-node-blur-mask-rect
    #:rect-node-blur-mask-clip
+   #:rect-node-shape-effect
+   #:rect-node-backdrop-effect
    #:shadow-node
    #:make-shadow-node
    #:shadow-node-colour
@@ -886,6 +904,7 @@ Policy stays outside: this package knows nothing about seats, toplevels or focus
    #:node-clip-rect
    #:node-effect
    #:node-effect-progress
+   #:node-rule-effect
    #:buffer-drawable-p
    #:text-node
    #:make-text-node

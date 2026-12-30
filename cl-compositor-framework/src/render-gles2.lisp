@@ -2558,6 +2558,20 @@ written at all.  Returns TARGET."
        (%gl-clear +gl-color-buffer-bit+))))
   target)
 
+(defmethod clear-target ((target gles2-target) argb)
+  "Replace TARGET's pixels inside its clip with premultiplied ARGB, as a clear.
+
+GL's clear writes the colour with source semantics and honours the scissor rectangle,
+so a transparent colour really clears and a clipped clear leaves the rest alone."
+  (bind-target target)
+  (multiple-value-bind (red green blue alpha) (premultiplied-components argb)
+    (call-with-clip
+     target
+     (lambda ()
+       (%gl-clear-color red green blue alpha)
+       (%gl-clear +gl-color-buffer-bit+))))
+  target)
+
 (defmethod fill-rect ((target gles2-target) x y width height argb &key (opacity 1.0))
   "Fill a device rectangle, clamped to the target exactly as the pixman renderer clamps.
 
@@ -2899,6 +2913,39 @@ top-down into an owned target whose row zero is the frame's bottom."
                                :flip-y (target-flip-y dest))
                (target-device-texcoords source left top width height))
     dest))
+
+(defmethod composite-target ((target gles2-target) (source gles2-target)
+                             &key (x 0) (y 0) width height (opacity 1.0))
+  "Composite SOURCE over TARGET at X, Y through TARGET's clip, with OVER blending."
+  (let ((width (or width (target-width source)))
+        (height (or height (target-height source))))
+    (when (and (plusp width) (plusp height) (plusp opacity))
+      (bind-target target)
+      (let* ((renderer (target-renderer target))
+             (program (renderer-texture-program renderer)))
+        (%gl-enable +gl-blend+)
+        (%gl-blend-func +gl-one+ +gl-one-minus-src-alpha+)
+        (%gl-use-program (program-id program))
+        (%gl-bind-texture +gl-texture-2d+ (target-texture source))
+        (%gl-tex-parameter-i +gl-texture-2d+ +gl-texture-min-filter+ +gl-nearest+)
+        (%gl-tex-parameter-i +gl-texture-2d+ +gl-texture-mag-filter+ +gl-nearest+)
+        (when (>= (program-texture-sampler program) 0)
+          (%gl-uniform-1i (program-texture-sampler program) 0))
+        (when (>= (program-opaque-source program) 0)
+          (%gl-uniform-1i (program-opaque-source program) 0))
+        (when (>= (program-opacity program) 0)
+          (%gl-uniform-1f (program-opacity program) (coerce opacity 'single-float)))
+        (unwind-protect
+             (call-with-clip
+              target
+              (lambda ()
+                (draw-quad program
+                           (quad-positions x y width height
+                                           (target-width target) (target-height target)
+                                           :flip-y (target-flip-y target))
+                           (target-device-texcoords source 0 0 width height))))
+          (%gl-disable +gl-blend+))))
+    t))
 
 (defun draw-blur-pass (renderer dest source dx dy width height sx sy step dirx diry)
   "Run one separable blur direction from SOURCE into DEST.
@@ -3273,6 +3320,40 @@ seam's uniforms; the target's clip bounds the draw.  Returns true when it drew."
                   (%gl-disable +gl-blend+))
                 t))))))))
 
+(defmethod effect-backdrop ((target gles2-target) name x y width height radius
+                            &key (corner-shape :circular) (progress 1.0))
+  "Transform TARGET's pixels under the rounded shape X, Y, WIDTH, HEIGHT with NAME.
+
+The visible part of the shape is copied into the renderer's scratch target, warped
+through the effect program, then composited back through the rounded mask with OVER
+blending.  Returns true when it drew; an unknown or shaderless effect leaves the target
+alone."
+  (let* ((effect (find-effect name))
+         (source (and effect (effect-glsl effect)))
+         (progress (max 0d0 (min 1d0 (float (or progress 1d0) 1d0)))))
+    (when (and effect source (plusp progress)
+               (not (eq (effect-name effect) :none))
+               (plusp width) (plusp height))
+      (let* ((renderer (target-renderer target))
+             (program (effect-program renderer effect)))
+        (when program
+          (let* ((x1 (max 0 x))
+                 (y1 (max 0 y))
+                 (x2 (min (target-width target) (+ x width)))
+                 (y2 (min (target-height target) (+ y height))))
+            (when (and (< x1 x2) (< y1 y2))
+              (let ((scratch (ensure-scratch-target renderer width height)))
+                (target-clear-clip scratch)
+                (clear-target scratch #x00000000)
+                (copy-target-rect-to-target renderer scratch target
+                                            x1 y1 (- x2 x1) (- y2 y1)
+                                            (- x1 x) (- y1 y))
+                (apply-effect scratch name 0 0 width height :progress progress)
+                (draw-blurred-backdrop renderer target scratch 0 0 width height
+                                       x y radius :corner-shape corner-shape
+                                       :options nil :mask nil)
+                t))))))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; The renderer
 ;;; ---------------------------------------------------------------------------
@@ -3464,11 +3545,13 @@ and a second call is a no-op, which is the promise a compositor restart needs."
                          (cffi:null-pointer))
       (dolist (target (remove nil (list (renderer-blur-a renderer)
                                         (renderer-blur-b renderer)
-                                        (renderer-effect-target renderer))))
+                                        (renderer-effect-target renderer)
+                                        (renderer-scratch-target renderer))))
         (destroy-target target))
       (setf (renderer-blur-a renderer) nil
             (renderer-blur-b renderer) nil
-            (renderer-effect-target renderer) nil)
+            (renderer-effect-target renderer) nil
+            (renderer-scratch-target renderer) nil)
       (maphash (lambda (name entry)
                  (declare (ignore name))
                  (when (and (consp entry) (not (eq (cdr entry) :failed)))

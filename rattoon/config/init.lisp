@@ -648,9 +648,12 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; it its repaint is suspended.  :decoration carries
 ;;; the rest of
 ;;; the chrome (outer border, shadow, radius, title bar).  The shader-effect keys
-;;; (:backdrop-effect, :border-effect, :window-effect, :border-effect-unfocused) are
-;;; still refused by name until an effects subsystem exists, and :hdr is refused
-;;; until rattoon has an HDR output policy.
+;;; select a registered effect from DEFINE-EFFECT (or a shipped preset): :window-effect
+;;; warps the window's client content, :backdrop-effect warps the pixels behind the
+;;; window and its popups in place of the blur, :border-effect warps the focused
+;;; window's border ring, and :border-effect-unfocused t keeps that border effect on an
+;;; unfocused window; :off or nil selects none, and :hdr is refused until rattoon has
+;;; an HDR output policy.
 ;;; A toolkit window that draws its own header bar and never negotiates
 ;;; zxdg_decoration_manager_v1 -- GTK does not -- shows that bar *and* this file's bar.
 ;;; :bar :never gives it the frame's border alone, so the window wears one title bar.
@@ -669,6 +672,10 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (add-window-rule :app-id "menu-app" :blur-popups t)
 ;; (add-window-rule :app-id "kitty" :blur-client-requests nil :blur-optimized nil)
 ;; (add-window-rule :app-id "mpv" :blur t :blur-ignore-alpha 0.01)
+;; (add-window-rule :app-id "mpv" :window-effect :pixelate)
+;; (add-window-rule :app-id "kitty" :backdrop-effect :wave)
+;; (add-window-rule :app-id "firefox" :border-effect :ripple)
+;; (add-window-rule :app-id "browser" :border-effect :ripple :border-effect-unfocused t)
 ;; (add-window-rule :app-id "secret-app" :block-capture t)
 ;; (add-window-rule :app-id "game" :allow-shortcuts-inhibit nil)
 ;; (add-window-rule :app-id "steam_app_123" :confine-pointer t :tearing t)

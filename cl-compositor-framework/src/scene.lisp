@@ -94,6 +94,10 @@ bitmap, or normalized rest-footprint coordinates for a shadow."
    ;; an ancestor's effect reaches its buffer, bitmap and text leaves.
    (effect :initform nil :accessor node-effect)
    (effect-progress :initform 1.0 :accessor node-effect-progress)
+   ;; A named effect a window rule keeps on this node while no transition owns
+   ;; NODE-EFFECT, or NIL.  A transition effect wins while it runs and the rule's
+   ;; effect returns when the transition clears its slot (D338).
+   (rule-effect :initform nil :accessor node-rule-effect)
    ;; Whether the pointer can land on the node.  A compositor's own chrome -- a
    ;; frame's border, a bar, an accent -- is drawn but is not something to click,
    ;; and a node that is not hit is passed through to whatever it covers.
@@ -154,7 +158,10 @@ node."))
    ;; backdrop blur; zero disables the mask and preserves the pre-D321 picture
    ;; (D321).
    (blur-alpha-threshold :initarg :blur-alpha-threshold :initform 0.0d0
-                         :accessor buffer-node-blur-alpha-threshold))
+                         :accessor buffer-node-blur-alpha-threshold)
+   ;; A named effect a window rule asks to run on the pixels behind a popup
+   ;; surface instead of the built-in blur, or NIL (D338).
+   (backdrop-effect :initform nil :accessor buffer-node-backdrop-effect))
   (:documentation
    "A mapped wl_surface, drawn from whatever buffer it currently has.
 
@@ -195,6 +202,14 @@ around it belongs to the client's decoration and not to the window."))
    (blur-mask-threshold :initform 0.0d0 :accessor rect-node-blur-mask-threshold)
    (blur-mask-rect :initform nil :accessor rect-node-blur-mask-rect)
    (blur-mask-clip :initform nil :accessor rect-node-blur-mask-clip)
+   ;; A named effect a window rule applies to this shape's own painted pixels
+   ;; (the border ring or a fill), or NIL.  Unlike NODE-EFFECT this warps the shape
+   ;; itself rather than the picture-bearing leaves (D338).
+   (shape-effect :initarg :shape-effect :initform nil :accessor rect-node-shape-effect)
+   ;; A named effect a window rule applies to the pixels behind this rounded
+   ;; shape before the fill, replacing the built-in blur, or NIL (D338).
+   (backdrop-effect :initarg :backdrop-effect :initform nil
+                    :accessor rect-node-backdrop-effect)
    ;; A mesh, when set, bends the shape over its grid the same way a snapshot's
    ;; mesh bends its pixels.  Drag physics gives a frame's background and border
    ;; the client's lattice so the chrome deforms with the window it surrounds
@@ -355,7 +370,9 @@ Returns the node."
 (defun make-rect-node (width height color &key (radius 0) (thickness 0)
                                                     (blur 0)
                                                     (blur-options nil)
-                                                    (corner-shape :circular))
+                                                    (corner-shape :circular)
+                                                    (shape-effect nil)
+                                                    (backdrop-effect nil))
   "Return a RECT-NODE: a WIDTH x HEIGHT shape in COLOR.
 
 WIDTH and HEIGHT are layout pixels, and COLOR is premultiplied 0xAARRGGBB.  RADIUS
@@ -363,11 +380,15 @@ rounds the corners, in layout pixels, and defaults to 0, the square rectangle.
 CORNER-SHAPE is :CIRCULAR (the default) or :SMOOTH for those corner arcs.
 THICKNESS, when positive, strokes the shape's outline at that width instead of filling
 it, which is a border.  BLUR, when positive, blurs the backdrop under the shape before
-filling it, in layout pixels.  Returns the node."
+filling it, in layout pixels.  SHAPE-EFFECT names an effect warping the shape's own
+painted pixels offscreen, and BACKDROP-EFFECT an effect warping the backdrop under the
+rounded shape before the fill.  Returns the node."
   (make-instance 'rect-node :width width :height height :color color
                             :radius radius :thickness thickness :blur blur
                             :blur-options blur-options
-                            :corner-shape corner-shape))
+                            :corner-shape corner-shape
+                            :shape-effect shape-effect
+                            :backdrop-effect backdrop-effect))
 
 (defun make-shadow-node (width height color &key (radius 0) (blur 0)
                                                     (corner-shape :circular))
@@ -1039,6 +1060,13 @@ treats it as \"no surface takes this input\" rather than as a window."
   ;; and 1.0 for the plain draw.
   effect
   (effect-progress 1.0)
+  ;; A named effect applied to a rectangle's own painted pixels (a border ring or
+  ;; fill), or NIL.  Kept apart from EFFECT so an animation's inherited effect does
+  ;; not warp chrome and a rule's border effect does (D338).
+  shape-effect
+  ;; A named effect applied to the pixels behind a shape or popup before it is
+  ;; drawn, replacing the built-in blur, or NIL (D338).
+  backdrop-effect
   ;; Device rectangles this item hides completely, for opaque culling.
   opaque
   ;; Device rectangles where this item's content changed since the last frame.
@@ -1112,6 +1140,8 @@ bitmap, which colour."
         (draw-item-opacity item)
         (draw-item-effect item)
         (draw-item-effect-progress item)
+        (draw-item-shape-effect item)
+        (draw-item-backdrop-effect item)
         (mesh-signature (draw-item-mesh item))
         (draw-item-clip-rounded item)
         (render:color-transform-signature (draw-item-color-transform item))
@@ -1465,6 +1495,7 @@ the destination's coordinates."
            :filter (scale-filter scale)
            :effect effect
            :effect-progress effect-progress
+           :backdrop-effect (buffer-node-backdrop-effect node)
            :viewport-clip viewport-clip
            :clip-rounded rounded-clip
            :corner-shape corner-shape
@@ -1772,10 +1803,12 @@ draw list that leaves block-capture layers out (D322)."
            (y (+ base-y (* layer-sy (node-y node))))
            (effective-opacity
              (max 0.0 (min 1.0 (* opacity (node-opacity node)))))
-           (effect (or (node-effect node) base-effect))
-           (effect-progress (if (node-effect node)
-                                (node-effect-progress node)
-                                base-effect-progress)))
+           (inherited-effect (or (node-effect node) base-effect))
+           (inherited-progress (if (node-effect node)
+                                   (node-effect-progress node)
+                                   base-effect-progress))
+           (effect (or inherited-effect (node-rule-effect node)))
+           (effect-progress (if inherited-effect inherited-progress 1.0)))
       (cond
         ((tree-node-p node)
          (dolist (child (node-children node))
@@ -1784,8 +1817,8 @@ draw list that leaves block-capture layers out (D322)."
                                            :opacity effective-opacity
                                            :base-scale-x node-sx
                                            :base-scale-y node-sy
-                                           :base-effect effect
-                                           :base-effect-progress effect-progress
+                                           :base-effect inherited-effect
+                                           :base-effect-progress inherited-progress
                                            :apply-node-clips nil
                                            :exclude-capture exclude-capture
                                            :output-color-description output-color-description))))
@@ -1836,6 +1869,8 @@ draw list that leaves block-capture layers out (D322)."
                           :blur-mask blur-mask
                           :corner-shape corner-shape
                           :opacity effective-opacity
+                          :shape-effect (rect-node-shape-effect node)
+                          :backdrop-effect (rect-node-backdrop-effect node)
                           :mesh transformed
                           :cursor-p nil)
                          items)))
@@ -1848,6 +1883,8 @@ draw list that leaves block-capture layers out (D322)."
                       :blur-mask blur-mask
                       :corner-shape corner-shape
                       :opacity effective-opacity
+                      :shape-effect (rect-node-shape-effect node)
+                      :backdrop-effect (rect-node-backdrop-effect node)
                       ;; A rectangle with a translucent colour hides nothing; an
                       ;; opaque one hides everything under it.  A rounded one, a
                       ;; stroked one, a blurred one and a faded one leave their
@@ -2322,6 +2359,79 @@ output is being repainted; :EMPTY means the item is not drawn at all."
                (render:region-add-box covered rect)))
     clips))
 
+(defun effect-drawable-p (effect)
+  "True when EFFECT names a registered effect other than the identity :NONE."
+  (and effect
+       (let ((resolved (render:find-effect effect)))
+         (and resolved (not (eq (render:effect-name resolved) :none))))))
+
+(defun translated-mesh (mesh dx dy)
+  "MESH with every point shifted by DX, DY in device pixels and its UVs kept."
+  (make-mesh (mesh-columns mesh) (mesh-rows mesh)
+             (map 'list (lambda (point)
+                          (list (+ (first point) dx) (+ (second point) dy)
+                                (third point) (fourth point)))
+                  (mesh-points mesh))))
+
+(defun draw-rect-shape (target item x y opacity)
+  "Draw ITEM's filled or stroked rounded rectangle into TARGET at X, Y.
+
+OPACITY is the item's effective opacity.  A mesh shape is shifted from the item's
+bounds to X, Y so the same shape can be drawn into an offscreen target for an effect."
+  (let ((mesh (draw-item-mesh item))
+        (radius (draw-item-radius item))
+        (thickness (draw-item-thickness item))
+        (colour (draw-item-colour item))
+        (corner-shape (draw-item-corner-shape item)))
+    (if mesh
+        (render:fill-rounded-rect-mesh
+         target
+         (mesh-columns mesh) (mesh-rows mesh)
+         (if (and (= x (draw-item-x item)) (= y (draw-item-y item)))
+             (mesh-points mesh)
+             (translated-mesh mesh (- x (draw-item-x item)) (- y (draw-item-y item))))
+         (draw-item-source-width item) (draw-item-source-height item)
+         radius thickness colour
+         :opacity opacity
+         :corner-shape corner-shape)
+        (cond
+          ((plusp thickness)
+           (render:stroke-rounded-rect target x y
+                                       (draw-item-width item) (draw-item-height item)
+                                       radius thickness colour
+                                       :opacity opacity
+                                       :corner-shape corner-shape))
+          ((plusp radius)
+           (render:fill-rounded-rect target x y
+                                     (draw-item-width item) (draw-item-height item)
+                                     radius colour
+                                     :opacity opacity
+                                     :corner-shape corner-shape))
+          (t
+           (render:fill-rect target x y
+                             (draw-item-width item) (draw-item-height item)
+                             colour :opacity opacity))))))
+
+(defun draw-rect-shape-effect (target renderer item opacity)
+  "Draw ITEM's rectangle with its shape effect into an offscreen target, then composite.
+
+Returns true when it drew through the effect, NIL when the item has no drawable shape
+effect and the caller should take the plain shape path."
+  (let ((effect (draw-item-shape-effect item)))
+    (when (effect-drawable-p effect)
+      (let* ((x (draw-item-x item))
+             (y (draw-item-y item))
+             (width (max 1 (draw-item-width item)))
+             (height (max 1 (draw-item-height item)))
+             (scratch (render:ensure-scratch-target renderer width height)))
+        (render:target-clear-clip scratch)
+        (render:clear-target scratch #x00000000)
+        (draw-rect-shape scratch item 0 0 opacity)
+        (render:apply-effect scratch effect 0 0 width height :progress 1d0)
+        (render:composite-target target scratch
+                                 :x x :y y :width width :height height)
+        t))))
+
 (defun draw-item (target item)
   "Draw ITEM onto TARGET through its clip.
 
@@ -2330,9 +2440,12 @@ TARGET's clip; otherwise the clip is cleared.  The item's kind picks the
 operation: a buffer composite, a rectangle fill, a soft shadow or a bitmap
 composite.  OPACITY and a rectangle's BLUR are passed to the renderer; a fully
 transparent item draws nothing at all, which matters for a blurred rectangle: a
-fade to zero must not leave the blur behind.  An item's EFFECT, when present, is
-applied to its device rectangle through the same clip after the picture is drawn;
-rect and shadow items carry no effect.  Returns whatever the renderer call returns."
+fade to zero must not leave the blur behind.  A BACKDROP-EFFECT warps the pixels
+behind a shape or popup in place of the blur; a SHAPE-EFFECT warps the rectangle's
+own painted pixels offscreen before it is composited.  An item's EFFECT, when
+present on a buffer, bitmap or text picture, is applied to its device rectangle
+through the same clip after the picture is drawn.  Returns whatever the renderer
+call returns."
   (let ((clip (draw-item-clip item))
         (opacity (draw-item-opacity item)))
     (if clip
@@ -2341,13 +2454,23 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
     (when (plusp opacity)
       (let ((drew (ecase (draw-item-kind item)
         (:buffer
-         (let ((blur (draw-item-blur item)))
-           (when (plusp blur)
-             (dolist (rect (draw-item-blur-region item))
-               (destructuring-bind (x y width height) rect
-                 (render:blur-backdrop target x y width height 0 blur
-                                       :options (draw-item-blur-options item)
-                                       :mask (draw-item-blur-mask item))))))
+         (let ((blur (draw-item-blur item))
+               (backdrop-effect (draw-item-backdrop-effect item)))
+           (flet ((blur-background ()
+                    (when (plusp blur)
+                      (dolist (rect (draw-item-blur-region item))
+                        (destructuring-bind (x y width height) rect
+                          (render:blur-backdrop target x y width height 0 blur
+                                                :options (draw-item-blur-options item)
+                                                :mask (draw-item-blur-mask item)))))))
+             (if (and (effect-drawable-p backdrop-effect)
+                      (render:effect-backdrop
+                       target backdrop-effect
+                       (draw-item-x item) (draw-item-y item)
+                       (draw-item-width item) (draw-item-height item)
+                       0 :corner-shape :circular :progress 1d0))
+                 nil
+                 (blur-background))))
          (render:composite-buffer target (draw-item-buffer item)
                                   :x (draw-item-x item)
                                   :y (draw-item-y item)
@@ -2360,48 +2483,33 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
                                   :clip-corner-shape (draw-item-corner-shape item)
                                   :color-transform (draw-item-color-transform item)))
         (:rect
-         (let ((mesh (draw-item-mesh item)))
-           (when (plusp (draw-item-blur item))
-             (render:blur-backdrop target
-                                   (draw-item-x item) (draw-item-y item)
-                                   (draw-item-width item) (draw-item-height item)
-                                   (draw-item-radius item)
-                                   (draw-item-blur item)
-                                   :corner-shape (draw-item-corner-shape item)
-                                   :options (draw-item-blur-options item)
-                                   :mask (draw-item-blur-mask item)))
-           (if mesh
-               (render:fill-rounded-rect-mesh
-                target
-                (mesh-columns mesh) (mesh-rows mesh) (mesh-points mesh)
-                (draw-item-source-width item) (draw-item-source-height item)
-                (draw-item-radius item) (draw-item-thickness item)
-                (draw-item-colour item)
-                :opacity opacity
-                :corner-shape (draw-item-corner-shape item))
-               (cond
-                 ((plusp (draw-item-thickness item))
-                  (render:stroke-rounded-rect target
-                                              (draw-item-x item) (draw-item-y item)
-                                              (draw-item-width item) (draw-item-height item)
-                                              (draw-item-radius item)
-                                              (draw-item-thickness item)
-                                              (draw-item-colour item)
-                                              :opacity opacity
-                                              :corner-shape (draw-item-corner-shape item)))
-                 ((plusp (draw-item-radius item))
-                  (render:fill-rounded-rect target
+         (let ((backdrop-effect (draw-item-backdrop-effect item))
+               (renderer (render:target-renderer target)))
+           (flet ((blur-background ()
+                    (when (plusp (draw-item-blur item))
+                      (render:blur-backdrop target
                                             (draw-item-x item) (draw-item-y item)
                                             (draw-item-width item) (draw-item-height item)
                                             (draw-item-radius item)
-                                            (draw-item-colour item)
-                                            :opacity opacity
-                                            :corner-shape (draw-item-corner-shape item)))
-                 (t
-                  (render:fill-rect target (draw-item-x item) (draw-item-y item)
-                                    (draw-item-width item) (draw-item-height item)
-                                    (draw-item-colour item)
-                                    :opacity opacity))))))
+                                            (draw-item-blur item)
+                                            :corner-shape (draw-item-corner-shape item)
+                                            :options (draw-item-blur-options item)
+                                            :mask (draw-item-blur-mask item)))))
+             (if (and (effect-drawable-p backdrop-effect)
+                      (render:effect-backdrop
+                       target backdrop-effect
+                       (draw-item-x item) (draw-item-y item)
+                       (draw-item-width item) (draw-item-height item)
+                       (draw-item-radius item)
+                       :corner-shape (draw-item-corner-shape item)
+                       :progress 1d0))
+                 nil
+                 (blur-background)))
+           (or (draw-rect-shape-effect target renderer item opacity)
+               (progn
+                 (draw-rect-shape target item
+                                  (draw-item-x item) (draw-item-y item) opacity)
+                 t))))
         (:shadow
          (let ((mesh (draw-item-mesh item)))
            (if mesh
@@ -2442,11 +2550,11 @@ rect and shadow items carry no effect.  Returns whatever the renderer call retur
                                         :dest-height (draw-item-height item)
                                         :filter (draw-item-filter item)
                                         :opacity opacity)))))))
-        (when (and (draw-item-effect item)
+        (when (and (member (draw-item-kind item) '(:buffer :image))
+                   (draw-item-effect item)
                    (plusp (draw-item-effect-progress item))
                    (not (eq (draw-item-effect item) :none))
-                   (or (not (member (draw-item-kind item) '(:buffer :image)))
-                       drew))
+                   drew)
           (render:apply-effect target
                                (draw-item-effect item)
                                (draw-item-x item) (draw-item-y item)

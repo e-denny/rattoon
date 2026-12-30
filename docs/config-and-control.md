@@ -1203,6 +1203,31 @@ as `SET-DECORATION`.  The top-level appearance keys sit beside `:opacity`:
   shade takes no pointer input and is hidden in the overview; it is not part of the
   frame's visual nodes, so window opacity, drag opacity and move/scale transitions do
   not fade or stretch it.
+- `:window-effect` names an effect registered with `DEFINE-EFFECT` (or one of the
+  shipped `:pixelate`, `:wave`, `:ripple` and `:swirl` presets; `:off` or `nil` selects
+  none) and applies it to the window's client content at full strength, including an
+  undecorated or fullscreen window and its sub-surfaces and popups.  The effect is the
+  node's resting effect: an opening, closing, minimize or workspace transition keeps
+  its own effect while it runs and the rule's effect returns when the transition ends.
+  The name is checked against the registry when the rule is added, so a custom effect
+  must be defined before the rule that names it; a reload clears custom effects and
+  rules together (D338).
+- `:backdrop-effect` names an effect applied to the pixels behind the window's frame
+  background -- the client area and any compositor title bar -- before the background
+  fill, clipped to its rounded corners.  It replaces the built-in blur pass (a rule
+  with `:blur` and `:backdrop-effect` warps the backdrop instead of blurring it; if the
+  effect cannot run on the renderer the blur is used instead), and a matching window's
+  descendant XDG popups inherit it behind their own rectangles.  `:off` or `nil`
+  restores the blur path (D338).
+- `:border-effect` names an effect applied to the window's visible border rings when
+  the window is decorated, not fullscreen and focused.  The ring is rendered to an
+  offscreen target, warped at full strength and composited back, so the warp moves the
+  ring's own pixels rather than the window content or the backdrop.  With
+  `:border-effect-unfocused t` the effect also draws while the window is unfocused;
+  the default `nil` keeps it focused-only.  `:off` or `nil` selects no border effect
+  and the rings draw their plain colours (D338).  An effect without a CPU pixel function
+  draws on GLES2 and leaves the ring unchanged on the reference pixman renderer, like
+  every other named effect.
 - `:block-capture t` leaves the window, its sub-surfaces, its popups and the frame
   chrome rattoon draws for it (background, border, title, tabs, buttons, shadow and dim
   shade) out of `wlr_screencopy` screenshots and recordings while the screen still shows
@@ -1275,9 +1300,9 @@ as `SET-DECORATION`.  The top-level appearance keys sit beside `:opacity`:
   windows unsuspended, and the rule resolves live on the next frame (D332).
 
 `:backdrop-effect`, `:border-effect`, `:window-effect` and
-`:border-effect-unfocused` are still refused by name until rattoon has a shader-effect
-subsystem to name, and `:hdr` is refused by name until rattoon has an HDR output policy
-and colour subsystem (Phase 9).  Phase 4.4's other behaviour keys are implemented:
+`:border-effect-unfocused` resolve against the named-effect registry in both renderers,
+while `:hdr` is refused by name until rattoon has an HDR output policy and colour
+subsystem (Phase 9) (D338).  Phase 4.4's other behaviour keys are implemented:
 `:block-capture` in D323, `:allow-shortcuts-inhibit` in D325,
 `:confine-pointer` in D326, `:focus-on-activate` in D327, `:tearing` in D328,
 `:vrr` in D329, `:windowed-fullscreen` in D330, `:touchpad-scroll-factor` in D331 and

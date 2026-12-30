@@ -776,6 +776,40 @@ rectangles are painted.  An opaque colour is written exactly (OVER with alpha
     (fill-boxes-with target box 1 argb))
   target)
 
+(defmethod clear-target ((target pixman-target) argb)
+  "Replace TARGET's pixels inside its clip with premultiplied ARGB.
+
+A one-pixel repeated source image is composited with SRC, so a transparent colour
+really clears the target rather than blending nothing into it.  Returns TARGET."
+  (let ((pixel (cffi:foreign-alloc :uint32 :count 1 :initial-element argb)))
+    (unwind-protect
+         (let ((image (%create-bits +format-a8r8g8b8+ 1 1 pixel 4)))
+           (unless (cffi:null-pointer-p image)
+             (unwind-protect
+                  (progn
+                    (%set-repeat image +repeat-normal+)
+                    (%composite32 +op-src+ image (cffi:null-pointer)
+                                  (target-image target)
+                                  0 0 0 0 0 0
+                                  (target-width target) (target-height target)))
+               (%image-unref image))))
+      (cffi:foreign-free pixel)))
+  target)
+
+(defmethod composite-target ((target pixman-target) (source pixman-target)
+                             &key (x 0) (y 0) width height (opacity 1.0))
+  "Composite SOURCE over TARGET at X, Y through TARGET's clip, with OVER blending."
+  (let ((width (or width (target-width source)))
+        (height (or height (target-height source))))
+    (when (and (plusp width) (plusp height) (plusp opacity))
+      (if (and (realp opacity) (< opacity 1))
+          (composite-with-opacity-mask +op-over+ (target-image source)
+                                       (target-image target)
+                                       x y width height opacity)
+          (%composite32 +op-over+ (target-image source) (cffi:null-pointer)
+                        (target-image target) 0 0 0 0 x y width height))
+      t)))
+
 (defmethod target-pixel ((target pixman-target) x y)
   "The premultiplied 0xAARRGGBB pixel at X, Y, read straight from the target.
 
@@ -1521,6 +1555,77 @@ Either may be NIL, in which case the other is answered unchanged."
              (setf (aref result (+ base column))
                    (min (aref a (+ base column)) (aref b (+ base column)))))))
        result))))
+
+(defmethod effect-backdrop ((target pixman-target) name x y width height radius
+                            &key (corner-shape :circular) (progress 1.0))
+  "Transform TARGET's pixels under the rounded shape X, Y, WIDTH, HEIGHT with NAME.
+
+The shape's pixels are read before any write, warped through the effect's CPU pixel
+function and composited back with OVER through the rounded coverage mask, so the
+antialiased edge keeps the pixels outside the shape.  A shader-only effect or zero
+progress leaves the target untouched and returns NIL."
+  (let* ((effect (find-effect name))
+         (pixel (and effect (effect-pixel-function effect)))
+         (progress (max 0d0 (min 1d0 (float (or progress 1d0) 1d0)))))
+    (when (and effect pixel (plusp progress)
+               (not (eq (effect-name effect) :none))
+               (plusp width) (plusp height))
+      (let* ((x1 (max 0 x))
+             (y1 (max 0 y))
+             (x2 (min (target-width target) (+ x width)))
+             (y2 (min (target-height target) (+ y height))))
+        (when (and (< x1 x2) (< y1 y2))
+          (let* ((mask (and (plusp radius)
+                            (rounded-mask (target-renderer target)
+                                          width height radius 0 corner-shape)))
+                 (stride (mask-stride width))
+                 (source (make-array (* width height)
+                                     :element-type '(unsigned-byte 32)
+                                     :initial-element 0)))
+            (dotimes (row height)
+              (dotimes (column width)
+                (let ((sx (+ x column))
+                      (sy (+ y row)))
+                  (setf (aref source (+ (* row width) column))
+                        (if (and (<= 0 sx (1- (target-width target)))
+                                 (<= 0 sy (1- (target-height target))))
+                            (target-word-at target sx sy)
+                            0)))))
+            (dolist (rect (pixman-clip-rects target))
+              (destructuring-bind (clip-x clip-y clip-w clip-h) rect
+                (let ((cx1 (max clip-x x1))
+                      (cy1 (max clip-y y1))
+                      (cx2 (min (+ clip-x clip-w) x2))
+                      (cy2 (min (+ clip-y clip-h) y2)))
+                  (when (and (< cx1 cx2) (< cy1 cy2))
+                    (loop for py from cy1 below cy2
+                          for row = (- py y)
+                          for v = (/ (+ row 0.5d0) height)
+                          do (loop for px from cx1 below cx2
+                                   for column = (- px x)
+                                   for coverage = (if mask
+                                                      (aref mask (+ (* row stride) column))
+                                                      255)
+                                   when (plusp coverage)
+                                     do (let ((u (/ (+ column 0.5d0) width)))
+                                          (multiple-value-bind (source-u source-v)
+                                              (funcall pixel u v progress width height)
+                                            (let* ((su (max 0d0 (min 1d0
+                                                                     (float source-u 1d0))))
+                                                   (sv (max 0d0 (min 1d0
+                                                                     (float source-v 1d0))))
+                                                   (sx (max 0 (min (1- width)
+                                                                   (floor (* su width)))))
+                                                   (sy (max 0 (min (1- height)
+                                                                   (floor (* sv height)))))
+                                                   (word (scale-colour-opacity
+                                                          (aref source (+ (* sy width) sx))
+                                                          (/ coverage 255d0))))
+                                              (setf (target-word-at target px py)
+                                                    (blend-over-word
+                                                     word
+                                                     (target-word-at target px py))))))))))))
+            t))))))
 
 (defmethod blur-backdrop ((target pixman-target) x y width height radius blur
                           &key (corner-shape :circular) options mask)

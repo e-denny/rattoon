@@ -1648,6 +1648,78 @@ GUARD-LENGTH): GUARD names the page in front of the target and GUARD-LENGTH its 
                            (find node items :key #'scene:draw-item-node))))))
       (render:destroy-target target))))
 
+(deftest a-resting-rule-effect-yields-to-a-transition-effect
+  (let* ((scene (scene:make-scene 16 16))
+         (octets (make-array (* 4 16 16) :element-type '(unsigned-byte 8)
+                                              :initial-element 0))
+         (node (scene:make-image-node octets 16 16)))
+    (scene:scene-add-node scene node)
+    (setf (scene:scene-cursor-visible-p scene) nil)
+    (setf (scene:node-rule-effect node) :pixelate)
+    (flet ((item () (find node (scene:scene-draw-list scene)
+                          :key #'scene:draw-item-node)))
+      (ok (eq :pixelate (scene:draw-item-effect (item)))
+          "with no transition running the resting rule effect reaches the item")
+      (ok (= 1d0 (scene:draw-item-effect-progress (item)))
+          "at full strength")
+      (setf (scene:node-effect node) :wave
+            (scene:node-effect-progress node) 0.5d0)
+      (ok (eq :wave (scene:draw-item-effect (item)))
+          "a transition effect wins while its node slot is set")
+      (ok (= 0.5d0 (scene:draw-item-effect-progress (item)))
+          "at the transition's progress")
+      (setf (scene:node-effect node) nil
+            (scene:node-effect-progress node) 1d0)
+      (ok (eq :pixelate (scene:draw-item-effect (item)))
+          "clearing the transition slot restores the rule effect"))))
+
+(deftest effect-backdrop-warps-only-inside-the-shape
+  (let ((target (render:make-target 32 32)))
+    (unwind-protect
+         (progn
+           (render:define-effect :test-shift-right
+             :pixel (lambda (u v progress width height)
+                      (declare (ignore progress width height))
+                      (values (+ u 0.5d0) v)))
+           (render:fill-target target #xFF000000)
+           (render:fill-rect target 0 0 12 32 #xFFFFFFFF)
+           (ok (= #xFFFFFFFF (render:target-pixel target 11 10))
+               "the backdrop starts white left of the divide")
+           (ok (render:effect-backdrop target :test-shift-right
+                                       4 4 24 24 8
+                                       :corner-shape :circular :progress 1d0)
+               "the effect transforms the backdrop under the rounded shape")
+           (ok (= #xFF000000 (render:target-pixel target 11 10))
+               "a pixel inside the shape samples the warped backdrop")
+           (ok (= #xFFFFFFFF (render:target-pixel target 4 4))
+               "a rounded corner outside the shape is left alone")
+           (ok (= #xFF000000 (render:target-pixel target 30 30))
+               "and so is everything outside the shape"))
+      (render:clear-custom-effects)
+      (render:destroy-target target))))
+
+(deftest clear-target-and-composite-target-compose-an-offscreen-shape
+  (let ((target (render:make-target 16 16))
+        (source (render:make-target 8 8)))
+    (unwind-protect
+         (progn
+           (render:fill-target target #xFF0000FF)
+           (render:fill-target source #xFFFF0000)
+           (ok (render:composite-target target source :x 4 :y 4)
+               "the source target composites over the destination")
+           (ok (= #xFFFF0000 (render:target-pixel target 5 5))
+               "where it covers, the source colour is written")
+           (ok (= #xFF0000FF (render:target-pixel target 1 1))
+               "and the destination around it is untouched")
+           (render:clear-target source #x00000000)
+           (ok (= #x00000000 (render:target-pixel source 0 0))
+               "clearing writes transparent instead of blending nothing in")
+           (render:composite-target target source :x 0 :y 0 :opacity 1d0)
+           (ok (= #xFFFF0000 (render:target-pixel target 5 5))
+               "compositing the cleared source leaves the destination opaque"))
+      (render:destroy-target target)
+      (render:destroy-target source))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Mesh warps: bitmaps and shadows bent over a grid
 ;;; ---------------------------------------------------------------------------

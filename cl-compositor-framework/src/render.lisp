@@ -566,13 +566,17 @@ mapping fresh every frame.")
 
 (defclass renderer ()
   ((name :initarg :name :initform "renderer" :reader renderer-name)
-   (description :initarg :description :initform nil :reader renderer-description))
+   (description :initarg :description :initform nil :reader renderer-description)
+   ;; One reusable offscreen target for shape and backdrop effects, grown to the
+   ;; largest request and freed by a renderer that owns device resources.
+   (scratch-target :initform nil :accessor renderer-scratch-target))
   (:documentation
    "Something that turns a target and a scene into pixels.
 
 NAME is a short string for logs and tests (`pixman', `gles2').  DESCRIPTION is one
 sentence for a person.  A renderer that holds device resources owns their teardown;
-the reference renderer holds none."))
+the reference renderer owns no device, though a scratch target it allocated is
+freed with the process rather than a context."))
 
 (defvar *reference-renderer* nil
   "The renderer a caller means when it does not name one.
@@ -773,6 +777,24 @@ no timer query or the compositor never asked it, and the two are different diagn
 
 (defgeneric destroy-target (target)
   (:documentation "Give TARGET's resources back and return NIL.  A second call is a no-op."))
+
+(defgeneric ensure-scratch-target (renderer width height)
+  (:documentation
+   "A target for RENDERER at least WIDTH x HEIGHT, reused until a larger one is needed.
+
+Used by effect passes that paint a shape or a backdrop offscreen before compositing it
+back, so a border effect does not allocate a framebuffer per frame.  The target belongs
+to RENDERER and is replaced and destroyed when it has to grow.")
+  (:method ((renderer renderer) width height)
+    (let ((target (renderer-scratch-target renderer)))
+      (if (and target
+               (>= (target-width target) width)
+               (>= (target-height target) height))
+          target
+          (progn
+            (when target (destroy-target target))
+            (setf (renderer-scratch-target renderer)
+                  (make-render-target renderer width height)))))))
 
 (defgeneric target-octets-copy (target)
   (:documentation
@@ -1074,6 +1096,14 @@ each."
 An opaque colour is written exactly rather than blended.  A partial repaint sets the
 clip to its damage and calls this, so only the damaged rectangles change."))
 
+(defgeneric clear-target (target argb)
+  (:documentation
+   "Replace every pixel of TARGET inside its clip with the premultiplied ARGB colour.
+
+Unlike FILL-TARGET this writes the colour with source semantics, so #x00000000 clears
+a target to transparent rather than blending nothing into it.  Used to reuse an
+offscreen target between effect passes."))
+
 (defgeneric fill-rect (target x y width height argb &key opacity)
   (:documentation
    "Fill the WIDTH x HEIGHT rectangle at X, Y of TARGET with a premultiplied 0xAARRGGBB
@@ -1169,6 +1199,15 @@ font rastered at 2x and shown at 1.5x -- needs interpolation to stay even.  OPAC
 as for FILL-RECT.
 Returns true when it drew."))
 
+(defgeneric composite-target (target source &key x y width height opacity)
+  (:documentation
+   "Draw SOURCE over TARGET at X, Y, with OVER blending, through TARGET's clip.
+
+SOURCE and TARGET share a renderer.  WIDTH and HEIGHT default to SOURCE's own size;
+OPACITY defaults to one.  This is what an effect pass uses to put an offscreen shape
+back on the frame: transparent pixels around the shape leave what is beneath intact,
+and the target's clip still bounds the write."))
+
 (defstruct (blur-mask (:constructor %make-blur-mask))
   "A client-content alpha mask for a backdrop blur (D321).
 
@@ -1223,6 +1262,24 @@ rectangle and buffer size, so the alpha sample lines up with the pixels on scree
           (/ c bw)
           (/ d bh)
           (/ (- ty (* c mx) (* d my)) bh))))
+
+(defgeneric effect-backdrop (target name x y width height radius
+                             &key corner-shape progress)
+  (:documentation
+   "Transform the pixels already drawn under the shape X, Y, WIDTH, HEIGHT of TARGET.
+
+NAME is a named effect from the renderer's registry, PROGRESS runs 0..1 with zero the
+identity, RADIUS is the shape's rounded-corner radius and CORNER-SHAPE as for
+FILL-ROUNDED-RECT.  The pixels inside the rounded shape are replaced by a copy of the
+target as it stood before the call, warped through the effect; pixels outside the shape
+and outside TARGET's clip are left alone.  Both renderers agree on the CPU pixel warp
+where the effect has one; a shader-only effect draws on GLES2 and leaves the picture
+unchanged on the reference renderer, the same fallback APPLY-EFFECT makes.  Returns true
+when pixels were transformed.")
+  (:method (target name x y width height radius
+            &key (corner-shape :circular) (progress 1.0))
+    (declare (ignore target name x y width height radius corner-shape progress))
+    nil))
 
 (defgeneric blur-backdrop (target x y width height radius blur
                            &key corner-shape options mask)

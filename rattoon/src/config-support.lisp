@@ -944,6 +944,28 @@ fraction must be greater than zero and no more than one."
                (t (error "~S is not a selector :match understands" key))))
     result))
 
+(defun normalize-rule-effect-value (value key)
+  "Canonicalize VALUE for window-rule effect KEY and return it.
+
+NIL, :OFF, \"off\", :NONE and \"none\" select no effect and normalise to NIL.  Any
+other symbol or string must name a registered effect in the renderer's registry and
+is normalised to that keyword, so a typo is refused when the rule is added rather
+than silently drawing nothing.  An unknown name names KEY and the registered effects
+in its refusal."
+  (cond
+    ((or (null value)
+         (eq value :off) (and (stringp value) (string-equal value "off"))
+         (eq value :none) (and (stringp value) (string-equal value "none")))
+     nil)
+    ((or (symbolp value) (stringp value))
+     (let ((effect (render:find-effect value)))
+       (unless effect
+         (error "~S names effect ~S, which is not registered; DEFINE-EFFECT registers one, and the shipped effects are ~{~S~^, ~}"
+                key value (render:effect-names)))
+       (render:effect-name effect)))
+    (t
+     (error "~S must name a registered effect, :off or NIL, not ~S" key value))))
+
 (defun normalize-window-rule-options (options)
   "Validate and canonicalize the OPTIONS plist of ADD-WINDOW-RULE.
 
@@ -958,7 +980,7 @@ booleans; the caller splits layout options away first."
                  :pinned :attach-to-parent :blur :blur-popups :blur-client-requests
                  :blur-optimized :block-capture :allow-shortcuts-inhibit
                  :confine-pointer :focus-on-activate :tearing :windowed-fullscreen
-                 :background-render)
+                 :background-render :border-effect-unfocused)
                 (setf (getf rule key) (and value t)))
                (:blur-ignore-alpha
                 (unless (and (realp value) (<= 0 value 1))
@@ -976,10 +998,8 @@ booleans; the caller splits layout options away first."
                     (error ":vrr must be :disabled, :always or :fullscreen, not ~S"
                            value))
                   (setf (getf rule :vrr) parsed)))
-               ((:backdrop-effect :border-effect :window-effect
-                 :border-effect-unfocused)
-                (error "~S is not supported yet: rattoon has no border, window or backdrop shader effects"
-                       key))
+               ((:backdrop-effect :border-effect :window-effect)
+                (setf (getf rule key) (normalize-rule-effect-value value key)))
                (:hdr
                 (error ":hdr is not supported yet: rattoon has no HDR output policy (HDR/colour is a Phase 9 subsystem)"))
                (:dim-behind

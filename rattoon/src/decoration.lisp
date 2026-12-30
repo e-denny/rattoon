@@ -1900,6 +1900,22 @@ FRAME."
          (button-layout (frame-bar-button-layout frame decoration x y width height))
          (shown (frame-shown-client frame))
          (fullscreen (frame-fullscreen-p frame))
+         (rule (and shown
+                    (typep compositor 'rattoon-compositor)
+                    (matching-rule shown compositor)))
+         (window-effect (and rule (option-present-p rule :window-effect)
+                             (getf rule :window-effect)))
+         (backdrop-effect (and rule (option-present-p rule :backdrop-effect)
+                               (getf rule :backdrop-effect)))
+         (border-effect (and rule (option-present-p rule :border-effect)
+                             (getf rule :border-effect)))
+         (border-effect-unfocused
+           (and rule (option-present-p rule :border-effect-unfocused)
+                (getf rule :border-effect-unfocused)))
+         (border-effect-active
+           (and (not fullscreen)
+                (or active border-effect-unfocused)
+                border-effect))
          (opaque-fullscreen (and fullscreen
                                  (typep compositor 'rattoon-compositor)
                                  (compositor-opaque-fullscreen compositor)))
@@ -1934,7 +1950,7 @@ FRAME."
          (background-visible
            (cond
              (opaque-fullscreen (not client-opaque))
-             (fullscreen (plusp background-blur))
+             (fullscreen (or (plusp background-blur) backdrop-effect))
              (t t)))
          (window (frame-window-rect decoration x y width height))
          (window-x (first window))
@@ -1953,6 +1969,9 @@ FRAME."
           (frame-decoration-nodes-rect nodes) (list x y width height)
           (frame-decoration-nodes-active nodes) active
           (frame-decoration-nodes-visible nodes) visible)
+    (let ((client-node (and shown (cf:surface-scene-node shown))))
+      (when (typep client-node 'scene:buffer-node)
+        (setf (scene:node-rule-effect client-node) window-effect)))
     (prune-tab-nodes nodes (mapcar #'first tabs))
     ;; The text and slot-fill nodes have to exist before the block is placed, and the
     ;; block has to be placed before anything is positioned: placing it puts its nodes at
@@ -2020,6 +2039,7 @@ FRAME."
                          :blur background-blur
                          :blur-options (and (plusp background-blur)
                                             (blur-render-options compositor decoration)))
+    (setf (scene:rect-node-backdrop-effect background) backdrop-effect)
     ;; The background blur may be masked by the client content's alpha (D321): when
     ;; the rule asks for a threshold and a shown client draws, the mask maps the
     ;; client's whole buffer into the content rectangle and applies only there, so a
@@ -2106,6 +2126,8 @@ FRAME."
                          (and on-screen-p (plusp outer-border))
                          :radius radius :corner-shape corner-shape
                          :thickness outer-border)
+    (setf (scene:rect-node-shape-effect outer-border-node)
+          (and on-screen-p (plusp outer-border) border-effect-active))
     (set-decoration-rect border-node
                          (+ window-x outer-border) (+ window-y outer-border)
                          (max 1 (- window-width (* 2 outer-border)))
@@ -2115,6 +2137,8 @@ FRAME."
                          :radius (max 0 (- radius outer-border))
                          :corner-shape corner-shape
                          :thickness border)
+    (setf (scene:rect-node-shape-effect border-node)
+          (and on-screen-p (plusp border) border-effect-active))
     (let ((shade-node (frame-decoration-nodes-shade nodes)))
       (when shade-node
         (let ((content (or content-rect

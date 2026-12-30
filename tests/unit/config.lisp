@@ -1337,10 +1337,13 @@
                "(add-window-rule :app-id \"demo\"
   :blur t :blur-popups t :blur-client-requests nil :blur-ignore-alpha 0.4
   :blur-optimized nil :dim-behind 1/2 :block-capture t
+  :border-effect :pixelate :window-effect \"wave\" :backdrop-effect :ripple
+  :border-effect-unfocused t
   :decoration '(:outer-border-width 3 :shadow-enabled t :shadow-blur 12
                 :shadow-colour \"#102030\" :radius 8 :blur 14
                 :bar :never :buttons (:close) :button-glyph :always))
-(add-window-rule :app-id \"other\" :blur nil :dim-behind 0 :block-capture nil)")
+(add-window-rule :app-id \"other\" :blur nil :dim-behind 0 :block-capture nil
+  :window-effect :off :border-effect nil)")
     (let* ((rule (first (rattoon:compositor-rules compositor)))
            (other (second (rattoon:compositor-rules compositor)))
            (decoration (getf rule :decoration)))
@@ -1358,6 +1361,14 @@
           "a dim-behind fraction is kept as a real")
       (ok (eq t (getf rule :block-capture))
           ":block-capture t is kept")
+      (ok (eq :pixelate (getf rule :border-effect))
+          ":border-effect normalises a registered effect name to a keyword")
+      (ok (eq :wave (getf rule :window-effect))
+          ":window-effect accepts a string spelling of an effect")
+      (ok (eq :ripple (getf rule :backdrop-effect))
+          ":backdrop-effect is stored")
+      (ok (eq t (getf rule :border-effect-unfocused))
+          ":border-effect-unfocused is a boolean")
       (ok (and (member :block-capture other)
                (null (getf other :block-capture)))
           "an explicit :block-capture nil is kept and distinguishable from absent")
@@ -1371,17 +1382,20 @@
       (ok (equal '(:close) (getf decoration :buttons)))
       (ok (eq :always (getf decoration :button-glyph)))
       (ok (eq nil (getf other :blur)))
-      (ok (= 0d0 (getf other :dim-behind))))
+      (ok (= 0d0 (getf other :dim-behind)))
+      (ok (and (member :window-effect other) (null (getf other :window-effect)))
+          ":window-effect :off is kept as an explicit nil")
+      (ok (and (member :border-effect other) (null (getf other :border-effect)))
+          "and :border-effect nil is distinguishable from absent"))
     (load-text compositor "(set-decoration :blur-optimized nil :dim-behind 0.25)")
     (let ((decoration (rattoon:compositor-decoration compositor)))
       (ok (eq nil (rattoon:decoration-blur-optimized decoration)))
       (ok (= 0.25d0 (rattoon:decoration-dim-behind decoration))))
     (dolist (text '("(add-window-rule :app-id \"demo\" :blur-ignore-alpha 1.5)"
                     "(add-window-rule :app-id \"demo\" :blur-ignore-alpha :none)"
-                    "(add-window-rule :app-id \"demo\" :backdrop-effect \"glow\")"
-                    "(add-window-rule :app-id \"demo\" :border-effect \"off\")"
-                    "(add-window-rule :app-id \"demo\" :window-effect \"scanlines\")"
-                    "(add-window-rule :app-id \"demo\" :border-effect-unfocused t)"
+                    "(add-window-rule :app-id \"demo\" :backdrop-effect :no-such-effect)"
+                    "(add-window-rule :app-id \"demo\" :border-effect \"glow\")"
+                    "(add-window-rule :app-id \"demo\" :window-effect 42)"
                     "(add-window-rule :app-id \"demo\" :dim-behind 1.5)"
                     "(add-window-rule :app-id \"demo\" :dim-behind :half)"
                     "(set-decoration :dim-behind 2)"
@@ -1393,6 +1407,46 @@
                                 "(add-window-rule :app-id \"demo\" :dim-behind -0.1)")))
       (ok (search "dim-behind" (rattoon:config-error-detail condition))
           "the refusal names the option"))))
+
+(deftest window-rule-effect-keys-resolve-against-the-registry
+  (with-compositor (compositor)
+    (load-text compositor
+               "(define-effect :rule-glow
+                  :pixel (lambda (u v progress width height)
+                           (declare (ignore progress width height))
+                           (values (- 1d0 u) v)))
+(add-window-rule :app-id \"demo\" :window-effect :rule-glow
+                 :border-effect \"off\" :backdrop-effect nil)")
+    (let* ((rule (first (rattoon:compositor-rules compositor))))
+      (ok (eq :rule-glow (getf rule :window-effect))
+          "a rule can name an effect the file registered")
+      (ok (null (getf rule :border-effect))
+          ":border-effect off selects no effect")
+      (ok (null (getf rule :backdrop-effect))
+          "and :backdrop-effect nil selects no effect"))
+    (let ((condition (load-fails compositor
+                                "(add-window-rule :app-id \"demo\"
+                                    :window-effect :missing-effect)")))
+      (ok condition "an unknown effect name is refused at load")
+      (ok (search ":WINDOW-EFFECT" (rattoon:config-error-detail condition))
+          "the refusal names the key")
+      (ok (search ":MISSING-EFFECT" (rattoon:config-error-detail condition))
+          "and the unknown name"))
+    (load-text compositor
+               "(define-effect :kept :pixel (lambda (u v p w h)
+                                             (declare (ignore p w h))
+                                             (values u v)))
+(add-window-rule :app-id \"demo\" :window-effect :kept)")
+    (load-text compositor "(add-window-rule :app-id \"demo\" :window-effect :pixelate)")
+    (ok (null (cf.render:find-effect :kept))
+        "a reload clears effects the previous file registered")
+    (ok (eq :pixelate (getf (first (rattoon:compositor-rules compositor))
+                            :window-effect))
+        "while a shipped preset still resolves")
+    (let ((condition (load-fails compositor
+                                "(add-window-rule :app-id \"demo\" :window-effect :kept)")))
+      (ok condition
+          "so a rule naming the cleared custom effect is refused until it is defined"))))
 
 (deftest window-rule-allow-shortcuts-inhibit-validates
   (with-compositor (compositor)

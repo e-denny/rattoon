@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-29; D337).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-29; D338).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -79,17 +79,24 @@ a numeric client-alpha mask in both renderers, `:pinned` and `:is-pinned` open a
 floating frames stacked above normal windows, `:is-cast-target` reads a live capture
 mark set through the cast-target tracking seam (no window-capture protocol producer
 yet), `:attach-to-parent` follows later parent region/group moves, and
-`:scrolling-extent` accepts 0.1 to 4 viewports. Phase 4.5 (layer rules) is implemented
+`:scrolling-extent` accepts 0.1 to 4 viewports. D338
+(`docs/adr/0338-window-rule-effect-keys-backdrop-border-and-window.md`) completed the
+last Phase 4.3 gap: window rules accept `:window-effect`, `:backdrop-effect`,
+`:border-effect` and `:border-effect-unfocused`, naming effects from the existing
+`DEFINE-EFFECT` registry; client content, the rounded frame backdrop (and popups) and
+the border rings draw the warped result, with transition effects taking precedence for
+`:window-effect` while they run. Phase 4.5 (layer rules) is implemented
 and verified in D322
 (`docs/adr/0322-layer-rule-matching-dim-behind-blur-and-capture-protection.md`) except
-for the effects and corner-radius keys that wait on the effects subsystem: layer rules
+for the layer-rule `:backdrop-effect` and `:corner-radius` keys that are still not
+wired: layer rules
 gain regex/array namespace matching, a `:match` plist with `:namespace`, `:layer`,
 `:output` and `:at-startup`, `:dim-behind` (a black rect beneath the layer node covering
 its output), the `:blur`, `:blur-popups`, `:blur-ignore-alpha` and `:blur-optimized`
 keys, and `:block-capture` (leave the layer and its descendants out of screencopy by
 rendering a scratch capture pass); `:exclusive` now honours `nil`/`:ignore` as documented
-and `:client`/`t` as honouring, and first-match-wins is preserved. The four shader-effect
-keys remain refused by name until an effects subsystem exists. Phase 4.4 gained window
+and `:client`/`t` as honouring, and first-match-wins is preserved. The window-rule
+shader-effect keys landed in D338. Phase 4.4 gained window
 `:block-capture` in D323
 (`docs/adr/0323-window-rule-block-capture-excludes-the-window-from-captures.md`): a window
 rule leaves the window, its popups, sub-surfaces and frame chrome out of screencopy through
@@ -166,9 +173,14 @@ policy) landed in D337
 `set-input` owns `:middle-click-paste` (gated at the display global and seat),
 `:client-window-drag`, `:window-drag-toggle`, `:mod-right-double-click`,
 `:tiled-edge-resize`, `:drag-edge-scroll` and `:x11-input-allow` (true refused by name
-without an EIS/X11 backend). The remaining Phase 0 decisions (`Mod` alias and the scope
-of later phases) are still open; each slice needs explicit selection and design
-confirmation before implementation.
+without an EIS/X11 backend). Phase 4.3's last gap landed in D338
+(`docs/adr/0338-window-rule-effect-keys-backdrop-border-and-window.md`): window rules
+accept `:window-effect`, `:backdrop-effect`, `:border-effect` and
+`:border-effect-unfocused`, naming effects from the existing `DEFINE-EFFECT` registry,
+with the scene and renderer seam extending effects to client content, the rounded
+backdrop (and popups) and the border rings. The remaining Phase 0 decisions (`Mod` alias
+and the scope of later phases) are still open; each slice needs explicit selection and
+design confirmation before implementation.
 
 Sources read:
 
@@ -249,8 +261,9 @@ Rat-toon's current config surface (for reference):
 - `add-window-rule` `:app-id :title :match :output :region :workspace :float :size
   :reapply :decoration :layout :opacity :block-capture :allow-shortcuts-inhibit
   :confine-pointer :focus-on-activate :tearing :vrr :windowed-fullscreen
-  :touchpad-scroll-factor :background-render` plus layout options (`:hdr` and the
-  shader-effect keys refused by name); first match wins.
+  :touchpad-scroll-factor :background-render :window-effect :backdrop-effect
+  :border-effect :border-effect-unfocused` plus layout options (`:hdr` refused by name);
+  first match wins.
 - `add-layer-rule` `:namespace :match :layer :output :exclusive :hide :dim-behind
   :blur :blur-popups :blur-ignore-alpha :blur-optimized :block-capture`; first match
   wins (D322).
@@ -407,7 +420,7 @@ rattoon does not have yet.
 | `match.*` regex/arrays (`app_id`, `title`, `xdg_tag`, `content_type`, `is_dialog`, `at_startup`, `output`, `workspace`, `layout`, `is_focused`, `is_floating`, `is_fullscreen`, `is_maximized`, `is_maximized_to_edges`, `is_pinned`, `is_scratchpad`, `is_alone`, `is_only_window`, `is_cast_target`) | `:app-id`/`:title` strings/arrays/`(:regex ...)` and `:match` selectors for all the rest; live state selectors re-resolve on settle; `:is-pinned` and `:is-cast-target` read live state (cast target via the tracking seam; no window-capture protocol producer yet) | yes through D319/D321; `:is-only-window` excludes pinned and scratchpad windows |
 | placement: `default_output`, `default_workspace`, `default_scratchpad`, `default_floating`, `default_floating_size` (fractions), `default_floating_size_px`, `default_position` + anchors, `default_scrolling_extent`, `_px`, `default_scrolling_column`, `_order`, `default_column_display`, `default_fullscreen`, `default_maximize`, `default_maximize_to_edges`, `default_focused`, `default_pinned`, `attach_to_parent` | `:output :region :workspace :float :size :size-fraction :position :scrolling-* :column-display :fullscreen :maximize :maximize-to-edges :focused :pinned :attach-to-parent :reapply :layout` | partial/yes (D319, D321); no named scratchpads (`default_scratchpad`), modal/Xwayland attachment still not distinguished, scrolling extent accepts 0.1..4 in the scrolling layout |
 | appearance: `opacity` | `:opacity` | yes |
-| appearance: `blur`, `blur_popups`, `blur_client_requests`, `blur_ignore_alpha`, `blur_optimized`, `dim_behind`, border/corner/shadow/title-bar keys, `backdrop_effect`, `border_effect`, `window_effect`, `border_effect_unfocused` | `:opacity`; `:decoration` plist covers border/outer border/radius/corner shape/shadow/colours/blur radius/title-bar/tab-bar/button overrides; top-level `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha` (0..1, default 0), `:blur-optimized`, `:dim-behind` (D320, D321); effect keys refused by name | yes except effect keys (no effects subsystem yet); `:blur-ignore-alpha` default 0 vs Umbriel 0.4 |
+| appearance: `blur`, `blur_popups`, `blur_client_requests`, `blur_ignore_alpha`, `blur_optimized`, `dim_behind`, border/corner/shadow/title-bar keys, `backdrop_effect`, `border_effect`, `window_effect`, `border_effect_unfocused` | `:opacity`; `:decoration` plist covers border/outer border/radius/corner shape/shadow/colours/blur radius/title-bar/tab-bar/button overrides; top-level `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha` (0..1, default 0), `:blur-optimized`, `:dim-behind` (D320, D321); `:window-effect`, `:backdrop-effect`, `:border-effect`, `:border-effect-unfocused` name a `DEFINE-EFFECT` preset or `:off`/`nil` (D338) | yes; effect keys use rattoon's named UV-warp registry (no presets/pools/multipass/audio/screen/cursor effects); `:blur-ignore-alpha` default 0 vs Umbriel 0.4 |
 | behaviour: `confine_pointer`, `allow_shortcuts_inhibit`, `background_render`, `block_capture`, `focus_on_activate`, `windowed_fullscreen`, `touchpad_scroll_factor`, `vrr`, `tearing`, `hdr`, `block_move` | `:block-capture` leaves the window, its descendants and rattoon's frame chrome out of screencopy while visible (D323); `:allow-shortcuts-inhibit nil` makes the focused window's live inhibitor not suppress bindings (D325); `:confine-pointer t` keeps the pointer inside the focused window's frame while it was already inside (D326); `:focus-on-activate nil` refuses an application's activation request through the framework policy seam while a taskbar's activate still works (D327); `:tearing t/nil` requests or vetoes async presentation for the focused window through the framework presentation-hint seam while the output gate still applies (D328); `:vrr :disabled/:always/:fullscreen` overrides the output's VRR policy while the focused window is on it, with `:fullscreen` following the window's own fullscreen state (D329); `:windowed-fullscreen t` keeps a client fullscreen request in the window's ordinary slot while placement `:fullscreen` stays real (D330); `:touchpad-scroll-factor` 0.1..10 multiplies touchpad axes for the matching window (D331); `:background-render t` keeps a hidden/covered window drawing while the xdg-shell v6 suspended state covers the default (D332); `:hdr` and `:block-move` have no config key (HDR waits on Phase 9 colour, block-move policy not implemented) | partial; all behaviour keys except `:hdr` (refused by name until Phase 9 HDR/colour) and `:block-move` (not in the original Phase 4.4 list; Umbriel's newer behaviour key, not implemented) |
 | rule combination | first match wins; later rules never override | deliberate difference from Umbriel's accumulate/later-wins, settled in D319 |
 | `[[layer_rule]] match.namespace` regex/array, `match.layer`, `match.at_startup` | `:namespace` exact/regex/array, `:match` plist with `:namespace`/`:layer`/`:output`/`:at-startup`; `:layer` top-level is the action override | yes (D322); rattoon keeps first-match-wins unlike Umbriel's accumulation |
@@ -811,7 +824,7 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      parent region/group moves while preserving its floating rectangle and pin state;
      modal/Xwayland tool attachment remains open.  `:scrolling-extent` accepts 0.1 to 4
      viewports in the scrolling layout.
-3. [x] **Appearance keys — DONE except shader-effect keys (D320, D321; ADR 0320, ADR 0321).**
+3. [x] **Appearance keys — DONE (D320, D321, D338; ADR 0320, ADR 0321, ADR 0338).**
    - [x] The rule `:decoration` plist covers outer border, shadow (enabled/blur/colour/
      offsets and `:shadow-softness` alias), radius and corner shape, blur radius, colours
      and title-bar/tab-bar/button overrides (D301–D309, D316); D320 verifies the full
@@ -825,8 +838,14 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      and overview-suppressed) — DONE (D320, verified; ADR 0320).
    - [x] `:blur-ignore-alpha` (0..1, default 0) masks frame background and buffer blur by
      client content alpha in both pixman and GLES2 — DONE (D321, verified; ADR 0321).
-   - [ ] `:backdrop-effect`, `:border-effect`, `:window-effect` and
-     `:border-effect-unfocused` refused by name until the effects subsystem exists.
+   - [x] `:window-effect`, `:backdrop-effect`, `:border-effect` and
+     `:border-effect-unfocused` — DONE (D338, verified; ADR 0338): each names a
+     registered `DEFINE-EFFECT` preset (or `:off`/`nil`); `:window-effect` sets the
+     client node's resting effect (a transition wins while it runs), `:backdrop-effect`
+     warps the rounded frame backdrop and popup rectangles in place of blur,
+     `:border-effect` warps the focused window's visible border rings offscreen before
+     compositing, and `:border-effect-unfocused t` keeps that effect on an unfocused
+     window.
 4. [ ] **Behaviour keys**
    - [x] `:block-capture` — DONE (D323, verified; ADR 0323): leaves the window, its
      sub-surfaces, popups and frame chrome out of screencopy through the shared
@@ -875,9 +894,9 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      `:at-startup`, `:dim-behind`, `:blur`, `:blur-popups`, `:blur-ignore-alpha`,
      `:blur-optimized` and `:block-capture`; preserve `:exclusive`/`:hide`/`:output` and
      first-match-wins.  `:exclusive nil` now normalizes to ignore and `:client`/`:t`
-     honours.  The `:backdrop-effect`/`:corner-radius` keys remain feature gaps waiting
-     on the effects subsystem; `block-capture` excludes sub-surfaces and popups and
-     renders a scratch capture pass.
+     honours.  The layer-rule `:backdrop-effect`/`:corner-radius` keys remain feature
+     gaps (the window-rule effect keys landed in D338); `block-capture` excludes
+     sub-surfaces and popups and renders a scratch capture pass.
 
 ### Phase 5 — Input, pointer, focus and cursor
 
@@ -1029,7 +1048,9 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 ### How to resume in a later session
 
 1. Read `AGENTS.md` and the latest completed ADR
-   (`docs/adr/0337-session-input-policy-primary-selection-drags-and-tiled-edge-resize.md`
+   (`docs/adr/0338-window-rule-effect-keys-backdrop-border-and-window.md`
+   for the Phase 4.3 window-rule effect keys;
+   `docs/adr/0337-session-input-policy-primary-selection-drags-and-tiled-edge-resize.md`
    for Phase 5.5 `set-input`;
    `docs/adr/0336-focus-modes-hover-raise-scroll-limit-and-cursor-warping.md`
    for Phase 5.4 focus modes, hover/refocus raise, scroll limits and cursor warping;
@@ -1077,15 +1098,15 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D335 are committed (D334–D335 are
-   `b3cac70` on top of D333 at `a7a1247`, which sits on D330–D332 at `f02bd2f`) and
-   whether D336–D337 and this plan document are in the working tree or committed.
+2. Check `git status`/`git log` for whether D296–D338 are committed (D336–D337 are
+   `2c42203` on top of D334–D335 at `b3cac70`, which sits on D333 at `a7a1247`) and
+   whether D338 and this plan document are in the working tree or committed.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (`Mod` alias for Phase 6, or the scope of later phases).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D337 is the latest existing number; the next is
-   D338), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D338 is the latest existing number; the next is
+   D339), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -1094,11 +1115,12 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 Suggested next slices (small, testable, high value):
 
 1. Phase 4.4's remaining `:hdr` waits on the Phase 9 HDR/colour subsystem (it is
-   refused by name); Phase 5 input/pointer/focus/cursor config keys are now complete
-   through D337. Phase 6 key binding model (`:unbind`, `:repeat`, `:cooldown-ms`,
-   `:allow-when-locked`/`inhibited` and the table form) is ready to design once the
-   Phase 0 `Mod` alias question is settled. Layer-rule effect keys and `:corner-radius`
-   wait on an effects subsystem; Phase 3.1's stacking `:drop-zones` is a feature gap
+   refused by name); Phase 4.3 is now complete through D338 and Phase 5
+   input/pointer/focus/cursor config keys are complete through D337. Phase 6 key
+   binding model (`:unbind`, `:repeat`, `:cooldown-ms`, `:allow-when-locked`/`inhibited`
+   and the table form) is ready to design once the Phase 0 `Mod` alias question is
+   settled. Layer-rule `:backdrop-effect` and `:corner-radius` remain unwired (the
+   window-rule effect keys landed in D338); Phase 3.1's stacking `:drop-zones` is a feature gap
    until region placement exists; a window-capture protocol producer for the
    `:is-cast-target` tracking seam also remains future work. Phase 5's deliberate gaps:
    no tiled move drag (window-drag-toggle floating only floats to tiled), no scrolling

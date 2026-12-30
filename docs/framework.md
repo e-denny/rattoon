@@ -842,8 +842,24 @@ content rectangle while the chrome scales, so a resized terminal's text stays un
 until the client commits its new buffer (D253).  `node-effect` and `node-effect-progress`
 are resolved into the draw item and carried in its signature; after an item's picture is
 drawn, `cf.render:apply-effect` transforms that item's device rectangle through the same
-item clip; rect and shadow items do not carry effects, so a transition's named shader
-preset reaches the picture-bearing leaves of the tree (D258).
+item clip; rect and shadow items do not carry inherited node effects, so a transition's
+named shader preset reaches the picture-bearing leaves of the tree (D258).
+`node-rule-effect` is the resting effect a compositor can set from a window rule: it
+reaches the same picture leaves, a transition's `node-effect` wins while it is set and
+the resting effect returns when the transition clears it (D338).  A `rect-node` carries
+two further effect slots: `rect-node-shape-effect` warps the rectangle's own painted
+pixels (a frame's stroke border ring or a fill) in an offscreen scratch target before
+compositing it back, and `rect-node-backdrop-effect` warps the pixels behind the rounded
+shape in place of the blur pass; a `buffer-node-backdrop-effect` does the same for a
+popup's whole rectangle (D338).  The renderer seam provides the primitives those paths
+use: `CF.RENDER:EFFECT-BACKDROP` warps the pixels under a rounded shape (GLES2 copies
+the visible part offscreen and warps it through the effect shader, pixman runs the
+effect's CPU pixel warp), `ENSURE-SCRATCH-TARGET` returns one reusable offscreen target
+per renderer, `CLEAR-TARGET` writes transparent with source semantics, and
+`COMPOSITE-TARGET` puts the warped offscreen shape back with OVER blending through the
+item clip.  An effect with no implementation for the active renderer leaves pixels
+unchanged, so a shader-only preset draws on GLES2 and falls back on the reference
+renderer (D258, D338).
 
 ## 5. Seat, focus and grabs
 

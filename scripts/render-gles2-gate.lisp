@@ -253,6 +253,47 @@ appended to the line when it is a non-empty string.  A failed check increments
                              "and its shader moves the white edge to the other side"))
                  (cf.render:clear-custom-effects)
                  (cf.render:destroy-target target))))
+             ;; Backdrop effects and offscreen composition: the shape effect a
+             ;; border rule uses is drawn into a scratch target and composited back,
+             ;; and effect-backdrop warps the pixels behind a rounded shape.
+             (let ((target (cf.render:make-target 32 32 :renderer renderer))
+                   (source (cf.render:make-target 8 8 :renderer renderer)))
+               (unwind-protect
+                    (progn
+                      (cf.render:fill-target target #xFF000000)
+                      (cf.render:fill-rect target 0 0 12 32 #xFFFFFFFF)
+                      (check (cf.render:effect-backdrop target :pixelate
+                                                        4 4 24 24 8
+                                                        :corner-shape :circular
+                                                        :progress 1.0)
+                             "a backdrop effect warps the pixels behind a rounded shape")
+                      (cf.render:flush-target target)
+                      (check (= #xFF000000 (cf.render:target-pixel target 11 10))
+                             "its warp changes a pixel inside the shape"
+                             (format nil "#x~8,'0X"
+                                     (cf.render:target-pixel target 11 10)))
+                      (check (= #xFFFFFFFF (cf.render:target-pixel target 4 4))
+                             "and leaves a rounded corner outside the shape alone"
+                             (format nil "#x~8,'0X"
+                                     (cf.render:target-pixel target 4 4)))
+                      (check (= #xFF000000 (cf.render:target-pixel target 30 30))
+                             "as well as everything outside the shape")
+                      (cf.render:fill-target source #xFFFF0000)
+                      (check (cf.render:composite-target target source :x 4 :y 4)
+                             "an offscreen target composites over the destination")
+                      (cf.render:flush-target target)
+                      (check (= #xFFFF0000 (cf.render:target-pixel target 5 5))
+                             "writing the source colour where it covers"
+                             (format nil "#x~8,'0X"
+                                     (cf.render:target-pixel target 5 5)))
+                      (check (cf.render:clear-target source #x00000000)
+                             "clear-target clears to transparent")
+                      (cf.render:composite-target target source :x 4 :y 4)
+                      (cf.render:flush-target target)
+                      (check (= #xFFFF0000 (cf.render:target-pixel target 5 5))
+                             "and compositing the cleared target leaves the destination alone"))
+                 (cf.render:destroy-target target)
+                 (cf.render:destroy-target source)))
              ;; Colour management: a PQ/BT.2020 buffer drawn through the GPU's
              ;; colour-transform shader must agree with the seam's CPU reference.
              (let* ((target (cf.render:make-target 8 8 :renderer renderer))

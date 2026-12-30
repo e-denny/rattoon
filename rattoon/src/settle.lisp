@@ -413,6 +413,7 @@ COMPOSITOR and the arrangement."
     (cancel-layout-animations compositor))
   (sync-blur-capabilities compositor)
   (sync-all-surface-client-blur compositor)
+  (sync-all-surface-rule-effects compositor)
   (let ((before (and *animate-layout-changes* (capture-visible-frame-rects compositor))))
     (let ((arrangement (settle-screen compositor)))
       (when before
