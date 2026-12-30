@@ -496,8 +496,11 @@ other scroll is the client's.  Returns true when the event was the compositor's.
                              (cf:compositor-keybindings compositor) name mask))))
     (cond
       (binding
+       ;; FIRE-KEYBINDING-PRESS applies the binding's own :COOLDOWN-MS; the scroll
+       ;; gesture cooldown below is the session-wide one that turns a touchpad flick
+       ;; into one step even for a binding that did not name a cooldown (D337).
        (unless (scroll-binding-cooling-down-p compositor)
-         (funcall (cf.keybindings:keybinding-function binding))
+         (cf.keybindings:fire-keybinding-press binding (ffi:monotonic-seconds))
          (note-scroll-binding compositor))
        t)
       ((and name (switch-tabs-from-scroll compositor value))

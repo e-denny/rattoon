@@ -1010,14 +1010,25 @@ than one modifier set adds more bindings.")
    #:keybinding-key
    #:keybinding-modifiers
    #:keybinding-function
+   #:keybinding-release-function
    #:keybinding-description
    #:keybinding-reserved-p
+   #:keybinding-repeat-p
+   #:keybinding-cooldown-ms
+   #:keybinding-allow-when-locked-p
+   #:keybinding-allow-when-inhibited-p
+   #:keybinding-last-press-time
+   #:keybinding-last-release-time
    #:keybinding-table
    #:keybinding-table-bindings
    #:make-keybinding-table
    #:add-keybinding
    #:remove-keybinding
    #:binding-for
+   #:binding-allowed-p
+   #:keybinding-cooling-down-p
+   #:fire-keybinding-press
+   #:fire-keybinding-release
    #:dispatch-keybinding))
 
 
@@ -2094,6 +2105,7 @@ have reported.")
    #:end-active-grab
    #:add-keybinding
    #:remove-keybinding
+   #:forget-key-release
    #:handle-key
    #:stop-compositor
    #:cycle-views
@@ -2656,6 +2668,7 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:end-active-grab
                 #:add-keybinding
                 #:remove-keybinding
+                #:forget-key-release
                 #:handle-key
                 #:stop-compositor
                 #:cycle-views
@@ -3037,6 +3050,7 @@ defines it.")
    #:end-active-grab
    #:add-keybinding
    #:remove-keybinding
+   #:forget-key-release
    #:handle-key
    #:stop-compositor
    #:cycle-views

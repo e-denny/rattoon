@@ -1029,9 +1029,22 @@ and framework seam landed with D281.*
 - **Keybindings** come before the client (D33): the key path is grab, then table, then focused
   window. `(add-keybinding compositor key function :modifiers mask)` — exact mask match, so
   Alt+Escape does not fire with Alt+Shift held; `:reserved t` keeps a binding (the VT chord)
-  runnable while a focused client inhibits shortcuts (D280).  A consumed press never reaches
-  the client and its release is swallowed; an unbound modifier is still forwarded, which is a
-  v0 simplification (there is no device to suppress it from). The framework's defaults are Alt+Esc (stop the loop),
+  runnable while a focused client inhibits shortcuts (D280), and `:allow-when-inhibited t`
+  does the same for one configured binding. A covered press never reaches the client and its
+  release is swallowed; an unbound modifier is still forwarded, which is a v0 simplification
+  (there is no device to suppress it from).  Since D339 a binding also carries an optional
+  `:release` action, `:repeat` flag, `:cooldown-ms`, `:allow-when-locked` and
+  `:allow-when-inhibited`: the press action runs on the press and the release action runs
+  once when the key comes up, armed from the binding that consumed the press so a reload that
+  replaces the binding does not lose it; `:repeat t` schedules the press action on the
+  reactor at the seat's repeat delay and rate until the key is released (one repeating key at
+  a time); a positive cooldown suppresses the action within that window while still
+  consuming input, with separate press and release clocks; an `:allow-when-locked` binding
+  runs ahead of the lock client's short-circuit; and `:allow-when-inhibited` or `:reserved`
+  bindings run while a client inhibits shortcuts. `forget-key-release` drops an armed release
+  and active repeat for a chord when a configuration explicitly unbinds it. A locked session
+  still sends ordinary keys to the lock client and suppresses grabs and the switcher. The
+  framework's defaults are Alt+Esc (stop the loop),
   Alt+Tab (cycle the focus stack) and Alt+F1 (the bottom window in draw order to the top, and
   focus it); the default Alt+Tab deliberately keeps the invisible cycle, because an overlay is a
   compositor's statement about its own screen (D51). cl-tinywl binds six: Alt+Esc, Alt+Tab

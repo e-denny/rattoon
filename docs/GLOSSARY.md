@@ -378,8 +378,16 @@ Windows in most-recently-focused order, separate from **Stacking order**; when t
 _Avoid_: tab order, history
 
 **Keybinding**:
-A key and modifier combination, matched exactly, that runs a **Command** before the focused client sees the press; a consumed press also swallows its release.
+A key and modifier combination, matched exactly, that runs a **Command** before the focused client sees the press; a consumed press also swallows its release. The shipped plain form binds a press action, while the D339 **Binding table form** adds an optional release action, `:repeat`, `:cooldown-ms`, `:allow-when-locked` and `:allow-when-inhibited`. An armed release action stays with the binding that consumed the press until the key is released; a cooldown suppresses repeated press or release actions while still consuming the chord; and `:repeat t` re-runs the press action at the seat's repeat delay and rate while the key is held (the default NIL keeps rattoon's one-action-per-press behaviour, unlike Umbriel).
 _Avoid_: shortcut, hotkey
+
+**Binding table form**:
+The plist form of `DEFINE-KEY` written after the key spec: `:action` and `:release` take one Lisp form each, `:repeat`, `:allow-when-locked` and `:allow-when-inhibited` are booleans and `:cooldown-ms` is a non-negative integer; `:unbind` stands alone and removes the chord's press and release phases without intercepting it (D339).
+_Avoid_: key table, key schema
+
+**Unbind**:
+`(define-key SPEC :unbind)`, which removes the binding for that chord at configuration load time without intercepting future keys; unbinding an inherited (built-in or runtime) binding is restored at the next reload unless the new file unbinds it again (D339).
+_Avoid_: delete binding, clear key
 
 **Swipe gesture action**:
 The `:gestures` table on `SET-POINTER`'s `:touchpad` section: for three and four fingers, each direction (`:up`, `:down`, `:left`, `:right`) maps to `:workspaces`, `:overview` or `:none`. A finger count with a non-`none` direction is claimed by `cf:on-pointer-gesture` and consumed through its release; all-`none` leaves swipes to the focused application, and `:overview-spread` is refused until rattoon has a spread overview (D335).
@@ -390,7 +398,7 @@ An output corner configured by `SET-HOT-CORNERS` with `:enabled`, `:delay-ms` an
 _Avoid_: corner trigger, screen corner shortcut
 
 **Reserved binding**:
-A **Keybinding** that still runs while the focused client holds a keyboard-shortcuts inhibitor, such as the VT console chord.
+A **Keybinding** that still runs while the focused client holds a keyboard-shortcuts inhibitor, such as the VT console chord; `:allow-when-inhibited t` gives one configured binding the same availability.
 _Avoid_: global shortcut
 
 **Keymap**:

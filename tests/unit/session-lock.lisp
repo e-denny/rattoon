@@ -1043,6 +1043,27 @@ The node is the server's surface node, which is what the scene draws and hides."
                   (srv:seat-keyboard-focus (cf:compositor-seat compositor)))
               "and the keyboard focus is the lock surface"))))))
 
+(deftest a-binding-that-allows-it-runs-while-locked
+  (with-lock-compositor (compositor)
+    (let* ((lock-client (lock-manager-client))
+           (pressed 0)
+           (released 0))
+      (cf:add-keybinding compositor "b" (lambda () (incf pressed))
+                         :allow-when-locked t
+                         :release (lambda () (incf released)))
+      (multiple-value-bind (lock answer) (request-lock lock-client)
+        (ok (eq :locked answer))
+        (let ((info (make-lock-surface lock-client lock)))
+          (map-lock-surface lock-client info)
+          (ok (eq t (cf:inject-key compositor "b" :pressed))
+              "the allowed press is consumed")
+          (ok (= 1 pressed) "and its action runs while locked")
+          (ok (eq t (cf:inject-key compositor "b" :released))
+              "the release is consumed too")
+          (ok (= 1 released) "and its release action runs")
+          (ok (null (funcall (getf lock-client :key-events)))
+              "the lock client heard none of the allowed binding"))))))
+
 (deftest a-click-while-locked-goes-to-the-lock-surface
   (with-lock-compositor (compositor)
     (let* ((window-client (connect-client))

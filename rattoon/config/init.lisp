@@ -373,6 +373,23 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 (define-key "XF86AudioRaiseVolume" (volume "5%+"))
 (define-key "XF86AudioLowerVolume" (volume "5%-"))
 
+;;; A binding can be a table instead of a plain body: :ACTION and :RELEASE are single
+;;; Lisp forms (use PROGN for several), :REPEAT t lets the press action repeat while
+;;; the key is held (the default nil keeps one action per press, unlike Umbriel),
+;;; :COOLDOWN-MS suppresses repeated actions for that many milliseconds while still
+;;; consuming the chord, :ALLOW-WHEN-LOCKED runs it while the session is locked, and
+;;; :ALLOW-WHEN-INHIBITED keeps it available while a focused client inhibits shortcuts.
+;;; :UNBIND on its own removes an inherited chord without intercepting it.
+;; (define-key (key "Shift+Escape") :action (quit) :cooldown-ms 500)
+;; (define-key (key "bracketleft") :action (switch-workspace :previous)
+;;           :repeat t :cooldown-ms 100)
+;; (define-key "XF86AudioRaiseVolume" :action (volume "5%+") :allow-when-locked t)
+;; (define-key (key "Shift+x") :action (kill-window) :allow-when-inhibited t)
+;; (define-key (key "F13") :action (spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "0")
+;;                          :release (spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "1")
+;;                          :repeat nil)
+;; (define-key "Super+space" :unbind)
+
 ;;; Workspaces.  Nine exist by default; SET-DEFAULT-LAYOUT is the rule for every group
 ;;; that does not say otherwise, and SET-WORKSPACE-LAYOUT gives one group its own rule.
 ;;; The gaps are the session's, so one line spaces every group that names none; a region

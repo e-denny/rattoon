@@ -424,6 +424,40 @@ fixture, with keyboard 36 and inhibitor 40 added."
                (ok (null events) "and the client does not see the consumed press")))
         (ffi:close-fd socket)))))
 
+(deftest a-binding-that-allows-it-still-runs-while-shortcuts-are-inhibited
+  (with-shortcut-compositor (compositor)
+    (let ((socket (raw-connect (cf:compositor-display compositor)))
+          (pressed 0)
+          (released 0))
+      (unwind-protect
+           (progn
+             (bind-headless-client (cf:compositor-display compositor) socket)
+             (create-inhibitor (cf:compositor-display compositor) socket)
+             (read-events socket)               ; active
+             (map-surface (cf:compositor-display compositor) socket)
+             (let ((surface (server-object (cf:compositor-display compositor) 31)))
+               (srv:set-keyboard-focus (cf:compositor-seat compositor) surface)
+               (run-server (cf:compositor-display compositor))
+               (read-events socket)             ; keyboard enter/modifiers
+               (ok (cf:keyboard-shortcuts-inhibited-p compositor)
+                   "the focused surface's inhibitor is in force")
+               (cf:add-keybinding compositor "b" (lambda () (incf pressed))
+                                  :release (lambda () (incf released))
+                                  :allow-when-inhibited t)
+               (ok (eq t (cf:inject-key compositor "b" :pressed))
+                   "the allowed press is consumed")
+               (ok (= 1 pressed) "and its action runs while shortcuts are inhibited")
+               (run-server (cf:compositor-display compositor))
+               (ok (null (events-on (read-events socket) 36))
+                   "the focused client does not see the consumed press")
+               (ok (eq t (cf:inject-key compositor "b" :released))
+                   "the release is consumed too")
+               (ok (= 1 released) "and its release action runs")
+               (run-server (cf:compositor-display compositor))
+               (ok (null (events-on (read-events socket) 36))
+                   "nor the release")))
+        (ffi:close-fd socket)))))
+
 (deftest a-window-policy-can-refuse-keyboard-shortcut-inhibition
   (with-shortcut-compositor (compositor :class 'deny-shortcuts-compositor)
     (let ((socket (raw-connect (cf:compositor-display compositor)))

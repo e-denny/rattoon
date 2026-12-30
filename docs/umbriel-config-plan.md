@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-29; D338).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-30; D339).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -178,9 +178,17 @@ without an EIS/X11 backend). Phase 4.3's last gap landed in D338
 accept `:window-effect`, `:backdrop-effect`, `:border-effect` and
 `:border-effect-unfocused`, naming effects from the existing `DEFINE-EFFECT` registry,
 with the scene and renderer seam extending effects to client content, the rounded
-backdrop (and popups) and the border rings. The remaining Phase 0 decisions (`Mod` alias
-and the scope of later phases) are still open; each slice needs explicit selection and
-design confirmation before implementation.
+backdrop (and popups) and the border rings. Phase 6's binding table form and policy
+integration landed in D339
+(`docs/adr/0339-binding-table-form-unbind-release-repeat-cooldown-and-policy-flags.md`):
+`define-key` accepts a table-form plist with `:action`, `:release`, `:repeat`,
+`:cooldown-ms`, `:allow-when-locked` and `:allow-when-inhibited`, and `:unbind` on its
+own removes a chord (restored on a later reload if it was inherited); the framework key
+path gains release arming, a reactor repeat timer using the seat's repeat rate/delay,
+per-phase cooldowns, and lock/inhibit policy flags. Phase 6's submaps and extra chord
+kinds remain. The Phase 0 `Mod` alias decision is settled as no alias (explicit chords
+such as `Super+...`); the scope of later phases remains open, and each slice needs
+explicit selection and design confirmation before implementation.
 
 Sources read:
 
@@ -271,8 +279,9 @@ Rat-toon's current config surface (for reference):
   `define-curve`, `define-effect`.
 - `set-idle-policy` `:timeout :blank :lock-command`.
 - `set-xwayland` `:enabled :command` (xwayland-satellite).
-- `set-environment-variables`; `define-key` (keyboard chord + Lisp body); `add-hook`;
-  `load-plugin`; startup hook.
+- `set-environment-variables`; `define-key` (keyboard chord + Lisp body, or table form
+  `:action :release :repeat :cooldown-ms :allow-when-locked :allow-when-inhibited` and
+  `:unbind`, D339); `add-hook`; `load-plugin`; startup hook.
 
 ---
 
@@ -431,8 +440,8 @@ rattoon does not have yet.
 | Umbriel option | rattoon | Gap |
 |---|---|---|
 | `[keybinds] "Chord" = "action"` | `(define-key "Chord" body)` | yes, different action language (Lisp) |
-| `"unbind"` | — | no |
-| table form: `action`, `release`, `repeat`, `allow_when_locked`, `allow_when_inhibited`, `cooldown_ms`, `submap` | `define-key` body runs on press only | no |
+| `"unbind"` | `(define-key "Chord" :unbind)` | implemented in D339; inherited bindings restored on reload |
+| table form: `action`, `release`, `repeat`, `allow_when_locked`, `allow_when_inhibited`, `cooldown_ms`, `submap` | table-form plist with `:action :release :repeat :cooldown-ms :allow-when-locked :allow-when-inhibited` | implemented in D339 except `submap`; `:repeat` defaults NIL unlike Umbriel |
 | submap `submap[name],Chord` and `submap <name>` / `submap reset` | no submaps | feature |
 | modifier-only chords | no | no |
 | Mouse*/Wheel* chords, mouse/wheel bindings need a modifier | key parsing is keyboard-only; scroll names exist as binding names | partial; no mouse-button chords |
@@ -493,7 +502,8 @@ Decisions:
 3. [x] **Workspace model mapping.** Settled 2026-12-27: map named workspaces onto
    existing group metadata and per-region settings rather than adding an output-level
    workspace inventory; implemented in D315.
-4. [ ] **`Mod` alias.** Open; chords remain explicit unless someone asks for an alias.
+4. [x] **`Mod` alias.** Settled 2026-12-30: no alias; chords remain explicit (for
+   example `Super+...`), matching rattoon's existing syntax.
 
 ### Phase 1 — Output options (extend `configure-output`)
 
@@ -964,17 +974,21 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
 
 ### Phase 6 — Key binding model
 
-1. [ ] **Binding table form**
-   - [ ] Extend `define-key`/binding storage with: unbind (`:unbind`), `:repeat` flag,
+1. [x] **Binding table form — DONE (D339, verified; ADR 0339).**
+   - [x] Extend `define-key`/binding storage with: unbind (`:unbind`), `:repeat` flag,
      `:cooldown-ms`, `:allow-when-locked`, `:allow-when-inhibited`, and `:release`
-     action (press + release pair).
+     action (press + release pair). Table form is a plist after the spec; `:release`
+     actions arm from the consuming binding, repeat uses the seat's repeat delay/rate,
+     cooldowns are per press/release phase, and `:unbind` removes press and release
+     phases (an inherited binding is restored at the next reload).
 2. [ ] **Submaps and chord kinds**
    - [ ] Named submaps with `submap[name],Chord` and `submap` transitions/reset; mouse and
      wheel chords with required modifier; modifier-only chords; layout-aware ASCII
      fallback.
-3. [ ] **Integration**
-   - [ ] Ensure shortcuts-inhibit (D280) and lock handling respect allowed/inhibited flags;
+3. [x] **Integration for the table-form flags — DONE (D339, verified; ADR 0339).**
+   - [x] Ensure shortcuts-inhibit (D280) and lock handling respect allowed/inhibited flags;
      document semantics where rattoon differs (e.g., Lisp action bodies on release).
+     Submap integration remains with item 2.
 
 ### Phase 7 — Scratchpads, overview, switcher
 
@@ -1048,7 +1062,10 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 ### How to resume in a later session
 
 1. Read `AGENTS.md` and the latest completed ADR
-   (`docs/adr/0338-window-rule-effect-keys-backdrop-border-and-window.md`
+   (`docs/adr/0339-binding-table-form-unbind-release-repeat-cooldown-and-policy-flags.md`
+   for the Phase 6.1 binding table form, `:unbind`, release arming, repeat, cooldowns and
+   lock/inhibit flags;
+   `docs/adr/0338-window-rule-effect-keys-backdrop-border-and-window.md`
    for the Phase 4.3 window-rule effect keys;
    `docs/adr/0337-session-input-policy-primary-selection-drags-and-tiled-edge-resize.md`
    for Phase 5.5 `set-input`;
@@ -1098,15 +1115,16 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D338 are committed (D336–D337 are
-   `2c42203` on top of D334–D335 at `b3cac70`, which sits on D333 at `a7a1247`) and
-   whether D338 and this plan document are in the working tree or committed.
-3. Pick the next slice with the user; settle any affected Phase 0 decision first
-   (`Mod` alias for Phase 6, or the scope of later phases).
+2. Check `git status`/`git log` for whether D296–D339 are committed (D338 is
+   `eb649e3`; D336–D337 are `2c42203`, D334–D335 `b3cac70`, D333 `a7a1247`) and whether
+   D339 and this plan document are in the working tree or committed.
+3. Pick the next slice with the user; the Phase 0 `Mod` alias decision is settled (no
+   alias, explicit chords), while the scope of later phases and any needed Phase 0
+   decision are still confirmed before starting a slice.
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D338 is the latest existing number; the next is
-   D339), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D339 is the latest existing number; the next is
+   D340), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -1115,20 +1133,21 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 Suggested next slices (small, testable, high value):
 
 1. Phase 4.4's remaining `:hdr` waits on the Phase 9 HDR/colour subsystem (it is
-   refused by name); Phase 4.3 is now complete through D338 and Phase 5
-   input/pointer/focus/cursor config keys are complete through D337. Phase 6 key
-   binding model (`:unbind`, `:repeat`, `:cooldown-ms`, `:allow-when-locked`/`inhibited`
-   and the table form) is ready to design once the Phase 0 `Mod` alias question is
-   settled. Layer-rule `:backdrop-effect` and `:corner-radius` remain unwired (the
-   window-rule effect keys landed in D338); Phase 3.1's stacking `:drop-zones` is a feature gap
-   until region placement exists; a window-capture protocol producer for the
+   refused by name); Phase 4.3 is complete through D338, Phase 5
+   input/pointer/focus/cursor config keys are complete through D337, and Phase 6's
+   binding table form and policy integration are complete through D339 (`Mod` remains
+   explicit, no alias). Phase 6's remaining slice is submaps and extra chord kinds
+   (mouse/wheel chords with required modifier, modifier-only chords and layout-aware
+   ASCII fallback). Layer-rule `:backdrop-effect` and `:corner-radius` remain unwired
+   (the window-rule effect keys landed in D338); Phase 3.1's stacking `:drop-zones` is a
+   feature gap until region placement exists; a window-capture protocol producer for the
    `:is-cast-target` tracking seam also remains future work. Phase 5's deliberate gaps:
    no tiled move drag (window-drag-toggle floating only floats to tiled), no scrolling
    stretch-to-edge maximized special case, no overview card edge scroll, and
    `:x11-input-allow` is refused until an EIS/X11 backend exists.
-2. Later phases from the gap matrix (Phase 5 input/pointer/focus/cursor, Phase 6 key
-   binding model, Phase 7 scratchpads/overview/switcher, Phase 8 general/events/security
-   extras), each with its own ADR.
+2. Later phases from the gap matrix (Phase 6 submaps/chord kinds, Phase 7
+   scratchpads/overview/switcher, Phase 8 general/events/security extras), each with its
+   own ADR.
 
 Verification per slice:
 

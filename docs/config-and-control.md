@@ -262,7 +262,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | the environment of started programs | `(set-environment-variables NAME VALUE ...)` |
 | a window rule | `(add-window-rule &rest OPTIONS)` |
 | a layer rule | `(add-layer-rule &rest OPTIONS)` |
-| a key | `(define-key KEY &body BODY)` |
+| a key | `(define-key KEY &body BODY)` or the table-form plist below |
 
 `SET-DEFAULT-LAYOUT` also takes the session-wide layout keys `:new-exits-fullscreen`,
 `:client-maximize` and `:struts`, which apply to every layout and every group rather than
@@ -286,6 +286,44 @@ Every setter is an ordinary function except `DEFINE-KEY`, which is a macro becau
 (define-key "Super+q"      (close-window))
 (define-key "Super+Ctrl+l" (adjust-master-ratio 0.05))
 ```
+
+A binding may instead be a table form when the form after the spec starts with a
+keyword (D339):
+
+```lisp
+(define-key "Super+Escape" :unbind)
+(define-key "XF86AudioRaiseVolume"
+  :action (volume "5%+") :allow-when-locked t)
+(define-key "F13"
+  :action (spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "0")
+  :release (spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "1")
+  :repeat nil)
+(define-key "Super+Space"
+  :action (overview-toggle) :cooldown-ms 150 :allow-when-inhibited t)
+```
+
+`:action` and `:release` each take one Lisp form evaluated when the key is pressed or
+released; wrap several forms in `progn`.  A `:release` binding consumes the press,
+remembers the binding, runs the release form when the key comes up and consumes that
+release too; `:action` may be omitted when only `:release` is wanted.  The release action
+runs only if the binding is still allowed in the state at release time, so a locked
+session skips it unless `:allow-when-locked` is set; the release stays consumed either
+way because the client never saw the press.  `:repeat t` runs the press action again at
+the seat's repeat rate after its repeat delay while the key is held, subject to
+`:cooldown-ms` (a non-negative integer) suppressing repeated press or release actions
+while still consuming the chord; press and release have separate cooldown clocks.
+Omitting `:repeat` means NIL — one action per press, preserving rattoon's earlier
+behaviour and unlike Umbriel's default of repeating.  `:allow-when-locked t` lets the
+binding run while the session is locked (respecting any cooldown), and
+`:allow-when-inhibited t` keeps it available while a focused client inhibits keyboard
+shortcuts; ordinary bindings still go to the client in that state.  A `:release`
+binding armed before a reload keeps its release action until the key is released, even
+if the binding was replaced or removed, unless the new file explicitly `:unbind`s the
+chord.  `:unbind` on its own removes the press and release phases of that chord at load
+time without intercepting future keys; unbinding an inherited (built-in or runtime)
+binding restores it at the next reload unless that file still unbinds it.  A scroll
+binding (`ScrollUp` etc.) honours `:cooldown-ms` on top of the session's 150 ms
+one-gesture cooldown.
 
 Nothing evaluates a value at a different time from ordinary Lisp: `(set-default-layout :master :master-count (if wide-screen-p 2 1))` passes the result of the expression.  A list-valued option is a list, so a `:groups` option is written `'( "1" "2")` or `(list "1" "2")`, the way any other function call takes a list.
 

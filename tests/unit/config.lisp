@@ -1669,6 +1669,141 @@
       (ok (not (eq status :external))
           (format nil "~A is no longer a configuration form" name)))))
 
+(deftest define-key-table-form-stores-its-options
+  (with-compositor (compositor)
+    (load-text compositor "
+(define-key \"Super+x\"
+  :action (close-window)
+  :release (kill-window)
+  :repeat t
+  :cooldown-ms 150
+  :allow-when-locked t
+  :allow-when-inhibited t)
+(define-key \"Super+y\" :release (close-window))")
+    (let ((binding (binding-for compositor "x" input:+modifier-mod4+)))
+      (ok binding "the table form installs the binding")
+      (ok (functionp (kb:keybinding-function binding)) "the press action is a function")
+      (ok (functionp (kb:keybinding-release-function binding))
+          "and so is the release action")
+      (ok (eq t (kb:keybinding-repeat-p binding)) ":repeat is stored")
+      (ok (= 150 (kb:keybinding-cooldown-ms binding)) ":cooldown-ms is stored")
+      (ok (eq t (kb:keybinding-allow-when-locked-p binding))
+          ":allow-when-locked is stored")
+      (ok (eq t (kb:keybinding-allow-when-inhibited-p binding))
+          ":allow-when-inhibited is stored")
+      (ok (string= "close-window" (kb:keybinding-description binding))
+          "the press action names the binding"))
+    (let ((release-only (binding-for compositor "y" input:+modifier-mod4+)))
+      (ok release-only "a release-only binding is installed")
+      (ok (null (kb:keybinding-function release-only))
+          "it has no press action")
+      (ok (functionp (kb:keybinding-release-function release-only))
+          "only a release action")
+      (ok (string= "close-window" (kb:keybinding-description release-only))))))
+
+(deftest define-key-table-form-runs-press-then-release-and-swallows-both
+  (with-compositor (compositor)
+    (load-text compositor "
+(defvar *key-events* nil)
+(define-key \"Super+x\"
+  :action (push :pressed *key-events*)
+  :release (push :released *key-events*))")
+    (cf:inject-key compositor "Super_L" :pressed)
+    (ok (eq t (cf:inject-key compositor "x" :pressed))
+        "the press is consumed")
+    (ok (eq t (cf:inject-key compositor "x" :released))
+        "the release is consumed too")
+    (cf:inject-key compositor "Super_L" :released)
+    (ok (equal '(:released :pressed)
+               (symbol-value (find-symbol "*KEY-EVENTS*" :rattoon-user)))
+        "the press action ran, then the release action")))
+
+(deftest define-key-unbind-removes-the-binding-and-a-reload-restores-it
+  (with-compositor (compositor)
+    (let ((calls 0))
+      (cf:add-keybinding compositor "F5" (lambda () (incf calls))
+                         :modifiers input:+modifier-mod4+)
+      (load-text compositor "(define-key \"Super+F5\" :unbind)")
+      (ok (null (binding-for compositor "F5" input:+modifier-mod4+))
+          "the inherited binding is gone")
+      (cf:inject-key compositor "Super_L" :pressed)
+      (ok (null (cf:inject-key compositor "F5" :pressed))
+          "the key is no longer consumed")
+      (cf:inject-key compositor "F5" :released)
+      (cf:inject-key compositor "Super_L" :released)
+      (ok (zerop calls) "and its action did not run")
+      (load-text compositor "")
+      (ok (binding-for compositor "F5" input:+modifier-mod4+)
+          "a reload without the :unbind restores the inherited binding")
+      (cf:inject-key compositor "Super_L" :pressed)
+      (ok (eq t (cf:inject-key compositor "F5" :pressed))
+          "and the restored binding intercepts its key again")
+      (cf:inject-key compositor "F5" :released)
+      (cf:inject-key compositor "Super_L" :released)
+      (ok (= 1 calls) "with its action"))))
+
+(deftest a-scroll-binding-cooldown-suppresses-its-action-while-consuming
+  (with-compositor (compositor)
+    (load-text compositor "
+(defvar *scroll-count* 0)
+(define-key \"Super+ScrollDown\"
+  :action (incf *scroll-count*)
+  :cooldown-ms 500)")
+    (setf (rattoon:compositor-scroll-binding-interval compositor) 0d0
+          (rattoon:compositor-scroll-binding-until compositor) 0d0)
+    (cf:inject-key compositor "Super_L" :pressed)
+    (ok (eq t (cf:inject-pointer-axis compositor :vertical 120)))
+    (ok (= 1 (symbol-value (find-symbol "*SCROLL-COUNT*" :rattoon-user)))
+        "the first notch runs the action")
+    (ok (eq t (cf:inject-pointer-axis compositor :vertical 120))
+        "a notch inside the cooldown is still consumed")
+    (ok (= 1 (symbol-value (find-symbol "*SCROLL-COUNT*" :rattoon-user)))
+        "but the action is suppressed")
+    (let ((binding (binding-for compositor "ScrollDown" input:+modifier-mod4+)))
+      (setf (kb:keybinding-last-press-time binding)
+            (- (wayland.ffi:monotonic-seconds) 1)
+            (rattoon:compositor-scroll-binding-until compositor) 0d0))
+    (ok (eq t (cf:inject-pointer-axis compositor :vertical 120)))
+    (ok (= 2 (symbol-value (find-symbol "*SCROLL-COUNT*" :rattoon-user)))
+        "once the binding cooldown expires the next notch runs it again")
+    (cf:inject-key compositor "Super_L" :released)))
+
+(deftest define-key-unbind-forgets-an-armed-release-action
+  (with-compositor (compositor)
+    (let ((released 0))
+      (cf:add-keybinding compositor "F5" nil
+                         :modifiers input:+modifier-mod4+
+                         :release (lambda () (incf released)))
+      (cf:inject-key compositor "Super_L" :pressed)
+      (ok (eq t (cf:inject-key compositor "F5" :pressed)))
+      (load-text compositor "(define-key \"Super+F5\" :unbind)")
+      (cf:inject-key compositor "F5" :released)
+      (cf:inject-key compositor "Super_L" :released)
+      (ok (zerop released)
+          "a release action armed before the :unbind does not run"))))
+
+(deftest define-key-unbind-removes-a-binding-from-the-same-file
+  (with-compositor (compositor)
+    (load-text compositor
+               "(define-key \"Super+z\" (close-window))
+(define-key \"Super+z\" :unbind)")
+    (ok (null (binding-for compositor "z" input:+modifier-mod4+))
+        "a later :unbind in the same file removes the binding")
+    (ok (null (rattoon:compositor-config-bindings compositor)))))
+
+(deftest define-key-table-form-refuses-invalid-options
+  (with-compositor (compositor)
+    (dolist (text '("(define-key \"Super+a\" :bogus t)"
+                    "(define-key \"Super+a\" :action)"
+                    "(define-key \"Super+a\" :action (close-window) :action (kill-window))"
+                    "(define-key \"Super+a\" :unbind :repeat t)"
+                    "(define-key \"Super+a\" :action (close-window) :cooldown-ms -1)"
+                    "(define-key \"Super+a\" :action (close-window) :cooldown-ms 1.5)"
+                    "(define-key \"Super+a\" :cooldown-ms 10)"
+                    "(define-key \"Super+a\" :action nil)"))
+      (ok (load-fails compositor text)
+          (format nil "~S is refused at load" text)))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Loading again
 ;;; ---------------------------------------------------------------------------

@@ -814,6 +814,76 @@ surface is not a window and must not be cycled.  Returns (values surface node)."
         "nothing bound 'a', so it goes to the client (and nowhere, with no focus)")
     (ok (null (cf:compositor-consumed-keys compositor)))))
 
+(deftest a-release-binding-runs-on-release-and-consumes-both
+  (with-compositor (compositor :width 64 :height 64)
+    (let ((pressed 0)
+          (released 0))
+      (cf:add-keybinding compositor "F5" (lambda () (incf pressed))
+                         :release (lambda () (incf released)))
+      (ok (eq t (cf:handle-key compositor "F5" :pressed :time 10))
+          "the press is consumed")
+      (ok (= 1 pressed) "its action runs")
+      (ok (eq t (cf:handle-key compositor "F5" :released :time 10.01))
+          "the release is consumed")
+      (ok (= 1 released) "the release action runs once")
+      (ok (null (cf:compositor-consumed-keys compositor))
+          "and nothing is left marked consumed"))))
+
+(deftest a-release-only-binding-consumes-the-press-and-runs-on-release
+  (with-compositor (compositor :width 64 :height 64)
+    (let ((released 0))
+      (cf:add-keybinding compositor "F6" nil
+                         :release (lambda () (incf released)))
+      (ok (eq t (cf:handle-key compositor "F6" :pressed :time 10))
+          "a binding with no press action still consumes the press")
+      (ok (zerop released) "and runs nothing yet")
+      (ok (eq t (cf:handle-key compositor "F6" :released :time 10.01)))
+      (ok (= 1 released) "then its release action runs"))))
+
+(deftest a-cooldown-suppresses-an-action-while-consuming-the-input
+  (with-compositor (compositor :width 64 :height 64)
+    (let ((pressed 0)
+          (released 0))
+      (cf:add-keybinding compositor "F7" (lambda () (incf pressed))
+                         :release (lambda () (incf released))
+                         :cooldown-ms 150)
+      (ok (eq t (cf:handle-key compositor "F7" :pressed :time 100)))
+      (ok (= 1 pressed))
+      ;; The release phase has its own clock, so the press cooldown does not
+      ;; suppress a release action inside the same window.
+      (ok (eq t (cf:handle-key compositor "F7" :released :time 100.01)))
+      (ok (= 1 released))
+      (ok (eq t (cf:handle-key compositor "F7" :pressed :time 100.05))
+          "a press inside the cooldown is still consumed")
+      (ok (= 1 pressed) "but the action is suppressed")
+      (ok (eq t (cf:handle-key compositor "F7" :released :time 100.06)))
+      (ok (= 1 released) "and the release cooldown suppresses its action too")
+      (ok (eq t (cf:handle-key compositor "F7" :pressed :time 100.16)))
+      (ok (= 2 pressed) "once the cooldown expires the action runs again"))))
+
+(deftest a-repeating-binding-runs-until-its-key-is-released
+  (with-compositor (compositor :width 64 :height 64)
+    (let ((calls 0))
+      (cf:add-keybinding compositor "F8" (lambda () (incf calls)) :repeat t)
+      (ok (eq t (cf:handle-key compositor "F8" :pressed :time 10)))
+      (ok (= 1 calls) "the first press runs once")
+      (ok (cf.compositor::compositor-key-repeat-timer compositor)
+          "a repeat timer is armed")
+      (ok (eq t (cf.compositor::key-repeat-fired compositor 10.7))
+          "a repeat tick runs the press action")
+      (ok (= 2 calls))
+      (ok (eq t (cf:handle-key compositor "F8" :released :time 10.8)))
+      (ok (null (cf.compositor::compositor-key-repeat-timer compositor))
+          "release cancels the timer")
+      (ok (null (cf.compositor::key-repeat-fired compositor 10.9))
+          "and no tick runs afterwards")
+      (ok (= 2 calls) "the action did not run after release")
+      ;; A binding without :repeat does not arm a repeat timer.
+      (cf:add-keybinding compositor "F9" (lambda () (incf calls)))
+      (cf:handle-key compositor "F9" :pressed :time 11)
+      (ok (null (cf.compositor::key-repeat-fired compositor 11.7)))
+      (ok (= 3 calls) "a non-repeating binding ran only on its press"))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Popups: a menu is not a window, and it follows the window it belongs to
 ;;; ---------------------------------------------------------------------------

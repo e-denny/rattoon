@@ -236,6 +236,11 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    ;; the pairs let the next load remove exactly the keys the previous one added.
    (config-file :initform nil :accessor compositor-config-file)
    (config-bindings :initform nil :accessor compositor-config-bindings)
+   ;; Bindings a previous load removed with :UNBIND that did not come from the file
+   ;; itself (a built-in or runtime binding).  BEGIN-CONFIGURATION restores these before
+   ;; the next file runs, so a reload that drops an :UNBIND brings the inherited chord
+   ;; back instead of leaving it unbindable for the rest of the session.
+   (config-unbound-bindings :initform nil :accessor compositor-config-unbound-bindings)
    ;; What the configuration asked for beyond the running state: a screen's settings,
    ;; the region descriptions and splits each output was given, and the group layouts
    ;; named for it.  A screen plugged in later is built from these, and BEGIN-CONFIGURATION

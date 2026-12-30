@@ -68,6 +68,35 @@ keybindings, layouts, a decoration and an idle policy without writing a file fir
 ;;; Starting a load
 ;;; ---------------------------------------------------------------------------
 
+(defun config-binding-pair-p (pair key modifiers)
+  "Whether PAIR is the (KEY . MODIFIERS) entry for KEY with MODIFIERS."
+  (and (consp pair)
+       (string-equal key (car pair))
+       (= modifiers (cdr pair))))
+
+(defun restore-config-unbound-bindings (compositor)
+  "Put back the inherited bindings a previous file removed with :UNBIND.
+
+A binding the file itself defined and then unbound is not in this list: the reload
+will remove the file's bindings anyway.  A built-in or runtime binding unbind removed
+is restored so a reload that omits the :UNBIND returns to the state before the file.
+The list is cleared after restoring, ready for this load's :UNBIND forms."
+  (dolist (binding (reverse (compositor-config-unbound-bindings compositor)))
+    (cf:add-keybinding compositor
+                       (cf.keybindings:keybinding-key binding)
+                       (cf.keybindings:keybinding-function binding)
+                       :modifiers (cf.keybindings:keybinding-modifiers binding)
+                       :description (cf.keybindings:keybinding-description binding)
+                       :reserved (cf.keybindings:keybinding-reserved-p binding)
+                       :release (cf.keybindings:keybinding-release-function binding)
+                       :repeat (cf.keybindings:keybinding-repeat-p binding)
+                       :cooldown-ms (cf.keybindings:keybinding-cooldown-ms binding)
+                       :allow-when-locked
+                       (cf.keybindings:keybinding-allow-when-locked-p binding)
+                       :allow-when-inhibited
+                       (cf.keybindings:keybinding-allow-when-inhibited-p binding)))
+  (setf (compositor-config-unbound-bindings compositor) nil))
+
 (defun begin-configuration (compositor)
   "Put COMPOSITOR back to the state a fresh configuration file starts from.
 
@@ -87,6 +116,7 @@ and the session keeps running."
                   collect name)))
     (dolist (pair (compositor-config-bindings compositor))
       (cf:remove-keybinding compositor (car pair) :modifiers (cdr pair)))
+    (restore-config-unbound-bindings compositor)
     (setf (compositor-config-bindings compositor) nil
           (compositor-rules compositor) nil
           (compositor-layer-rules compositor) nil
@@ -217,37 +247,152 @@ and the session keeps running."
 ;;; Keys
 ;;; ---------------------------------------------------------------------------
 
-(defun define-key-binding (spec function source)
-  "Record FUNCTION as the action for the key SPEC; SOURCE is the written form.
+(defparameter +define-key-option-keys+
+  '(:action :release :repeat :cooldown-ms :allow-when-locked :allow-when-inhibited)
+  "Options the table form of DEFINE-KEY accepts, besides :UNBIND on its own.")
 
-This is what DEFINE-KEY expands to.  The binding goes into the compositor's key table
-now, and the pair is remembered so the next load can remove exactly what this one added."
+(defun define-key-description (source spec)
+  "The human-readable DESCRIPTION for a DEFINE-KEY with written SOURCE.
+
+The action's head symbol names the binding, matching the plain body form; a table form
+with only a release action is named after that action, and an expression with no symbol
+head falls back to SPEC."
+  (let* ((forms (if (keywordp (first source))
+                    (let ((action (getf source :action))
+                          (release (getf source :release)))
+                      (cond (action (list action))
+                            (release (list release))
+                            (t nil)))
+                    source))
+         (action (first forms)))
+    (or (cond
+          ((and (consp action) (symbolp (first action)))
+           (string-downcase (symbol-name (first action))))
+          ((symbolp action) (string-downcase (symbol-name action)))
+          (t nil))
+        spec)))
+
+(defun define-key-binding (spec &key action release repeat cooldown-ms
+                                    allow-when-locked allow-when-inhibited source)
+  "Record a key binding for SPEC from the expanded DEFINE-KEY form.
+
+ACTION and RELEASE are the press and release functions made by the macro; at least one
+must be present.  REPEAT, COOLDOWN-MS, ALLOW-WHEN-LOCKED and ALLOW-WHEN-INHIBITED are
+the table-form options, validated here so a bad value fails the config load with a clear
+message.  SOURCE is the written form, used only to name the binding in a listing.  The
+pair is remembered so the next load can remove exactly what this one added."
   (let* ((compositor (config-compositor))
-         (action (first source))
-         (description
-           (cond
-             ((and (consp action) (symbolp (first action)))
-              (string-downcase (symbol-name (first action))))
-             ((symbolp action) (string-downcase (symbol-name action)))
-             (t nil))))
+         (description (define-key-description source spec)))
+    (unless (or action release)
+      (error "DEFINE-KEY for ~S needs an action or a :RELEASE action" spec))
+    (unless (or (null action) (functionp action))
+      (error "DEFINE-KEY action for ~S must be a function, not ~S" spec action))
+    (unless (or (null release) (functionp release))
+      (error "DEFINE-KEY :RELEASE for ~S must be a function, not ~S" spec release))
+    (when (and cooldown-ms
+               (not (and (integerp cooldown-ms) (not (minusp cooldown-ms)))))
+      (error ":COOLDOWN-MS for ~S must be a non-negative integer, not ~S"
+             spec cooldown-ms))
     (multiple-value-bind (modifiers key) (parse-key-spec spec)
-      (cf:add-keybinding compositor key function
+      (cf:add-keybinding compositor key action
                          :modifiers modifiers
-                         :description (or description spec))
+                         :description description
+                         :release release
+                         :repeat (and repeat t)
+                         :cooldown-ms cooldown-ms
+                         :allow-when-locked (and allow-when-locked t)
+                         :allow-when-inhibited (and allow-when-inhibited t))
       (setf (compositor-config-bindings compositor)
             (cons (cons key modifiers)
                   (remove-if (lambda (pair)
-                               (and (string-equal key (car pair))
-                                    (= modifiers (cdr pair))))
+                               (config-binding-pair-p pair key modifiers))
                              (compositor-config-bindings compositor))))
       key)))
 
-(defmacro define-key (spec &body body)
-  "Bind the key SPEC to BODY, which runs when the key is pressed.
+(defun define-key-unbind (spec)
+  "Remove the binding for SPEC at config load time and return its key name.
+
+An inherited binding (built-in or runtime) that this removes is remembered so the next
+BEGIN-CONFIGURATION restores it; a binding the same file defined is not restored because
+the reload removes the file's own bindings anyway.  Unbinding a chord that is not bound
+is a no-op, and a later DEFINE-KEY in the same file can bind the chord again."
+  (let ((compositor (config-compositor)))
+    (multiple-value-bind (modifiers key) (parse-key-spec spec)
+      (let ((binding (cf.keybindings:binding-for
+                      (cf:compositor-keybindings compositor) key modifiers)))
+        (when binding
+          (unless (some (lambda (pair)
+                          (config-binding-pair-p pair key modifiers))
+                        (compositor-config-bindings compositor))
+            (push binding (compositor-config-unbound-bindings compositor)))
+          (cf:remove-keybinding compositor key :modifiers modifiers))
+        ;; Even a chord whose binding was already removed (for example by the
+        ;; begin-of-load reset of the previous file's bindings) may have an armed
+        ;; release or a held repeat from before this load.
+        (cf:forget-key-release compositor key)
+        (setf (compositor-config-bindings compositor)
+              (remove-if (lambda (pair)
+                           (config-binding-pair-p pair key modifiers))
+                         (compositor-config-bindings compositor))))
+      key)))
+
+(defun expand-define-key-table (spec options)
+  "Expand the table form of DEFINE-KEY for SPEC with OPTIONS.
+
+OPTIONS is a plist of options and Lisp action forms.  The action and release forms are
+wrapped in lambdas here so they evaluate when the key is pressed or released, in the
+package the file is loaded into; the flags and cooldown are evaluated at load time like
+any other setter argument."
+  (when (and (eq (first options) :unbind) (null (rest options)))
+    (return-from expand-define-key-table `(define-key-unbind ,spec)))
+  (when (member :unbind options)
+    (error "DEFINE-KEY :UNBIND cannot be combined with other options"))
+  (unless (config-proper-list-p options)
+    (error "DEFINE-KEY options must be a proper list"))
+  (unless (evenp (length options))
+    (error "DEFINE-KEY options must be keyword-value pairs: ~S" options))
+  (let ((seen '())
+        (arguments nil))
+    (loop for (option value) on options by #'cddr
+          do (unless (keywordp option)
+               (error "DEFINE-KEY option name must be a keyword, not ~S" option))
+             (unless (member option +define-key-option-keys+)
+               (error "unknown DEFINE-KEY option ~S" option))
+             (when (member option seen)
+               (error "DEFINE-KEY option ~S appears twice" option))
+             (push option seen)
+             (case option
+               (:action
+                (setf arguments
+                      (append arguments
+                              (list option (and value `(lambda () ,value))))))
+               (:release
+                (setf arguments
+                      (append arguments
+                              (list option (and value `(lambda () ,value))))))
+               (t (setf arguments (append arguments (list option value))))))
+    `(define-key-binding ,spec ,@arguments :source ',options)))
+
+(defmacro define-key (spec &rest body)
+  "Bind the key SPEC to BODY, or configure it with a table-form plist.
 
     (define-key \"Super+Return\" (launch \"kitty\"))
     (define-key \"Super+q\" (close-window))
+    (define-key \"Super+Space\" :unbind)
+    (define-key \"Super+Space\"
+      :action (overview-open)
+      :release (overview-close)
+      :repeat nil
+      :cooldown-ms 150
+      :allow-when-locked t
+      :allow-when-inhibited t)
 
-BODY is Lisp, evaluated at key-press time in the package the file is loaded into.  A
-later DEFINE-KEY for the same key replaces this one."
-  `(define-key-binding ,spec (lambda () ,@body) ',body))
+In the plain form BODY is Lisp evaluated at key-press time in the package the file is
+loaded into.  A table form starts with a keyword and takes :action and :release forms
+(each a single form; use PROGN for several), plus the boolean flags :repeat,
+:allow-when-locked and :allow-when-inhibited and the non-negative integer :cooldown-ms.
+:unbind on its own removes the binding for SPEC without intercepting the key.  A later
+DEFINE-KEY for the same key replaces this one."
+  (if (keywordp (first body))
+      (expand-define-key-table spec body)
+      `(define-key-binding ,spec :action (lambda () ,@body) :source ',body)))
