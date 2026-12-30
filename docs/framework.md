@@ -44,7 +44,7 @@ decomposition is the part worth copying.
 | `cf.types.xdg-shell` | `wlr_xdg_shell` | 3 | policy over the v1 state machine in `cl-wayland-server`; popups and positioners in 3f (D44); the global is advertised at v6 for tiled, suspended, popup reposition, capabilities and wm_capabilities (D262, D332) |
 | `cf.types.subcompositor` | `wlr_subcompositor` | 3 | the state machine and commit rule are `cl-wayland-server/src/subcompositor.lisp` (D177); the scene gathers a surface's sub-surfaces around its node every frame, so a window's place stays the compositor's |
 | `cf.types.layer-shell` | `wlr_layer_shell_v1` | 6 | panels, notifications, exclusive zones; the state machine is `cl-wayland-server/src/layer-shell.lisp`, the placement policy `cf.compositor`'s `src/layer-shell.lisp`, with the two policy seams a compositor answers -- `effective-layer`, `effective-exclusive-zone` and `layer-surface-hidden-p` (D180, D189) |
-| `cf.types.data-device` | `wlr_data_device_manager` | 6 | the v3 protocol (selection + DnD) lives in `cl-wayland-server/src/data-device.lisp` and is published by the compositor (D64); primary selection and data-control are beside it in `primary-selection.lisp` and `data-control.lisp` (D165), sharing one source interface; the drag icon surface is recorded and not drawn (D64) |
+| `cf.types.data-device` | `wlr_data_device_manager` | 6 | the v3 protocol (selection + DnD) lives in `cl-wayland-server/src/data-device.lisp` and is published by the compositor (D64); primary selection and data-control are beside it in `primary-selection.lisp` and `data-control.lisp` (D165), sharing one source interface; the primary-selection global can be toggled at runtime and the seat refuses selections while off (D337); the drag icon surface is recorded and not drawn (D64) |
 | `cf.types.decoration` | `wlr_xdg_decoration` | 6 | server-side decoration negotiation |
 | `cf.types.screencopy` | `wlr_screencopy` | 6 | capture, portals |
 | `cf.types.session-lock` | `wlr_session_lock` | 6 | lock screens; the state machine is `cl-wayland-server/src/session-lock.lisp`, the policy `cf.compositor`'s `src/session-lock.lisp` (D173), and the flow -- idle clock, blank (and a VT screen's DPMS through the CRTC's ACTIVE property, D182/D185), lock request, child supervision, unlock restore -- is `src/idle.lisp` and rattoon's `src/lock.lisp` (D174); logind's sleep and session lock signals arrive through `src/dbus.lisp` and `src/logind.lisp` (D175) |
@@ -876,6 +876,21 @@ and framework seam landed with D281.*
 - **Injection** moves the pointer and marks the output dirty, because the frame changed even if
   no client did. That is why `cf:inject-pointer-motion` produces a new frame with no commit
   behind it.
+- **Pointer warp** (D336): `cf:warp-pointer` is a compositor move, not device activity.
+  It clamps to the output, a pointer constraint and a window's confinement rectangle,
+  moves the cursor node, updates pointer focus and marks the output dirty; it does not
+  wake a hidden cursor, send a relative-pointer delta, advance the idle clock, or move
+  while a grab, locked pointer or locked session owns the pointer.  Rattoon uses it for
+  `SET-CURSOR :follows-focus` and `:warp-on-open` and binds `*pointer-warping*` around
+  the call so the hover/corner policy does not treat the carried pointer as a new entry.
+- **Primary selection toggle** (D337): `cf:set-primary-selection-enabled` removes
+  `zwp_primary_selection_device_manager_v1` from the display and clears the seat's
+  selection when turned off, and advertises the manager again when turned on.  The seat
+  additionally carries `seat-primary-selection-enabled-p`; while false,
+  `srv:set-seat-primary-selection` cancels a proposed source, sends no offers and clears
+  existing devices, so a client that bound the manager before the policy changed cannot
+  paste either.  Clients that cache globals at connection time may need a restart after
+  it is turned back on.
 - **Touchpad gestures** (D269, D335): libinput's swipe, pinch and hold events are decoded
   in `src/libinput.lisp` (finger count, timestamp, swipe/pinch deltas, absolute pinch scale
   and clockwise angle delta, end cancellation) and injected through

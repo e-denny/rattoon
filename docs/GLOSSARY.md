@@ -349,6 +349,30 @@ _Avoid_: device schema, per-device config object
 Confinement of a tablet or touchscreen to an **Output** or (for a tablet) to the focused window. Driver coordinates are projected from the primary output's space into the target rectangle; tablet mapping prefers the focused window, then the focused output, then a named output, and converts the resulting layout point into the proximity surface's own coordinates (D334).
 _Avoid_: tablet transform, touch transform
 
+**Focus mode**:
+The `:focus-mode` choice on `SET-POINTER` (D336): `:off` (clicks and commands only, the default), `:sloppy` (entering a window gives it the keyboard; focus given elsewhere stays until motion) or `:always` (the same plus refocusing the window under a still pointer after a layout settles). `:focus-follows-mouse` remains the compatible boolean spelling (`t` is `:sloppy`).
+_Avoid_: focus policy enum, hover focus mode
+
+**Hover scroll limit**:
+The `:follows-mouse-max-scroll` value on `SET-POINTER` (D336): the maximum number of viewport widths a scrolling layout may scroll to reveal a hovered column. `nil` is no limit and `0.0` allows only fully visible columns; a hover needing more changes nothing.
+_Avoid_: max scroll, scroll cap
+
+**Hover raise**:
+Raising the hovered window after `:hover-raise-delay-ms` milliseconds when `:hover-raises` is true on `SET-POINTER` (defaults NIL and 0 here; D336). Leaving cancels the timer, a dwell raises once, and focus still changes immediately. **Refocus raise** is the matching `:refocus-raises` choice for command, workspace/output, activation and system focus changes.
+_Avoid_: auto-raise, focus raise (unqualified)
+
+**Cursor warping**:
+Moving the pointer as a compositor action rather than device input through `cf:warp-pointer` (D336): `SET-CURSOR :follows-focus` carries it to the centre of a window focused from the keyboard, a keyboard move or a desktop activation; `:warp-on-open` carries it to a new window that takes focus as it opens. Not pointer-driven focus, gestures, new windows for `:follows-focus`, windows opening without focus/parented/while a button is held for `:warp-on-open`, and a warp does not wake a hidden pointer or send relative motion.
+_Avoid_: pointer jump, cursor teleport
+
+**Session input policy**:
+The `SET-INPUT` section (D337) owning: `:middle-click-paste` (primary-selection paste, default T; NIL removes the manager and gates the seat), `:client-window-drag` (default T; NIL refuses application move requests), `:window-drag-toggle` (`:none`, `:floating` or `:pinned`; applied on drop), `:mod-right-double-click` (`:none` or `:maximize`), `:tiled-edge-resize` (modifier-free tiled boundary drag and double-click equalise, default NIL), `:drag-edge-scroll` (edge pan while a grab/data drag is held in a scrolling layout; default disabled) and `:x11-input-allow` (true refused until an EIS/X11 backend exists).
+_Avoid_: input schema, pointer flags
+
+**Pointer warp**:
+The framework seam `cf:warp-pointer` that moves the cursor node and updates pointer focus without device activity, relative motion, unhiding a hidden pointer or moving the idle clock; a grab, locked pointer or locked session keeps the pointer still, and constraints or a window rule's confinement rectangle clamp the point (D336).
+_Avoid_: inject motion, cursor teleport
+
 **Focus stack**:
 Windows in most-recently-focused order, separate from **Stacking order**; when the focused window goes, the keys return to the next one in this list.
 _Avoid_: tab order, history

@@ -459,22 +459,25 @@ window, where the drag moves it."
 ;;; ---------------------------------------------------------------------------
 
 (defun set-cursor (&rest options)
-  "Set the pointer's picture and visibility and return the plist now in force.
+  "Set the pointer's picture, visibility and warping and return the plist now in force.
 
 OPTIONS are the session's whole cursor section: :SIZE in layout pixels and :THEME, an
 X cursor theme name; :HARDWARE-CURSOR, true by default, whether a backend cursor plane
 may draw the pointer (NIL hides the plane and paints the pointer in the scene);
 :HIDE-WHEN-TYPING, NIL by default, hidden from a key press until pointer input;
 :HIDE-ON-TOUCH, NIL by default, hidden when touch input arrives until pointer input;
-and :HIDE-TIMEOUT, NIL by default, seconds without input after which the idle clock
-hides the pointer without blanking the screen.  A theme that has no file for a shape
-falls back to the built-in table.  An omitted key resets to its default, because a
-configuration describes the cursor section rather than patching it, and
-BEGIN-CONFIGURATION resets the whole policy before a reload.  Signals an error for an
-unknown key or a negative timeout.
+:HIDE-TIMEOUT, NIL by default, seconds without input after which the idle clock
+hides the pointer without blanking the screen; :FOLLOWS-FOCUS, NIL by default, moves
+the pointer to a window focused from the keyboard, a keyboard window move or a desktop
+activation; and :WARP-ON-OPEN, NIL by default, moves it to a new window that takes focus
+as it opens.  A theme that has no file for a shape falls back to the built-in table.
+An omitted key resets to its default, because a configuration describes the cursor
+section rather than patching it, and BEGIN-CONFIGURATION resets the whole policy before
+a reload.  Signals an error for an unknown key or a negative timeout.
 
 The timeout is measured on the idle clock's one-second tick, so it is a whole-second
-delay in practice even when written as a fraction (D324).
+delay in practice even when written as a fraction (D324); warping preserves a hidden
+pointer and does not count as pointer activity (D336).
 
     (set-cursor :size 24 :theme \"Adwaita\" :hardware-cursor nil :hide-when-typing t)"
   (let* ((compositor (config-compositor))
@@ -484,6 +487,8 @@ delay in practice even when written as a fraction (D324).
          (hide-when-typing nil)
          (hide-on-touch nil)
          (hide-timeout nil)
+         (follows-focus nil)
+         (warp-on-open nil)
          (unknown '()))
     (loop for (key value) on options by #'cddr
           do (case key
@@ -493,16 +498,20 @@ delay in practice even when written as a fraction (D324).
                (:hide-when-typing (setf hide-when-typing (and value t)))
                (:hide-on-touch (setf hide-on-touch (and value t)))
                (:hide-timeout (setf hide-timeout value))
+               (:follows-focus (setf follows-focus (and value t)))
+               (:warp-on-open (setf warp-on-open (and value t)))
                (otherwise (push key unknown))))
     (when unknown
-      (error "unknown cursor option~P ~S; SET-CURSOR takes :size, :theme, :hardware-cursor, :hide-when-typing, :hide-timeout and :hide-on-touch"
+      (error "unknown cursor option~P ~S; SET-CURSOR takes :size, :theme, :hardware-cursor, :hide-when-typing, :hide-timeout, :hide-on-touch, :follows-focus and :warp-on-open"
              (length unknown) (nreverse unknown)))
     (unless (or (null hide-timeout)
                 (and (realp hide-timeout) (not (minusp hide-timeout))))
       (error ":hide-timeout must be a non-negative number of seconds or NIL, not ~S"
              hide-timeout))
     (setf (compositor-cursor-size compositor) size
-          (compositor-cursor-theme compositor) theme)
+          (compositor-cursor-theme compositor) theme
+          (compositor-cursor-follows-focus compositor) follows-focus
+          (compositor-cursor-warp-on-open compositor) warp-on-open)
     (cf:set-cursor-policy compositor
                           :hardware-cursor hardware-cursor
                           :hide-when-typing hide-when-typing
@@ -511,4 +520,5 @@ delay in practice even when written as a fraction (D324).
     (refresh-cursor compositor)
     (list :size size :theme theme :hardware-cursor hardware-cursor
           :hide-when-typing hide-when-typing :hide-timeout hide-timeout
-          :hide-on-touch hide-on-touch)))
+          :hide-on-touch hide-on-touch :follows-focus follows-focus
+          :warp-on-open warp-on-open)))

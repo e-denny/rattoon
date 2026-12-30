@@ -37,28 +37,128 @@
 ;;; Following the mouse
 ;;; ---------------------------------------------------------------------------
 
+(defun focus-mode-value (value what)
+  "Normalise VALUE to one of :OFF, :SLOPPY or :ALWAYS, or signal an error naming WHAT.
+
+Strings and keywords are both accepted so a configuration may write Umbriel's
+\"sloppy\" or rattoon's :sloppy; a boolean is accepted for the old
+:focus-follows-mouse key by the caller, not here (D336)."
+  (let ((keyword (if (stringp value)
+                     (intern (substitute #\- #\_ (string-upcase value)) :keyword)
+                     value)))
+    (unless (member keyword '(:off :sloppy :always))
+      (error "~A must be :off, :sloppy or :always, not ~S" what value))
+    keyword))
+
+(defun set-focus-mode (compositor mode &key (delay nil delay-supplied-p))
+  "Give COMPOSITOR focus MODE (:OFF, :SLOPPY or :ALWAYS) and return COMPOSITOR.
+
+DELAY keeps the existing follow-the-mouse rest delay when omitted; a supplied NIL
+clears it.  Turning the mode off cancels any pending rest or hover raise, and :OFF
+keeps FOCUS-FOLLOWS-MOUSE NIL for callers that still read the boolean (D336)."
+  (set-focus-follows-mouse
+   compositor (focus-mode-value mode "focus mode")
+   :delay (if delay-supplied-p delay (compositor-focus-follow-delay compositor))))
+
 (defun focus-under-pointer (compositor)
   "Give the keyboard to the window under the pointer, and return it, or NIL.
 
-The window takes the keys without being raised and without the client hearing a click,
-because moving the mouse is not pressing a button: a session that both follows the mouse
-and raises on hover would rearrange itself under the person's hand.
+The window takes the keys without being raised unless :HOVER-RAISES asks for that,
+because moving the mouse is not pressing a button.  A session in :SLOPPY mode focuses
+the window the pointer enters; :ALWAYS means the same call is also made when a layout
+settles under a still pointer.  Nothing happens when nothing takes the keys: the
+pointer over the bare output, a bar or a notification whose role does not want them, a
+lock screen, a window that already has them, and a drag-and-drop in flight, where the
+window that was dragged from must keep hearing the keys until the drop.
 
-Nothing happens when nothing takes the keys: the pointer over the bare output, a bar or a
-notification whose role does not want them, a lock screen, a window that already has them,
-and a drag-and-drop in flight, where the window that was dragged from must keep hearing
-the keys until the drop."
+A scrolling layout's :FOLLOWS-MOUSE-MAX-SCROLL caps how many viewport widths the strip
+may scroll to reveal a hovered column; a hover that would scroll further changes
+nothing.  A dialog attached to the focused window keeps focus while the pointer moves
+over its parent, so the pointer can reach the dialog (D336)."
   (let ((seat (cf:compositor-seat compositor)))
-    (unless (srv:data-drag-active-p seat)
+    (when (and seat
+               (not (eq (compositor-focus-mode compositor) :off))
+               (not (srv:data-drag-active-p seat))
+               (not (cf:compositor-grab compositor))
+               (not (compositor-overview compositor))
+               (not (cf:compositor-locked-p compositor)))
       (multiple-value-bind (surface) (cf:surface-under-cursor compositor)
-        (when (and surface
-                   (not (eq surface (srv:seat-keyboard-focus seat)))
-                   (cf:shell-takes-keyboard-focus
-                    compositor (srv:surface-shell-surface surface)))
-          ;; The same rule as a click: this path reaches focus without a command, so the
-          ;; model and the screen follow the seat here.
-          (cf:focus-surface compositor surface)
-          (reconcile-focus compositor))))))
+        (cond
+          ((null surface)
+           (cancel-hover-raise compositor)
+           nil)
+          ((and (not (eq surface (srv:seat-keyboard-focus seat)))
+                (cf:shell-takes-keyboard-focus
+                 compositor (srv:surface-shell-surface surface))
+                (hover-focus-allowed-p compositor surface)
+                (not (hover-parent-protected-p compositor surface)))
+           (let ((*hover-focus-in-progress* t))
+             (cf:focus-surface compositor surface)
+             (reconcile-focus compositor))
+           (update-hover-raise compositor surface)
+           surface)
+          ((eq surface (srv:seat-keyboard-focus seat))
+           (update-hover-raise compositor surface)
+           surface)
+          (t
+           (cancel-hover-raise compositor)
+           nil))))))
+
+(defun hover-focus-allowed-p (compositor surface)
+  "True when revealing SURFACE would scroll at most :FOLLOWS-MOUSE-MAX-SCROLL.
+
+A floating window and a layout that does not scroll have nothing to gate.  A tiled
+window in a scrolling strip contributes the horizontal scroll needed to bring its
+column fully inside the region, divided by the region width; a limit of 0.0 therefore
+allows only columns already fully visible (D336)."
+  (let ((limit (compositor-follows-mouse-max-scroll compositor)))
+    (or (null limit)
+        (let* ((frame (window-frame surface compositor))
+               (group (and frame (frame-workspace frame compositor)))
+               (region (and group (workspace-region group)))
+               (layout (and group (workspace-effective-layout group))))
+          (or (null frame) (null group) (null region)
+              (not (typep layout 'scrolling))
+              (member frame (workspace-floating-frames group) :test #'eq)
+              (<= (scrolling-reveal-fraction group region frame) limit))))))
+
+(defun scrolling-reveal-fraction (group region frame)
+  "How many viewport widths scrolling is needed to show FRAME fully in REGION.
+
+The frame's current rectangle already carries the strip's offset.  A frame fully inside
+the region needs no scroll; one crossing an edge needs the distance to that edge divided
+by the region width (D336)."
+  (let ((entry (find frame
+                     (workspace-frame-rects group
+                                            (region-x region) (region-y region)
+                                            (region-width region) (region-height region))
+                     :key #'first :test #'eq)))
+    (if (null entry)
+        0d0
+        (let* ((rect (rest entry))
+               (x (first rect))
+               (width (third rect))
+               (left (region-x region))
+               (right (+ left (region-width region)))
+               (overflow (max 0 (- left x) (- (+ x width) right))))
+          (/ (coerce overflow 'double-float)
+             (max 1 (region-width region)))))))
+
+(defun hover-parent-protected-p (compositor surface)
+  "True when SURFACE is an ancestor of the currently focused transient window.
+
+Umbriel keeps a dialog focused while the pointer moves over its parent so the person can
+reach the dialog; rattoon identifies the relation through the xdg parent window chain
+(D336)."
+  (let ((focused (srv:seat-keyboard-focus (cf:compositor-seat compositor))))
+    (when (and focused surface (not (eq focused surface)))
+      (loop for parent = (surface-parent-window focused)
+            repeat 16
+            while parent
+            do (when (eq parent surface)
+                 (return-from hover-parent-protected-p t))
+               (setf parent (surface-parent-window parent))))
+    nil))
 
 (defun cancel-focus-follow-timer (compositor)
   "Forget COMPOSITOR's pending follow-the-mouse step, and return COMPOSITOR.
@@ -98,20 +198,198 @@ decision and the clock stay apart.  Returns what FOCUS-UNDER-POINTER returns."
 (defun set-focus-follows-mouse (compositor follows-p &key delay)
   "Make COMPOSITOR's keyboard follow the pointer, or stop it following; return COMPOSITOR.
 
-FOLLOWS-P is true to follow the mouse and NIL to leave the keyboard where a press put it.
-DELAY, when given and positive, is how long the pointer must rest on a window before the
-keyboard moves there; NIL or zero is at once.  A delay is kept even while following is
-off, so turning it back on does not lose the setting.  Signals an error for a delay that
-is negative or not a number, which is a configuration mistake rather than a policy."
+FOLLOWS-P is true (or :SLOPPY) to follow the pointer when it enters a window, :ALWAYS
+to also refocus under a still pointer after layout settles, or NIL/:OFF to leave the
+keyboard where a press put it.  The two keyword modes are the Umbriel focus modes
+(D336).  DELAY, when given and positive, is how long the pointer must rest on a window
+before the keyboard moves there; NIL or zero is at once.  A delay is kept even while
+following is off, so turning it back on does not lose the setting.  Signals an error
+for a delay that is negative or not a number, which is a configuration mistake rather
+than a policy."
   (when (and delay (not (and (realp delay) (not (minusp delay)))))
     (error "the follow-the-mouse delay must be a non-negative number of seconds or NIL, not ~S"
            delay))
-  (setf (compositor-focus-follows-mouse compositor) (and follows-p t)
-        (compositor-focus-follow-delay compositor)
-        (and delay (plusp delay) (coerce delay 'double-float)))
-  (unless follows-p
-    (cancel-focus-follow-timer compositor))
+  (let* ((keyword (cond ((member follows-p '(:off :sloppy :always)) follows-p)
+                        ((stringp follows-p)
+                         (intern (substitute #\- #\_ (string-upcase follows-p)) :keyword))
+                        (follows-p :sloppy)
+                        (t :off)))
+         (mode (focus-mode-value keyword "focus mode")))
+    (setf (compositor-focus-mode compositor) mode
+          (compositor-focus-follows-mouse compositor) (not (eq mode :off))
+          (compositor-focus-follow-delay compositor)
+          (and delay (plusp delay) (coerce delay 'double-float)))
+    (unless (not (eq mode :off))
+      (cancel-focus-follow-timer compositor)
+      (cancel-hover-raise compositor)))
   compositor)
+
+;;; ---------------------------------------------------------------------------
+;;; Hover raising
+;;; ---------------------------------------------------------------------------
+
+(defun cancel-hover-raise (compositor)
+  "Cancel COMPOSITOR's pending hover raise and forget the hovered window."
+  (let ((timer (compositor-hover-raise-timer compositor)))
+    (when timer
+      (let ((display (cf:compositor-display compositor)))
+        (when display
+          (reactor:cancel-timer (srv:display-reactor display) timer)))
+      (setf (compositor-hover-raise-timer compositor) nil)))
+  (setf (compositor-hover-raise-pending compositor) nil)
+  compositor)
+
+(defun hover-raise-fired (compositor)
+  "The hover dwell elapsed: raise COMPOSITOR's hovered window if it is still valid.
+
+The timer callback and the function a test calls, keeping the decision and the clock
+apart.  Raises the window without replaying focus, and leaves the window recorded as
+already hovered until the pointer leaves so staying on it does not arm again (D336)."
+  (setf (compositor-hover-raise-timer compositor) nil)
+  (let ((surface (compositor-hover-raise-pending compositor)))
+    (when surface
+      (let ((seat (cf:compositor-seat compositor))
+            (hovered (cf:surface-under-cursor compositor)))
+        (if (and (compositor-hover-raises compositor)
+                 (not (eq (compositor-focus-mode compositor) :off))
+                 (eq surface hovered)
+                 (eq surface (and seat (srv:seat-keyboard-focus seat)))
+                 (live-window-p surface))
+            (let ((node (scene-node surface)))
+              (when node (cf:raise-window-with-popups compositor node))
+              surface)
+            (progn
+              (cancel-hover-raise compositor)
+              nil))))))
+
+(defun update-hover-raise (compositor surface)
+  "Record SURFACE as the hovered window and arm or run the hover raise for it.
+
+A move onto a new window replaces any previous pending raise; moving over the window
+the timer is already for leaves the clock alone; a window whose raise already fired
+stays remembered so a resting pointer does not raise it again until it leaves (D336)."
+  (when (and (compositor-hover-raises compositor)
+             (not (eq (compositor-focus-mode compositor) :off))
+             surface
+             (live-window-p surface))
+    (unless (eq surface (compositor-hover-raise-pending compositor))
+      (cancel-hover-raise compositor)
+      (setf (compositor-hover-raise-pending compositor) surface)
+      (let ((delay (compositor-hover-raise-delay-ms compositor)))
+        (if (<= delay 0)
+            (hover-raise-fired compositor)
+            (setf (compositor-hover-raise-timer compositor)
+                  (reactor:add-timer
+                   (srv:display-reactor (cf:compositor-display compositor))
+                   (/ delay 1000.0d0)
+                   (lambda (timer)
+                     (declare (ignore timer))
+                     (hover-raise-fired compositor))))))))
+  surface)
+
+(defun reset-focus-policy (compositor)
+  "Return COMPOSITOR's focus and hover policy to the built-in defaults.
+
+BEGIN-CONFIGURATION calls this before a reload: the focus mode, delay, scroll limit,
+hover raise and refocus raise all belong to the file, and any pending timer must not
+fire for the previous file (D336)."
+  (cancel-focus-follow-timer compositor)
+  (cancel-hover-raise compositor)
+  (setf (compositor-focus-mode compositor) :off
+        (compositor-focus-follows-mouse compositor) nil
+        (compositor-focus-follow-delay compositor) nil
+        (compositor-follows-mouse-max-scroll compositor) nil
+        (compositor-hover-raises compositor) nil
+        (compositor-hover-raise-delay-ms compositor) 0
+        (compositor-refocus-raises compositor) nil)
+  compositor)
+
+(defun maybe-focus-pointer-after-layout (compositor)
+  "In :ALWAYS focus mode, let a settled layout move focus to the window under the pointer.
+
+Called from APPLY-LAYOUT; the layout may have put a different window under a stationary
+pointer, and :ALWAYS is the mode that promises to follow that (D336)."
+  (when (and (eq (compositor-focus-mode compositor) :always)
+             (not *pointer-warping*)
+             (not (compositor-overview compositor)))
+    (focus-under-pointer compositor))
+  compositor)
+
+;;; ---------------------------------------------------------------------------
+;;; Cursor warping to focused and opened windows
+;;; ---------------------------------------------------------------------------
+
+(defun window-warp-target (compositor surface)
+  "The point at the centre of SURFACE's visible frame on screen, or NIL.
+
+The frame's drawn rectangle is intersected with its output, so a window partly offscreen
+still lands the pointer on a visible part; a fullscreen window covers the whole output
+and uses that.  Returns two values X and Y in output space (D336)."
+  (let* ((frame (window-frame surface compositor))
+         (rect (or (and frame (frame-visual-rect frame compositor))
+                   (let ((node (scene-node surface)))
+                     (when node
+                       (list (scene:node-x node) (scene:node-y node)
+                             (scene:node-width node) (scene:node-height node)))))))
+    (when rect
+      (destructuring-bind (x y width height) rect
+        (let* ((output (or (cf:surface-output surface)
+                           (cf:compositor-primary-output compositor)))
+               (ox (if output (cf:output-x output) 0))
+               (oy (if output (cf:output-y output) 0))
+               (ow (if output (cf:output-width output) width))
+               (oh (if output (cf:output-height output) height))
+               (left (max x ox))
+               (top (max y oy))
+               (right (min (+ x width) (+ ox ow)))
+               (bottom (min (+ y height) (+ oy oh)))
+               (left (if (< left right) left ox))
+               (right (if (< left right) right (+ ox ow)))
+               (top (if (< top bottom) top oy))
+               (bottom (if (< top bottom) bottom (+ oy oh))))
+          (values (round (/ (+ left right) 2))
+                  (round (/ (+ top bottom) 2))))))))
+
+(defun warp-to-window (compositor surface)
+  "Move COMPOSITOR's pointer to the visible centre of SURFACE and return true, or NIL.
+
+Binds *POINTER-WARPING* so the hover and corner policies do not treat the carried
+pointer as a new hover, then calls the framework's warp seam (D336)."
+  (multiple-value-bind (x y) (window-warp-target compositor surface)
+    (when (and x y)
+      (let ((*pointer-warping* t))
+        (cf:warp-pointer compositor x y)))))
+
+(defun maybe-warp-focused-window (compositor surface)
+  "When :FOLLOWS-FOCUS is on, carry the pointer to SURFACE's centre; returns true if moved.
+
+Called for keyboard focus changes, keyboard window moves and activations from the
+desktop shell.  Pointer-driven focus, new-window focus, gestures and replacement focus
+after a close do not call this path, matching Umbriel's list of exceptions (D336)."
+  (when (and (compositor-cursor-follows-focus compositor)
+             surface
+             (live-window-p surface)
+             (not (cf:compositor-locked-p compositor))
+             (not (cf:compositor-grab compositor))
+             (not (compositor-overview compositor)))
+    (warp-to-window compositor surface)))
+
+(defun maybe-warp-opened-window (compositor surface)
+  "When :WARP-ON-OPEN is on and SURFACE took focus as it opened, warp to its centre.
+
+A window that opened without focus, an attached dialog whose focus went to its parent,
+and a window that opened while a pointer button is down do not move the pointer (D336)."
+  (let ((seat (cf:compositor-seat compositor)))
+    (when (and (compositor-cursor-warp-on-open compositor)
+               surface
+               (live-window-p surface)
+               (eq surface (and seat (srv:seat-keyboard-focus seat)))
+               (null (and seat (srv:seat-pressed-buttons seat)))
+               (null (surface-parent-window surface))
+               (not (cf:compositor-locked-p compositor))
+               (not (cf:compositor-grab compositor))
+               (not (compositor-overview compositor)))
+      (warp-to-window compositor surface))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Scrolls that are commands
@@ -197,7 +475,7 @@ event, NIL when the pointer is not over one and the client should hear it."
                             group :frame frame :direction direction
                             :wrap (workspace-tab-option group :wrap-focus compositor))))
                 (when shown
-                  (focus-change group shown compositor))))
+                  (focus-change group shown compositor :reason :pointer))))
             (note-scroll-binding compositor))
           t)))))
 
@@ -235,15 +513,22 @@ first; only then is the keyboard's turn.  A motion a grab owns never arrives her
 grab is driving a drag, and a drag is what the person is doing.  A motion while the
 overview is open does not arrive either, because the overview's method answers it: its
 tiles are not windows a keyboard belongs in until one is chosen."
-  (when (compositor-focus-follows-mouse compositor)
-    (let ((delay (compositor-focus-follow-delay compositor)))
-      (if delay
-          (arm-focus-follow-timer compositor delay)
-          (focus-under-pointer compositor))))
-  ;; Hot corners live in GESTURES.lisp, loaded after this file; a pointer motion in a
-  ;; corner arms its dwell timer or cancels one it left (D335).
-  (when (fboundp 'update-hot-corners)
-    (funcall 'update-hot-corners compositor)))
+  (unless *pointer-warping*
+    (cond
+      ((not (eq (compositor-focus-mode compositor) :off))
+       (let ((delay (compositor-focus-follow-delay compositor)))
+         (if delay
+             (arm-focus-follow-timer compositor delay)
+             (focus-under-pointer compositor))))
+      (t (cancel-hover-raise compositor)))
+    ;; Hot corners live in GESTURES.lisp, loaded after this file; a pointer motion in a
+    ;; corner arms its dwell timer or cancels one it left (D335).
+    (when (fboundp 'update-hot-corners)
+      (funcall 'update-hot-corners compositor))
+    ;; Drag edge scrolling lives in INPUT.lisp, loaded after this file; a data drag
+    ;; updates the scroll target through the ordinary motion path (D337).
+    (when (fboundp 'note-drag-edge-scroll-motion)
+      (funcall 'note-drag-edge-scroll-motion compositor))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Configuring the pointer
@@ -620,6 +905,32 @@ on the device (D334)."
         (push entry result)))
     (nreverse result)))
 
+(defun pointer-focus-mode-value (value what)
+  "VALUE normalised for a focus mode: :OFF, :SLOPPY or :ALWAYS.
+
+Boolean true and NIL are accepted for the compatibility key :FOCUS-FOLLOWS-MOUSE so a
+file written before focus modes keeps meaning after them (D336)."
+  (cond
+    ((member value '(:off :sloppy :always)) value)
+    ((stringp value) (focus-mode-value value what))
+    ((null value) :off)
+    ((eq value t) :sloppy)
+    (t (error "~A must be :off, :sloppy or :always, not ~S" what value))))
+
+(defun pointer-non-negative-number (value what)
+  "VALUE as a non-negative double, or NIL when VALUE is NIL."
+  (cond
+    ((null value) nil)
+    ((and (realp value) (not (minusp value)))
+     (coerce value 'double-float))
+    (t (error "~A must be a non-negative number or NIL, not ~S" what value))))
+
+(defun pointer-integer-range (value low high what)
+  "VALUE checked as an integer from LOW to HIGH inclusive."
+  (unless (and (integerp value) (<= low value high))
+    (error "~A must be an integer from ~D to ~D, not ~S" what low high value))
+  value)
+
 (defun set-pointer (&rest options)
   "Set the pointer: its device sections, per-device overrides, and who follows the mouse.
 
@@ -649,8 +960,13 @@ device; :DISABLE-ON-EXTERNAL-MOUSE uses libinput's own send-events mode; a scrol
 selects libinput's on-button-down scrolling.  A key that is absent leaves that answer
 alone, so a later call may change one setting without clearing the others (D334).
 
-The focus keys :FOCUS-FOLLOWS-MOUSE and :FOCUS-DELAY keep their previous meaning; an
-absent key leaves it alone.  The setter returns the option plist it was given."
+The focus keys are :FOCUS-MODE (:OFF, :SLOPPY or :ALWAYS), the compatible
+:FOCUS-FOLLOWS-MOUSE boolean or mode keyword, :FOCUS-DELAY (a rest delay in seconds),
+:FOLLOWS-MOUSE-MAX-SCROLL (viewport widths, NIL for no limit), :HOVER-RAISES,
+:HOVER-RAISE-DELAY-MS (0 to 10000) and :REFOCUS-RAISES (D336).  An absent key leaves
+that focus answer alone, and both hover and refocus raising default NIL to preserve
+rattoon's focus-only previous behaviour; the setter returns the option plist it was
+given."
   (let* ((compositor (config-compositor))
          (plist (copy-list options))
          (device-changed nil)
@@ -660,9 +976,13 @@ absent key leaves it alone.  The setter returns the option plist it was given."
           do (when (null (cdr rest))
                (error "set-pointer: ~S has no value" key))
              (unless (member key '(:accel-speed :sensitivity :accel-profile
-                                   :natural-scroll :focus-follows-mouse :focus-delay
+                                   :natural-scroll :focus-follows-mouse :focus-mode
+                                   :focus-delay :follows-mouse-max-scroll
+                                   :hover-raises :hover-raise-delay-ms :refocus-raises
                                    :touchpad :mouse :tablet :touch :devices))
                (error "unknown pointer option ~S" key)))
+    (when (and (member :focus-mode plist) (member :focus-follows-mouse plist))
+      (error "set-pointer: give either :focus-mode or :focus-follows-mouse, not both"))
     (dolist (key '(:accel-speed :sensitivity :accel-profile :natural-scroll))
       (when (member key plist)
         (multiple-value-bind (canonical value)
@@ -679,13 +999,35 @@ absent key leaves it alone.  The setter returns the option plist it was given."
       (setf device-changed t))
     (when device-changed
       (cf:set-pointer-settings compositor new))
-    (when (or (member :focus-follows-mouse plist)
+    (when (or (member :focus-mode plist)
+              (member :focus-follows-mouse plist)
               (member :focus-delay plist))
-      (let ((follows (if (member :focus-follows-mouse plist)
-                         (getf plist :focus-follows-mouse)
-                         (compositor-focus-follows-mouse compositor)))
+      (let ((mode (cond
+                    ((member :focus-mode plist)
+                     (pointer-focus-mode-value (getf plist :focus-mode) ":focus-mode"))
+                    ((member :focus-follows-mouse plist)
+                     (pointer-focus-mode-value (getf plist :focus-follows-mouse)
+                                               ":focus-follows-mouse"))
+                    (t (compositor-focus-mode compositor))))
             (delay (if (member :focus-delay plist)
                        (getf plist :focus-delay)
                        (compositor-focus-follow-delay compositor))))
-        (set-focus-follows-mouse compositor follows :delay delay)))
+        (set-focus-follows-mouse compositor mode :delay delay)))
+    (when (member :follows-mouse-max-scroll plist)
+      (setf (compositor-follows-mouse-max-scroll compositor)
+            (pointer-non-negative-number (getf plist :follows-mouse-max-scroll)
+                                         ":follows-mouse-max-scroll")))
+    (when (member :hover-raises plist)
+      (setf (compositor-hover-raises compositor)
+            (pointer-boolean (getf plist :hover-raises)))
+      (unless (compositor-hover-raises compositor)
+        (cancel-hover-raise compositor)))
+    (when (member :hover-raise-delay-ms plist)
+      (setf (compositor-hover-raise-delay-ms compositor)
+            (pointer-integer-range (getf plist :hover-raise-delay-ms) 0 10000
+                                   ":hover-raise-delay-ms"))
+      (cancel-hover-raise compositor))
+    (when (member :refocus-raises plist)
+      (setf (compositor-refocus-raises compositor)
+            (pointer-boolean (getf plist :refocus-raises))))
     plist))

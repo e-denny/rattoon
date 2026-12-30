@@ -417,4 +417,8 @@ COMPOSITOR and the arrangement."
     (let ((arrangement (settle-screen compositor)))
       (when before
         (animate-layout-changes compositor before))
+      ;; :ALWAYS focus mode follows a layout that moves a new window under a resting
+      ;; pointer; the helper lives in POINTER.lisp, loaded after this file (D336).
+      (when (fboundp 'maybe-focus-pointer-after-layout)
+        (funcall 'maybe-focus-pointer-after-layout compositor))
       (values compositor arrangement))))

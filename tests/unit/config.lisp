@@ -2148,3 +2148,115 @@
     (ok (null (cf:compositor-pointer-settings compositor))
         "a reload that drops SET-POINTER returns the pointer settings to nil")
     (ok (null (rattoon:compositor-gesture-swipe compositor)))))
+
+;;; ---------------------------------------------------------------------------
+;;; Focus modes, cursor warping and session input policy (D336, D337)
+;;; ---------------------------------------------------------------------------
+
+(deftest set-pointer-accepts-focus-modes-and-raise-options
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-pointer :focus-mode :always :follows-mouse-max-scroll 0.5
+                             :hover-raises t :hover-raise-delay-ms 250
+                             :refocus-raises t)")
+    (ok (eq :always (rattoon:compositor-focus-mode compositor)))
+    (ok (eq t (rattoon:compositor-focus-follows-mouse compositor))
+        "the compatibility boolean reads true for any following mode")
+    (ok (= 0.5d0 (rattoon:compositor-follows-mouse-max-scroll compositor)))
+    (ok (eq t (rattoon:compositor-hover-raises compositor)))
+    (ok (= 250 (rattoon:compositor-hover-raise-delay-ms compositor)))
+    (ok (eq t (rattoon:compositor-refocus-raises compositor)))
+    (let ((rattoon:*compositor* compositor))
+      (rattoon:set-pointer :focus-mode :sloppy)
+      (ok (eq :sloppy (rattoon:compositor-focus-mode compositor)))
+      (ok (eq t (rattoon:compositor-hover-raises compositor))
+          "an absent focus key leaves the other focus answers alone"))
+    (load-text compositor "(set-pointer :focus-follows-mouse t)")
+    (ok (eq :sloppy (rattoon:compositor-focus-mode compositor))
+        "the old boolean spelling maps to sloppy following")
+    (load-text compositor "(set-pointer :focus-follows-mouse nil)")
+    (ok (eq :off (rattoon:compositor-focus-mode compositor)))
+    (ok (null (rattoon:compositor-focus-follows-mouse compositor)))
+    (dolist (entry '(("(set-pointer :focus-mode :sometimes)" ":focus-mode")
+                     ("(set-pointer :focus-mode :off :focus-follows-mouse t)"
+                      "focus-mode")
+                     ("(set-pointer :follows-mouse-max-scroll -1)" "follows-mouse-max-scroll")
+                     ("(set-pointer :hover-raise-delay-ms 10001)" "hover-raise-delay-ms")))
+      (let ((condition (load-fails compositor (first entry))))
+        (ok (search (second entry) (rattoon:config-error-detail condition)
+                    :test #'char-equal)
+            (format nil "~A names ~A" (first entry) (second entry)))))))
+
+(deftest set-cursor-accepts-follows-focus-and-warp-on-open
+  (with-compositor (compositor)
+    (load-text compositor "(set-cursor :follows-focus t :warp-on-open t)")
+    (ok (eq t (rattoon:compositor-cursor-follows-focus compositor)))
+    (ok (eq t (rattoon:compositor-cursor-warp-on-open compositor)))
+    (load-text compositor "(set-cursor :size 20)")
+    (ok (null (rattoon:compositor-cursor-follows-focus compositor))
+        "a cursor section that omits the warping keys resets them")
+    (ok (null (rattoon:compositor-cursor-warp-on-open compositor)))))
+
+(deftest set-input-validates-applies-and-resets
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-input :middle-click-paste nil :client-window-drag nil
+                           :window-drag-toggle :floating
+                           :mod-right-double-click :maximize
+                           :tiled-edge-resize t
+                           :drag-edge-scroll '(:enabled t :trigger-zone 40
+                                               :delay-ms 50 :max-speed 800.0))")
+    (ok (null (rattoon:compositor-middle-click-paste compositor)))
+    (ok (null (cf:compositor-primary-selection-enabled-p compositor)))
+    (ok (null (srv:seat-primary-selection-enabled-p
+               (cf:compositor-seat compositor)))
+        "the seat refuses primary selections while paste is off")
+    (flet ((primary-global ()
+             (find "zwp_primary_selection_device_manager_v1"
+                   (srv:display-globals (cf:compositor-display compositor))
+                   :key #'srv:global-interface :test #'string=)))
+      (ok (null (primary-global))
+          "turning middle-click paste off removes the primary-selection global"))
+    (ok (null (srv:seat-primary-selection-enabled-p
+               (cf:compositor-seat compositor)))
+        "and the seat refuses primary selections while paste is off")
+    (ok (null (rattoon:compositor-client-window-drag compositor)))
+    (ok (eq :floating (rattoon:compositor-window-drag-toggle compositor)))
+    (ok (eq :maximize (rattoon:compositor-mod-right-double-click compositor)))
+    (ok (eq t (rattoon:compositor-tiled-edge-resize compositor)))
+    (let ((scroll (rattoon:compositor-drag-edge-scroll compositor)))
+      (ok (eq t (getf scroll :enabled)))
+      (ok (= 40 (getf scroll :trigger-zone)))
+      (ok (= 50 (getf scroll :delay-ms)))
+      (ok (= 800.0d0 (getf scroll :max-speed))))
+    (load-text compositor ";; empty reload")
+    (ok (eq t (rattoon:compositor-middle-click-paste compositor))
+        "a reload that drops SET-INPUT restores the defaults")
+    (ok (eq t (cf:compositor-primary-selection-enabled-p compositor)))
+    (ok (eq t (srv:seat-primary-selection-enabled-p
+               (cf:compositor-seat compositor)))
+        "and turns the seat's primary selection back on")
+    (flet ((primary-global ()
+             (find "zwp_primary_selection_device_manager_v1"
+                   (srv:display-globals (cf:compositor-display compositor))
+                   :key #'srv:global-interface :test #'string=)))
+      (ok (primary-global)
+          "and offers primary selection again"))
+    (ok (eq t (rattoon:compositor-client-window-drag compositor)))
+    (ok (eq :none (rattoon:compositor-window-drag-toggle compositor)))
+    (ok (eq :none (rattoon:compositor-mod-right-double-click compositor)))
+    (ok (null (rattoon:compositor-tiled-edge-resize compositor)))
+    (ok (null (getf (rattoon:compositor-drag-edge-scroll compositor) :enabled))
+        "drag edge scrolling stays off by default")
+    (dolist (entry '(("(set-input :bogus t)" "BOGUS")
+                     ("(set-input :window-drag-toggle :sometimes)" "window-drag-toggle")
+                     ("(set-input :mod-right-double-click :close)" "mod-right-double-click")
+                     ("(set-input :x11-input-allow t)" "x11-input-allow")
+                     ("(set-input :drag-edge-scroll '(:trigger-zone 0))" "trigger-zone")
+                     ("(set-input :drag-edge-scroll '(:delay-ms -1))" "delay-ms")
+                     ("(set-input :drag-edge-scroll '(:max-speed 0.5))" "max-speed")
+                     ("(set-input :drag-edge-scroll '(:bogus t))" "BOGUS")))
+      (let ((condition (load-fails compositor (first entry))))
+        (ok (search (second entry) (rattoon:config-error-detail condition)
+                    :test #'char-equal)
+            (format nil "~A names ~A" (first entry) (second entry)))))))

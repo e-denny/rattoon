@@ -2012,6 +2012,8 @@ transitions and error replies the protocol requires.")
    #:primary-selection-offer
    #:add-primary-selection-manager-global
    #:seat-primary-selection
+   #:seat-primary-selection-enabled-p
+   #:set-seat-primary-selection-enabled
    #:seat-primary-selection-devices
    #:primary-selection-device-seat
    #:primary-selection-device-offer

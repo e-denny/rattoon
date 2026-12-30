@@ -179,11 +179,17 @@ and the session keeps running."
   ;; or one of the hide keys returns the pointer to its defaults before the new file
   ;; runs, just as the size and theme above do (D324).
   (cf:set-cursor-policy compositor)
+  ;; Cursor warping belongs to the cursor section too (D336).
+  (setf (compositor-cursor-follows-focus compositor) nil
+        (compositor-cursor-warp-on-open compositor) nil)
   ;; The keyboard's layout tracking belongs to the file too: a reload that omits
   ;; :TRACK-LAYOUT returns to the global layout and forgets remembered window layouts
   ;; without touching the shared lock state or the installed keymap (D333).
   (cf:set-keyboard-policy compositor)
-  (set-focus-follows-mouse compositor nil)
+  ;; Focus mode, hover raising and scroll limits belong to the file (D336).
+  (reset-focus-policy compositor)
+  ;; Session input policy and primary selection belong to the file (D337).
+  (reset-input-policy compositor)
   (dolist (group (compositor-groups compositor))
     (setf (workspace-layout group)
           (layout-from-spec (list :type :master) :compositor compositor)

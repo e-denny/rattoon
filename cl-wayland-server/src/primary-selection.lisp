@@ -288,6 +288,8 @@ when one was made."
   (let ((current (primary-selection-device-offer device))
         (seat (primary-selection-device-seat device))
         (client (resource-client device)))
+    (when (and seat (not (seat-primary-selection-enabled-p seat)))
+      (setf source nil))
     (cond
       ((null source)
        (when current
@@ -316,6 +318,11 @@ that reacts by destroying it cannot clear the new selection on the way out.  The
 seat's selection-change hooks run last, which is how data-control mirrors the
 primary selection.  Returns SOURCE."
   (let ((old (seat-primary-selection seat)))
+    (when (and source (not (seat-primary-selection-enabled-p seat)))
+      ;; The policy is off: refuse the selection and tell the source it did not take.
+      (unless (resource-destroyed-p source)
+        (selection-source-cancelled source))
+      (setf source nil))
     (setf (seat-primary-selection seat) source)
     (when (and old (not (eq old source)) (not (resource-destroyed-p old)))
       (selection-source-cancelled old))
@@ -324,6 +331,19 @@ primary selection.  Returns SOURCE."
         (send-primary-selection-to device source)))
     (note-selection-change seat source t))
   source)
+
+(defun set-seat-primary-selection-enabled (seat enabled)
+  "Turn SEAT's primary selection on or off and return its new state.
+
+Turning it off clears the current selection and tells focused devices their offer
+is gone, and further set_selection requests are refused until it is turned back
+on (D337)."
+  (let ((enabled (and enabled t)))
+    (unless (eq enabled (seat-primary-selection-enabled-p seat))
+      (setf (seat-primary-selection-enabled-p seat) enabled)
+      (unless enabled
+        (set-seat-primary-selection seat nil)))
+    enabled))
 
 (defmethod primary-selection-focus-changed ((seat seat) old-surface new-surface)
   "Give the primary selection to the client that gained the keyboard focus.

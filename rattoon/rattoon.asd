@@ -47,6 +47,8 @@ and a control surface that is just the running Lisp image."
                ;; Touchpad swipe actions and output hot corners, reusing the commands
                ;; overview and window-commands define (D335).
                (:file "src/gestures")
+               ;; Session pointer behaviours and drag edge scrolling (D337).
+               (:file "src/input")
                (:file "src/maximize")
                (:file "src/window-commands")
                ;; Filing a window into another group, making and deleting a group, and

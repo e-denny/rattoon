@@ -78,13 +78,14 @@ this finger count is configured)."
   (let ((direction (when (>= (max (abs dx) (abs dy)) +swipe-gesture-threshold+)
                      (swipe-direction-from-travel dx dy))))
     (when direction
-      (case (gesture-action-for compositor fingers direction)
-        (:workspaces
-         (switch-workspace (if (member direction '(:down :right)) :next :previous)
-                           :compositor compositor))
-        (:overview
-         (overview-toggle compositor))
-        (:none nil)))))
+      (let ((*suppress-focus-warp* t))
+        (case (gesture-action-for compositor fingers direction)
+          (:workspaces
+           (switch-workspace (if (member direction '(:down :right)) :next :previous)
+                             :compositor compositor))
+          (:overview
+           (overview-toggle compositor))
+          (:none nil))))))
 
 (defmethod cf:on-pointer-gesture ((compositor rattoon-compositor) gesture phase
                                   &key fingers time dx dy scale rotation cancelled)
@@ -161,7 +162,7 @@ during a gesture does not leave a half-accumulated swipe waiting for a release."
 
 A function is taken as is, a symbol naming a function uses that symbol's function, and a
 quoted Lisp form becomes a closure that evaluates it at trigger time.  A form may be a
-single call such as (launch \\"kitty\\") or a (lambda () ...) expression; the symbols in
+single call such as (launch \"kitty\") or a (lambda () ...) expression; the symbols in
 a quoted form were interned by the reader in the configuration file's package, so the
 closure runs in the same package the file used."
   (cond

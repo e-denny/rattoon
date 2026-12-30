@@ -217,6 +217,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-xwayland
    #:set-keyboard
    #:set-pointer
+   #:set-input
    #:set-hot-corners
    #:set-cursor
    #:set-drag-modifier
@@ -405,9 +406,35 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:compositor-cross-output-switch
    #:compositor-workspace-rules
    #:set-focus-follows-mouse
+   #:set-focus-mode
    #:focus-under-pointer
    #:focus-follow-fired
+   #:hover-raise-fired
+   #:compositor-focus-mode
    #:compositor-focus-follows-mouse
+   #:compositor-follows-mouse-max-scroll
+   #:compositor-hover-raises
+   #:compositor-hover-raise-delay-ms
+   #:compositor-hover-raise-timer
+   #:compositor-hover-raise-pending
+   #:compositor-refocus-raises
+   #:compositor-cursor-follows-focus
+   #:compositor-cursor-warp-on-open
+   #:compositor-middle-click-paste
+   #:compositor-client-window-drag
+   #:compositor-window-drag-toggle
+   #:compositor-mod-right-double-click
+   #:compositor-tiled-edge-resize
+   #:compositor-drag-edge-scroll
+   #:compositor-drag-edge-scroll-timer
+   #:compositor-drag-edge-scroll-state
+   #:compositor-drag-toggle-target
+   #:compositor-swallowed-pointer-buttons
+   #:compositor-last-mod-right-click
+   #:compositor-last-tiled-edge-click
+   #:drag-edge-scroll-step
+   #:drag-edge-scroll-tick
+   #:stop-drag-edge-scroll
    #:hot-corner-fired
    #:compositor-hot-corners
    #:compositor-hot-corner-timer
@@ -742,6 +769,7 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:set-xwayland
                 #:set-keyboard
                 #:set-pointer
+                #:set-input
                 #:set-hot-corners
                 #:set-cursor
                 #:set-drag-modifier
@@ -773,6 +801,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-xwayland
    #:set-keyboard
    #:set-pointer
+   #:set-input
    #:set-hot-corners
    #:set-cursor
    #:set-drag-modifier

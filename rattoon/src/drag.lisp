@@ -85,17 +85,32 @@ another one instead of losing the gesture."
 
 (defmethod srv:toplevel-move-requested :around ((surface cf:cf-surface)
                                                 toplevel serial seat)
-  "Refuse a client-requested move of a tiled window; pass everything else through."
+  "Refuse a client-requested move of a tiled window, or of any window when disabled.
+
+An application dragging its own title bar or empty tab strip asks through
+xdg_toplevel.move.  A tiled window is arranged by its layout and is refused as before;
+:CLIENT-WINDOW-DRAG NIL refuses the request for floating windows too (D337).  A
+rattoon move drag starts with its toggle state clear."
   (declare (ignore serial seat))
   (let ((compositor (cf:surface-compositor surface)))
-    (if (and (typep compositor 'rattoon-compositor)
-             (tiled-window-p surface compositor))
-        (progn
-          (srv:log-message :debug
-                           "toplevel ~D: a move request on a tiled window is refused; the arrangement owns its rectangle"
-                           (srv:resource-id toplevel))
-          nil)
-        (call-next-method))))
+    (cond
+      ((and (typep compositor 'rattoon-compositor)
+            (not (compositor-client-window-drag compositor)))
+       (srv:log-message :debug
+                        "toplevel ~D: a move request is refused because :client-window-drag is nil"
+                        (srv:resource-id toplevel))
+       nil)
+      ((and (typep compositor 'rattoon-compositor)
+            (tiled-window-p surface compositor))
+       (srv:log-message :debug
+                        "toplevel ~D: a move request on a tiled window is refused; the arrangement owns its rectangle"
+                        (srv:resource-id toplevel))
+       nil)
+      (t
+       (when (typep compositor 'rattoon-compositor)
+         (setf (compositor-drag-toggle-target compositor) nil
+               (compositor-swallowed-pointer-buttons compositor) nil))
+       (call-next-method)))))
 
 (defmethod srv:toplevel-resize-requested :around ((surface cf:cf-surface)
                                                   toplevel serial seat edges)
@@ -184,6 +199,331 @@ from grabbing the other half's line."
             (abs (- x (getf boundary :position)))))
       (:y (when (<= start x (+ start length))
             (abs (- y (getf boundary :position))))))))
+
+(defun all-boundaries (compositor)
+  "Every draggable boundary of COMPOSITOR's visible regions and selected groups."
+  (let ((boundaries '()))
+    (dolist (output (compositor-outputs compositor))
+      (let ((tree (first (output-regions output))))
+        (dolist (boundary (append (region-split-boundaries tree)
+                                  (loop for region in (region-leaves tree)
+                                        append (layout-boundaries-of region))))
+          (push boundary boundaries))))
+    (nreverse boundaries)))
+
+(defun nearest-boundary-at (compositor x y)
+  "The boundary of COMPOSITOR nearest (X, Y) whose span covers the point, with no tolerance.
+
+Mod+right-drag on a tiled window resizes from the nearest edge or corner, so this is
+the point-to-line answer without BOUNDARY-AT's five-pixel press band (D337)."
+  (let ((best nil)
+        (best-distance nil))
+    (dolist (boundary (all-boundaries compositor) best)
+      (let ((distance (boundary-distance boundary x y)))
+        (when (and distance (or (null best-distance) (< distance best-distance)))
+          (setf best boundary
+                best-distance distance))))))
+
+(defun boundary-key (boundary)
+  "A comparable identity for BOUNDARY, for double-click detection."
+  (list (getf boundary :kind) (getf boundary :target)
+        (getf boundary :axis) (getf boundary :position)))
+
+(defun even-out-boundary (compositor boundary)
+  "Give the two sides of BOUNDARY an equal share and lay COMPOSITOR out.
+
+A frame split, master ratio or region split becomes 1/2; a scrolling strip's columns
+become half the region width so two of them share the screen, which is Umbriel's
+double-click on a gap (D337).  Returns COMPOSITOR."
+  (let ((target (getf boundary :target)))
+    (ecase (getf boundary :kind)
+      (:region-split
+       (setf (region-split-ratio target) 1/2)
+       (region-resize target (region-x target) (region-y target)
+                      (region-width target) (region-height target)))
+      (:frame-split
+       (setf (split-ratio target) 1/2))
+      (:master-ratio
+       (setf (workspace-layout-setting target :master-ratio) 0.5))
+      (:column-width
+       (let* ((region (workspace-region target))
+              (width (if region (max 1 (floor (region-width region) 2)) 1)))
+         (setf (workspace-layout-setting target :column-width) width))))
+    (apply-layout compositor))
+  compositor)
+
+(defun mod-right-floating-edges (rect x y)
+  "The edge or corner of RECT a Mod+right press at (X, Y) resizes from.
+
+A press within an edge's tolerance takes that edge, and a corner takes both axes.  A
+press in the body takes the nearest edge on each axis, or two when the pointer is near
+a corner; this is what makes Mod+right-drag on a floating window a resize rather than a
+move (D337)."
+  (let ((near (floating-edges rect x y)))
+    (if near
+        near
+        (destructuring-bind (rx ry width height) rect
+          (let* ((distances (list (cons :left (- x rx))
+                                  (cons :right (- (+ rx width) x))
+                                  (cons :top (- y ry))
+                                  (cons :bottom (- (+ ry height) y))))
+                 (minimum (reduce #'min (mapcar #'cdr distances)))
+                 (edges '()))
+            (dolist (entry distances)
+              (when (<= (cdr entry) (+ minimum +floating-resize-tolerance+))
+                (push (car entry) edges)))
+            (nreverse edges))))))
+
+(defun mod-right-window-at (compositor x y &key frames)
+  "The window under (X, Y) for a Mod+right gesture, as its surface, or NIL.
+
+Only a visible toplevel counts: a layer surface or bare output is not something the
+drag can resize (D337)."
+  (let* ((hit (topmost-shown-frame
+               compositor (or frames (shown-frames compositor))
+               (lambda (record) (shown-frame-contains-point-p record x y)))))
+    (when hit
+      (frame-shown-client (getf hit :frame)))))
+
+(defun mod-right-resize-target (compositor window x y &key frames)
+  "What a Mod+right drag on WINDOW at (X, Y) would resize, as a plist, or NIL.
+
+A floating window gives (:kind :floating :frame F :group G :region R :rect RECT :edges
+EDGES); a tiled window gives (:kind :tiled :boundary BOUNDARY).  NIL means the window
+has no resizable edge -- a maximized tile, or a layout with no boundary near it (D337)."
+  (when window
+    (multiple-value-bind (group region frame) (window-context window compositor)
+      (declare (ignore region))
+      (when (and group frame)
+        (cond
+          ((window-movable-floating-slot window compositor)
+           (let* ((slot (window-movable-floating-slot window compositor))
+                  (frame (third slot))
+                  (rect (or (and (floating-frame-at compositor x y :frames frames)
+                                 (getf (floating-frame-at compositor x y :frames frames) :rect))
+                            (frame-rect frame))))
+             (when rect
+               (list :kind :floating
+                     :frame frame :group (second slot) :region (first slot)
+                     :rect rect
+                     :edges (mod-right-floating-edges rect x y)))))
+          ((and (tiled-window-p window compositor)
+                (not (frame-maximized-p frame)))
+           (let ((boundary (nearest-boundary-at compositor x y)))
+             (when boundary
+               (list :kind :tiled :boundary boundary)))))))))
+
+(defun start-mod-right-resize (compositor target x y)
+  "Start the resize TARGET describes at the press point (X, Y), or return NIL."
+  (case (getf target :kind)
+    (:floating
+     (begin-floating-grab compositor
+                          (list :frame (getf target :frame)
+                                :group (getf target :group)
+                                :region (getf target :region)
+                                :rect (getf target :rect))
+                          x y
+                          :mode :resize
+                          :edges (getf target :edges)))
+    (:tiled
+     (begin-boundary-grab compositor (getf target :boundary) x y))))
+
+(defun begin-mod-right-resize (compositor x y &key frames)
+  "Start a Mod+right resize for the window under (X, Y), or return NIL.
+
+A floating window resizes from its nearest edge or corner through the floating grab; a
+tiled window resizes from the nearest layout or region boundary through a boundary
+grab.  The window takes focus first, as a pointer press does.  Returns the grab or NIL
+when the window has no resizable edge (D337)."
+  (let ((window (mod-right-window-at compositor x y :frames frames)))
+    (when window
+      (let ((target (mod-right-resize-target compositor window x y :frames frames)))
+        (when target
+          (multiple-value-bind (group region frame) (window-context window compositor)
+            (declare (ignore region))
+            (when (and group frame)
+              (let ((node (scene-node window)))
+                (when node (cf:raise-window-with-popups compositor node)))
+              (focus-change group window compositor :reason :pointer)))
+          (start-mod-right-resize compositor target x y))))))
+
+(defun tiled-edge-at (compositor x y &key frames)
+  "The tiled edge boundary under (X, Y) when :TILED-EDGE-RESIZE is enabled, or NIL.
+
+Only a point not over a movable floating window and not on a layer/panel surface is a
+tiled edge; the boundary itself is the same description a drag reads, so the press and
+the cursor agree (D337)."
+  (when (and (compositor-tiled-edge-resize compositor)
+             (not (cf:compositor-locked-p compositor))
+             (not (cf:layer-exclusive-focus-held-p compositor))
+             (not (cf:compositor-grab compositor))
+             (null (floating-frame-at compositor x y :frames frames)))
+    (boundary-at compositor x y)))
+
+(defun swallow-pointer-button (compositor button)
+  "Remember BUTTON as consumed without a grab so its release is swallowed too."
+  (pushnew button (compositor-swallowed-pointer-buttons compositor))
+  compositor)
+
+(defclass pending-mod-right-grab (cf.grab:grab)
+  ((compositor :initarg :compositor :reader pending-mod-right-grab-compositor)
+   (window :initarg :window :reader pending-mod-right-grab-window)
+   (kind :initarg :kind :reader pending-mod-right-grab-kind)
+   (floating :initarg :floating :initform nil
+             :reader pending-mod-right-grab-floating)
+   (boundary :initarg :boundary :initform nil
+             :reader pending-mod-right-grab-boundary)
+   (start-x :initarg :start-x :reader pending-mod-right-grab-start-x)
+   (start-y :initarg :start-y :reader pending-mod-right-grab-start-y)
+   (started-p :initform nil :accessor pending-mod-right-grab-started-p))
+  (:documentation
+   "A Mod+right press held until the pointer leaves the double-click slop.
+
+With :MOD-RIGHT-DOUBLE-CLICK :MAXIMIZE a second click must be able to read the
+maximize state before a resize grab has touched it, so the first press waits for more
+than eight pixels of motion before starting the real resize grab (D337)."))
+
+(defmethod cf.grab:grab-motion ((grab pending-mod-right-grab) x y)
+  "Start the pending resize once the pointer has moved more than eight pixels."
+  (unless (pending-mod-right-grab-started-p grab)
+    (let ((dx (- x (pending-mod-right-grab-start-x grab)))
+          (dy (- y (pending-mod-right-grab-start-y grab))))
+      (when (> (+ (* dx dx) (* dy dy)) (* 8 8))
+        (setf (pending-mod-right-grab-started-p grab) t)
+        (let ((real (case (pending-mod-right-grab-kind grab)
+                      (:floating
+                       (begin-floating-grab
+                        (pending-mod-right-grab-compositor grab)
+                        (pending-mod-right-grab-floating grab)
+                        (pending-mod-right-grab-start-x grab)
+                        (pending-mod-right-grab-start-y grab)
+                        :mode :resize
+                        :edges (getf (pending-mod-right-grab-floating grab) :edges)))
+                      (:tiled
+                       (begin-boundary-grab
+                        (pending-mod-right-grab-compositor grab)
+                        (pending-mod-right-grab-boundary grab)
+                        (pending-mod-right-grab-start-x grab)
+                        (pending-mod-right-grab-start-y grab))))))
+          (when real
+            (cf.grab:grab-motion real x y)))))))
+
+(defun note-drag-edge-scroll-motion-safe (compositor)
+  "Call the edge scroll hook when INPUT.lisp has been loaded."
+  (when (fboundp 'note-drag-edge-scroll-motion)
+    (funcall 'note-drag-edge-scroll-motion compositor)))
+
+(defun apply-drag-toggle (compositor grab)
+  "Apply the pending :WINDOW-DRAG-TOGGLE target when GRAB ends, and clear it.
+
+A floating move drag can drop as tiled, or toggle pinned; a pinned fullscreen window
+skips the impossible change.  The client and its frame are recovered from GRAB so this
+works for both a compositor drag and an application-requested move (D337)."
+  (let ((target (compositor-drag-toggle-target compositor))
+        (window (and (typep grab 'floating-grab)
+                     (frame-shown-client (floating-grab-frame grab))))
+        (frame nil)
+        (group nil))
+    (when (or (typep grab 'floating-grab) (typep grab 'cf.grab:move-grab))
+      (unless window
+        (let ((node (cf.grab:grab-node grab)))
+          (setf window (and node (client-of-node node)))))
+      (when window
+        (multiple-value-bind (context-group context-region context-frame)
+            (window-context window compositor)
+          (declare (ignore context-region))
+          (setf group context-group frame context-frame))))
+    (setf (compositor-drag-toggle-target compositor) nil)
+    (when (and target window frame group (live-window-p window))
+      (case target
+        (:tiled
+         (when (and (member frame (workspace-floating-frames group) :test #'eq)
+                    (not (frame-maximized-p frame)))
+           (frame-remove-client frame window)
+           (workspace-forget-empty-frame group frame)
+           (workspace-add-window group window :focus t
+                                 :default-display (workspace-tab-option
+                                                   group :default-display compositor)
+                                 :new-tab-position (workspace-tab-option
+                                                    group :new-tab-position compositor))
+           (focus-change group window compositor :reason :pointer)
+           (apply-layout compositor)))
+        (:floating
+         (when (not (workspace-floating-frame-p group frame))
+           (workspace-float-window group window)
+           (focus-change group window compositor :reason :pointer)
+           (apply-layout compositor)))
+        (:pinned
+         (when (and (movable-floating-frame-p group frame)
+                    (not (client-fullscreen-p window)))
+           (setf (frame-pinned-p frame) t)
+           (apply-layout compositor)))
+        (:unpinned
+         (when (frame-pinned-p frame)
+           (setf (frame-pinned-p frame) nil)
+           (apply-layout compositor)))))
+    compositor))
+
+(defun movable-drag-window (grab)
+  "The COMPOSITOR, WINDOW, FRAME, GROUP and mode a move drag can toggle, or NIL.
+
+Only a move drag -- not a boundary drag or a resize -- can retarget its drop; a
+scratchpad window has no arrangement to drop into and is skipped (D337)."
+  (let ((compositor (cf.grab:grab-owner grab)))
+    (when (and (typep compositor 'rattoon-compositor)
+               (or (and (typep grab 'floating-grab)
+                        (eq (floating-grab-mode grab) :move))
+                   (typep grab 'cf.grab:move-grab)))
+      (let* ((node (if (typep grab 'floating-grab)
+                       (scene-node (frame-shown-client (floating-grab-frame grab)))
+                       (cf.grab:grab-node grab)))
+             (window (and node (client-of-node node))))
+        (when (and window (live-window-p window)
+                   (not (member window (compositor-scratchpad compositor) :test #'eq)))
+          (multiple-value-bind (group region frame) (window-context window compositor)
+            (declare (ignore region))
+            (when (and group frame)
+              (values compositor window frame group :move))))))))
+
+(defmethod cf.grab:grab-button :around ((grab cf.grab:grab) button state)
+  "The other main button during a move drag toggles its drop target (D337).
+
+A right press during a left move drag sets the drop target according to
+:WINDOW-DRAG-TOGGLE and is consumed together with its release; the initiating button
+still ends the grab through the default method, which is when the target applies."
+  (let ((bindings (multiple-value-list (movable-drag-window grab))))
+    (cond
+      ((null (first bindings)) (call-next-method))
+      ((and (eq state :pressed) (= button #x111))
+       (let* ((compositor (first bindings))
+              (window (second bindings))
+              (frame (third bindings))
+              (toggle (compositor-window-drag-toggle compositor)))
+         (declare (ignore window))
+         (if (eq toggle :none)
+             (progn (push button (compositor-swallowed-pointer-buttons compositor)) t)
+             (progn
+               (case toggle
+                 (:floating
+                  (setf (compositor-drag-toggle-target compositor)
+                        (if (eq (compositor-drag-toggle-target compositor) :tiled)
+                            :floating
+                            :tiled)))
+                 (:pinned
+                  (setf (compositor-drag-toggle-target compositor)
+                        (let ((current (or (compositor-drag-toggle-target compositor)
+                                           (if (frame-pinned-p frame)
+                                               :pinned :unpinned))))
+                          (if (eq current :pinned) :unpinned :pinned)))))
+               (push button (compositor-swallowed-pointer-buttons compositor))
+               t))))
+      ((and (eq state :released)
+            (member button (compositor-swallowed-pointer-buttons
+                            (first bindings))))
+       (setf (compositor-swallowed-pointer-buttons (first bindings))
+             (remove button (compositor-swallowed-pointer-buttons (first bindings))))
+       t)
+      (t (call-next-method)))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; What a drag writes
@@ -531,6 +871,8 @@ call an edge, and a corner of the bar still resizes from its corner.  Returns th
                                 (getf floating :group)
                                 (getf floating :region)
                                 rect x y)))
+    (when (eq mode :move)
+      (setf (compositor-drag-toggle-target compositor) nil))
     (prog1 (cf:start-grab compositor grab)
       ;; The bar or modifier drag fades the floating window while it moves; the
       ;; grab's end puts the nodes back to their resting opacity (D298).
@@ -599,7 +941,7 @@ A tiled frame's bar only focuses it, because the arrangement owns where it sits 
     (when (and group client)
       (let ((node (scene-node client)))
         (when node (cf:raise-window-with-popups compositor node)))
-      (focus-change group client compositor))
+      (focus-change group client compositor :reason :pointer))
     (when (member (getf chrome :mode) '(:move :resize))
       (begin-floating-grab compositor
                            (list :frame frame :group group
@@ -690,6 +1032,7 @@ what it had done rather than losing it, so REASON is not consulted."
                        slot
                        (list (- content-x left) (- content-y top)
                              (third rect) (fourth rect)))))))))))
+      (apply-drag-toggle compositor grab)
       (apply-layout compositor)
       (update-cursor-shape compositor))))
 
@@ -1120,8 +1463,9 @@ With the drag modifier held the shape is the one CURSOR-SHAPE-AT finds -- a floa
 window's body or edges, or a boundary line.  Without it only the chrome the compositor
 drew can promise a press: a floating frame's bar is the move arrow and its border or edge
 its resize arrow, while the client's own pixels stay the client's, so the arrow is the
-honest shape there (D159).  A title-bar button keeps the arrow because it acts rather
-than dragging, and nothing under the pointer is the arrow."
+honest shape there (D159).  With :TILED-EDGE-RESIZE the tiled edge band also shows its
+resize arrow (D337).  A title-bar button keeps the arrow because it acts rather than
+dragging, and nothing under the pointer is the arrow."
   (let* ((x (cf:compositor-cursor-x compositor))
          (y (cf:compositor-cursor-y compositor))
          (frames (shown-frames compositor)))
@@ -1131,7 +1475,11 @@ than dragging, and nothing under the pointer is the arrow."
          (if (and x y (title-bar-button-at compositor x y :frames frames))
              :arrow
              (let ((chrome (frame-chrome-hit compositor x y :frames frames)))
-               (cond ((null chrome) :arrow)
+               (cond ((and (null chrome) x y
+                           (tiled-edge-at compositor x y :frames frames))
+                      (cursor-shape-for-axis
+                       (getf (tiled-edge-at compositor x y :frames frames) :axis)))
+                     ((null chrome) :arrow)
                      ((eq (getf chrome :mode) :resize)
                       (cursor-shape-for-edges (getf chrome :edges)))
                      ((eq (getf chrome :mode) :move) :move)
@@ -1173,11 +1521,16 @@ the arrow, or the shape the pointer would have without a drag, comes back."
   (update-cursor-shape (boundary-grab-compositor grab)))
 
 (defmethod cf.grab:grab-ended :after ((grab floating-grab) reason)
-  "A floating drag's release settles a physics sheet and asks the pointer what it is over."
+  "A floating drag's release settles a physics sheet and asks the pointer what it is over.
+
+The pending :WINDOW-DRAG-TOGGLE target, if any, applies before the physics settles so a
+drop as tiled works from the frame the grab carried (D337)."
   (declare (ignore reason))
-  (end-frame-drag-opacity (floating-grab-frame grab))
-  (physics-release (floating-grab-physics grab))
-  (update-cursor-shape (floating-grab-compositor grab)))
+  (let ((compositor (floating-grab-compositor grab)))
+    (apply-drag-toggle compositor grab)
+    (end-frame-drag-opacity (floating-grab-frame grab))
+    (physics-release (floating-grab-physics grab))
+    (update-cursor-shape compositor)))
 
 (defmethod cf:on-pointer-button ((compositor rattoon-compositor) button state)
   "A press on a tab or a frame's chrome chooses it; a drag moves or resizes a floating window.
@@ -1197,82 +1550,174 @@ client's pixels without the modifier takes the framework's path -- focus what is
 pointer and let the client hear the click.  A drag-and-drop in flight owns the pointer,
 so the press belongs to the drag that is carrying something.  With SET-TABS
 :MIDDLE-CLICK-CLOSES, a middle press on a tab slot asks that tab's client to close
-instead of reaching the window underneath."
+instead of reaching the window underneath.
+
+[TILED-EDGE-RESIZE] turns a left press on a tiled boundary into a boundary drag and a
+second click on the same gap equalises the two sides; [WINDOW-DRAG-TOGGLE] lets the other
+main button change a move drag's drop target; [MOD-RIGHT-DOUBLE-CLICK] gives a second
+Mod+right click its maximize action while the first waits eight pixels before resizing
+(D337)."
   ;; A press on a tab is chrome's, before any gesture: it chooses the tab the pointer
   ;; names, the same operation a key does, and the client never sees the click.  A middle
   ;; press on a slot is also chrome's when the session asked for close-on-middle-click.
   ;; One shown-frame list answers every hit test in this press.
-  (let* ((drag-active (srv:data-drag-active-p (cf:compositor-seat compositor)))
-         (press-p (and (eq button :left) (eq state :pressed) (not drag-active)))
-         (middle-press-p (and (eq button :middle) (eq state :pressed)
-                              (not drag-active)))
-         (button-release-p
-           (and (eq button :left) (eq state :released)
-                (compositor-pressed-title-bar-button compositor)))
-         (x (and (or press-p middle-press-p button-release-p)
-                 (cf:compositor-cursor-x compositor)))
-         (y (and (or press-p middle-press-p button-release-p)
-                 (cf:compositor-cursor-y compositor)))
-         (frames (and (or press-p middle-press-p button-release-p)
-                      (shown-frames compositor))))
-    (when button-release-p
-      (let* ((pressed (compositor-pressed-title-bar-button compositor))
-             (frame (car pressed))
-             (kind (cdr pressed)))
-        (set-title-bar-button-pressed compositor nil)
-        (multiple-value-bind (hit-frame hit-kind)
-            (title-bar-button-at compositor x y :frames frames)
-          (when (and (eq hit-frame frame) (eq hit-kind kind))
-            (activate-title-bar-button compositor frame kind)))
-        (update-title-bar-button-hover compositor)
-        (update-cursor-shape compositor)
+  (let ((*pointer-focus-in-progress* t))
+    ;; A swallowed release belongs to a press a policy consumed without a grab.
+    (let ((swallowed (compositor-swallowed-pointer-buttons compositor)))
+      (when (and (eq state :released) (member button swallowed))
+        (setf (compositor-swallowed-pointer-buttons compositor)
+              (remove button swallowed))
         (return-from cf:on-pointer-button t)))
-    (when press-p
-      (multiple-value-bind (frame kind) (title-bar-button-at compositor x y :frames frames)
-        (when (and frame kind)
-          (set-title-bar-button-pressed compositor (cons frame kind))
-          (return-from cf:on-pointer-button t))))
-    (when middle-press-p
-      (multiple-value-bind (frame client)
-          (tab-at compositor x y :frames frames :slots-only t)
-        (when (and frame client
-                   (workspace-tab-option (frame-workspace frame compositor)
-                                         :middle-click-closes compositor))
-          (close-window :window client :compositor compositor)
-          (return-from cf:on-pointer-button t))))
-    (when press-p
-      (multiple-value-bind (frame client) (tab-at compositor x y :frames frames)
-        (when frame
-          (select-tab frame client compositor)
-          (return-from cf:on-pointer-button t))))
-    (prog1
-        (if press-p
-            (let* ((modified (drag-modifier-p compositor))
-                   (floating (floating-frame-at compositor x y :frames frames))
-                   (chrome (and (not modified)
-                                (frame-chrome-hit compositor x y :frames frames))))
-              (cond
-                ((and modified floating)
-                 (begin-floating-grab compositor floating x y)
-                 t)
-                ((and modified (not floating))
-                 (let ((boundary (boundary-at compositor x y)))
-                   (if boundary
-                       (progn (begin-boundary-grab compositor boundary x y) t)
-                       (call-next-method))))
-                (chrome
-                 (press-frame-chrome compositor chrome x y))
-                (t (call-next-method))))
-            (call-next-method))
-      ;; A press can change the keyboard focus without going through any command: the
-      ;; framework's click-to-focus runs inside CALL-NEXT-METHOD, and a command is not on
-      ;; that path.  Reconcile the model and the screen here, where every press passes.
-      (when (eq state :pressed)
-        (reconcile-focus compositor))
-      ;; A release ends the drag, so the picture goes back to what the pointer is over now;
-      ;; a press that started a drag keeps the shape it started with.
-      (when (eq state :released)
-        (update-cursor-shape compositor)))))
+    (let* ((drag-active (srv:data-drag-active-p (cf:compositor-seat compositor)))
+           (press-p (and (eq button :left) (eq state :pressed) (not drag-active)))
+           (middle-press-p (and (eq button :middle) (eq state :pressed)
+                                (not drag-active)))
+           (right-press-p (and (eq button :right) (eq state :pressed)
+                               (not drag-active)))
+           (modified (drag-modifier-p compositor))
+           (button-release-p
+             (and (eq button :left) (eq state :released)
+                  (compositor-pressed-title-bar-button compositor)))
+           (hit-p (or press-p middle-press-p button-release-p right-press-p))
+           (x (and hit-p (cf:compositor-cursor-x compositor)))
+           (y (and hit-p (cf:compositor-cursor-y compositor)))
+           (frames (and hit-p (shown-frames compositor))))
+      ;; Mod+right is the resize gesture; with :MOD-RIGHT-DOUBLE-CLICK :MAXIMIZE a
+      ;; second click within 300 ms and 8 px toggles maximize instead (D337).
+      (when (and right-press-p modified x y)
+        (let ((window (mod-right-window-at compositor x y :frames frames)))
+          (when window
+            (multiple-value-bind (group region frame)
+                (window-context window compositor)
+              (declare (ignore region))
+              (when (and group frame)
+                (let ((node (scene-node window)))
+                  (when node (cf:raise-window-with-popups compositor node)))
+                (focus-change group window compositor :reason :pointer)
+                (if (eq (compositor-mod-right-double-click compositor) :maximize)
+                    (let* ((last (compositor-last-mod-right-click compositor))
+                           (now (ffi:monotonic-seconds)))
+                      (if (and last (eq (fourth last) window)
+                               (<= (- now (first last)) 0.3d0)
+                               (<= (+ (* (- x (second last)) (- x (second last)))
+                                      (* (- y (third last)) (- y (third last))))
+                                   64))
+                          (progn
+                            (setf (compositor-last-mod-right-click compositor) nil)
+                            (swallow-pointer-button compositor :right)
+                            (if (frame-maximized-p frame)
+                                (unmaximize-window window compositor)
+                                (maximize-window window compositor))
+                            (update-cursor-shape compositor)
+                            (return-from cf:on-pointer-button t))
+                          (progn
+                            (setf (compositor-last-mod-right-click compositor)
+                                  (list now x y window))
+                            (let ((target (mod-right-resize-target
+                                           compositor window x y :frames frames)))
+                              (when target
+                                (cf:start-grab
+                                 compositor
+                                 (make-instance 'pending-mod-right-grab
+                                                :compositor compositor
+                                                :window window
+                                                :kind (getf target :kind)
+                                                :floating (and (eq (getf target :kind)
+                                                                   :floating)
+                                                               target)
+                                                :boundary (getf target :boundary)
+                                                :start-x x :start-y y
+                                                :button #x111))
+                                (return-from cf:on-pointer-button t)))
+                            (swallow-pointer-button compositor :right)
+                            (return-from cf:on-pointer-button t))))
+                    (progn
+                      (when (begin-mod-right-resize compositor x y :frames frames)
+                        (return-from cf:on-pointer-button t))
+                      (swallow-pointer-button compositor :right)
+                      (return-from cf:on-pointer-button t))))))))
+      (when button-release-p
+        (let* ((pressed (compositor-pressed-title-bar-button compositor))
+               (frame (car pressed))
+               (kind (cdr pressed)))
+          (set-title-bar-button-pressed compositor nil)
+          (multiple-value-bind (hit-frame hit-kind)
+              (title-bar-button-at compositor x y :frames frames)
+            (when (and (eq hit-frame frame) (eq hit-kind kind))
+              (activate-title-bar-button compositor frame kind)))
+          (update-title-bar-button-hover compositor)
+          (update-cursor-shape compositor)
+          (return-from cf:on-pointer-button t)))
+      (when press-p
+        (multiple-value-bind (frame kind) (title-bar-button-at compositor x y :frames frames)
+          (when (and frame kind)
+            (set-title-bar-button-pressed compositor (cons frame kind))
+            (return-from cf:on-pointer-button t))))
+      (when middle-press-p
+        (multiple-value-bind (frame client)
+            (tab-at compositor x y :frames frames :slots-only t)
+          (when (and frame client
+                     (workspace-tab-option (frame-workspace frame compositor)
+                                           :middle-click-closes compositor))
+            (close-window :window client :compositor compositor)
+            (return-from cf:on-pointer-button t))))
+      (when press-p
+        (multiple-value-bind (frame client) (tab-at compositor x y :frames frames)
+          (when frame
+            (select-tab frame client compositor :reason :pointer)
+            (return-from cf:on-pointer-button t))))
+      ;; A modifier-free press on a tiled edge starts its boundary drag, or a second
+      ;; click on the same gap equalises the two sides (D337).
+      (when (and press-p (not modified) (compositor-tiled-edge-resize compositor))
+        (let ((boundary (and (null (frame-chrome-hit compositor x y :frames frames))
+                             (tiled-edge-at compositor x y :frames frames))))
+          (when boundary
+            (let* ((now (ffi:monotonic-seconds))
+                   (last (compositor-last-tiled-edge-click compositor))
+                   (key (boundary-key boundary)))
+              (if (and last (equal (fourth last) key)
+                       (<= (- now (first last)) 0.3d0)
+                       (<= (+ (* (- x (second last)) (- x (second last)))
+                              (* (- y (third last)) (- y (third last))))
+                           64))
+                  (progn
+                    (setf (compositor-last-tiled-edge-click compositor) nil)
+                    (even-out-boundary compositor boundary)
+                    (swallow-pointer-button compositor :left)
+                    (update-cursor-shape compositor)
+                    (return-from cf:on-pointer-button t))
+                  (progn
+                    (setf (compositor-last-tiled-edge-click compositor)
+                          (list now x y key))
+                    (begin-boundary-grab compositor boundary x y)
+                    (return-from cf:on-pointer-button t)))))))
+      (prog1
+          (if press-p
+              (let* ((floating (floating-frame-at compositor x y :frames frames))
+                     (chrome (and (not modified)
+                                  (frame-chrome-hit compositor x y :frames frames))))
+                (cond
+                  ((and modified floating)
+                   (begin-floating-grab compositor floating x y)
+                   t)
+                  ((and modified (not floating))
+                   (let ((boundary (boundary-at compositor x y)))
+                     (if boundary
+                         (progn (begin-boundary-grab compositor boundary x y) t)
+                         (call-next-method))))
+                  (chrome
+                   (press-frame-chrome compositor chrome x y))
+                  (t (call-next-method))))
+              (call-next-method))
+        ;; A press can change the keyboard focus without going through any command: the
+        ;; framework's click-to-focus runs inside CALL-NEXT-METHOD, and a command is not on
+        ;; that path.  Reconcile the model and the screen here, where every press passes.
+        (when (eq state :pressed)
+          (reconcile-focus compositor))
+        ;; A release ends the drag, so the picture goes back to what the pointer is over now;
+        ;; a press that started a drag keeps the shape it started with.
+        (when (eq state :released)
+          (update-cursor-shape compositor))))))
 
 (defun end-grab (&optional (compositor *compositor*))
   "End the pointer interaction COMPOSITOR is in and return true when one ended.

@@ -255,6 +255,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | managed Xwayland | `(set-xwayland &rest OPTIONS)` |
 | the keyboard | `(set-keyboard &rest OPTIONS)` |
 | the pointer and its devices | `(set-pointer &rest OPTIONS)` |
+| the session's pointer behaviours | `(set-input &rest OPTIONS)` |
 | the pointer's picture | `(set-cursor &rest OPTIONS)` |
 | the output hot corners | `(set-hot-corners &rest OPTIONS)` |
 | the drag modifier | `(set-drag-modifier :super)` |
@@ -324,8 +325,9 @@ Nothing evaluates a value at a different time from ordinary Lisp: `(set-default-
 (set-xwayland :enabled t)
 (set-keyboard :layout "us" :variant "colemak" :repeat-rate 25 :repeat-delay 600)
 (set-pointer :accel-speed 0.2 :accel-profile :adaptive :natural-scroll t
-             :focus-follows-mouse t :focus-delay 0.15)
-(set-cursor :size 24 :theme "Adwaita")
+             :focus-mode :sloppy :focus-delay 0.15)
+(set-input :middle-click-paste t :client-window-drag t :tiled-edge-resize t)
+(set-cursor :size 24 :theme "Adwaita" :follows-focus t)
 (set-drag-modifier :super)
 (set-environment-variables "MOZ_ENABLE_WAYLAND" "1"
                            "GDK_BACKEND" "wayland"
@@ -466,7 +468,7 @@ its setters and the layout protocol.  A plugin's package uses `CL`, `RATTOON.CON
 
 | To | Call | Package |
 |---|---|---|
-| set the session | `set-default-layout`, `set-workspace-layout`, `define-region`, `define-workspace`, `split`, `define-split`, `set-group-layout`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-hot-corners`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
+| set the session | `set-default-layout`, `set-workspace-layout`, `define-region`, `define-workspace`, `split`, `define-split`, `set-group-layout`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-input`, `set-hot-corners`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
 | react to an event | `add-hook`, `remove-hook`, `run-hooks`, and the six `*...-hook*` variables | `rattoon.init` |
 | change a function you do not own | `advise`, `unadvise`, `advised-p` | `rattoon.init` |
 | load another file | `load-plugin`, `plugin-unload`, `*plugin-path*` | `rattoon.init` |
@@ -748,13 +750,21 @@ is the compositor's own behaviour.  `:hide-timeout` is seconds without input bef
 clock hides the pointer without blanking the screen (`nil` never); it is measured on the
 idle clock's one-second tick, so fractions round to that tick, and it starts the idle timer
 on its own.  These hides compose with a blank and a lock, so a pointer hidden for one reason
-returns only when every hiding reason has ended.  An omitted key resets to its default --
-the call is the session's whole cursor section -- and a reload begins from the defaults
-before the file runs.  Unknown keys and a negative timeout are refused by name.
+returns only when every hiding reason has ended.  `:follows-focus t` moves the pointer to
+the visible centre of a window when the keyboard focuses it, when a window is moved by a
+keyboard command, and when the desktop shell activates it; pointer-driven focus, gestures,
+new windows and replacement focus after a close do not move it.  `:warp-on-open t` moves
+the pointer to a newly opened window that takes focus, but not to a window that opens
+without focus, an attached dialog, or a window opened while a button is held.  Both
+default NIL; a compositor warp is not device activity, so it does not wake a pointer
+hidden by typing or idle and sends no relative-pointer delta (D336).  An omitted key
+resets to its default -- the call is the session's whole cursor section -- and a reload
+begins from the defaults before the file runs.  Unknown keys and a negative timeout are
+refused by name.
 
 ```lisp
 (set-cursor :size 24 :theme "Adwaita" :hardware-cursor nil :hide-when-typing t
-            :hide-timeout 5 :hide-on-touch t)
+            :hide-timeout 5 :hide-on-touch t :follows-focus t :warp-on-open t)
 ```
 
 **`SET-DRAG-MODIFIER` names the modifier a press drags with.**  The gesture is a
@@ -892,11 +902,22 @@ configuration that omits a key leaves each device's own answer, which is why
              :focus-follows-mouse t :focus-delay 0.15)
 ```
 
-`:focus-follows-mouse` moves the keyboard to the window under the pointer, and `:focus-delay`
-is how long the pointer must rest before it does, so a pointer crossing the screen does not
-collect every window on the way.  Following the mouse never raises a window: a press still
-decides the stacking, so the window with the keys and the window on top can be different,
-which is what a hand that stays on the mouse expects.
+`:focus-mode` chooses how the keyboard follows the pointer (D336): `:off` is clicks and
+commands only (the default), `:sloppy` focuses the window the pointer enters and leaves
+focus given elsewhere alone while the pointer rests, and `:always` also refocuses the
+window under a stationary pointer when a layout settles.  `:focus-follows-mouse t` and
+`NIL` remain accepted as the old boolean spelling (`:sloppy` and `:off`), and
+`compositor-focus-follows-mouse` still reads true for either following mode.  `:focus-delay`
+is how long the pointer must rest before the keyboard follows it, so a pointer crossing the
+screen does not collect every window on the way.  `:follows-mouse-max-scroll` caps how many
+viewport widths a scrolling strip may scroll to reveal a hovered column; `nil` is no limit
+and `0.0` allows only fully visible columns.  A hover that would exceed the limit changes
+nothing.  `:hover-raises` (default NIL, unlike Umbriel's true) raises a hovered window after
+`:hover-raise-delay-ms` (0 to 10000, default 0), cancelling on leave and once per dwell;
+`:refocus-raises` (default NIL here) raises a window focused by a command, workspace/output
+switch, activation or system relayout, while pointer clicks and hover have their own raise
+paths.  A pointer over a dialog's parent keeps the dialog focused, and a locked session,
+grab, data drag or overview suspends pointer-following.
 
 The same call owns device-type sections and per-device overrides (D334).  `:touchpad`
 accepts `:enabled`, `:tap`, `:tap-and-drag`, `:drag-lock` (`:off`, `:timeout` or
@@ -969,6 +990,36 @@ the shown group's focused window does not.
 (set-hot-corners
  :top-left '(:enabled t :delay-ms 500 :action (overview-toggle))
  :top-right '(:enabled t :delay-ms 0 :action (launch "kitty")))
+```
+
+**`SET-INPUT` owns the session's pointer and clipboard behaviours (D337).**  It mirrors
+Umbriel's top-level `[input]` table and owns the whole section, so an omitted key resets
+to its default and `BEGIN-CONFIGURATION` resets before a reload.  `:middle-click-paste`
+(default T here, unlike Umbriel's false) offers primary-selection paste; NIL removes
+`zwp_primary_selection_device_manager_v1` and clears the seat's selection, and the seat
+refuses new selections and sends no offers while it is off.  `:client-window-drag` (default
+T) controls whether an application's `xdg_toplevel.move` request starts a move grab.
+`:window-drag-toggle` (`:none`, `:floating` or `:pinned`, default `:none`) is what the
+other main button does during a move drag, applied on drop; a floating window can drop into
+the tiling, and pinning a fullscreen window is skipped.  `:mod-right-double-click` (`:none`
+or `:maximize`) makes a second Mod+right click within 300 ms and eight pixels toggle
+maximize; with `:maximize` the first press waits eight pixels of motion before the resize
+begins.  `:tiled-edge-resize` (default NIL) lets a modifier-free press on a tiled border or
+gap start a boundary drag, with resize arrows on hover and a double click equalising the
+two sides (frame split, master ratio, region split or scrolling column width).  A tiled
+edge over a floating window or an exclusive layer is not used, and edges with no layout
+boundary do nothing.  `:drag-edge-scroll` takes a boolean or a plist
+`(:enabled BOOL :trigger-zone 1..1000 :delay-ms 0..10000 :max-speed 1.0..100000.0)` (default
+disabled) and scrolls a scrolling layout while a grab or data drag is held in either edge
+zone; leaving the zone or releasing ends it.  `:x11-input-allow t` is refused by name until
+rattoon has an EIS/X11 desktop input backend; `nil` is the default.
+
+```lisp
+(set-input :middle-click-paste nil :client-window-drag t
+           :window-drag-toggle :floating :mod-right-double-click :maximize
+           :tiled-edge-resize t
+           :drag-edge-scroll '(:enabled t :trigger-zone 30 :delay-ms 100
+                               :max-speed 1500.0))
 ```
 
 ```lisp

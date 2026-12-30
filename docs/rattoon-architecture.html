@@ -347,7 +347,7 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <tr><td><code>wayland.server</code></td><td>display, clients, resources, globals, serials, all protocol state machines (surface, shm, xdg-shell, seat, layer-shell, session-lock, dmabuf validation, etc.)</td><td>To trace a Wayland request or event from wire to state</td></tr>
       <tr><td><code>wayland.client</code></td><td>Client display, proxies, registry, roundtrip, surface/shm/seat/xdg-shell requests</td><td>For nested sessions and tests; the compositor is a Wayland client there</td></tr>
       <tr><td><code>cl-compositor-framework/src</code></td><td>Compositor core, scene, seat policy, grabs, keybindings, XKB, dmabuf global, renderers, backends (headless, nested, DRM/VT, libinput), idle/lock, switcher, text</td><td>The machinery between protocol state and pixels</td></tr>
-      <tr><td><code>rattoon/src</code></td><td>Model (region/workspace/frame), layouts, placement, decorations, drag/pointer/cursor, overview, animation, config/init, eval channel, lock, Xwayland, session, crash</td><td>The policy that makes it a daily-driver compositor</td></tr>
+      <tr><td><code>rattoon/src</code></td><td>Model (region/workspace/frame), layouts, placement, decorations, drag/pointer/cursor, input policy, overview, animation, config/init, eval channel, lock, Xwayland, session, crash</td><td>The policy that makes it a daily-driver compositor</td></tr>
     </tbody>
   </table>
 </section>
@@ -2291,6 +2291,22 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       for a configure via <code>grab-resize</code> → <code>request-toplevel-size</code>, and
       re-place on the commit that answers (<code>grab-anchored</code>) so the dragged edge
       stays under the pointer.</li>
+    <li>Focus and cursor policy (D336): <code>SET-POINTER</code> chooses
+      <code>:focus-mode</code> (<code>:off</code>, <code>:sloppy</code> or
+      <code>:always</code>, keeping <code>:focus-follows-mouse</code> compatible), gates
+      hover focus by <code>:follows-mouse-max-scroll</code>, and raises the hovered window
+      after <code>:hover-raise-delay-ms</code> or a refocused window when those flags are
+      on. <code>SET-CURSOR :follows-focus</code> and <code>:warp-on-open</code> use the
+      framework <code>cf:warp-pointer</code> seam -- a compositor move that updates
+      pointer focus without device activity, relative motion or waking a hidden pointer,
+      and respects grabs, locks and constraints.</li>
+    <li>Session input policy (D337): <code>SET-INPUT</code>'s
+      <code>:middle-click-paste</code> removes the primary-selection global and gates the
+      seat so existing clients receive no offers; <code>:client-window-drag</code>,
+      <code>:window-drag-toggle</code>, <code>:mod-right-double-click</code>,
+      <code>:tiled-edge-resize</code> and <code>:drag-edge-scroll</code> are policy on the
+      pointer button/grab/motion seams, and <code>:x11-input-allow t</code> is refused
+      until an EIS/X11 backend exists.</li>
   </ul>
   <div class="figure">
     <svg viewBox="0 0 1100 940" role="img" aria-label="sequence diagram">

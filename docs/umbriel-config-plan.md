@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-29; D335).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-29; D337).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -154,9 +154,21 @@ focused window. Phase 5.3 (gestures and hot corners) landed in D335
 `:overview-spread` is refused by name until rattoon has a spread overview), and
 `set-hot-corners` configures the four output corners with `:enabled`, `:delay-ms` and an
 `:action` function or form, suppressed by fullscreen focused windows, exclusive-keyboard
-layers (unless the overview is open), grabs and lock. The remaining Phase 0 decisions
-(`Mod` alias and the scope of later phases) are still open; each slice needs explicit
-selection and design confirmation before implementation.
+layers (unless the overview is open), grabs and lock. Phase 5.4 (focus and cursor)
+landed in D336
+(`docs/adr/0336-focus-modes-hover-raise-scroll-limit-and-cursor-warping.md`):
+`set-pointer` gained `:focus-mode` (`:off`/`:sloppy`/`:always`, with
+`:focus-follows-mouse` kept compatible), `:follows-mouse-max-scroll`, `:hover-raises`,
+`:hover-raise-delay-ms` and `:refocus-raises`; `set-cursor` gained `:follows-focus` and
+`:warp-on-open` over the new framework `cf:warp-pointer` seam. Phase 5.5 (session input
+policy) landed in D337
+(`docs/adr/0337-session-input-policy-primary-selection-drags-and-tiled-edge-resize.md`):
+`set-input` owns `:middle-click-paste` (gated at the display global and seat),
+`:client-window-drag`, `:window-drag-toggle`, `:mod-right-double-click`,
+`:tiled-edge-resize`, `:drag-edge-scroll` and `:x11-input-allow` (true refused by name
+without an EIS/X11 backend). The remaining Phase 0 decisions (`Mod` alias and the scope
+of later phases) are still open; each slice needs explicit selection and design
+confirmation before implementation.
 
 Sources read:
 
@@ -188,8 +200,12 @@ Rat-toon's current config surface (for reference):
 - `set-keyboard` `:rules :model :layout :variant :options :repeat-rate :repeat-delay
   :numlock-toggle :track-layout` (D333; `:numlock-toggle` defaults NIL unlike Umbriel).
 - `set-pointer` `:accel-speed :accel-profile :natural-scroll :focus-follows-mouse
-  :focus-delay`; `set-drag-modifier`.
-- `set-cursor` `:size :theme :hardware-cursor :hide-when-typing :hide-timeout :hide-on-touch`.
+  :focus-mode :focus-delay :follows-mouse-max-scroll :hover-raises
+  :hover-raise-delay-ms :refocus-raises`; `set-drag-modifier`.
+- `set-input` `:middle-click-paste :client-window-drag :window-drag-toggle
+  :mod-right-double-click :tiled-edge-resize :drag-edge-scroll :x11-input-allow` (D337).
+- `set-cursor` `:size :theme :hardware-cursor :hide-when-typing :hide-timeout
+  :hide-on-touch :follows-focus :warp-on-open`.
 - `set-decoration` `:border-width :outer-border-width :outer-border-colour :radius
   :corner-shape :border-active :border-inactive :blur :drag-opacity :opaque-fullscreen
   :shadow-enabled :shadow-blur :shadow-colour :shadow-x :shadow-y
@@ -314,23 +330,23 @@ rattoon does not have yet.
 | `input.tablet` (`enabled`, `map_to_output`, `map_to_focused_output`, `map_to_focused_window`, `left_handed`, `calibration_matrix`) | `set-pointer :tablet '(...)` (D334) | yes; focused-window > focused-output > named-output precedence, tablet coordinates converted to the focused surface's coordinates |
 | `input.touch` (`enabled`, `map_to_output`) | `set-pointer :touch '(...)` (D334) | yes; touch coordinates project into the named output's rectangle before the scene hit test |
 | `[[input.device]]` per-device overrides | `set-pointer :devices '((:name "..." ...))` (D334) | yes for pointer, tablet and touch keys plus `:enabled`, keyed by exact libinput device name with duplicate names refused; per-device keyboard layouts are not implemented because the seat has one keymap |
-| `input.middle_click_paste` | — | no |
-| `input.x11_input_allow` | — | no; EIS permission policy feature |
-| `input.client_window_drag` | — | no |
-| `input.window_drag_toggle` (`none`/`floating`/`pinned`) | — | no |
-| `input.mod_right_double_click` (`none`/`maximize`) | — | no |
-| `input.tiled_edge_resize` | — | no; tiled edge resize feature |
-| `input.focus.follows_mouse` (`off`/`sloppy`/`always`) | `set-pointer :focus-follows-mouse` boolean + `:focus-delay` | partial: no sloppy/always distinction |
-| `input.focus.follows_mouse_max_scroll` | — | no |
-| `input.focus.hover_raises`, `hover_raise_delay_ms`, `refocus_raises` | rattoon raises on focus/click only | no |
+| `input.middle_click_paste` | `set-input :middle-click-paste` (D337) | yes; default T here unlike Umbriel's false, and NIL removes the primary-selection manager and gates the seat so existing clients receive no offers |
+| `input.x11_input_allow` | `set-input :x11-input-allow` (D337) | refused by name when true: rattoon has no EIS/X11 desktop input backend; `nil` is accepted as the default |
+| `input.client_window_drag` | `set-input :client-window-drag` (D337) | yes; NIL refuses an application's move request (tiled windows are already refused) |
+| `input.window_drag_toggle` (`none`/`floating`/`pinned`) | `set-input :window-drag-toggle` (D337) | yes for drags rattoon has (floating move drag and application move grab); `:floating` can drop a floating window tiled but rattoon has no tiled move drag to produce the reverse |
+| `input.mod_right_double_click` (`none`/`maximize`) | `set-input :mod-right-double-click` (D337) | yes; Mod+right also resizes floating/tiled windows (nearest edge or boundary), the first click waits 8 px before resizing when `:maximize` is on |
+| `input.tiled_edge_resize` | `set-input :tiled-edge-resize` (D337) | partial: modifier-free boundary drag and double-click equalise for region/frame/master/column boundaries; no scrolling stretch-to-edge maximized special case and edges without a layout boundary do nothing |
+| `input.focus.follows_mouse` (`off`/`sloppy`/`always`) | `set-pointer :focus-mode` / `:focus-follows-mouse` (D336) | yes; boolean stays compatible (`t` = `:sloppy`), `:always` refocuses under a still pointer when layout settles |
+| `input.focus.follows_mouse_max_scroll` | `set-pointer :follows-mouse-max-scroll` (D336) | yes; nil no limit, 0.0 only fully visible columns |
+| `input.focus.hover_raises`, `hover_raise_delay_ms`, `refocus_raises` | `set-pointer :hover-raises :hover-raise-delay-ms :refocus-raises` (D336) | yes; hover/refocus raising default NIL here (focus-only previous behaviour) unlike Umbriel's true |
 | `input.cursor.theme`, `size` | `set-cursor` | yes |
 | `input.cursor.hardware_cursor` | `set-cursor :hardware-cursor` (D324; nil hides the plane and the scene paints the pointer) | yes |
-| `input.cursor.follows_focus` | — | no; needs a pointer-warp seam |
-| `input.cursor.warp_on_open` | — | no; needs a pointer-warp seam |
+| `input.cursor.follows_focus` | `set-cursor :follows-focus` (D336) | yes; framework `cf:warp-pointer` seam, not pointer-driven focus/gestures/open/close replacement |
+| `input.cursor.warp_on_open` | `set-cursor :warp-on-open` (D336) | yes; not unfocused windows, attached dialogs or windows opened while a button is held |
 | `input.cursor.hide_when_typing` | `set-cursor :hide-when-typing` (D324; hides until pointer use) | yes |
 | `input.cursor.hide_timeout_ms` | `set-cursor :hide-timeout` (D324; seconds on the idle clock's one-second tick) | yes; naming/unit differs |
 | `input.cursor.hide_on_touch` | `set-cursor :hide-on-touch` (D324; hides until pointer use) | yes |
-| `input.drag_edge_scroll` (`enabled`, `trigger_zone`, `delay_ms`, `max_speed`) | drag supports edge? no config | no |
+| `input.drag_edge_scroll` (`enabled`, `trigger_zone`, `delay_ms`, `max_speed`) | `set-input :drag-edge-scroll` (D337) | partial: linear edge speed for scrolling layouts during a grab or data drag; default disabled here unlike Umbriel's true; no overview card edge scroll, wheel pause or quadratic overview speed-up |
 | `[hot_corners.<corner>]` (`enabled`, `delay_ms`, `action`) | `set-hot-corners` (D335) | yes for `:top-left`, `:top-right`, `:bottom-left`, `:bottom-right` with `:enabled`, `:delay-ms` and an `:action` function or quoted Lisp form; eight-pixel corner zones, delay 0 fires immediately, and the fullscreen/exclusive-layer/overview suppression rules follow Umbriel |
 
 ### 1.4 Appearance, chrome and colours
@@ -896,23 +912,36 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      `set-hot-corners`, eight-pixel corner zones, dwell timer through `on-pointer-motion`,
      and fullscreen-focused-window/exclusive-keyboard-layer/grab/lock suppression
      (exclusive layers do not block while the overview is open).
-4. [ ] **Focus and cursor**
-   - [ ] Focus modes `:off/:sloppy/:always` replacing/extending the boolean while keeping
+4. [x] **Focus and cursor — DONE (D336, verified; ADR 0336).**
+   - [x] Focus modes `:off/:sloppy/:always` replacing/extending the boolean while keeping
      `:focus-follows-mouse` compatible; `:follows-mouse-max-scroll`,
-     `:hover-raises`, `:hover-raise-delay-ms`, `:refocus-raises`.
+     `:hover-raises`, `:hover-raise-delay-ms`, `:refocus-raises` — DONE (D336): sloppy and
+     always following through a focus reason, scroll-fraction gate, hover dwell timer and
+     refocus raising on command/workspace/activation/system changes (hover and refocus
+     raise default NIL like the previous focus-only behaviour).
    - [x] Cursor `:hardware-cursor`, `:hide-when-typing`, `:hide-timeout` and
      `:hide-on-touch` — DONE (D324, verified; ADR 0324): `set-cursor` owns the whole
      cursor section, the framework tracks `:typing`, `:touch` and `:timeout` hide reasons
      alongside `:blank` and `:lock`, pointer input clears typing/touch, any input clears
      the idle timeout, and `:hardware-cursor nil` hides the plane so the scene paints the
      pointer.
-   - [ ] Cursor `:follows-focus` and `:warp-on-open` need a pointer-warp seam.
-5. [ ] **Pointer behaviours**
-   - [ ] `set-input`/`set-pointer` flags: `:middle-click-paste`, `:client-window-drag`,
-     `:window-drag-toggle`, `:mod-right-double-click`, `:tiled-edge-resize`,
-     `:drag-edge-scroll` (enabled/trigger-zone/delay/max-speed), `:x11-input-allow`.
-   - [ ] Each is policy work; split per behaviour and add tests where the framework seam
-     permits.
+   - [x] Cursor `:follows-focus` and `:warp-on-open` — DONE (D336): new framework
+     `cf:warp-pointer` seam (no device activity, relative delta or hidden-cursor wake;
+     respects grabs/lock/constraints), wired to keyboard focus changes, keyboard moves
+     and desktop activation for `:follows-focus`, and new focused non-parented windows
+     with no button held for `:warp-on-open`.
+5. [x] **Pointer behaviours — DONE (D337, verified; ADR 0337).**
+   - [x] `set-input` flags: `:middle-click-paste` (display global removal + seat gate),
+     `:client-window-drag`, `:window-drag-toggle` (`:none`/`:floating`/`:pinned` on a
+     move drag's other button, applied on drop), `:mod-right-double-click`
+     (`:none`/`:maximize` with eight-pixel pending resize), `:tiled-edge-resize`
+     (modifier-free tiled boundary drag and double-click equalise),
+     `:drag-edge-scroll` (`:enabled`/`:trigger-zone`/`:delay-ms`/`:max-speed`, linear
+     edge speed on a scrolling strip during a grab or data drag) and
+     `:x11-input-allow` (true refused by name without an EIS/X11 backend).
+   - [x] Known limits: no tiled move drag (so `:window-drag-toggle :floating` only tiles
+     a floating drop), no scrolling stretch-to-edge maximized special case, and no
+     overview card edge scrolling.
 
 ### Phase 6 — Key binding model
 
@@ -999,7 +1028,12 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0335-touchpad-swipe-actions-and-output-hot-corners.md`
+1. Read `AGENTS.md` and the latest completed ADR
+   (`docs/adr/0337-session-input-policy-primary-selection-drags-and-tiled-edge-resize.md`
+   for Phase 5.5 `set-input`;
+   `docs/adr/0336-focus-modes-hover-raise-scroll-limit-and-cursor-warping.md`
+   for Phase 5.4 focus modes, hover/refocus raise, scroll limits and cursor warping;
+   `docs/adr/0335-touchpad-swipe-actions-and-output-hot-corners.md`
    for the Phase 5.3 `:gestures` and `set-hot-corners` keys;
    `docs/adr/0334-pointer-device-settings-mapping-and-per-device-overrides.md`
    for the Phase 5.2 device sections, overrides and coordinate mapping;
@@ -1043,15 +1077,15 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D333 are committed (D333 is `a7a1247`
-   on top of D330–D332 at `f02bd2f`) and whether D334–D335 and this plan document are in
-   the working tree or committed.
+2. Check `git status`/`git log` for whether D296–D335 are committed (D334–D335 are
+   `b3cac70` on top of D333 at `a7a1247`, which sits on D330–D332 at `f02bd2f`) and
+   whether D336–D337 and this plan document are in the working tree or committed.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (`Mod` alias for Phase 6, or the scope of later phases).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D335 is the latest existing number; the next is
-   D336), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D337 is the latest existing number; the next is
+   D338), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -1060,17 +1094,16 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 Suggested next slices (small, testable, high value):
 
 1. Phase 4.4's remaining `:hdr` waits on the Phase 9 HDR/colour subsystem (it is
-   refused by name); Phase 5 input/pointer/focus/cursor config-only keys remain the next
-   config-shaped slices: focus modes and raises (`:follows-mouse-max-scroll`,
-   `:hover-raises`, `:hover-raise-delay-ms`, `:refocus-raises`), cursor warping
-   (`:follows-focus`, `:warp-on-open`), Phase 5.5 pointer behaviours
-   (`:middle-click-paste`, `:client-window-drag`, ...); Phase 6 key binding
-   model (`:unbind`, `:repeat`, `:cooldown-ms`, `:allow-when-locked`/`inhibited` and the
-   table form) is ready to design once the Phase 0 `Mod` alias question is settled.
-   Layer-rule effect keys and `:corner-radius` wait on an effects subsystem; Phase 3.1's
-   stacking `:drop-zones` is a feature gap until region placement exists; a
-   window-capture protocol producer for the `:is-cast-target` tracking seam also remains
-   future work.
+   refused by name); Phase 5 input/pointer/focus/cursor config keys are now complete
+   through D337. Phase 6 key binding model (`:unbind`, `:repeat`, `:cooldown-ms`,
+   `:allow-when-locked`/`inhibited` and the table form) is ready to design once the
+   Phase 0 `Mod` alias question is settled. Layer-rule effect keys and `:corner-radius`
+   wait on an effects subsystem; Phase 3.1's stacking `:drop-zones` is a feature gap
+   until region placement exists; a window-capture protocol producer for the
+   `:is-cast-target` tracking seam also remains future work. Phase 5's deliberate gaps:
+   no tiled move drag (window-drag-toggle floating only floats to tiled), no scrolling
+   stretch-to-edge maximized special case, no overview card edge scroll, and
+   `:x11-input-allow` is refused until an EIS/X11 backend exists.
 2. Later phases from the gap matrix (Phase 5 input/pointer/focus/cursor, Phase 6 key
    binding model, Phase 7 scratchpads/overview/switcher, Phase 8 general/events/security
    extras), each with its own ADR.

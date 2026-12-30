@@ -2085,6 +2085,9 @@ have reported.")
    #:inject-key
    #:inject-pointer-motion
    #:inject-pointer-leave
+   #:warp-pointer
+   #:set-primary-selection-enabled
+   #:compositor-primary-selection-enabled-p
    #:inject-pointer-button
    #:inject-pointer-axis
    #:inject-pointer-gesture
@@ -2644,6 +2647,9 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:inject-key
                 #:inject-pointer-motion
                 #:inject-pointer-leave
+                #:warp-pointer
+                #:set-primary-selection-enabled
+                #:compositor-primary-selection-enabled-p
                 #:inject-pointer-button
                 #:inject-pointer-axis
                 #:inject-pointer-gesture
@@ -3022,6 +3028,9 @@ defines it.")
    #:inject-key
    #:inject-pointer-motion
    #:inject-pointer-leave
+   #:warp-pointer
+   #:set-primary-selection-enabled
+   #:compositor-primary-selection-enabled-p
    #:inject-pointer-button
    #:inject-pointer-axis
    #:inject-pointer-gesture

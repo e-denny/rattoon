@@ -57,18 +57,31 @@
 ;;; plane, :hide-when-typing t hides it on a key press until the pointer moves, and
 ;;; :hide-on-touch t does the same for touch input; :hide-timeout seconds hides it
 ;;; after that long without input without blanking the screen (nil never).
+;;; :follows-focus t moves the pointer to a window focused from the keyboard, a keyboard
+;;; window move or a desktop activation (not pointer focus, gestures, new windows or the
+;;; replacement focus after a close); :warp-on-open t moves it to a new window that takes
+;;; focus as it opens (not when the window opens without focus, is attached, or a button
+;;; is held). Both default nil and a warp does not wake a hidden pointer.
 ;;
 ;; (set-cursor :size 24 :theme "Adwaita" :hardware-cursor nil :hide-when-typing t
-;;             :hide-timeout 5 :hide-on-touch t)
+;;             :hide-timeout 5 :hide-on-touch t :follows-focus t :warp-on-open t)
 
 ;;; The mouse.  Also commented out, because each device knows its own speed and direction:
 ;;; a touchpad scrolls with the content and a wheel keeps the wheel's direction unless this
 ;;; says otherwise.  :accel-speed is libinput's -1 to 1 with 0 the device's own,
 ;;; :accel-profile is :adaptive or :flat, :natural-scroll chooses the scroll direction,
 ;;; and :focus-delay is how long the pointer must rest before the keyboard follows it.
+;;; :focus-mode is :off (clicks only, the default), :sloppy (the window the pointer enters
+;;; takes focus; :focus-follows-mouse t is the old spelling) or :always (same, plus a
+;;; settled layout refocuses under a still pointer). :follows-mouse-max-scroll caps how
+;;; many viewport widths a scrolling strip may scroll to reveal a hovered window (nil no
+;;; limit, 0.0 only fully visible). :hover-raises and :refocus-raises default nil here
+;;; (focus-only hovering/refocus, unlike Umbriel's true), and :hover-raise-delay-ms
+;;; (0..10000, default 0) holds a hover raise until the pointer rests on the window.
 ;;
 ;; (set-pointer :accel-speed 0.2 :accel-profile :adaptive :natural-scroll t
-;;          :focus-follows-mouse t :focus-delay 0.15)
+;;              :focus-mode :sloppy :focus-delay 0.15 :follows-mouse-max-scroll 0.5
+;;              :hover-raises t :hover-raise-delay-ms 500 :refocus-raises t)
 
 ;; The pointer's devices can also be configured by type or by exact libinput device name.
 ;; The touchpad section takes :enabled, :tap, :tap-and-drag, :drag-lock (:off, :timeout
@@ -123,6 +136,25 @@
 ;;  :top-right '(:enabled t :delay-ms 0 :action (launch "kitty"))
 ;;  :bottom-left '(:enabled nil)
 ;;  :bottom-right '(:enabled t :delay-ms 500 :action (switch-workspace :previous)))
+
+;;; Session pointer behaviours.  SET-INPUT owns the [input] section:
+;;; :middle-click-paste t offers primary-selection paste (default t here, unlike Umbriel's
+;;; false; nil removes the manager and clears the seat's selection during the session);
+;;; :client-window-drag t accepts an application's xdg_toplevel.move request (nil refuses
+;;; it); :window-drag-toggle (:none, default, :floating or :pinned) is what the other main
+;;; button toggles on a move drag, applied on drop; :mod-right-double-click (:none or
+;;; :maximize) gives a second Mod+right click within 300 ms and 8 px the maximize toggle;
+;;; :tiled-edge-resize t drags tiled borders and gaps without a modifier and equalises the
+;;; two sides on a double click (default nil); :drag-edge-scroll takes a boolean or
+;;; '(:enabled BOOL :trigger-zone 1..1000 :delay-ms 0..10000 :max-speed 1..100000) and
+;;; scrolls a scrolling layout while a drag is held near its edge (default disabled).
+;;; :x11-input-allow t is refused until rattoon has an EIS/X11 desktop input backend.
+;;
+;; (set-input :middle-click-paste nil :client-window-drag t
+;;            :window-drag-toggle :floating :mod-right-double-click :maximize
+;;            :tiled-edge-resize t
+;;            :drag-edge-scroll '(:enabled t :trigger-zone 30 :delay-ms 100
+;;                                :max-speed 1500.0))
 
 ;;; What to start.  Each entry is a program and its arguments; change them to what the
 ;;; machine has.  SPAWN looks the program up on PATH and logs, without failing the rest

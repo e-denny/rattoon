@@ -581,6 +581,7 @@ same position can be unloaded without leaving the event wiring unwrapped."
               (list 'cf:focus-surface :after
                     (lambda (compositor surface)
                       (run-hooks *focus-changed-hook* surface compositor)
+                      (rattoon::after-focus-surface compositor surface)
                       (rattoon::refresh-output-vrr-policy compositor)))
               (list 'rattoon:switch-workspace :around
                     (lambda (original &rest arguments)

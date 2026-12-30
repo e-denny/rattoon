@@ -989,6 +989,11 @@ and it does not: what changed, and whether anything changed at all."))
    ;; client with the keyboard hears a non-null offer, so the devices and their
    ;; current offers are kept here with the focus they answer to.
    (primary-selection :initform nil :accessor seat-primary-selection)
+   ;; Whether the compositor offers primary-selection paste to clients.  When false
+   ;; the seat keeps no selection and sends no offers even to clients that bound the
+   ;; manager before the policy changed; the framework also removes the global (D337).
+   (primary-selection-enabled-p :initform t
+                                :accessor seat-primary-selection-enabled-p)
    (primary-selection-devices :initform nil
                               :accessor seat-primary-selection-devices)
    (data-control-devices :initform nil :accessor seat-data-control-devices)

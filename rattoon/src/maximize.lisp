@@ -146,7 +146,8 @@ frame -- one already minimized, or one that has just mapped -- is refused with N
         (push window (workspace-minimized group))
         (when toplevel (srv:set-toplevel-minimized toplevel))
         (let ((next (workspace-focused group)))
-          (focus-change group (and (live-window-p next) next) compositor))
+          (focus-change group (and (live-window-p next) next) compositor
+                        :reason :system))
         (cf:request-frame compositor))
       window)))
 
@@ -313,5 +314,7 @@ shown with its group rather than painted over the group that was on screen."
             (ensure-group-shown group compositor))
           (let ((shown (call-next-method)))
             (when shown
-              (reconcile-focus compositor))
+              (reconcile-focus compositor)
+              (when (fboundp 'maybe-warp-focused-window)
+                (funcall 'maybe-warp-focused-window compositor surface)))
             shown)))))

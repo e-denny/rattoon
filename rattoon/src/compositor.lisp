@@ -398,12 +398,61 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    ;; The list is the source of truth; whether a window is showing is whether it has a
    ;; frame, so there is no second state to forget.
    (scratchpad :initform nil :accessor compositor-scratchpad)
-   ;; Whether the keyboard follows the pointer, and how long the pointer must rest before
-   ;; it does: NIL delay means at once.  FOCUS-FOLLOW-TIMER is the pending delay, or NIL
-   ;; when the keyboard is already where the pointer is (POINTER.lisp).
+   ;; Who the keyboard follows: :OFF (clicks only), :SLOPPY (moving onto a window focuses
+   ;; it) or :ALWAYS (every motion and a settled layout refocus the window under the
+   ;; pointer).  FOCUS-FOLLOWS-MOUSE is kept in step as the old boolean answer so a
+   ;; caller written against it still reads true whenever the mode is not :OFF (D336).
+   (focus-mode :initform :off :accessor compositor-focus-mode)
    (focus-follows-mouse :initform nil :accessor compositor-focus-follows-mouse)
    (focus-follow-delay :initform nil :accessor compositor-focus-follow-delay)
    (focus-follow-timer :initform nil :accessor compositor-focus-follow-timer)
+   ;; How far, in viewport widths, a scrolling layout may scroll to reveal a hovered
+   ;; window; NIL is no limit, 0.0 only fully visible windows (D336).
+   (follows-mouse-max-scroll :initform nil
+                             :accessor compositor-follows-mouse-max-scroll)
+   ;; Hover raising: NIL keeps focus-only hovering (rattoon's previous behaviour);
+   ;; true raises the hovered window now or after HOVER-RAISE-DELAY-MS milliseconds,
+   ;; with HOVER-RAISE-PENDING holding the window the timer is for (D336).
+   (hover-raises :initform nil :accessor compositor-hover-raises)
+   (hover-raise-delay-ms :initform 0 :accessor compositor-hover-raise-delay-ms)
+   (hover-raise-timer :initform nil :accessor compositor-hover-raise-timer)
+   (hover-raise-pending :initform nil :accessor compositor-hover-raise-pending)
+   ;; Whether a keyboard or workspace refocus raises its window; NIL keeps the old
+   ;; focus-without-raising behaviour outside clicks and hover (D336).
+   (refocus-raises :initform nil :accessor compositor-refocus-raises)
+   ;; Cursor warping policy from SET-CURSOR: move the pointer to a window focused from
+   ;; the keyboard or to a new window that takes focus as it opens (D336).
+   (cursor-follows-focus :initform nil :accessor compositor-cursor-follows-focus)
+   (cursor-warp-on-open :initform nil :accessor compositor-cursor-warp-on-open)
+   ;; Session input policy from SET-INPUT (D337): primary-selection paste, whether a
+   ;; client may ask to move itself, what the other button does during a move drag,
+   ;; what a second Mod+right click does, modifier-free tiled edge resizing and drag
+   ;; edge scrolling.
+   (middle-click-paste :initform t :accessor compositor-middle-click-paste)
+   (client-window-drag :initform t :accessor compositor-client-window-drag)
+   (window-drag-toggle :initform :none :accessor compositor-window-drag-toggle)
+   (mod-right-double-click :initform :none
+                           :accessor compositor-mod-right-double-click)
+   (tiled-edge-resize :initform nil :accessor compositor-tiled-edge-resize)
+   (drag-edge-scroll :initform '(:enabled nil :trigger-zone 30 :delay-ms 100
+                                 :max-speed 1500.0d0)
+                     :accessor compositor-drag-edge-scroll)
+   (drag-edge-scroll-timer :initform nil
+                           :accessor compositor-drag-edge-scroll-timer)
+   (drag-edge-scroll-state :initform nil
+                           :accessor compositor-drag-edge-scroll-state)
+   ;; Pointer buttons whose press a policy consumed without a grab, so their release
+   ;; must be swallowed too (title-bar/tab clicks already have their own state).
+   (swallowed-pointer-buttons :initform nil
+                              :accessor compositor-swallowed-pointer-buttons)
+   ;; The last Mod+right click and tiled-edge click, as (TIME X Y WINDOW FRAME...)
+   ;; for the double-click actions in DRAG.lisp (D337).
+   (last-mod-right-click :initform nil :accessor compositor-last-mod-right-click)
+   (last-tiled-edge-click :initform nil :accessor compositor-last-tiled-edge-click)
+   ;; The drop target a window-drag toggle selected for the drag in flight, and the
+   ;; buttons a policy consumed without a grab so their releases are swallowed too.
+   (drag-toggle-target :initform nil :accessor compositor-drag-toggle-target)
+   (drag-toggle-buttons :initform nil :accessor compositor-drag-toggle-buttons)
    ;; A claimed touchpad swipe in flight: (:fingers N :dx DX :dy DY) while a
    ;; three- or four-finger swipe with a configured action is being accumulated, or
    ;; NIL when the next gesture belongs to the client (GESTURES.lisp, D335).
@@ -1172,16 +1221,17 @@ button's neighbour choice."
                       :slots-only slots-only)))
         (values frame client)))))
 
-(defun select-tab (frame client &optional (compositor *compositor*))
+(defun select-tab (frame client &optional (compositor *compositor*) &key (reason :command))
   "Show CLIENT's tab in FRAME, give it the keyboard and return CLIENT.
 
 This is the operation ROTATE-FRAME performs, chosen by the tab a press landed on: the
 frame shows that client, the group remembers it as focused, the client is told it is
-activated, and the screen is laid out again so the bar's colours follow.  Returns NIL
-when CLIENT is not one of FRAME's tabs."
+activated, and the screen is laid out again so the bar's colours follow.  REASON is
+passed to FOCUS-CHANGE: a pointer press passes :POINTER so the cursor is not warped
+(D336).  Returns NIL when CLIENT is not one of FRAME's tabs."
   (let ((group (frame-workspace frame compositor)))
     (when (and group client (member client (frame-stack frame) :test #'eq))
-      (focus-change group client compositor)
+      (focus-change group client compositor :reason reason)
       client)))
 
 (defun region-group-at-position (region position)
@@ -1544,6 +1594,7 @@ window the rule sends there is arranged the same way.  Returns SURFACE."
                                               (getf rule :pinned)))
                          :focus focus
                          :default-display display
+                         :reason :open
                          :compositor compositor)
           (when (and rule (apply-rule-placement-post surface rule compositor))
             (apply-layout compositor)))))
@@ -2128,7 +2179,8 @@ child keeps its floating frame rectangle and pinned flag when it moves (D321)."
     moved))
 
 (defun assign-client (&key client (region nil) group frame (focus t) float
-                        default-display (compositor *compositor*))
+                        default-display (reason :command)
+                        (compositor *compositor*))
   "Put CLIENT into a frame of GROUP and keep the one-display rule.
 
 REGION defaults to the focused region and GROUP to its selection -- the frame a launch
@@ -2189,7 +2241,7 @@ the keyboard.  Returns CLIENT."
         (region-prune-groups leaf compositor)))
     (region-ensure-empty-ahead region)
     (if focus
-        (focus-change group client compositor)
+        (focus-change group client compositor :reason reason)
         (progn
           (setf (focused-output compositor)
                 (or (region-output region) (focused-output compositor)))
@@ -2198,7 +2250,7 @@ the keyboard.  Returns CLIENT."
       (apply-layout compositor))
     client))
 
-(defun move-client (client region group &key frame (compositor *compositor*))
+(defun move-client (client region group &key frame (reason :pointer) (compositor *compositor*))
   "Move CLIENT to GROUP of REGION, which is what an overview drag does.
 
 The client leaves every group it was in that the destination does not allow: always
@@ -2206,7 +2258,7 @@ when the region changes, and every other group of the destination when it is a
 :DESKTOPS region.  FRAME is the frame to drop it into, as ASSIGN-CLIENT takes it.
 Returns CLIENT."
   (assign-client :client client :region region :group group :frame frame
-                 :compositor compositor))
+                 :reason reason :compositor compositor))
 
 (defun detach-client (client &optional (compositor *compositor*))
   "Remove CLIENT from every group it is a member of and return CLIENT.
@@ -2309,7 +2361,7 @@ An entry whose client has gone is a no-op answered with NIL."
             (when old (show-workspace old nil))
             (region-select region group)
             (show-workspace group t)))
-        (focus-change group client compositor)
+        (focus-change group client compositor :reason :pointer)
         ;; Centring the picked column is a scrolling-layout promise whatever
         ;; :center-focused says; the group remembers the frame so a later layout pass
         ;; while that column stays focused keeps it centred (D313).
@@ -3324,7 +3376,8 @@ already shown does nothing and is not an error.  Returns GROUP."
         (show-workspace group t)
         (let ((focus (or (workspace-focused group)
                          (first (remove nil (workspace-shown-windows group))))))
-          (focus-change group (and (live-window-p focus) focus) compositor))
+          (focus-change group (and (live-window-p focus) focus) compositor
+                        :reason :workspace))
         (when animate-p
           (animate-workspace-transition compositor region old group))
         (when (compositor-state-file compositor)
@@ -3484,6 +3537,8 @@ further.  Returns the window, or NIL when there was nothing that way to swap wit
           (setf (workspace-frames group)
                 (container-swap-frames (workspace-frames group) frame other))
           (apply-layout compositor)
+          (when (fboundp 'maybe-warp-focused-window)
+            (funcall 'maybe-warp-focused-window compositor window))
           window)))))
 
 (defun consume-frame (&key group (compositor *compositor*))
@@ -3731,7 +3786,9 @@ group, layout or floating placement (PLACE-NEW-WINDOW).  Returns its scene node.
         (when shown (setf (scene:node-visible-p shown) t)))
       (maybe-animate-window-open compositor surface)
       (attach-dialog-shade compositor surface)
-      (cf:request-frame compositor))
+      (cf:request-frame compositor)
+      (when (fboundp 'maybe-warp-opened-window)
+        (funcall 'maybe-warp-opened-window compositor surface)))
     node))
 
 (defmethod srv:toplevel-decoration-mode-answer ((surface cf:cf-surface) toplevel requested)

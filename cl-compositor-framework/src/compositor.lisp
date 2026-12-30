@@ -369,6 +369,13 @@ are what COMPOSITOR-OUTPUTS holds."))
    ;; read the same.  SET-POINTER-SETTINGS writes it to the devices open now, and a
    ;; device that arrives later is configured from it.
    (pointer-settings :initform nil :accessor compositor-pointer-settings)
+   ;; Whether primary-selection paste is offered (D337).  The global's handle is kept
+   ;; so the policy can be turned off and back on at runtime; the seat gate backs it
+   ;; up for clients that bound the manager before the policy changed.
+   (primary-selection-enabled-p :initform t
+                                :accessor compositor-primary-selection-enabled-p)
+   (primary-selection-global :initform nil
+                             :accessor compositor-primary-selection-global)
    (modifiers :initform (input:make-modifiers) :accessor compositor-modifiers)
    ;; Whether the session's one layout follows the focused window (:GLOBAL, the
    ;; default) or each toplevel remembers its own (:WINDOW).  In :WINDOW mode a
@@ -1284,7 +1291,8 @@ global stays at version 3 rather than naming a device that does not exist."
     ;; it binds this global and a click pastes without Ctrl+V.  Data-control is
     ;; the clipboard manager's view of both selections; this server has no
     ;; privilege separation yet, so the global is offered to every client.
-    (srv:add-primary-selection-manager-global display)
+    (setf (compositor-primary-selection-global compositor)
+          (srv:add-primary-selection-manager-global display))
     (srv:add-data-control-manager-global display)
     ;; Sandboxed client sockets: a sandbox engine creates a second listener and
     ;; this compositor accepts its clients there, tagging them with the context
@@ -3244,6 +3252,68 @@ outside' really does mean 'there is no pointer any more'."
   ;; Whether a plane is told or the frame erases it, the frame is where it happens, at
   ;; the same cadence a motion uses.
   (mark-dirty compositor))
+
+(defun warp-pointer (compositor x y)
+  "Move COMPOSITOR's pointer to (X, Y) as a compositor warp, and return true.
+
+Unlike INJECT-POINTER-MOTION this is not device activity: it does not clear a hidden
+cursor, does not move the idle clock and sends no relative-pointer delta.  It still
+updates the pointer focus and the scene, so a client under the new position hears
+enter/motion and the next frame draws the pointer where it now is.  A grab, a locked
+pointer constraint or a locked session keeps the pointer where it is and answers NIL.
+A confined pointer or the focused window's confinement rectangle clamps the point just
+as a motion would (D336)."
+  (when (and compositor (not (compositor-locked-p compositor)))
+    (let* ((seat (compositor-seat compositor))
+           (grab (compositor-grab compositor))
+           (focus (and seat (srv:seat-pointer-focus seat)))
+           (constraint (and seat (null grab) focus
+                            (srv:active-pointer-constraint seat focus))))
+      (unless (or grab (and constraint (eq :lock (srv:pointer-constraint-kind constraint))))
+        (multiple-value-bind (cx cy) (clamp-pointer compositor x y)
+          (setf x cx y cy))
+        (when (and constraint (eq :confine (srv:pointer-constraint-kind constraint)))
+          (multiple-value-setq (x y)
+            (clamp-pointer-to-constraint compositor constraint x y)))
+        (let* ((keyboard (and seat (not (compositor-locked-p compositor))
+                              (srv:seat-keyboard-focus seat)))
+               (rect (and seat keyboard
+                          (window-surface-confinement-rect compositor keyboard))))
+          (when (and rect
+                     (output-rect-contains-p rect
+                                             (compositor-cursor-x compositor)
+                                             (compositor-cursor-y compositor)))
+            (multiple-value-setq (x y) (clamp-point-to-output-rect rect x y))))
+        (scene:set-node-position (scene:scene-cursor (compositor-scene compositor)) x y)
+        (setf (compositor-pointer-device-x compositor) x
+              (compositor-pointer-device-y compositor) y)
+        (update-pointer compositor)
+        (mark-dirty compositor)
+        t))))
+
+(defun set-primary-selection-enabled (compositor enabled)
+  "Offer or withhold primary-selection paste on COMPOSITOR and return the new state.
+
+Off removes zwp_primary_selection_device_manager_v1 from the display, clears the
+seat's primary selection, tells focused devices their offer is gone and makes the
+seat refuse new selections; new clients started while off never bind the manager.
+On advertises it again for clients that bind after the change (D337)."
+  (let ((enabled (and enabled t)))
+    (unless (eq enabled (compositor-primary-selection-enabled-p compositor))
+      (let ((seat (compositor-seat compositor))
+            (display (compositor-display compositor))
+            (global (compositor-primary-selection-global compositor)))
+        (when seat
+          (srv:set-seat-primary-selection-enabled seat enabled))
+        (if enabled
+            (setf (compositor-primary-selection-global compositor)
+                  (srv:add-primary-selection-manager-global display))
+            (progn
+              (when global
+                (srv:remove-global display global))
+              (setf (compositor-primary-selection-global compositor) nil)))
+        (setf (compositor-primary-selection-enabled-p compositor) enabled)))
+    enabled))
 
 (defparameter +pointer-buttons+
   '((:left . #x110) (:right . #x111) (:middle . #x112)))
