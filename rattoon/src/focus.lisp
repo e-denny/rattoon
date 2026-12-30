@@ -61,16 +61,16 @@ have their own raising rules and FOCUS-CHANGE already did both jobs (D336)."
 (defun settle-focus (group compositor &key layout-p)
   "Update the focused Output for GROUP and settle the screen on COMPOSITOR.
 
-When GROUP names a Region, its Output becomes the focused one.  LAYOUT-P true runs
+When GROUP belongs to an Output, that Output becomes the focused one.  LAYOUT-P true runs
 APPLY-LAYOUT, which also resolves the Decoration; NIL runs REFRESH-CHROME alone, for
 a Keyboard focus that is not a Window in a Frame and so changed no model focus.  Returns
 COMPOSITOR."
   (when compositor
     (when group
-      (let ((region (workspace-region group)))
-        (when region
+      (let ((output (workspace-output group)))
+        (when output
           (setf (focused-output compositor)
-                (or (region-output region) (focused-output compositor))))))
+                (or output (focused-output compositor))))))
     (if layout-p
         (apply-layout compositor)
         (refresh-chrome compositor)))

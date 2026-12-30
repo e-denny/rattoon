@@ -380,12 +380,11 @@ are no trees here."))
 ;; the groups that exist now and making new ones inherit the same spec later.
 
 (defun compositor-groups (compositor)
-  "Every group of every region of every output of COMPOSITOR, in layout order."
+  "Every workspace of every output of COMPOSITOR, in output order."
   (loop for output in (compositor-outputs compositor)
-        append (loop for region in (region-leaves (first (output-regions output)))
-                     append (coerce (region-groups region) 'list))))
+        append (coerce (output-workspaces output) 'list)))
 
-(defun set-group-layout-object (group spec compositor)
+(defun set-workspace-layout-object (group spec compositor)
   "Give GROUP the layout SPEC describes in COMPOSITOR, and return the layout."
   (setf (workspace-layout group)
         (layout-from-spec (or spec (list :type :master)) :compositor compositor)))
@@ -442,15 +441,14 @@ configured for.  Returns four values X, Y, WIDTH and HEIGHT."
 
 OPTIONS are TYPE's own layout options plus the session-wide layout keys
 :new-exits-fullscreen, :client-maximize and :struts, which apply to every layout and
-every group rather than to this policy object.  A later `SET-WORKSPACE-LAYOUT` or
-`SET-GROUP-LAYOUT` overrides the policy for the group it names; the session-wide keys
-stay session-wide."
+every group rather than to this policy object.  A later `SET-WORKSPACE-LAYOUT` overrides the
+policy for the workspace it names; the session-wide keys stay session-wide."
   (let* ((compositor (config-compositor))
          (options (apply-global-layout-options compositor options))
          (spec (config-layout-spec type options)))
     (setf (compositor-default-layout-spec compositor) spec)
     (dolist (group (compositor-groups compositor))
-      (set-group-layout-object group spec compositor))
+      (set-workspace-layout-object group spec compositor))
     (sync-usable-area compositor)
     (apply-layout compositor)
     spec))
@@ -460,9 +458,7 @@ stay session-wide."
 
     (set-workspace-layout \"4\" :scrolling :extent-presets '(1/3 1/2 2/3 1))
 
-The spec is remembered, so a region created later with a group of that name gets it
-too.  A group is still a WORKSPACE in the model, so the name is the one a group has on
-whichever side of a split it sits."
+The spec is remembered, so a workspace created later with that name gets it too."
   (let* ((compositor (config-compositor))
          (name (config-group-name workspace))
          (spec (config-layout-spec type options)))
@@ -472,7 +468,7 @@ whichever side of a split it sits."
                          :key #'car :test #'string=)))
     (dolist (group (compositor-groups compositor))
       (when (string= (workspace-name group) name)
-        (set-group-layout-object group spec compositor)))
+        (set-workspace-layout-object group spec compositor)))
     (apply-layout compositor)
     spec))
 
@@ -497,14 +493,13 @@ before the layouts that should use it."
     (apply-layout compositor)
     (copy-list options)))
 
-(defun layout-spec-for-group (compositor group-name region-spec group-spec)
-  "The layout spec a group called GROUP-NAME should run, most specific first.
+(defun layout-spec-for-group (compositor group-name group-spec)
+  "The layout spec a workspace called GROUP-NAME should run, most specific first.
 
-GROUP-SPEC is the group's own, then SET-WORKSPACE-LAYOUT's spec for its name, then the
-region's :layout, then SET-DEFAULT-LAYOUT, then the built-in master/stack."
+GROUP-SPEC is the workspace's own, then SET-WORKSPACE-LAYOUT's spec for its name, then
+SET-DEFAULT-LAYOUT, then the built-in master/stack."
   (or group-spec
       (cdr (assoc group-name (compositor-workspace-layout-specs compositor)
                   :test #'string=))
-      region-spec
       (compositor-default-layout-spec compositor)
       (list :type :master)))

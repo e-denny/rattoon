@@ -27,6 +27,23 @@
 
 (in-package #:wayland.test.rattoon)
 
+(defun layout-area-of (thing)
+  "The layout rectangle of THING: an output's area or a workspace's area."
+  (if (typep thing 'rattoon:workspace)
+      (rattoon:workspace-area thing)
+      (rattoon:output-layout-area thing)))
+
+(defun layout-x (thing) (first (layout-area-of thing)))
+(defun layout-y (thing) (second (layout-area-of thing)))
+(defun layout-width (thing) (third (layout-area-of thing)))
+(defun layout-height (thing) (fourth (layout-area-of thing)))
+
+(defun set-workspaces-type (output type)
+  "Give every workspace of OUTPUT TYPE."
+  (dolist (workspace (coerce (rattoon:output-workspaces output) 'list))
+    (setf (rattoon:workspace-type workspace) type))
+  output)
+
 ;;; ---------------------------------------------------------------------------
 ;;; Fixtures
 ;;; ---------------------------------------------------------------------------
@@ -650,7 +667,7 @@ to go out."
   ;; the one place that places and configures them.  A hidden group whose layout changed
   ;; keeps its old node position until APPLY-LAYOUT runs.
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
-    (let ((region (rattoon:current-region compositor))
+    (let ((region (rattoon:focused-output compositor))
           (group (rattoon:current-workspace compositor)))
       (fake-window compositor)
       (fake-window compositor)
@@ -661,8 +678,8 @@ to go out."
         (let ((old-position (node-position second)))
           (rattoon:switch-workspace "2" :compositor compositor)
           (rattoon:set-layout :monocle :group group :compositor compositor)
-          (rattoon:region-select region group)
-          (rattoon:region-show region group t)
+          (rattoon:output-select region group)
+          (rattoon:output-show-workspace region group t)
           (ok (scene:node-visible-p (cf:surface-scene-node second))
               "the focused frame's client is shown")
           (ok (not (scene:node-visible-p (cf:surface-scene-node first)))
@@ -673,18 +690,18 @@ to go out."
           (ok (equal '(0 0) (node-position second))
               "the settle pass places the client in the monocle slot"))))))
 
-(deftest a-workspace-can-be-chosen-by-name-or-index
+(deftest a-workspace-can-be-chosen-by-name-or-number
   (with-rattoon (compositor :workspace-count 3)
     (ok (eq (rattoon:workspace-named "3" compositor)
-            (rattoon:switch-workspace 2 :compositor compositor))
-        "index 2 is workspace 3")
+            (rattoon:switch-workspace 3 :compositor compositor))
+        "number 3 is workspace 3")
     (ok (eq (rattoon:workspace-named "1" compositor)
             (rattoon:switch-workspace "1" :compositor compositor))
         "a name switches back")
     (ok (signals (rattoon:switch-workspace "12" :compositor compositor))
         "a workspace that does not exist is an error worth hearing about")
     (ok (signals (rattoon:switch-workspace 7 :compositor compositor))
-        "so is an index past the end")))
+        "so is a number past the end")))
 
 (deftest switching-to-an-empty-workspace-clears-the-keyboard
   (with-rattoon (compositor)
@@ -917,12 +934,12 @@ to go out."
   (with-rattoon (compositor :width 1000 :height 600)
     (multiple-value-bind (master) (fake-window compositor)
       (multiple-value-bind (stacked) (fake-window compositor)
-        (let ((region (rattoon:current-region compositor)))
+        (let ((region (rattoon:focused-output compositor)))
           (ok (eq stacked (rattoon:move-window :direction :left :compositor compositor))
               "the focused stack window moves left")
-          (ok (= (rattoon:region-x region) (first (node-position stacked)))
+          (ok (= (layout-x region) (first (node-position stacked)))
               "and now starts at the region's left edge")
-          (ok (> (first (node-position master)) (rattoon:region-x region))
+          (ok (> (first (node-position master)) (layout-x region))
               "while the window it traded places with is on the other side")
           (ok (eq stacked (rattoon:workspace-focused
                            (rattoon:current-workspace compositor)))
@@ -930,7 +947,7 @@ to go out."
           (ok (eq stacked (rattoon:move-window :direction :right
                                                :compositor compositor))
               "moving right puts it back")
-          (ok (> (first (node-position stacked)) (rattoon:region-x region))
+          (ok (> (first (node-position stacked)) (layout-x region))
               "and it is on the right once more")
           (ok (null (rattoon:move-window :direction :right :compositor compositor))
               "a window at the edge has nothing to swap with"))))))
@@ -1000,13 +1017,13 @@ to go out."
           "the model reads the framework's new width through the owner")
       (ok (= 480 (rattoon:output-height output))
           "and its height")
-      (let ((region (rattoon:output-primary-region output)))
-        (ok (= 640 (rattoon:region-width region))
+      (let ((region output))
+        (ok (= 640 (layout-width region))
             "the framework geometry change fits the region tree without a poll")
-        (ok (= 480 (rattoon:region-height region))))
+        (ok (= 480 (layout-height region))))
       (cf:resize-output (rattoon:output-framework output) 500 400)
       (ok (= 500 (rattoon:output-width output)))
-      (ok (= 500 (rattoon:region-width (rattoon:output-primary-region output)))
+      (ok (= 500 (layout-width output))
           "and a framework output resize notifies rattoon too"))))
 
 (deftest a-second-output-gets-its-own-regions-groups-and-place
@@ -1019,11 +1036,11 @@ to go out."
       (ok (eq second (second (rattoon:compositor-outputs compositor))))
       (ok (= 400 (rattoon:output-x second))
           "the second output starts where the first one ends")
-      (let ((region (rattoon:output-primary-region second)))
-        (ok (= 400 (rattoon:region-x region))
+      (let ((region second))
+        (ok (= 400 (layout-x region))
             "its region is at its own place, not the first output's")
-        (ok (= 240 (rattoon:region-height region)))
-        (ok (= 2 (length (rattoon:region-groups region)))
+        (ok (= 240 (layout-height region)))
+        (ok (= 2 (length (rattoon:output-workspaces region)))
             "and it has the groups it asked for"))
       (ok (equal (list (list 400 0 320 240))
                  (loop for output in (rest (rattoon:compositor-outputs compositor))
@@ -1059,8 +1076,8 @@ to go out."
              (count "wl_output" (srv:display-globals display)
                     :key #'srv:global-interface :test #'string=))
           "and is advertised as a wl_output")
-      (ok (= 2 (length (rattoon:region-groups
-                        (rattoon:output-primary-region virtual))))
+      (ok (= 2 (length (rattoon:output-workspaces
+                        virtual)))
           "with regions and groups to arrange windows in")
       (rattoon:remove-virtual-output "virtual-1" compositor)
       (ok (= 1 (length (rattoon:compositor-outputs compositor)))
@@ -1339,30 +1356,30 @@ to go out."
 (deftest a-desktop-region-moves-a-client-between-groups
   (with-rattoon (compositor :width 800 :height 600)
     (multiple-value-bind (surface) (fake-window compositor)
-      (let* ((region (rattoon:current-region compositor))
-             (one (rattoon:region-group region "1"))
-             (two (rattoon:region-group region "2")))
-        (ok (eq :desktops (rattoon:region-grouping region))
+      (let* ((region (rattoon:focused-output compositor))
+             (one (rattoon:output-workspace region "1"))
+             (two (rattoon:output-workspace region "2")))
+        (ok (eq :desktop (rattoon:workspace-type (rattoon:output-selection region)))
             "an output starts as a set of virtual desktops")
         (ok (equal (list surface) (rattoon:workspace-windows one))
             "the first window is in desktop 1")
-        (rattoon:assign-client :client surface :region region :group two
+        (rattoon:assign-client :client surface :workspace two
                                :compositor compositor)
         (ok (equal (list surface) (rattoon:workspace-windows two))
             "assigning it to desktop 2 puts it there")
         (ok (null (rattoon:workspace-windows one))
             "and desktop 1 does not keep a copy")
         (ok (= 1 (length (rattoon:client-slots surface compositor)))
-            "a client in a desktop region has one membership")))))
+            "a client in a desktop workspace has one membership")))))
 
 (deftest a-tag-region-keeps-a-client-in-two-groups
   (with-rattoon (compositor :width 800 :height 600)
     (multiple-value-bind (surface) (fake-window compositor)
-      (let* ((region (rattoon:current-region compositor))
-             (one (rattoon:region-group region "1"))
-             (two (rattoon:region-group region "2")))
-        (setf (rattoon:region-grouping region) :tags)
-        (rattoon:assign-client :client surface :region region :group two
+      (let* ((region (rattoon:focused-output compositor))
+             (one (rattoon:output-workspace region "1"))
+             (two (rattoon:output-workspace region "2")))
+        (set-workspaces-type region :group)
+        (rattoon:assign-client :client surface :workspace two
                                :compositor compositor)
         (ok (= 2 (length (rattoon:client-slots surface compositor)))
             "the client answers to both tags")
@@ -1380,26 +1397,25 @@ to go out."
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2 :grouping :tags)
     (multiple-value-bind (surface node) (fake-window compositor :width 200 :height 150)
       (declare (ignore node))
-      (let* ((region (rattoon:current-region compositor))
-             (one (rattoon:region-group region "1"))
-             (two (rattoon:region-group region "2")))
-        (rattoon:assign-client :client surface :region region :group two
+      (let* ((region (rattoon:focused-output compositor))
+             (one (rattoon:output-workspace region "1"))
+             (two (rattoon:output-workspace region "2")))
+        (rattoon:assign-client :client surface :workspace two
                                :float t :compositor compositor)
         (let ((slots (rattoon:client-slots surface compositor))
               (floating-frame (first (rattoon:workspace-floating-frames two))))
           (ok (= 2 (length slots))
               "the tag client has a tiled slot and a floating slot")
-          (ok (eq one (second (first slots)))
+          (ok (eq one (first (first slots)))
               "the first slot is the tag it started in")
-          (ok (eq (third (first slots))
+          (ok (eq (second (first slots))
                   (rattoon:window-frame surface compositor))
               "window-frame is the first slot's frame")
-          (ok (eq region (rattoon:client-region surface compositor))
-              "client-region is the shared region")
-          (multiple-value-bind (group context-region frame)
+          (ok (eq one (rattoon:client-workspace surface compositor))
+              "client-workspace is the shared workspace")
+          (multiple-value-bind (group frame)
               (rattoon:window-context surface compositor)
             (ok (eq one group) "window-context uses the same first slot")
-            (ok (eq region context-region))
             (ok (eq frame (rattoon:window-frame surface compositor))))
           (ok (eq one (rattoon:workspace-holding surface compositor))
               "workspace-holding uses the same first holding group")
@@ -1421,7 +1437,7 @@ to go out."
         (let ((frame (rattoon:window-frame surface compositor)))
           (rattoon:set-layout :floating :group group :compositor compositor)
           (let ((slot (rattoon::window-floating-slot surface compositor)))
-            (ok (equal (list (rattoon:current-region compositor) group frame) slot)
+            (ok (equal (list group frame) slot)
                 "a frame held by the floating layout is a floating membership")
             (ok (equal slot (rattoon::window-movable-floating-slot surface compositor))
                 "and the movable query finds the same slot")
@@ -1440,7 +1456,7 @@ to go out."
              (frame (rattoon::workspace-float-window group surface)))
         (ok frame "the window floats in its own frame")
         (let ((slot (rattoon::window-floating-slot surface compositor)))
-          (ok (eq frame (third slot))
+          (ok (eq frame (second slot))
               "the floating slot names the frame")
           (ok (equal slot (rattoon::window-movable-floating-slot surface compositor))
               "an ordinary floating frame is movable")
@@ -1448,7 +1464,7 @@ to go out."
               "so the arrangement does not claim it as a tile"))
         (rattoon::set-frame-maximized frame t compositor)
         (ok (rattoon:frame-maximized-p frame) "the floating frame is maximized")
-        (ok (eq frame (third (rattoon::window-floating-slot surface compositor)))
+        (ok (eq frame (second (rattoon::window-floating-slot surface compositor)))
             "the maximized frame is still the floating slot")
         (ok (null (rattoon::window-movable-floating-slot surface compositor))
             "but it has nowhere to move, so no movable floating slot")
@@ -1461,8 +1477,9 @@ to go out."
           "and is not tiled until the arrangement claims it"))))
 
 (deftest shown-frames-answer-selected-groups-and-maximize-visibility
-  ;; The Shown-frame query is the one answer to what is on screen: only selected groups,
-  ;; every frame with its Layout rectangle, and a visible flag that follows maximize.
+  ;; The Shown-frame query is the one answer to what is on screen: only the selected
+  ;; workspace, every frame with its Layout rectangle, and a visible flag that follows
+  ;; maximize.
   (with-rattoon (compositor :width 1000 :height 600 :workspace-count 2)
     (apply-rule-config compositor
                        "(add-window-rule :app-id \"hidden\" :workspace \"2\")
@@ -1470,7 +1487,7 @@ to go out."
     (let* ((hidden-surface (fake-window compositor :app-id "hidden"))
            (hidden-frame (rattoon:window-frame hidden-surface compositor)))
       (rattoon:switch-workspace "1" :compositor compositor)
-      (let* ((region (rattoon:current-region compositor))
+      (let* ((output (rattoon:focused-output compositor))
              (group (rattoon:current-workspace compositor))
              (tiled-surface (fake-window compositor :app-id "tiled"))
              (tiled-frame (rattoon:window-frame tiled-surface compositor))
@@ -1480,20 +1497,19 @@ to go out."
         (let* ((records (rattoon::shown-frames compositor))
                (frames (mapcar (lambda (record) (getf record :frame)) records))
                (rects (rattoon:workspace-frame-rects
-                       group (rattoon:region-x region) (rattoon:region-y region)
-                       (rattoon:region-width region) (rattoon:region-height region))))
+                       group (layout-x output) (layout-y output)
+                       (layout-width output) (layout-height output))))
           (ok (= 2 (length records))
-              "the selected group's tiled and floating frames are both Shown frames")
+              "the selected workspace's tiled and floating frames are both Shown frames")
           (ok (equal (list tiled-frame floating-frame) frames)
               "they come in layout order, tiled before floating")
           (ok (every (lambda (record)
                        (and (eq group (getf record :group))
-                            (eq region (getf record :region))
                             (eq t (getf record :visible))))
                      records)
-              "each record names the selected group, its region and is visible")
+              "each record names the selected workspace and is visible")
           (ok (not (member hidden-frame frames :test #'eq))
-              "a frame of an unselected group is not a Shown frame")
+              "a frame of an unselected workspace is not a Shown frame")
           (ok (= (length frames) (length (remove-duplicates frames :test #'eq)))
               "each frame appears once")
           (dolist (record records)
@@ -1514,45 +1530,7 @@ to go out."
           (ok (eq t (getf tiled-record :visible)) "the maximized frame is visible")
           (ok (null (getf floating-record :visible))
               "its sibling is still a Shown frame, with VISIBLE NIL"))
-        (rattoon::set-frame-maximized tiled-frame nil compositor)
-        (let* ((tree (rattoon:split-region :region region :compositor compositor
-                                           :direction :row :ratio 1/2))
-               (right (second (rattoon:region-leaves tree)))
-               (right-group (rattoon:region-selection right)))
-          (rattoon:move-client floating-surface right right-group :compositor compositor)
-          (rattoon:apply-layout compositor)
-          (let* ((records (rattoon::shown-frames compositor))
-                 (moved-frame (rattoon:window-frame floating-surface compositor))
-                 (tiled-record (find tiled-frame records
-                                     :key (lambda (record) (getf record :frame))))
-                 (floating-record (find moved-frame records
-                                        :key (lambda (record) (getf record :frame)))))
-            (ok (eq region (getf tiled-record :region))
-                "after a split the tiled frame still belongs to the left region")
-            (ok (eq right (getf floating-record :region))
-                "and the moved frame belongs to the right region")
-            (ok (eq right-group (getf floating-record :group))
-                "in the selected group of that region")
-            (ok (equal (mapcar (lambda (record) (getf record :region)) records)
-                       (list region right))
-                "records follow screen order across the split")))))))
-
-(deftest a-client-belongs-to-one-region-only
-  (with-rattoon (compositor :width 1200 :height 600)
-    (multiple-value-bind (surface) (fake-window compositor)
-      (let* ((region (rattoon:current-region compositor))
-             (tree (rattoon:split-region :region region :direction :row :ratio 1/2))
-             (right (second (rattoon:region-leaves tree)))
-             (right-group (rattoon:region-selection right)))
-        (ok (= 2 (length (rattoon:screens compositor)))
-            "the screen is two regions")
-        (rattoon:move-client surface right right-group :compositor compositor)
-        (ok (eq right (rattoon:client-region surface compositor))
-            "the client now belongs to the right half")
-        (ok (= 1 (length (rattoon:client-slots surface compositor)))
-            "and to nothing in the left half")
-        (ok (member surface (rattoon:region-clients right) :test #'eq)
-            "the right half shows it")))))
+        (rattoon::set-frame-maximized tiled-frame nil compositor)))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The overview
@@ -1576,11 +1554,11 @@ to go out."
 (deftest the-overview-shows-a-tag-client-twice-with-two-rectangles
   (with-rattoon (compositor :width 800 :height 600)
     (multiple-value-bind (surface) (fake-window compositor)
-      (let* ((region (rattoon:current-region compositor))
-             (one (rattoon:region-group region "1"))
-             (two (rattoon:region-group region "2")))
-        (setf (rattoon:region-grouping region) :tags)
-        (rattoon:assign-client :client surface :region region :group two
+      (let* ((region (rattoon:focused-output compositor))
+             (one (rattoon:output-workspace region "1"))
+             (two (rattoon:output-workspace region "2")))
+        (set-workspaces-type region :group)
+        (rattoon:assign-client :client surface :workspace two
                                :compositor compositor)
         (fake-window compositor)
         (rattoon:switch-workspace one :compositor compositor)
@@ -1598,11 +1576,11 @@ to go out."
 (deftest clicking-the-overview-shows-the-group-and-focuses-the-client
   (with-rattoon (compositor :width 800 :height 600)
     (multiple-value-bind (surface) (fake-window compositor)
-      (let* ((region (rattoon:current-region compositor))
-             (two (rattoon:region-group region "2")))
-        (rattoon:assign-client :client surface :region region :group two
+      (let* ((region (rattoon:focused-output compositor))
+             (two (rattoon:output-workspace region "2")))
+        (rattoon:assign-client :client surface :workspace two
                                :compositor compositor)
-        (rattoon:switch-workspace (rattoon:region-group region "1") :compositor compositor)
+        (rattoon:switch-workspace (rattoon:output-workspace region "1") :compositor compositor)
         (let ((entry (find-if (lambda (entry)
                                 (eq surface (rattoon:overview-entry-client entry)))
                               (rattoon:overview compositor))))
@@ -1624,12 +1602,12 @@ to go out."
   :border-active \"#ff0000\" :border-inactive \"#0000ff\")")
     (multiple-value-bind (left) (fake-window compositor)
       (multiple-value-bind (surface) (fake-window compositor)
-        (let* ((region (rattoon:current-region compositor))
-               (one (rattoon:region-group region "1"))
-               (two (rattoon:region-group region "2")))
+        (let* ((region (rattoon:focused-output compositor))
+               (one (rattoon:output-workspace region "1"))
+               (two (rattoon:output-workspace region "2")))
           ;; LEFT stays in group 1 and takes the keyboard back there, so the stack's front
           ;; is group 1's window when the overview selects group 2's.
-          (rattoon:assign-client :client surface :region region :group two
+          (rattoon:assign-client :client surface :workspace two
                                 :compositor compositor)
           (rattoon:switch-workspace one :compositor compositor)
           (ok (eq left (rattoon:workspace-focused one)))
@@ -1643,31 +1621,30 @@ to go out."
                 "the frame the click chose is coloured active")))))))
 
 
-(deftest dragging-in-the-overview-moves-a-client-between-regions
-  (with-rattoon (compositor :width 1200 :height 600)
+(deftest dragging-in-the-overview-moves-a-client-between-workspaces
+  (with-rattoon (compositor :width 1200 :height 600 :workspace-count 2)
     (multiple-value-bind (surface) (fake-window compositor)
-      (let* ((region (rattoon:current-region compositor))
-             (tree (rattoon:split-region :region region :direction :row :ratio 1/2))
-             (right (second (rattoon:region-leaves tree)))
-             (left (first (rattoon:region-leaves tree)))
+      (let* ((output (rattoon:focused-output compositor))
+             (one (rattoon:output-workspace output "1"))
+             (two (rattoon:output-workspace output "2"))
              (entry (find-if (lambda (entry)
                                (eq surface (rattoon:overview-entry-client entry)))
                              (rattoon:overview compositor))))
-        (ok (eq region (rattoon:overview-entry-region entry))
-            "the drag starts in the half that holds the client")
-        (ok (eq surface (rattoon:overview-move entry right :compositor compositor))
+        (ok (eq one (rattoon:overview-entry-workspace entry))
+            "the drag starts in the workspace that holds the client")
+        (ok (eq surface (rattoon:overview-move entry two :compositor compositor))
             "the drop returns the client")
-        (ok (eq right (rattoon:client-region surface compositor))
-            "and it now lives in the other layout")
-        (ok (null (rattoon:workspace-windows (rattoon:region-selection left)))
-            "the layout it left has no slot for it")))))
+        (ok (eq two (rattoon:client-workspace surface compositor))
+            "and it now lives in the other workspace")
+        (ok (null (rattoon:workspace-windows one))
+            "the workspace it left has no slot for it")))))
 
 (deftest an-empty-frame-is-a-slot-the-overview-reports
   (with-rattoon (compositor :width 800 :height 600)
-    (let* ((region (rattoon:current-region compositor))
-           (group (rattoon:region-selection region)))
+    (let* ((region (rattoon:focused-output compositor))
+           (group (rattoon:output-selection region)))
       (rattoon:workspace-split-frame group :direction :row)
-      (ok (= 2 (count-if (lambda (entry) (eq group (second entry)))
+      (ok (= 2 (count-if (lambda (entry) (eq group (first entry)))
                          (rattoon:overview-frames compositor)))
           "both frames of the group are reported, the empty one included")
       (ok (null (rattoon:overview compositor))
@@ -1675,8 +1652,8 @@ to go out."
 
 (deftest a-launch-fills-the-frame-the-user-focused
   (with-rattoon (compositor :width 800 :height 600)
-    (let* ((region (rattoon:current-region compositor))
-           (group (rattoon:region-selection region)))
+    (let* ((region (rattoon:focused-output compositor))
+           (group (rattoon:output-selection region)))
       (rattoon:workspace-split-frame group :direction :row)
       (let* ((frames (rattoon:container-frames (rattoon:workspace-frames group)))
              (right (second frames)))
@@ -1697,11 +1674,11 @@ to go out."
   (with-rattoon (compositor :width 800 :height 600)
     (multiple-value-bind (surface node) (fake-window compositor)
       (declare (ignore node))
-      (let ((region (rattoon:current-region compositor)))
-        (rattoon:switch-workspace (rattoon:region-group region "2") :compositor compositor)
+      (let ((region (rattoon:focused-output compositor)))
+        (rattoon:switch-workspace (rattoon:output-workspace region "2") :compositor compositor)
         (ok (not (scene:node-visible-p (cf:surface-scene-node surface)))
             "the left group's window is hidden")
-        (rattoon:switch-workspace (rattoon:region-group region "1") :compositor compositor)
+        (rattoon:switch-workspace (rattoon:output-workspace region "1") :compositor compositor)
         (ok (scene:node-visible-p (cf:surface-scene-node surface))
             "and shown again when its group comes back")))))
 
@@ -1712,219 +1689,73 @@ to go out."
 (deftest a-launch-into-the-last-dynamic-group-keeps-one-empty-ahead
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1
                             :lifecycle :dynamic :minimum 1)
-    (let ((region (rattoon:current-region compositor)))
+    (let ((region (rattoon:focused-output compositor)))
       (multiple-value-bind (surface) (fake-window compositor)
         (ok (member surface
-                    (rattoon:workspace-windows (rattoon:region-group region "1"))
+                    (rattoon:workspace-windows (rattoon:output-workspace region "1"))
                     :test #'eq)
             "the launch went into the group that was selected")
-        (ok (= 2 (rattoon:region-group-count region))
+        (ok (= 2 (rattoon:output-workspace-count region))
             "and the region put an empty group after it")
-        (ok (null (rattoon:workspace-windows (rattoon:region-group region "2")))
+        (ok (null (rattoon:workspace-windows (rattoon:output-workspace region "2")))
             "the group ahead is empty, waiting")))))
 
 (deftest closing-the-last-client-of-a-dynamic-group-removes-it
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1
                             :lifecycle :dynamic :minimum 1)
-    (let ((region (rattoon:current-region compositor)))
+    (let ((region (rattoon:focused-output compositor)))
       (multiple-value-bind (surface) (fake-window compositor)
         ;; The client moves to the group created ahead; the group it leaves is empty and
         ;; is not on screen, so a dynamic region drops it.
-        (rattoon:move-client surface region (rattoon:region-group region "2")
+        (rattoon:move-client surface (rattoon:output-workspace region "2")
                              :compositor compositor)
-        (ok (equal '("1" "2") (rattoon:region-group-names region))
+        (ok (equal '("1" "2") (rattoon:output-workspace-names region))
             "the emptied group is gone and a fresh empty one is ahead")
         (ok (member surface
-                    (rattoon:workspace-windows (rattoon:region-group region "2"))
+                    (rattoon:workspace-windows (rattoon:output-workspace region "2"))
                     :test #'eq)
             "the client is in the group it moved to")
-        (rattoon:switch-workspace (rattoon:region-group region "1") :compositor compositor)
+        (rattoon:switch-workspace (rattoon:output-workspace region "1") :compositor compositor)
         (setf (srv:surface-mapped-p surface) nil)
         (ok (rattoon:prune-workspaces compositor)
             "the closed window is noticed")
-        (ok (= 1 (rattoon:region-group-count region))
+        (ok (= 1 (rattoon:output-workspace-count region))
             "and a dynamic region is back to its minimum")
-        (ok (null (rattoon:region-group region "2"))
+        (ok (null (rattoon:output-workspace region "2"))
             "the group that lost its last client is gone")))))
 
 (deftest a-fixed-region-keeps-a-group-that-lost-its-last-client
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
-    (let* ((region (rattoon:current-region compositor))
-           (two (rattoon:region-group region "2")))
+    (let* ((region (rattoon:focused-output compositor))
+           (two (rattoon:output-workspace region "2")))
       (multiple-value-bind (surface) (fake-window compositor)
-        (rattoon:assign-client :client surface :region region :group two
+        (rattoon:assign-client :client surface :workspace two
                                :compositor compositor)
-        (rattoon:switch-workspace (rattoon:region-group region "1") :compositor compositor)
+        (rattoon:switch-workspace (rattoon:output-workspace region "1") :compositor compositor)
         (setf (srv:surface-mapped-p surface) nil)
         (rattoon:prune-workspaces compositor)
-        (ok (= 2 (rattoon:region-group-count region))
+        (ok (= 2 (rattoon:output-workspace-count region))
             "a fixed region keeps the group it was made with even when empty")))))
 
 (deftest moving-the-last-client-out-of-a-dynamic-group-removes-it
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1
                             :lifecycle :dynamic :minimum 1)
-    (let* ((region (rattoon:current-region compositor))
-           (one (rattoon:region-group region "1")))
+    (let* ((region (rattoon:focused-output compositor))
+           (one (rattoon:output-workspace region "1")))
       (multiple-value-bind (surface) (fake-window compositor)
-        (ok (= 2 (rattoon:region-group-count region))
+        (ok (= 2 (rattoon:output-workspace-count region))
             "the launch left an empty group ahead")
-        (rattoon:move-client surface region (rattoon:region-group region "2")
+        (rattoon:move-client surface (rattoon:output-workspace region "2")
                              :compositor compositor)
         (ok (notany (lambda (group) (eq group one))
-                    (coerce (rattoon:region-groups region) 'list))
+                    (coerce (rattoon:output-workspaces region) 'list))
             "the group it emptied is gone")
         (ok (member surface
-                    (rattoon:workspace-windows (rattoon:region-group region "2"))
+                    (rattoon:workspace-windows (rattoon:output-workspace region "2"))
                     :test #'eq)
             "the client is where it was dragged")
-        (ok (= 2 (rattoon:region-group-count region))
+        (ok (= 2 (rattoon:output-workspace-count region))
             "a fresh empty group is waiting ahead of the one that is showing")))))
-
-(deftest a-config-region-tree-keeps-a-client-in-its-group
-  (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
-    (let* ((directory (make-test-directory))
-           (path (merge-pathnames "regions.lisp" directory)))
-      (unwind-protect
-           (progn
-             (with-open-file (stream path :direction :output :if-exists :supersede
-                                          :if-does-not-exist :create)
-               (write-string "(define-region \"left\" :groups '(\"1\" \"2\") :layout :dwindle)
-(define-region \"right\" :grouping :tags :groups '(\"chat\"))
-(define-split :row 0.5 \"left\" \"right\")" stream))
-             (multiple-value-bind (surface) (fake-window compositor)
-               (rattoon:assign-client :client surface
-                                      :region (rattoon:current-region compositor)
-                                      :group (rattoon:workspace-named "2")
-                                      :compositor compositor)
-               (rattoon.init:load-config compositor path)
-               (let* ((screens (rattoon:screens compositor))
-                        (left (find "left" screens :key #'rattoon:region-name
-                                                :test #'string=)))
-                   (ok left "the named region is on the screen")
-                   (ok (member surface
-                               (rattoon:workspace-windows
-                                (rattoon:region-group left "2"))
-                               :test #'eq)
-                       "the client followed its group name into the new tree")
-                   (ok (= 1 (count surface
-                                   (loop for leaf in screens
-                                         append (rattoon:region-clients leaf :all t))
-                                   :test #'eq))
-                       "and is still displayed once"))))
-        (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t))))))
-
-;;; ---------------------------------------------------------------------------
-;;; Dragging a region boundary
-;;; ---------------------------------------------------------------------------
-
-(defun split-two-ways (compositor &key (ratio 1/2))
-  "Split COMPOSITOR's output into two regions side by side and return the tree.
-
-RATIO is the share of the width the first region takes."
-  (rattoon:split-region :region (rattoon:current-region compositor)
-                        :compositor compositor
-                        :direction :row :ratio ratio))
-
-(deftest super-drag-moves-a-region-boundary
-  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
-    (let ((tree (split-two-ways compositor)))
-      (ok (= 400 (rattoon:region-width (first (rattoon:region-leaves tree))))
-          "the split is an even division to start with")
-      (cf:inject-key compositor "Super_L" :pressed)
-      (cf:inject-pointer-motion compositor 400 300)
-      (ok (eq t (cf:inject-pointer-button compositor :left :pressed))
-          "the press is consumed by the compositor")
-      (ok (cf:compositor-grab compositor)
-          "and a grab owns the pointer")
-      (cf:inject-pointer-motion compositor 500 300)
-      (let ((leaves (rattoon:region-leaves tree)))
-        (ok (= 500 (rattoon:region-width (first leaves)))
-            "the first side follows the pointer")
-        (ok (= 300 (rattoon:region-width (second leaves)))
-            "and the second takes what is left"))
-      (cf:inject-pointer-button compositor :left :released)
-      (ok (null (cf:compositor-grab compositor))
-          "the release ends the drag")
-      (ok (= 500 (rattoon:region-width (first (rattoon:region-leaves tree))))
-          "the boundary stays where it was released")
-      (cf:inject-key compositor "Super_L" :released))))
-
-(deftest a-drag-stops-at-a-sliver-rather-than-inverting
-  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
-    (let ((tree (split-two-ways compositor)))
-      (cf:inject-key compositor "Super_L" :pressed)
-      (cf:inject-pointer-motion compositor 400 300)
-      (cf:inject-pointer-button compositor :left :pressed)
-      (cf:inject-pointer-motion compositor 0 300)
-      (ok (<= 0.04 (rattoon:region-split-ratio tree) 0.06)
-          "the ratio is clamped at the small end")
-      (cf:inject-pointer-motion compositor 799 300)
-      (ok (<= 0.94 (rattoon:region-split-ratio tree) 0.96)
-          "and at the large end")
-      (cf:inject-pointer-button compositor :left :released)
-      (cf:inject-key compositor "Super_L" :released))))
-
-(deftest a-boundary-drag-finds-the-inner-split
-  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
-    (let* ((tree (split-two-ways compositor))
-           (right (second (rattoon:region-leaves tree)))
-           (inner (rattoon:split-region :region right :direction :column :ratio 1/2)))
-      (declare (ignore tree))
-      (let ((leaves (rattoon:region-leaves inner)))
-        (ok (= 300 (rattoon:region-height (second leaves)))
-            "the right half is divided again, into two 300-pixel halves")
-        (cf:inject-key compositor "Super_L" :pressed)
-        (cf:inject-pointer-motion compositor 600 300)
-        (ok (eq t (cf:inject-pointer-button compositor :left :pressed))
-            "a press where the inner division meets the outer one is taken")
-        (cf:inject-pointer-motion compositor 600 450)
-        (let ((after (rattoon:region-leaves inner)))
-          (ok (= 450 (rattoon:region-height (second after)))
-              "the inner boundary moved, not the outer one")
-          (ok (= 400 (rattoon:region-width (first after)))
-              "and the outer division is where it was"))
-        (cf:inject-pointer-button compositor :left :released)
-        (cf:inject-key compositor "Super_L" :released)))))
-
-(deftest a-press-without-the-modifier-is-the-client-s
-  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
-    (let ((tree (split-two-ways compositor)))
-      (cf:inject-pointer-motion compositor 400 300)
-      (cf:inject-pointer-button compositor :left :pressed)
-      (ok (null (cf:compositor-grab compositor))
-          "no modifier, no drag")
-      (ok (= 400 (rattoon:region-width (first (rattoon:region-leaves tree))))
-          "and the boundary did not move")
-      (cf:inject-pointer-button compositor :left :released))))
-
-(deftest a-press-away-from-a-boundary-is-not-a-drag
-  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
-    (let ((tree (split-two-ways compositor)))
-      (cf:inject-key compositor "Super_L" :pressed)
-      (cf:inject-pointer-motion compositor 200 300)
-      (cf:inject-pointer-button compositor :left :pressed)
-      (ok (null (cf:compositor-grab compositor))
-          "the modifier alone does not start a drag")
-      (cf:inject-pointer-button compositor :left :released)
-      (ok (= 400 (rattoon:region-width (first (rattoon:region-leaves tree))))
-          "the division is untouched")
-      (cf:inject-key compositor "Super_L" :released))))
-
-(deftest end-grab-cancels-a-drag
-  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
-    (let ((tree (split-two-ways compositor)))
-      (cf:inject-key compositor "Super_L" :pressed)
-      (cf:inject-pointer-motion compositor 400 300)
-      (cf:inject-pointer-button compositor :left :pressed)
-      (cf:inject-pointer-motion compositor 450 300)
-      (ok (= 450 (rattoon:region-width (first (rattoon:region-leaves tree))))
-          "the drag had moved the boundary")
-      (ok (rattoon:end-grab compositor) "the command ends it")
-      (ok (null (cf:compositor-grab compositor)))
-      (ok (= 450 (rattoon:region-width (first (rattoon:region-leaves tree))))
-          "and the boundary keeps the place it reached")
-      (cf:inject-pointer-button compositor :left :released)
-      (cf:inject-key compositor "Super_L" :released))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Dragging a frame split, where the policy says a line exists
@@ -2507,25 +2338,24 @@ the group and the frame of each column."
   (and (rattoon:current-workspace compositor)
        (rattoon:workspace-name (rattoon:current-workspace compositor))))
 
-(deftest a-rule-sends-a-window-to-the-region-and-group-it-names
-  (with-rattoon (compositor :width 800 :height 600)
+(deftest a-rule-sends-a-window-to-the-workspace-it-names
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
     (apply-rule-config compositor
-                       "(define-region \"left\" :groups '(\"main\"))
-(define-region \"right\" :groups '(\"chat\"))
-(define-split :row 1/2 \"left\" \"right\")
-(add-window-rule :app-id \"chatty\" :region \"right\" :workspace \"chat\")")
-    (let ((left (first (rattoon:screens compositor)))
-          (right (second (rattoon:screens compositor))))
-      (ok (eq left (rattoon:current-region compositor))
-          "the left region has the keyboard before the launch")
+                       "(define-workspace \"chat\" :home-output \"output-1\")
+(add-window-rule :app-id \"chatty\" :workspace \"chat\")")
+    (let ((output (rattoon:focused-output compositor)))
+      (ok (eq (rattoon:output-workspace output "1")
+              (rattoon:output-selection output))
+          "workspace 1 has the keyboard before the launch")
       (multiple-value-bind (surface) (fake-window compositor :app-id "chatty")
-        (ok (eq right (rattoon:current-region compositor))
-            "the rule moved the window to the region it names")
+        (ok (eq (rattoon:output-workspace output "chat")
+                (rattoon:output-selection output))
+            "the rule moved the window to the workspace it names")
         (ok (equal (list surface)
-                   (rattoon:workspace-windows (rattoon:region-group right "chat")))
-            "and into that region's named group")
-        (ok (null (rattoon:workspace-windows (rattoon:region-group left "main")))
-            "while the region that had the focus stayed empty")))))
+                   (rattoon:workspace-windows (rattoon:output-workspace output "chat")))
+            "and into that named workspace")
+        (ok (null (rattoon:workspace-windows (rattoon:output-workspace output "1")))
+            "while the workspace that had the focus stayed empty")))))
 
 (deftest a-rule-names-the-group-a-window-joins
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
@@ -2747,11 +2577,11 @@ the group and the frame of each column."
           (pending-window compositor :app-id "child")
         (setf (srv:xdg-toplevel-parent child-toplevel) parent-toplevel)
         (srv:initial-toplevel-size shell child)
-        (multiple-value-bind (group region frame)
+        (multiple-value-bind (group frame)
             (rattoon::window-context child compositor)
-          (declare (ignore region frame))
+          (declare (ignore frame))
           (ok (string= "2" (rattoon:workspace-name group))
-              "a child attaches to its parent's group instead of the rule's workspace"))))))
+              "a child attaches to its parent's workspace instead of the rule's workspace"))))))
 
 (deftest window-rule-placement-opens-maximized-fullscreen-and-unfocused
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
@@ -3416,9 +3246,9 @@ the group and the frame of each column."
         (ok (string= "3" (rattoon:workspace-name
                           (rattoon::window-context child compositor)))
             "the child starts where its own placement rule sends it")
-        (let ((region (rattoon:current-region compositor))
+        (let ((region (rattoon:focused-output compositor))
               (four (rattoon:workspace-named "4" compositor)))
-          (rattoon:assign-client :client parent :region region :group four
+          (rattoon:assign-client :client parent :workspace four
                                  :focus nil :compositor compositor)
           (ok (string= "4" (rattoon:workspace-name
                             (rattoon::window-context child compositor)))
@@ -3491,13 +3321,13 @@ the group and the frame of each column."
         (ok (member surface (rattoon:workspace-windows group) :test #'eq)
             "and the window is arranged by it")))))
 
-(deftest a-rule-that-names-no-known-region-still-places-the-window
+(deftest a-rule-that-names-no-known-workspace-still-places-the-window
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
     (apply-rule-config compositor
-                       "(add-window-rule :app-id \"lost\" :region \"nowhere\" :workspace \"2\")")
+                       "(add-window-rule :app-id \"lost\" :workspace \"nowhere\")")
     (fake-window compositor :app-id "lost")
-    (ok (string= "2" (current-group-name compositor))
-        "the group part of the rule still applies to the focused region")))
+    (ok (string= "1" (current-group-name compositor))
+        "the window falls back to the workspace that had the focus")))
 
 (deftest applying-a-configuration-replaces-the-rules
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
@@ -3514,13 +3344,13 @@ the group and the frame of each column."
 (deftest a-client-moved-between-frames-keeps-one-slot
   (with-rattoon (compositor :width 800 :height 600)
     (let ((group (rattoon:current-workspace compositor))
-          (region (rattoon:current-region compositor)))
+          (region (rattoon:focused-output compositor)))
       (multiple-value-bind (first) (fake-window compositor)
         (multiple-value-bind (second) (fake-window compositor)
           (let ((first-frame (rattoon:workspace-frame-of group first))
                 (second-frame (rattoon:workspace-frame-of group second)))
             (ok (not (eq first-frame second-frame)) "two windows, two frames")
-            (rattoon:assign-client :client first :region region :group group
+            (rattoon:assign-client :client first :workspace group
                                    :frame second-frame :compositor compositor)
             (ok (eq second-frame (rattoon:workspace-frame-of group first))
                 "the moved window is in the frame it was dropped in")
@@ -3536,13 +3366,13 @@ the group and the frame of each column."
   (with-rattoon (compositor :width 800 :height 600)
     (apply-rule-config compositor "(add-window-rule :app-id \"dialog\" :float t)")
     (let ((group (rattoon:current-workspace compositor))
-          (region (rattoon:current-region compositor)))
+          (region (rattoon:focused-output compositor)))
       (multiple-value-bind (tiled) (fake-window compositor :app-id "editor")
         (multiple-value-bind (dialog) (fake-window compositor :app-id "dialog")
           (let ((floating (first (rattoon:workspace-floating-frames group))))
             (ok (eq dialog (rattoon:frame-shown-client floating))
                 "the floating frame holds the window that floated")
-            (rattoon:assign-client :client tiled :region region :group group
+            (rattoon:assign-client :client tiled :workspace group
                                    :frame floating :compositor compositor)
             (ok (equal (list dialog tiled) (rattoon:frame-stack floating))
                 "a client dropped on it joins as a tab")
@@ -4218,28 +4048,6 @@ with one window wants; a test with a neighbour needs the frame the new window go
           (nth-value 0 (rattoon:cursor-image :ew)))
       "a shape is built once and kept"))
 
-(deftest the-pointer-shows-a-resize-arrow-over-a-boundary
-  (with-rattoon (compositor :width 800 :height 600)
-    (apply-rule-config compositor "(define-region \"left\" :groups '(\"1\"))
-(define-region \"right\" :groups '(\"1\"))
-(define-split :row 1/2 \"left\" \"right\")")
-    (let ((scene (cf:compositor-scene compositor)))
-      (cf:inject-key compositor "Super_L" :pressed)
-      (cf:inject-pointer-motion compositor 400 300)
-      (ok (eq :ew (rattoon:compositor-cursor-shape compositor))
-          "a vertical line is a horizontal arrow")
-      (ok (eq t (scene:scene-cursor-override-p scene))
-          "the compositor's picture wins over a client's, because the gesture is its own")
-      (ok (equalp (nth-value 0 (rattoon:cursor-image :ew))
-                  (scene:bitmap-node-octets (scene:scene-cursor scene)))
-          "and it is the shape the scene is drawing")
-      (cf:inject-key compositor "Super_L" :released)
-      (cf:inject-pointer-motion compositor 401 300)
-      (ok (eq :arrow (rattoon:compositor-cursor-shape compositor))
-          "without the modifier the arrow is back, because the press would be the client's")
-      (ok (null (scene:scene-cursor-override-p scene))
-          "and a client's own cursor is drawn again"))))
-
 (deftest the-pointer-shows-a-shape-for-each-edge-and-corner-of-a-floating-window
   (with-rattoon (compositor :width 800 :height 600)
     (apply-rule-config compositor "(add-window-rule :app-id \"dialog\" :float t)")
@@ -4267,22 +4075,6 @@ with one window wants; a test with a neighbour needs the frame the new window go
     (cf:inject-pointer-motion compositor 301 300)
     (ok (eq :arrow (rattoon:compositor-cursor-shape compositor))
         "over a floating window's edge, without Super, the pointer is the client's")))
-
-(deftest a-drag-keeps-its-arrow-while-the-button-is-down
-  (with-rattoon (compositor :width 800 :height 600)
-    (apply-rule-config compositor "(define-region \"left\" :groups '(\"1\"))
-(define-region \"right\" :groups '(\"1\"))
-(define-split :row 1/2 \"left\" \"right\")")
-    (cf:inject-key compositor "Super_L" :pressed)
-    (cf:inject-pointer-motion compositor 400 300)
-    (cf:inject-pointer-button compositor :left :pressed)
-    (cf:inject-key compositor "Super_L" :released)
-    (cf:inject-pointer-motion compositor 450 300)
-    (ok (eq :ew (rattoon:compositor-cursor-shape compositor))
-        "the grab owns the pointer, so its arrow stays even after the modifier is let go")
-    (cf:inject-pointer-button compositor :left :released)
-    (ok (eq :arrow (rattoon:compositor-cursor-shape compositor))
-        "and the release asks the pointer what it is over now")))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The rendered overview
@@ -4384,18 +4176,15 @@ with one window wants; a test with a neighbour needs the frame the new window go
     (ok (and (= 150 x) (= 150 y)) "it is centred instead")))
 
 (deftest the-overview-draws-a-tile-for-every-group-of-every-region
-  (with-rattoon (compositor :width 800 :height 600)
-    (apply-rule-config compositor "(define-region \"left\" :groups '(\"1\" \"2\"))
-(define-region \"right\" :groups '(\"1\"))
-(define-split :row 1/2 \"left\" \"right\")")
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
     (let ((view (rattoon:overview-show compositor)))
       (ok (= 3 (length (getf (rattoon:overview-view-layout view) :tiles)))
-          "two groups of the left region and one of the right")
+          "one tile for each workspace of the output")
       (let ((labels (overlay-texts compositor)))
-        (ok (member "left/1" labels :test #'string=)
-            "a tile is labelled with its region and group")
-        (ok (member "left/2" labels :test #'string=))
-        (ok (member "right/1" labels :test #'string=)))
+        (ok (member "1" labels :test #'string=)
+            "a tile is labelled with its workspace name")
+        (ok (member "2" labels :test #'string=))
+        (ok (member "3" labels :test #'string=)))
       (ok (plusp (length (overlay-children compositor)))
           "and the overlay is drawing something")
       (rattoon:overview-hide compositor)
@@ -4528,10 +4317,10 @@ with one window wants; a test with a neighbour needs the frame the new window go
   (with-rattoon (compositor :width 800 :height 600)
     (multiple-value-bind (one) (fake-window compositor :title "one")
       (let* ((group (rattoon:current-workspace compositor))
-             (region (rattoon:current-region compositor))
+             (region (rattoon:focused-output compositor))
              (frame (rattoon:workspace-frame-of group one)))
         (multiple-value-bind (two) (fake-window compositor :title "two")
-          (rattoon:assign-client :client two :region region :group group :frame frame
+          (rattoon:assign-client :client two :workspace group :frame frame
                                  :compositor compositor)
           (rattoon:frame-show-client frame one)
           (let* ((view (rattoon:overview-show compositor))
@@ -4737,83 +4526,24 @@ with one window wants; a test with a neighbour needs the frame the new window go
         "hiding it gives the screen back")))
 
 ;;; ---------------------------------------------------------------------------
-;;; Per-output region trees
+;;; Outputs and their workspaces
 ;;;
 ;; A session here has one output, because a headless compositor has one screen; a second
 ;; output is a RATTOON-OUTPUT added to the session's list, which is what a docked machine
-;; adds.  Its regions are model objects with no scene of their own, so these tests read
-;; the model -- which leaf is where, which group a window joined -- and not pixels.
+;; adds.  Its workspaces are model objects with no scene of their own, so these tests read
+;; the model -- which workspace a window joined -- and not pixels.
 
 (defun add-second-output (compositor &key (name "HDMI-A-1") (width 800) (height 600)
                                        (workspace-count 3))
-  "Give COMPOSITOR a second output with the default one-region tree, and return it.
+  "Give COMPOSITOR a second output with WORKSPACE-COUNT workspaces, and return it.
 
 NAME is the output's connector name, WIDTH and HEIGHT its size, and WORKSPACE-COUNT
-the groups its region starts with."
+the workspaces it starts with."
   (let ((output (rattoon:make-rattoon-output :name name :width width :height height
                                              :workspace-count workspace-count)))
     (setf (rattoon:compositor-outputs compositor)
           (append (rattoon:compositor-outputs compositor) (list output)))
     output))
-
-(defun region-leaf-names (output)
-  (mapcar #'rattoon:region-name (rattoon:region-leaves
-                                 (first (rattoon:output-regions output)))))
-
-(deftest a-file-describes-each-output-on-its-own
-  (with-rattoon (compositor :width 800 :height 600)
-    (let ((second (add-second-output compositor)))
-      (apply-rule-config
-       compositor
-       "(configure-output \"output-1\")(define-region \"main\" :groups '(\"1\" \"2\") :output \"output-1\")(define-region \"aux\" :groups '(\"1\") :output \"output-1\")(define-split :row 0.5 \"main\" \"aux\" :output \"output-1\")
-(configure-output \"HDMI-A-1\")(define-region \"main\" :groups '(\"1\" \"2\" \"3\") :layout :scrolling :output \"HDMI-A-1\")")
-      (let ((first (first (rattoon:compositor-outputs compositor))))
-        (ok (equal '("main" "aux") (region-leaf-names first))
-            "the first output has the split its block describes")
-        (ok (equal '("main") (region-leaf-names second))
-            "the second has the one region its block describes")
-        (ok (typep (rattoon:workspace-effective-layout
-                    (rattoon:region-selection
-                     (first (rattoon:region-leaves
-                             (first (rattoon:output-regions second))))))
-                   'rattoon:scrolling)
-            "with the layout its block names")
-        (ok (= 3 (length (rattoon:region-groups
-                          (first (rattoon:region-leaves
-                                  (first (rattoon:output-regions second)))))))
-            "and the groups it names")))))
-
-(deftest an-output-the-file-does-not-name-keeps-the-tree-it-had
-  (with-rattoon (compositor :width 800 :height 600)
-    (let ((second (add-second-output compositor :workspace-count 4)))
-      ;; The first file splits both outputs, so the second one has a tree to lose.
-      (apply-rule-config
-       compositor
-       "(configure-output \"output-1\")(define-region \"main\" :groups '(\"1\") :output \"output-1\")(define-region \"aux\" :groups '(\"1\") :output \"output-1\")(define-split :row 0.5 \"main\" \"aux\" :output \"output-1\")
-(configure-output \"HDMI-A-1\")(define-region \"main\" :groups '(\"1\" \"2\" \"3\" \"4\") :output \"HDMI-A-1\")(define-region \"aux\" :groups '(\"1\") :output \"HDMI-A-1\")(define-split :column 0.5 \"main\" \"aux\" :output \"HDMI-A-1\")")
-      (ok (equal '("main" "aux") (region-leaf-names second))
-          "the second output starts split in two")
-      (apply-rule-config
-       compositor
-       "(configure-output \"output-1\")(define-region \"main\" :groups '(\"1\") :output \"output-1\")(define-region \"aux\" :groups '(\"1\") :output \"output-1\")(define-split :column 0.25 \"main\" \"aux\" :output \"output-1\")")
-      (ok (equal '("main" "aux") (region-leaf-names second))
-          "a file that does not name it leaves the tree it had")
-      (ok (= 4 (length (rattoon:region-groups
-                        (first (rattoon:region-leaves
-                                (first (rattoon:output-regions second)))))))
-          "with the groups it already had"))))
-
-(deftest a-file-with-no-output-section-describes-every-output
-  (with-rattoon (compositor :width 800 :height 600)
-    (let ((second (add-second-output compositor)))
-      (apply-rule-config compositor "(define-region \"left\" :groups '(\"1\"))
-(define-region \"right\" :groups '(\"1\"))
-(define-split :row 0.5 \"left\" \"right\")")
-      (ok (equal '("left" "right")
-                 (region-leaf-names (first (rattoon:compositor-outputs compositor))))
-          "the one tree divides the first output")
-      (ok (equal '("left" "right") (region-leaf-names second))
-          "and the second, as it always did"))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; A second screen: where it goes, and what happens to its windows
@@ -4840,108 +4570,81 @@ the groups its region starts with."
                   (cf:layer-usable-area compositor
                                         :output (rattoon:output-framework second))))
           "its usable area moved with it")
-      (ok (= 400 (rattoon:region-x (rattoon:output-primary-region second)))
+      (ok (= 400 (layout-x second))
           "and its region tree is where its pixels are"))))
 
 (deftest removing-an-output-files-its-windows-onto-the-first
   (with-rattoon (compositor :width 400 :height 300)
     (let* ((second (rattoon:add-output :compositor compositor :name "SECOND-1"
-                                       :width 320 :height 240 :workspace-count 3))
-           (region (rattoon:output-primary-region second)))
+                                       :width 320 :height 240 :workspace-count 3)))
       (multiple-value-bind (surface node toplevel) (fake-window compositor)
         (declare (ignore node toplevel))
-        (rattoon:assign-client :client surface :region region
-                               :group (rattoon:region-group region "2")
+        (rattoon:assign-client :client surface
+                               :workspace (rattoon:output-workspace second "2")
                                :compositor compositor)
         (ok (= 1 (length (rattoon:workspace-windows
-                          (rattoon:region-group region "2"))))
-            "the window is on the second screen's group 2")
+                          (rattoon:output-workspace second "2"))))
+            "the window is on the second screen's workspace 2")
         (rattoon:remove-output second compositor)
         (let ((slots (rattoon:client-slots surface compositor))
-              (primary (rattoon:output-primary-region
-                        (first (rattoon:compositor-outputs compositor)))))
+              (remaining (rattoon:output-workspace
+                          (first (rattoon:compositor-outputs compositor)) "2")))
           (ok (= 1 (length slots))
               "it has exactly one membership left")
-          (ok (eq primary (first (first slots)))
+          (ok (eq remaining (first (first slots)))
               "and that membership is on the screen that is left")
-          (ok (string= "2" (rattoon:workspace-name (second (first slots))))
-              "in the group of the same name"))))))
+          (ok (string= "2" (rattoon:workspace-name (first (first slots))))
+              "in the workspace of the same name"))))))
 
-(deftest relocating-recorded-clients-uses-the-named-region-and-group-fallbacks
+(deftest relocating-recorded-clients-uses-workspace-name-and-selection-fallbacks
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
-    (let* ((output (rattoon:focused-output compositor))
-           (region (rattoon:output-primary-region output)))
+    (let ((output (rattoon:focused-output compositor)))
       (multiple-value-bind (first-window) (fake-window compositor)
         (multiple-value-bind (second-window) (fake-window compositor)
           (ok (= 2 (rattoon::relocate-clients
                     compositor
-                    (list (list first-window "missing" "2")
-                          (list second-window "missing" "missing"))
+                    (list (list first-window "2")
+                          (list second-window "missing"))
                     output))
               "both recorded clients moved")
           (ok (member first-window
-                      (rattoon:workspace-windows (rattoon:region-group region "2")))
-              "a recorded group name finds its group")
+                      (rattoon:workspace-windows (rattoon:output-workspace output "2")))
+              "a recorded workspace name finds its workspace")
           (ok (member second-window
-                      (rattoon:workspace-windows (rattoon:region-group region "2")))
-              "a missing region uses the primary and a missing group its selection")
-          (ok (and (eq region (first (first (rattoon:client-slots first-window compositor))))
-                   (eq region (first (first (rattoon:client-slots second-window compositor)))))
-              "both clients stayed on the target region"))
-        (multiple-value-bind (third-window) (fake-window compositor)
-          (ok (= 1 (rattoon::relocate-clients
-                    compositor
-                    (list (list third-window "missing" "3"))
-                    (first (rattoon:output-regions output))))
-              "a region tree is a target as well")
-          (ok (member third-window
-                      (rattoon:workspace-windows (rattoon:region-group region "3")))
-              "and its recorded group name still resolves"))))))
+                      (rattoon:workspace-windows (rattoon:output-selection output)))
+              "a missing workspace name falls back to the selected workspace")
+          (ok (and (eq output (rattoon:workspace-output
+                               (first (first (rattoon:client-slots first-window compositor)))))
+                   (eq output (rattoon:workspace-output
+                               (first (first (rattoon:client-slots second-window compositor))))))
+              "both clients stayed on the target output"))))))
 
 (deftest removing-the-first-output-files-its-windows-onto-the-next
   (with-rattoon (compositor :width 400 :height 300)
-    (let* ((first-output (first (rattoon:compositor-outputs compositor)))
-           (region (rattoon:output-primary-region first-output)))
+    (let* ((first-output (first (rattoon:compositor-outputs compositor))))
       (rattoon:add-output :compositor compositor :name "SECOND-1"
                           :width 320 :height 240 :workspace-count 3)
       (multiple-value-bind (surface) (fake-window compositor)
-        (rattoon:assign-client :client surface :region region
-                               :group (rattoon:region-group region "2")
+        (rattoon:assign-client :client surface
+                               :workspace (rattoon:output-workspace first-output "2")
                                :compositor compositor)
         (rattoon:remove-output first-output compositor)
         (let ((slots (rattoon:client-slots surface compositor))
-              (remaining (rattoon:output-primary-region
-                          (first (rattoon:compositor-outputs compositor)))))
+              (remaining (rattoon:output-workspace
+                          (first (rattoon:compositor-outputs compositor)) "2")))
           (ok (= 1 (length slots)) "the window keeps one membership")
           (ok (eq remaining (first (first slots)))
               "it is filed onto the output that remains")
-          (ok (string= "2" (rattoon:workspace-name (second (first slots))))
-              "in the group of the same name"))))))
-
-(deftest replacing-an-output-tree-removes-the-old-frames-chrome
-  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
-    (multiple-value-bind (surface) (fake-window compositor)
-      (let ((old-frame (rattoon:window-frame surface compositor)))
-        (ok (not (null (rattoon::frame-decoration-nodes old-frame)))
-            "the old frame has chrome before the tree is replaced")
-        (apply-rule-config
-         compositor
-         "(define-region \"left\" :groups '(\"1\" \"2\"))
-(define-region \"right\" :groups '(\"1\"))
-(define-split :row 1/2 \"left\" \"right\")")
-        (ok (null (rattoon::frame-decoration-nodes old-frame))
-            "the discarded tree's frame nodes are taken out of the scene")
-        (ok (not (eq old-frame (rattoon:window-frame surface compositor)))
-            "and the window lives in a frame of the new tree")))))
+          (ok (string= "2" (rattoon:workspace-name (first (first slots))))
+              "in the workspace of the same name"))))))
 
 (deftest removing-an-output-removes-the-discarded-chromes-nodes
   (with-rattoon (compositor :width 400 :height 300)
     (let* ((second (rattoon:add-output :compositor compositor :name "SECOND-1"
                                        :width 320 :height 240 :workspace-count 2))
-           (region (rattoon:output-primary-region second)))
+           (region second))
       (multiple-value-bind (surface) (fake-window compositor)
-        (rattoon:assign-client :client surface :region region
-                               :group (rattoon:region-selection region)
+        (rattoon:assign-client :client surface :workspace (rattoon:output-selection region)
                                :compositor compositor)
         (let ((frame (rattoon:window-frame surface compositor)))
           (ok (not (null (rattoon::frame-decoration-nodes frame)))
@@ -4953,41 +4656,37 @@ the groups its region starts with."
 (deftest a-vanished-output-gives-its-windows-back-when-it-returns
   (with-rattoon (compositor :width 400 :height 300)
     (let* ((second (rattoon:add-output :compositor compositor :name "HDMI-A-1"
-                                       :width 320 :height 240 :workspace-count 3))
-           (region (rattoon:output-primary-region second)))
+                                       :width 320 :height 240 :workspace-count 3)))
       (multiple-value-bind (surface node toplevel) (fake-window compositor)
         (declare (ignore node toplevel))
-        (rattoon:assign-client :client surface :region region
-                               :group (rattoon:region-group region "2")
+        (rattoon:assign-client :client surface
+                               :workspace (rattoon:output-workspace second "2")
                                :compositor compositor)
         (rattoon:remove-output second compositor)
         (ok (string= "2" (rattoon:workspace-name
-                           (second (first (rattoon:client-slots surface compositor)))))
-            "a vanished output files its window into the same-named group of the first")
+                           (first (first (rattoon:client-slots surface compositor)))))
+            "a vanished output files its window into the same-named workspace of the first")
         (let ((returned (rattoon:add-output :compositor compositor :name "HDMI-A-1"
                                             :width 320 :height 240
                                             :workspace-count 3)))
-          (destructuring-bind (leaf group frame)
+          (destructuring-bind (workspace frame)
               (first (rattoon:client-slots surface compositor))
             (declare (ignore frame))
-            (ok (eq leaf (rattoon:output-primary-region returned))
-                "the window is back in the returning output's region")
-            (ok (string= "2" (rattoon:workspace-name group))
-                "and in the group it was in")))))))
+            (ok (eq returned (rattoon:workspace-output workspace))
+                "the window is back in the returning output")
+            (ok (string= "2" (rattoon:workspace-name workspace))
+                "and in the workspace it was in")))))))
 
-(deftest a-returning-output-shows-the-group-it-was-showing
+(deftest a-returning-output-shows-the-workspace-it-was-showing
   (with-rattoon (compositor :width 400 :height 300)
     (let ((second (rattoon:add-output :compositor compositor :name "HDMI-A-1"
                                       :width 320 :height 240 :workspace-count 3)))
-      (rattoon:switch-workspace "3"
-                                :region (rattoon:output-primary-region second)
-                                :compositor compositor)
+      (rattoon:switch-workspace "3" :output second :compositor compositor)
       (rattoon:remove-output second compositor)
-      (let* ((returned (rattoon:add-output :compositor compositor :name "HDMI-A-1"
-                                           :width 320 :height 240 :workspace-count 3))
-             (region (rattoon:output-primary-region returned)))
-        (ok (string= "3" (rattoon:workspace-name (rattoon:region-selection region)))
-            "the output shows the group it was showing when it went away")))))
+      (let ((returned (rattoon:add-output :compositor compositor :name "HDMI-A-1"
+                                          :width 320 :height 240 :workspace-count 3)))
+        (ok (string= "3" (rattoon:workspace-name (rattoon:output-selection returned)))
+            "the output shows the workspace it was showing when it went away")))))
 
 (deftest a-connector-becomes-a-screen-of-its-own
   (with-rattoon (compositor :width 400 :height 300)
@@ -5022,17 +4721,16 @@ the groups its region starts with."
             "the compositor's seam was not overwritten by the second screen")
         (multiple-value-bind (surface node toplevel) (fake-window compositor)
           (declare (ignore node toplevel))
-          (let ((region (rattoon:output-primary-region output)))
-            (rattoon:assign-client :client surface :region region
-                                   :group (rattoon:region-selection region)
-                                   :compositor compositor))
+          (rattoon:assign-client :client surface
+                                 :workspace (rattoon:output-selection output)
+                                 :compositor compositor)
           (rattoon:remove-vt-screen rattoon:*session* screen)
           (ok (= 1 (length (rattoon:compositor-outputs compositor)))
               "the screen is gone from the model")
           (ok (= 1 (length (rattoon:session-screens rattoon:*session*)))
               "and from the session")
-          (ok (eq (rattoon:output-primary-region
-                   (first (rattoon:compositor-outputs compositor)))
+          (ok (eq (rattoon:output-workspace
+                   (first (rattoon:compositor-outputs compositor)) "1")
                   (first (first (rattoon:client-slots surface compositor))))
               "its window came with it, filed onto the first screen"))))))
 
@@ -5190,7 +4888,7 @@ the groups its region starts with."
       (ok (= 480 (rattoon:output-height output)))
       (ok (= 640 (cf:output-width (rattoon:output-framework output)))
           "the framework output is the same size")
-      (ok (= 640 (rattoon:region-width (rattoon:output-primary-region output)))
+      (ok (= 640 (layout-width output))
           "and the region tree fits the new screen"))))
 
 (deftest set-output-geometry-writes-the-owner-and-fits-the-screen
@@ -5210,11 +4908,11 @@ the groups its region starts with."
                (= 640 (cf:output-width (rattoon:output-framework output)))
                (= 480 (cf:output-height (rattoon:output-framework output))))
           "and the framework output is the owner that changed")
-      (let ((region (rattoon:output-primary-region output)))
-        (ok (and (= 10 (rattoon:region-x region))
-                 (= 20 (rattoon:region-y region))
-                 (= 640 (rattoon:region-width region))
-                 (= 480 (rattoon:region-height region)))
+      (let ((region output))
+        (ok (and (= 10 (layout-x region))
+                 (= 20 (layout-y region))
+                 (= 640 (layout-width region))
+                 (= 480 (layout-height region)))
             "the region tree follows without a copy pass"))
       (ok (eq output (rattoon:set-output-geometry output :scale 2))
           "a scale alone is accepted")
@@ -5239,10 +4937,10 @@ the groups its region starts with."
                (= 640 (rattoon:output-width output))
                (= 480 (rattoon:output-height output)))
           "the model accessors read the fallback slots")
-      (let ((region (rattoon:output-primary-region output)))
-        (ok (and (= 400 (rattoon:region-x region))
-                 (= 640 (rattoon:region-width region))
-                 (= 480 (rattoon:region-height region)))
+      (let ((region output))
+        (ok (and (= 400 (layout-x region))
+                 (= 640 (layout-width region))
+                 (= 480 (layout-height region)))
             "and its region tree is fitted without a framework callback")))))
 
 (deftest a-vt-mode-the-connector-refuses-leaves-the-size-and-keeps-its-scale
@@ -5357,10 +5055,10 @@ the groups its region starts with."
             "the window goes fullscreen on output-1")
         (ok (cf:output-adaptive-sync-p output)
             ":fullscreen turns adaptive sync on for a shown fullscreen window")
-        (rattoon:switch-workspace 1 :compositor compositor)
+        (rattoon:switch-workspace 2 :compositor compositor)
         (ok (not (cf:output-adaptive-sync-p output))
-            "leaving the fullscreen group turns it off")
-        (rattoon:switch-workspace 0 :compositor compositor)
+            "leaving the fullscreen workspace turns it off")
+        (rattoon:switch-workspace 1 :compositor compositor)
         (ok (cf:output-adaptive-sync-p output)
             "coming back turns it on again")
         (srv:unset-toplevel-fullscreen toplevel)
@@ -5374,7 +5072,7 @@ the groups its region starts with."
         (srv:toplevel-fullscreen-requested surface toplevel nil)
         (ok (cf:output-adaptive-sync-p output)
             ":fullscreen-any turns adaptive sync on with a fullscreen window")
-        (rattoon:switch-workspace 1 :compositor compositor)
+        (rattoon:switch-workspace 2 :compositor compositor)
         (ok (cf:output-adaptive-sync-p output)
             ":fullscreen-any keeps it on after switching away")
         (srv:unset-toplevel-fullscreen toplevel)
@@ -5658,8 +5356,8 @@ the groups its region starts with."
       (ok (and (= 430 (cf:output-x (rattoon:output-framework second)))
                (= 20 (cf:output-y (rattoon:output-framework second))))
           "the framework output is the owner that moved")
-      (ok (and (= 430 (rattoon:region-x (rattoon:output-primary-region second)))
-               (= 20 (rattoon:region-y (rattoon:output-primary-region second))))
+      (ok (and (= 430 (layout-x second))
+               (= 20 (layout-y second)))
           "and its region tree followed")
       (rattoon:relayout-outputs compositor)
       (ok (= 430 (rattoon:output-x second))
@@ -6014,10 +5712,10 @@ Returns the node."
 (deftest a-layout-that-names-its-gaps-keeps-them
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
     (apply-rule-config compositor "(set-gaps :width 8 :margin 12)
-(define-region \"main\" :groups '(\"1\") :layout :master :gaps 2 :margin 0)")
+(define-workspace \"1\" :home-output \"output-1\" :layout :master :gaps 2 :margin 0)")
     (let ((layout (rattoon:workspace-layout (rattoon:workspace-named "1" compositor))))
       (ok (= 2 (rattoon:layout-gap layout))
-          "a region that says two means two, not the session's eight")
+          "a workspace that says two means two, not the session's eight")
       (ok (= 0 (rattoon:layout-margin layout))
           "and a zero it wrote is a statement, not silence"))))
 
@@ -6270,13 +5968,14 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
         (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t))))))
 
 (deftest a-cursor-section-reaches-the-scene
-  (with-rattoon (compositor :width 800 :height 600)
-    (let ((scene (cf:compositor-scene compositor))
-          (split-again "(define-region \"left\" :groups '(\"1\"))
-(define-region \"right\" :groups '(\"1\"))
-(define-split :row 1/2 \"left\" \"right\")"))
-      (apply-rule-config compositor split-again)
-      (apply-rule-config compositor (format nil "(set-cursor :size 32)~%~A" split-again))
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (let ((scene (cf:compositor-scene compositor)))
+      (apply-rule-config compositor
+                         "(set-default-layout :master :master-ratio 1/2)
+                           (set-cursor :size 32)")
+      (fake-window compositor)
+      (fake-window compositor)
+      (rattoon:apply-layout compositor)
       (cf:inject-key compositor "Super_L" :pressed)
       (cf:inject-pointer-motion compositor 400 300)
       (ok (eq :ew (rattoon:compositor-cursor-shape compositor))
@@ -6285,96 +5984,51 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
           "and the scene's cursor is the size the file asked for")
       (cf:inject-key compositor "Super_L" :released))))
 
-(deftest a-plugged-in-output-gets-the-tree-the-file-describes-for-it
-  (with-rattoon (compositor :width 800 :height 600)
-    (let ((config (apply-rule-config
-                   compositor
-                   "(configure-output \"output-1\")(define-region \"main\" :groups '(\"1\" \"2\") :output \"output-1\")
-(configure-output \"DP-1\")(define-region \"main\" :groups '(\"a\" \"b\" \"c\") :layout :dwindle :output \"DP-1\")")))
-      (let ((first (first (rattoon:compositor-outputs compositor)))
-            (output (rattoon:add-output :compositor compositor :name "DP-1"
-                                        :width 640 :height 480 :workspace-count 1)))
-        (rattoon:install-output-region-tree compositor output)
-        (ok (equal '("main") (region-leaf-names output))
-            "the new screen has the tree its block describes")
-        (ok (equal '("a" "b" "c")
-                   (map 'list #'rattoon:workspace-name
-                        (rattoon:region-groups
-                         (rattoon:output-primary-region output))))
-            "with the groups it names")
-        (ok (equal '("1" "2")
-                   (map 'list #'rattoon:workspace-name
-                        (rattoon:region-groups
-                         (rattoon:output-primary-region first))))
-            "and the first screen's tree is untouched")))))
-
 (deftest a-rule-sends-a-window-to-the-output-it-names
   (with-rattoon (compositor :width 800 :height 600)
     (let ((second (add-second-output compositor)))
       (apply-rule-config
        compositor
-       "(configure-output \"output-1\")(define-region \"main\" :groups '(\"1\") :output \"output-1\")
-(configure-output \"HDMI-A-1\")(define-region \"main\" :groups '(\"1\") :output \"HDMI-A-1\")
+       "(configure-output \"output-1\")
+(configure-output \"HDMI-A-1\")
 (add-window-rule :app-id \"video\" :output \"HDMI-A-1\")")
       (multiple-value-bind (window) (fake-window compositor :app-id "video")
-        (let ((hdmi-main (first (rattoon:region-leaves
-                                 (first (rattoon:output-regions second))))))
-          (ok (rattoon:workspace-frame-of (rattoon:region-selection hdmi-main) window)
-              "the window joined a group of the output the rule names")
-          (ok (eq second (rattoon:region-output hdmi-main))
-              "which is the output's own region"))))))
+        (ok (rattoon:workspace-frame-of (rattoon:output-selection second) window)
+            "the window joined a workspace of the output the rule names")
+        (ok (eq second (rattoon:workspace-output
+                        (rattoon:output-selection second)))
+            "which is the output's own workspace")))))
 
-(deftest a-rule-names-a-region-on-the-output-it-names
+(deftest a-binding-switches-a-workspace-on-the-output-it-names
   (with-rattoon (compositor :width 800 :height 600)
     (let ((second (add-second-output compositor)))
       (apply-rule-config
        compositor
-       "(configure-output \"output-1\")(define-region \"left\" :groups '(\"1\") :output \"output-1\")(define-region \"right\" :groups '(\"1\") :output \"output-1\")(define-split :row 0.5 \"left\" \"right\" :output \"output-1\")
-(configure-output \"HDMI-A-1\")(define-region \"left\" :groups '(\"1\") :output \"HDMI-A-1\")(define-region \"right\" :groups '(\"1\") :output \"HDMI-A-1\")(define-split :row 0.5 \"left\" \"right\" :output \"HDMI-A-1\")
-(add-window-rule :app-id \"video\" :output \"HDMI-A-1\" :region \"right\")")
-      (multiple-value-bind (window) (fake-window compositor :app-id "video")
-        (let ((hdmi-right (find "right" (rattoon:region-leaves
-                                         (first (rattoon:output-regions second)))
-                                :key #'rattoon:region-name :test #'string=)))
-          (ok (rattoon:workspace-frame-of (rattoon:region-selection hdmi-right) window)
-              "the region name is looked up on the named output")
-          (ok (= 1 (length (rattoon:region-clients hdmi-right)))
-              "and only there"))))))
-
-(deftest a-binding-switches-a-group-on-the-output-it-names
-  (with-rattoon (compositor :width 800 :height 600)
-    (let ((second (add-second-output compositor)))
-      (apply-rule-config
-       compositor
-       "(configure-output \"output-1\")(define-region \"main\" :groups '(\"1\" \"2\") :output \"output-1\")
-(configure-output \"HDMI-A-1\")(define-region \"main\" :groups '(\"1\" \"2\") :output \"HDMI-A-1\")
-(define-key \"Super+F1\" (switch-workspace \"2\" :region \"main\" :output \"HDMI-A-1\"))
+       "(configure-output \"output-1\")
+(configure-output \"HDMI-A-1\")
+(define-key \"Super+F1\" (switch-workspace \"2\" :output \"HDMI-A-1\"))
 (define-key \"Super+F2\" (switch-workspace \"2\" :output \"output-1\"))")
-      (let* ((first-main
-               (first (rattoon:region-leaves
-                       (first (rattoon:output-regions
-                               (first (rattoon:compositor-outputs compositor)))))))
-             (hdmi-main (first (rattoon:region-leaves
-                                (first (rattoon:output-regions second))))))
-        (flet ((shown (region)
-                 (rattoon:workspace-name (rattoon:region-selection region))))
-          (ok (string= "1" (shown first-main)) "both screens start on group 1")
-          (ok (string= "1" (shown hdmi-main)))
+      (let ((first (first (rattoon:compositor-outputs compositor)))
+            (hdmi second))
+        (flet ((shown (output)
+                 (rattoon:workspace-name (rattoon:output-selection output))))
+          (ok (string= "1" (shown first)) "both screens start on workspace 1")
+          (ok (string= "1" (shown hdmi)))
           (cf:inject-key compositor "Super_L" :pressed)
           (ok (eq t (cf:inject-key compositor "F1" :pressed))
               "the binding consumed the key")
           (cf:inject-key compositor "F1" :released)
           (cf:inject-key compositor "Super_L" :released)
-          (ok (string= "2" (shown hdmi-main))
-              "the region name is looked up on the output the binding names")
-          (ok (string= "1" (shown first-main))
+          (ok (string= "2" (shown hdmi))
+              "the output name is looked up for the binding")
+          (ok (string= "1" (shown first))
               "and the first screen is left alone")
           (cf:inject-key compositor "Super_L" :pressed)
           (cf:inject-key compositor "F2" :pressed)
           (cf:inject-key compositor "F2" :released)
           (cf:inject-key compositor "Super_L" :released)
-          (ok (string= "2" (shown first-main))
-              "an output with no region name means its primary region"))))))
+          (ok (string= "2" (shown first))
+              "an output with no workspace name switches its selected workspace"))))))
 
 (deftest a-rule-that-names-an-output-nobody-has-goes-where-it-would-have
   (with-rattoon (compositor :width 800 :height 600)
@@ -6778,13 +6432,13 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
     (apply-rule-config compositor
                        "(set-decoration :border-width 0 :bar :always :bar-height 20
   :tab-max-width 100 :tab-gap 4)")
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor)))
       (labels ((make-floating-frame ()
                  (let* ((first (fake-window compositor :title "alpha"))
                         (frame (rattoon::workspace-float-window group first))
                         (second (fake-window compositor :title "beta")))
-                   (rattoon:assign-client :client second :region region :group group
+                   (rattoon:assign-client :client second :workspace group
                                           :frame frame :focus nil :compositor compositor)
                    frame)))
         (let ((frame1 (make-floating-frame))
@@ -7065,8 +6719,8 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
     ;; the origin, and the rectangle has to be written after that, not before (D217).
     ;; Split the empty group first so these are real slots rather than its lone
     ;; placeholder, which draws no chrome (D310).
-    (rattoon:workspace-split-frame (rattoon:region-group
-                                    (rattoon:current-region compositor) "2")
+    (rattoon:workspace-split-frame (rattoon:output-workspace
+                                    (rattoon:focused-output compositor) "2")
                                    :direction :row)
     (rattoon:switch-workspace "2" :compositor compositor)
     (cf:inject-pointer-motion compositor 350 250)
@@ -7563,12 +7217,12 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
     (apply-rule-config compositor
                        "(set-decoration :border-width 0 :bar :always :bar-height 20
   :tab-max-width 120 :tab-gap 4 :title-format \"{index}.{title}/{app_id}\")")
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor))
            (first (fake-window compositor :app-id "nameless"))
            (second (fake-window compositor :app-id "namedapp" :title "named"))
            (frame (rattoon:workspace-frame-of group first)))
-      (rattoon:assign-client :client second :region region :group group
+      (rattoon:assign-client :client second :workspace group
                              :frame frame :focus nil :compositor compositor)
       (rattoon:apply-layout compositor)
       (let ((labels (tab-titles frame)))
@@ -7605,8 +7259,7 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
             "the client starts at the border's top edge, not below a bar")
         (multiple-value-bind (second) (fake-window compositor :title "second")
           (rattoon:assign-client :client second
-                                 :region (rattoon:current-region compositor)
-                                 :group group :frame frame :focus t
+                                 :workspace group :frame frame :focus t
                                  :compositor compositor)
           (rattoon:apply-layout compositor)
           (ok (= 2 (length (rattoon:frame-tab-layout
@@ -7623,14 +7276,14 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
     (apply-rule-config compositor
                        "(set-decoration :border-width 2 :bar :always :bar-height 20
   :tab-max-width 100 :tab-gap 4 :visible nil)")
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor))
            (first (fake-window compositor :title "alpha"))
            (second (fake-window compositor :title "beta"))
            (frame (rattoon:workspace-frame-of group first))
            (before second))
       (declare (ignore first))
-      (rattoon:assign-client :client second :region region :group group
+      (rattoon:assign-client :client second :workspace group
                              :frame frame :focus t :compositor compositor)
       (rattoon:apply-layout compositor)
       (ok (equal '(2 2) (node-position (rattoon:frame-shown-client frame)))
@@ -7650,13 +7303,13 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
                        "(set-decoration :border-width 0 :bar :always :bar-height 20
   :tab-max-width 100 :tab-gap 4 :title-format \"{index}\"
   :max-tabs 2 :overflow :scroll)")
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor))
            (first (fake-window compositor :title "one"))
            (frame (rattoon:workspace-frame-of group first)))
       (dolist (title '("two" "three" "four"))
         (let ((window (fake-window compositor :title title)))
-          (rattoon:assign-client :client window :region region :group group
+          (rattoon:assign-client :client window :workspace group
                                  :frame frame :focus t :compositor compositor)))
       (rattoon:apply-layout compositor)
       (let* ((decoration (rattoon:frame-drawing-decoration frame))
@@ -7710,13 +7363,13 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
                        "(set-decoration :border-width 0 :bar :always :bar-height 20
   :tab-max-width 100 :tab-gap 4 :title-format \"{index}\"
   :max-tabs 2 :overflow :shrink)")
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor))
            (first (fake-window compositor :title "one"))
            (frame (rattoon:workspace-frame-of group first)))
       (dolist (title '("two" "three"))
         (let ((window (fake-window compositor :title title)))
-          (rattoon:assign-client :client window :region region :group group
+          (rattoon:assign-client :client window :workspace group
                                  :frame frame :focus t :compositor compositor)))
       (rattoon:apply-layout compositor)
       (ok (equal '("1" "2" "3")
@@ -7938,13 +7591,13 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
                        "(set-decoration :border-width 0 :bar :always :bar-height 80
   :bar-position :right :title-format \"{index}\" :max-tabs 1 :overflow :scroll
   :tab-gap 4)")
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor))
            (first (fake-window compositor :title "one"))
            (frame (rattoon:workspace-frame-of group first)))
       (dolist (title '("two" "three"))
         (let ((window (fake-window compositor :title title)))
-          (rattoon:assign-client :client window :region region :group group
+          (rattoon:assign-client :client window :workspace group
                                  :frame frame :focus t :compositor compositor)))
       (rattoon:apply-layout compositor)
       (let* ((decoration (rattoon:frame-drawing-decoration frame))
@@ -8336,11 +7989,11 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
         (multiple-value-bind (first node1) (fake-window compositor :title "one")
           (multiple-value-bind (second node2) (fake-window compositor :title "two")
             (declare (ignore first))
-            (let* ((region (rattoon:current-region compositor))
+            (let* ((region (rattoon:focused-output compositor))
                    (one (rattoon:current-workspace compositor))
-                   (two (rattoon:region-group region "2")))
+                   (two (rattoon:output-workspace region "2")))
               (rattoon:assign-client :client second
-                                     :region region :group two :focus nil
+                                     :workspace two :focus nil
                                      :compositor compositor)
               (rattoon:switch-workspace one :compositor compositor)
               (apply-rule-config compositor
@@ -8377,10 +8030,10 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
         (multiple-value-bind (first node1) (fake-window compositor :title "one")
           (multiple-value-bind (second node2) (fake-window compositor :title "two")
             (declare (ignore first second))
-            (let* ((region (rattoon:current-region compositor))
+            (let* ((region (rattoon:focused-output compositor))
                    (one (rattoon:current-workspace compositor))
-                   (two (rattoon:region-group region "2")))
-              (rattoon:assign-client :client second :region region :group two
+                   (two (rattoon:output-workspace region "2")))
+              (rattoon:assign-client :client second :workspace two
                                      :focus nil :compositor compositor)
               (rattoon:switch-workspace one :compositor compositor)
               (apply-rule-config compositor
@@ -8769,12 +8422,9 @@ would have committed."
   (with-rattoon (compositor :width 800 :height 600)
     (add-fake-layer-surface compositor :zone 30)
     (ok (rattoon:sync-usable-area compositor) "the area changed")
-    (let* ((output (rattoon:focused-output compositor))
-           (region (first (rattoon:output-regions output))))
-      (ok (equal '(0 30 800 570)
-                 (list (rattoon:region-x region) (rattoon:region-y region)
-                       (rattoon:region-width region) (rattoon:region-height region)))
-          "the region tree's root is the area the bar leaves")
+    (let ((output (rattoon:focused-output compositor)))
+      (ok (equal '(0 30 800 570) (rattoon:output-layout-area output))
+          "the output's layout area is what the bar leaves")
       (ok (not (rattoon:sync-usable-area compositor))
           "and an unchanged area costs no second layout"))))
 
@@ -8791,12 +8441,12 @@ would have committed."
       (multiple-value-bind (second-surface node toplevel) (fake-window compositor)
         (declare (ignore node))
         (let* ((workspace (rattoon:current-workspace compositor))
-               (region (rattoon:current-region compositor))
+               (region (rattoon:focused-output compositor))
                (frame (rattoon:workspace-frame-of workspace second-surface)))
           (ok (rattoon:toggle-maximized-window compositor)
               "the focused frame is maximized")
           (ok (rattoon:frame-maximized-p frame))
-          (ok (equal (list (rattoon:region-x region) (rattoon:region-y region))
+          (ok (equal (list (layout-x region) (layout-y region))
                      (node-position second-surface))
               "the maximized window sits at the group's origin")
           (ok (equal (list second-surface)
@@ -8805,9 +8455,9 @@ would have committed."
           (ok (not (scene:node-visible-p (cf:surface-scene-node first-surface)))
               "while the other frame's window is hidden")
           (destructuring-bind (width height states) (first (configure-shapes toplevel))
-            (ok (= (rattoon:region-width region) width)
+            (ok (= (layout-width region) width)
                 "the client is asked for the group's width")
-            (ok (= (rattoon:region-height region) height)
+            (ok (= (layout-height region) height)
                 "and its height")
             (ok (member xdg:+xdg-toplevel-state-maximized+ states)
                 "and told it is maximized"))
@@ -8832,20 +8482,20 @@ would have committed."
     (multiple-value-bind (surface node toplevel)
         (fake-window compositor :width 100 :height 100)
       (declare (ignore node))
-      (let ((region (rattoon:current-region compositor))
+      (let ((region (rattoon:focused-output compositor))
             (frame (rattoon:workspace-frame-of (rattoon:current-workspace compositor)
                                                surface)))
         (ok (rattoon:toggle-maximized-window compositor) "the focused frame maximizes")
         (ok (rattoon:frame-maximized-p frame))
-        (ok (equal (list (+ 12 (rattoon:region-x region))
-                         (+ 12 (rattoon:region-y region)))
+        (ok (equal (list (+ 12 (layout-x region))
+                         (+ 12 (layout-y region)))
                    (node-position surface))
             (format nil "the maximized window is a margin in from the edge, got ~S"
                     (node-position surface)))
         (destructuring-bind (width height states) (first (configure-shapes toplevel))
-          (ok (= (- (rattoon:region-width region) 24) width)
+          (ok (= (- (layout-width region) 24) width)
               (format nil "and is asked for the width the margin leaves, got ~D" width))
-          (ok (= (- (rattoon:region-height region) 24) height)
+          (ok (= (- (layout-height region) 24) height)
               (format nil "and its height, got ~D" height))
           (ok (member xdg:+xdg-toplevel-state-maximized+ states)
               "while still being told it is maximized"))
@@ -9031,8 +8681,7 @@ would have committed."
       (let* ((first (rattoon:current-workspace compositor))
              (second (rattoon:workspace-named "2")))
         (rattoon:assign-client :client window
-                               :region (rattoon:current-region compositor)
-                               :group second :compositor compositor)
+                               :workspace second :compositor compositor)
         (rattoon:switch-workspace "1" :compositor compositor)
         (ok (eq first (rattoon:current-workspace compositor))
             "group one is the one on screen")
@@ -9052,11 +8701,10 @@ would have committed."
                                      :workspace-count 2)))
       (rattoon:relayout-outputs compositor)
       (let* ((first (first (rattoon:compositor-outputs compositor)))
-             (region (rattoon:output-primary-region second)))
+             (region second))
         (multiple-value-bind (window node) (fake-window compositor)
           (declare (ignore node))
-          (rattoon:assign-client :client window :region region
-                                 :group (rattoon:region-group region "1")
+          (rattoon:assign-client :client window :workspace (rattoon:output-workspace region "1")
                                  :compositor compositor)
           (setf (rattoon:focused-output compositor) first)
           (cf:inject-pointer-motion compositor 450 50)
@@ -9071,7 +8719,7 @@ would have committed."
           (ok (rattoon:toggle-maximized-window compositor)
               "maximizing the focused window answers with a frame")
           (ok (rattoon:frame-maximized-p
-               (rattoon:workspace-frame-of (rattoon:region-selection region)
+               (rattoon:workspace-frame-of (rattoon:output-selection region)
                                            window))
               "which is that window's frame"))))))
 
@@ -9097,7 +8745,7 @@ would have committed."
             "the Group's focused Window follows")
         (ok (eq first (srv:seat-keyboard-focus seat))
             "the seat's Keyboard focus follows")
-        (ok (eq (rattoon:region-output (rattoon:current-region compositor))
+        (ok (eq (rattoon:workspace-output (rattoon:current-workspace compositor))
                 (rattoon:focused-output compositor))
             "and its Output becomes the focused Output")
         (multiple-value-bind (first-x)
@@ -9122,8 +8770,8 @@ would have committed."
                        "(set-decoration :border-width 4 :bar :never
   :border-active \"#ff0000\" :border-inactive \"#0000ff\")")
     (multiple-value-bind (window) (fake-window compositor)
-      (let* ((region (rattoon:current-region compositor))
-             (two (rattoon:region-group region "2"))
+      (let* ((region (rattoon:focused-output compositor))
+             (two (rattoon:output-workspace region "2"))
              (seat (cf:compositor-seat compositor)))
         ;; Split the empty group so its frames are visible slots, not its lone
         ;; placeholder (D310); the inactive border proves the chrome was redrawn.
@@ -9137,9 +8785,9 @@ would have committed."
               "requested focus with NIL returns NIL")
           (ok (null (srv:seat-keyboard-focus seat))
               "the Keyboard focus is cleared")
-          (ok (eq (rattoon:region-output region)
+          (ok (eq (rattoon:workspace-output two)
                   (rattoon:focused-output compositor))
-              "the Group's Output stays the focused Output")
+              "the Workspace's Output stays the focused Output")
           (ok (null (rattoon:workspace-focused two))
               "and an empty Group has no focused Window")
           (ok (not (null (rattoon:frame-decoration-nodes frame)))
@@ -9168,7 +8816,7 @@ would have committed."
               "the Group's focused Window follows the seat")
           (ok (eq first (srv:seat-keyboard-focus seat))
               "the seat keeps its Keyboard focus")
-          (ok (eq (rattoon:region-output (rattoon:current-region compositor))
+          (ok (eq (rattoon:workspace-output (rattoon:current-workspace compositor))
                   (rattoon:focused-output compositor))
               "and its Output becomes the focused Output")
           (cf:inject-pointer-motion compositor 950 550)
@@ -9243,7 +8891,7 @@ would have committed."
     (multiple-value-bind (surface node) (fake-window compositor :width 300 :height 200)
       (declare (ignore node))
       (let* ((workspace (rattoon:current-workspace compositor))
-             (region (rattoon:current-region compositor)))
+             (region (rattoon:focused-output compositor)))
         (ok (eq surface (rattoon:move-window-to-scratchpad compositor))
             "the focused window moves to the scratchpad")
         (ok (member surface (rattoon:compositor-scratchpad compositor)))
@@ -9256,8 +8904,8 @@ would have committed."
         (let ((frame (rattoon:workspace-frame-of workspace surface)))
           (ok (member frame (rattoon:workspace-floating-frames workspace))
               "as a floating frame, outside the tiling")
-          (ok (equal (list (floor (- (rattoon:region-width region) 300) 2)
-                           (floor (- (rattoon:region-height region) 200) 2)
+          (ok (equal (list (floor (- (layout-width region) 300) 2)
+                           (floor (- (layout-height region) 200) 2)
                            300 200)
                      (rattoon:frame-rect frame))
               "centred in the region at the size the client chose"))
@@ -10003,7 +9651,7 @@ would have committed."
                                  :id 70
                                  :interface (resolve-interface "wl_callback")
                                  :version 1)))
-      (rattoon:switch-workspace 1 :compositor compositor)
+      (rattoon:switch-workspace 2 :compositor compositor)
       (cf:render-frame compositor)
       (ok (srv:xdg-toplevel-suspended-p obs-toplevel)
           "a hidden window is told its repaint is suspended")
@@ -10026,7 +9674,7 @@ would have committed."
       (cf:render-frame compositor)
       (ok (srv:xdg-toplevel-suspended-p obs-toplevel)
           "a reload without the rule suspends the hidden window again")
-      (rattoon:switch-workspace 0 :compositor compositor)
+      (rattoon:switch-workspace 1 :compositor compositor)
       (cf:render-frame compositor)
       (ok (not (srv:xdg-toplevel-suspended-p obs-toplevel))
           "showing the window again clears the suspended state"))))
@@ -10923,11 +10571,11 @@ the point of the fake is that nobody has to remember to pass anything."
         (multiple-value-bind (first node1) (fake-window compositor :title "one")
           (multiple-value-bind (second node2) (fake-window compositor :title "two")
             (declare (ignore first))
-            (let* ((region (rattoon:current-region compositor))
+            (let* ((region (rattoon:focused-output compositor))
                    (one (rattoon:current-workspace compositor))
-                   (two (rattoon:region-group region "2")))
+                   (two (rattoon:output-workspace region "2")))
               (rattoon:assign-client :client second
-                                     :region region :group two :focus nil
+                                     :workspace two :focus nil
                                      :compositor compositor)
               (rattoon:switch-workspace one :compositor compositor)
               (apply-rule-config compositor
@@ -11030,12 +10678,12 @@ the point of the fake is that nobody has to remember to pass anything."
     (apply-rule-config compositor
                        "(set-default-layout :master :struts '(:left 10 :top 20 :right 30 :bottom 40))")
     (ok (equal '(10 20 760 540)
-               (rattoon:region-rect (rattoon:current-region compositor)))
+               (rattoon:output-layout-area (rattoon:focused-output compositor)))
         "positive struts inset the region on every edge")
     (apply-rule-config compositor
                        "(set-default-layout :master :struts '(:left -5))")
     (ok (equal '(-5 0 805 600)
-               (rattoon:region-rect (rattoon:current-region compositor)))
+               (rattoon:output-layout-area (rattoon:focused-output compositor)))
         "a negative strut lets the layout extend past the output edge")))
 
 (deftest layout-struts-reserve-space-inside-layer-exclusive-zones
@@ -11045,7 +10693,7 @@ the point of the fake is that nobody has to remember to pass anything."
     (apply-rule-config compositor
                        "(set-default-layout :master :struts '(:top 10))")
     (ok (equal '(0 40 800 560)
-               (rattoon:region-rect (rattoon:current-region compositor)))
+               (rattoon:output-layout-area (rattoon:focused-output compositor)))
         "a positive strut is reserved inside the bar's exclusive zone")))
 
 (deftest a-new-window-can-exit-a-fullscreen-window
@@ -11210,30 +10858,30 @@ the point of the fake is that nobody has to remember to pass anything."
 
 (deftest new-tab-position-places-a-joined-tab-after-the-active-one
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor))
            (first (fake-window compositor :title "a"))
            (frame (rattoon:workspace-frame-of group first)))
       (let ((second (fake-window compositor :title "b")))
-        (rattoon:assign-client :client second :region region :group group
+        (rattoon:assign-client :client second :workspace group
                                :frame frame :focus nil :compositor compositor)
         (let ((third (fake-window compositor :title "c")))
-          (rattoon:assign-client :client third :region region :group group
+          (rattoon:assign-client :client third :workspace group
                                  :frame frame :focus nil :compositor compositor)
           (ok (equal (list first second third) (rattoon:frame-stack frame))
               "by default a joined tab is appended at the end")))))
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
     (apply-rule-config compositor "(set-tabs :new-tab-position :after-active)")
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor))
            (first (fake-window compositor :title "a"))
            (frame (rattoon:workspace-frame-of group first)))
       (let ((second (fake-window compositor :title "b")))
-        (rattoon:assign-client :client second :region region :group group
+        (rattoon:assign-client :client second :workspace group
                                :frame frame :focus nil :compositor compositor)
         (rattoon:frame-show-client frame first)
         (let ((third (fake-window compositor :title "c")))
-          (rattoon:assign-client :client third :region region :group group
+          (rattoon:assign-client :client third :workspace group
                                  :frame frame :focus nil :compositor compositor)
           (ok (equal (list first third second) (rattoon:frame-stack frame))
               "the new tab lands beside the active tab, not at the end")
@@ -11254,13 +10902,13 @@ the point of the fake is that nobody has to remember to pass anything."
                         (set-decoration :border-width 0 :bar :always :bar-height 20
                           :tab-max-width 100 :tab-gap 4 :title-format \"{index}\"
                           :max-tabs 2 :overflow :scroll)")
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor))
            (first (fake-window compositor :title "one"))
            (frame (rattoon:workspace-frame-of group first)))
       (dolist (title '("two" "three"))
         (let ((window (fake-window compositor :title title)))
-          (rattoon:assign-client :client window :region region :group group
+          (rattoon:assign-client :client window :workspace group
                                  :frame frame :focus t :compositor compositor)))
       (rattoon:apply-layout compositor)
       (let ((first-tab (first (rattoon:frame-stack frame)))
@@ -11282,12 +10930,12 @@ the point of the fake is that nobody has to remember to pass anything."
                        "(set-tabs :scroll-switches-tabs t)
                         (set-decoration :border-width 0 :bar :always :bar-height 20
                           :tab-max-width 100 :tab-gap 4)")
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor))
            (first (fake-window compositor :title "one"))
            (frame (rattoon:workspace-frame-of group first)))
       (let ((second (fake-window compositor :title "two")))
-        (rattoon:assign-client :client second :region region :group group
+        (rattoon:assign-client :client second :workspace group
                                :frame frame :focus t :compositor compositor)
         (rattoon:apply-layout compositor)
         (setf (rattoon:compositor-scroll-binding-until compositor) 0d0)
@@ -11310,12 +10958,12 @@ the point of the fake is that nobody has to remember to pass anything."
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
     (apply-rule-config compositor
                        "(set-decoration :border-width 0 :bar :always :bar-height 20)")
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor))
            (first (fake-window compositor :title "one"))
            (frame (rattoon:workspace-frame-of group first)))
       (let ((second (fake-window compositor :title "two")))
-        (rattoon:assign-client :client second :region region :group group
+        (rattoon:assign-client :client second :workspace group
                                :frame frame :focus t :compositor compositor)
         (rattoon:apply-layout compositor)
         (cf:inject-pointer-motion compositor 50 10)
@@ -11330,7 +10978,7 @@ the point of the fake is that nobody has to remember to pass anything."
                        "(set-tabs :middle-click-closes t)
                         (set-decoration :border-width 0 :bar :always :bar-height 20
                           :tab-max-width 100 :tab-gap 4)")
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor)))
       (multiple-value-bind (first first-node first-toplevel)
           (fake-window compositor :title "one")
@@ -11339,7 +10987,7 @@ the point of the fake is that nobody has to remember to pass anything."
           (multiple-value-bind (second second-node second-toplevel)
               (fake-window compositor :title "two")
             (declare (ignore second-node))
-            (rattoon:assign-client :client second :region region :group group
+            (rattoon:assign-client :client second :workspace group
                                    :frame frame :focus nil :compositor compositor)
             (rattoon:apply-layout compositor)
             (let* ((tabs (rattoon:frame-tab-layout
@@ -11361,7 +11009,7 @@ the point of the fake is that nobody has to remember to pass anything."
     (apply-rule-config compositor
                        "(set-decoration :border-width 0 :bar :always :bar-height 20
                           :tab-max-width 100 :tab-gap 4)")
-    (let* ((region (rattoon:current-region compositor))
+    (let* ((region (rattoon:focused-output compositor))
            (group (rattoon:current-workspace compositor)))
       (multiple-value-bind (first first-node first-toplevel)
           (fake-window compositor :title "one")
@@ -11370,7 +11018,7 @@ the point of the fake is that nobody has to remember to pass anything."
           (multiple-value-bind (second second-node second-toplevel)
               (fake-window compositor :title "two")
             (declare (ignore second-node))
-            (rattoon:assign-client :client second :region region :group group
+            (rattoon:assign-client :client second :workspace group
                                    :frame frame :focus nil :compositor compositor)
             (rattoon:apply-layout compositor)
             (let* ((tabs (rattoon:frame-tab-layout
@@ -11392,15 +11040,15 @@ the point of the fake is that nobody has to remember to pass anything."
 
 (deftest workspace-stepping-honours-skip-back-and-forth-and-cyclic
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 3)
-    (let* ((region (rattoon:current-region compositor))
-           (one (rattoon:region-group region "1"))
-           (two (rattoon:region-group region "2"))
-           (three (rattoon:region-group region "3")))
+    (let* ((region (rattoon:focused-output compositor))
+           (one (rattoon:output-workspace region "1"))
+           (two (rattoon:output-workspace region "2"))
+           (three (rattoon:output-workspace region "3")))
       (multiple-value-bind (first-window) (fake-window compositor :title "one")
         (multiple-value-bind (third-window) (fake-window compositor :title "three")
-          (rattoon:assign-client :client first-window :region region :group one
+          (rattoon:assign-client :client first-window :workspace one
                                  :focus nil :compositor compositor)
-          (rattoon:assign-client :client third-window :region region :group three
+          (rattoon:assign-client :client third-window :workspace three
                                  :focus nil :compositor compositor)))
       (apply-rule-config compositor
                          "(set-workspaces :skip-empty t :back-and-forth t)")
@@ -11416,9 +11064,9 @@ the point of the fake is that nobody has to remember to pass anything."
       (ok (eq one (rattoon:switch-workspace "1" :compositor compositor))
           "selecting the workspace already shown goes back to the previous one")))
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 3)
-    (let* ((region (rattoon:current-region compositor))
-           (three (rattoon:region-group region "3")))
-      (ok (eq (rattoon:region-group region "1")
+    (let* ((region (rattoon:focused-output compositor))
+           (three (rattoon:output-workspace region "3")))
+      (ok (eq (rattoon:output-workspace region "1")
               (progn (rattoon:switch-workspace "3" :compositor compositor)
                      (rattoon:switch-workspace :next :compositor compositor)))
           "without :cyclic-workspaces a fixed region keeps rattoon's wrapping default")
@@ -11428,7 +11076,7 @@ the point of the fake is that nobody has to remember to pass anything."
       (ok (eq three (rattoon:switch-workspace :next :compositor compositor))
           ":cyclic-workspaces nil clamps next at the last workspace")
       (rattoon:switch-workspace "1" :compositor compositor)
-      (ok (eq (rattoon:region-group region "1")
+      (ok (eq (rattoon:output-workspace region "1")
               (rattoon:switch-workspace :previous :compositor compositor))
           "and previous clamps at the first"))))
 
@@ -11438,8 +11086,8 @@ the point of the fake is that nobody has to remember to pass anything."
     (apply-rule-config compositor "(set-workspaces :empty-above t)")
     (let ((occupied (rattoon:current-workspace compositor)))
       (fake-window compositor :title "one")
-      (let* ((region (rattoon:current-region compositor))
-             (groups (coerce (rattoon:region-groups region) 'list)))
+      (let* ((region (rattoon:focused-output compositor))
+             (groups (coerce (rattoon:output-workspaces region) 'list)))
         (ok (member occupied groups)
             "the occupied workspace the window joined is still there")
         (ok (> (length groups) 1)
@@ -11471,66 +11119,60 @@ the point of the fake is that nobody has to remember to pass anything."
            (second (rattoon:add-output :compositor compositor :name "SECOND-1"
                                        :width 320 :height 240 :workspace-count 2)))
       (apply-rule-config compositor
-                         "(define-region \"aux\" :output \"SECOND-1\"
-                              :groups '(\"chat\" \"music\"))
+                         "(define-workspace \"chat\" :home-output \"SECOND-1\")
                           (set-workspaces :cross-output-switch :focus)")
-      (let* ((second-region (rattoon:region-named "aux" compositor second))
-             (chat (rattoon:region-group second-region "chat")))
+      (let ((chat (rattoon:output-workspace second "chat")))
         (multiple-value-bind (surface) (fake-window compositor :title "chat")
-          (rattoon:assign-client :client surface :region second-region :group chat
+          (rattoon:assign-client :client surface :workspace chat
                                  :compositor compositor))
         (setf (rattoon:focused-output compositor) first)
         (rattoon:switch-workspace "chat" :compositor compositor)
         (ok (eq second (rattoon:focused-output compositor))
             ":focus moves the focused output to the workspace's monitor")
         (ok (string= "chat" (rattoon:workspace-name
-                             (rattoon:region-selection second-region)))
+                             (rattoon:output-selection second)))
             "and shows the workspace there"))
       (apply-rule-config compositor
-                         "(define-region \"aux\" :output \"SECOND-1\"
-                              :groups '(\"chat\" \"music\"))
+                         "(define-workspace \"chat\" :home-output \"SECOND-1\")
                           (set-workspaces :cross-output-switch \"pull\")")
-      (let* ((second (rattoon:output-named "SECOND-1" compositor))
-             (second-region (rattoon:region-named "aux" compositor second))
-             (first-region (rattoon:output-primary-region first)))
+      (let ((second (rattoon:output-named "SECOND-1" compositor)))
         (setf (rattoon:focused-output compositor) first)
         (rattoon:switch-workspace "chat" :compositor compositor)
         (ok (string= "chat" (rattoon:workspace-name
-                             (rattoon:region-selection first-region)))
+                             (rattoon:output-selection first)))
             ":pull moves the workspace onto the current monitor")
-        (ok (null (rattoon:region-group second-region "chat"))
+        (ok (null (rattoon:output-workspace second "chat"))
             "and leaves no copy behind on the other monitor")))))
 
 (deftest a-home-workspace-follows-its-output-when-it-leaves-and-returns
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 2)
     (let* ((second (rattoon:add-output :compositor compositor :name "HDMI-1"
                                        :width 320 :height 240 :workspace-count 2))
-           (second-region (rattoon:output-primary-region second)))
+           (second-region second))
       (apply-rule-config compositor
                          "(define-workspace \"chat\" :home-output \"HDMI-1\"
                               :layout :dwindle)")
-      (ok (rattoon:region-group second-region "chat")
+      (ok (rattoon:output-workspace second-region "chat")
           "the declaration creates the workspace on its home output")
       (multiple-value-bind (surface) (fake-window compositor :title "chat")
-        (rattoon:assign-client :client surface :region second-region
-                               :group (rattoon:region-group second-region "chat")
+        (rattoon:assign-client :client surface :workspace (rattoon:output-workspace second-region "chat")
                                :compositor compositor)
         (rattoon:remove-output second compositor)
         (let* ((first (first (rattoon:compositor-outputs compositor)))
-               (first-region (rattoon:output-primary-region first))
-               (carried (rattoon:region-group first-region "chat")))
+               (first-region first)
+               (carried (rattoon:output-workspace first-region "chat")))
           (ok carried "the home workspace is carried to the remaining output")
           (ok (member surface (rattoon:workspace-windows carried))
               "with its window")
           (let* ((returned (rattoon:add-output :compositor compositor :name "HDMI-1"
                                                :width 320 :height 240
                                                :workspace-count 2))
-                 (returned-region (rattoon:output-primary-region returned))
-                 (home (rattoon:region-group returned-region "chat")))
+                 (returned-region returned)
+                 (home (rattoon:output-workspace returned-region "chat")))
             (ok home "the returning output gets its home workspace back")
             (ok (member surface (rattoon:workspace-windows home))
                 "and its window with it")
-            (ok (null (rattoon:region-group first-region "chat"))
+            (ok (null (rattoon:output-workspace first-region "chat"))
                 "the temporary copy on the other output is removed")))))))
 
 ;;; ---------------------------------------------------------------------------
@@ -11957,7 +11599,7 @@ the point of the fake is that nobody has to remember to pass anything."
               "dragging the divider widens the master column")))
       (let* ((current (find :master-ratio
                             (rattoon::layout-boundaries-of
-                             (rattoon:current-region compositor))
+                             (rattoon:focused-output compositor))
                             :key (lambda (boundary) (getf boundary :kind))))
              (cx (getf current :position)))
         (cf:inject-pointer-motion compositor cx 300)

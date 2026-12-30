@@ -83,8 +83,8 @@ maximizes inside the layout margin like window-toggle-maximize, and :EDGES fills
 usable area without struts, gaps or borders for a tiled frame in a tiling or stacking
 layout; a floating window keeps its normal floating maximize.  Returns NIL for a window
 that is in no frame, which is a client that has just mapped or one that is minimized."
-  (multiple-value-bind (group region frame) (window-context window compositor)
-    (when (and group region frame)
+  (multiple-value-bind (group frame) (window-context window compositor)
+    (when (and group frame)
       (unless (eq (frame-maximized-p frame) t)
         (let ((edges (and (eq (compositor-client-maximize compositor) :edges)
                           (not (workspace-floating-frame-p group frame))
@@ -101,8 +101,7 @@ that is in no frame, which is a client that has just mapped or one that is minim
 
 (defun unmaximize-window (window &optional (compositor *compositor*))
   "Restore WINDOW's frame to the layout's arrangement and return the frame or NIL."
-  (multiple-value-bind (group region frame) (window-context window compositor)
-    (declare (ignore region))
+  (multiple-value-bind (group frame) (window-context window compositor)
     (when (and group frame)
       (set-frame-maximized frame nil compositor))))
 
@@ -111,12 +110,11 @@ that is in no frame, which is a client that has just mapped or one that is minim
 
 COMPOSITOR defaults to *COMPOSITOR*.  This is the command a binding calls; it answers
 NIL when the selected group has no focused client and the frame otherwise."
-  (let* ((region (current-region compositor))
-         (group (and region (region-selection region)))
+  (let* ((group (current-workspace compositor))
          (window (and group (workspace-focused group))))
     (when window
-      (multiple-value-bind (group region frame) (window-context window compositor)
-        (declare (ignore group region))
+      (multiple-value-bind (group frame) (window-context window compositor)
+        (declare (ignore group))
         (when frame
           (set-frame-maximized frame (not (frame-maximized-p frame)) compositor))))))
 
@@ -132,8 +130,7 @@ longer in a frame, so the layout gives its space back to the neighbours as a clo
 window would, and it is remembered in the group's minimized list.  The keyboard goes to
 the window that takes its place, exactly as a close does.  A client that is not in a
 frame -- one already minimized, or one that has just mapped -- is refused with NIL."
-  (multiple-value-bind (group region frame) (window-context window compositor)
-    (declare (ignore region))
+  (multiple-value-bind (group frame) (window-context window compositor)
     (when (and group frame)
       (let ((node (cf:surface-scene-node window))
             (toplevel (window-toplevel window))
@@ -155,8 +152,7 @@ frame -- one already minimized, or one that has just mapped -- is refused with N
   "Minimize the focused window of the selected group and return it, or NIL.
 
 COMPOSITOR defaults to *COMPOSITOR*.  This is the command a binding calls."
-  (let* ((region (current-region compositor))
-         (group (and region (region-selection region)))
+  (let* ((group (current-workspace compositor))
          (window (and group (workspace-focused group))))
     (and window (minimize-window window compositor))))
 
@@ -167,9 +163,9 @@ A region displays one group, so a window whose group is hidden has no place to b
 raised on until its group is the one selected: drawing it over the group on screen
 would be two groups on one region.  The minimized way back and an activation both
 arrive with such a window, which is why the switch has one answer."
-  (let ((region (workspace-region group)))
-    (when (and region (not (eq group (region-selection region))))
-      (switch-workspace group :region region :compositor compositor)))
+  (let ((output (workspace-output group)))
+    (when (and output (not (eq group (output-selection output))))
+      (select-workspace group compositor)))
   group)
 
 (defun restore-minimized-window (group window &optional (compositor *compositor*))
@@ -211,8 +207,7 @@ minimized window of the compositor is restored in its own group and that group i
 A minimized client that has since been destroyed is dropped and the search continues.
 This is the way back a binding calls; a taskbar's activation reaches the same function
 through SHOW-AND-FOCUS-SURFACE."
-  (let* ((region (current-region compositor))
-         (selected (and region (region-selection region))))
+  (let ((selected (current-workspace compositor)))
     (cond
       (window
        (let ((group (workspace-holding window compositor)))

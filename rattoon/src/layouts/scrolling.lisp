@@ -441,8 +441,7 @@ groups keep the width they had; LAYOUT defaults to the group's effective layout 
 used only to read the starting width.  The result is clamped to the region: narrower
 than a tenth of it is unusable, wider than it is pointless.  Returns the new width."
   (let* ((layout (or layout (workspace-effective-layout group)))
-         (region (workspace-region group))
-         (region-width (if region (region-width region) 1280))
+         (region-width (or (third (workspace-area group)) 1280))
          (columns (scrolling-columns (workspace-frames group)))
          (focus (scrolling-focus-column group columns))
          (current (or (workspace-layout-setting group :column-width)

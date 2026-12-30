@@ -44,6 +44,13 @@
 
 (in-package #:rattoon)
 
+(defparameter +floating-resize-tolerance+ 8
+  "How close to an edge, in layout pixels, counts as pressing it.
+
+A pointer lands on an edge less exactly than a number in a file, so this is the band around
+a floating window's edge or a boundary line that the hit tests accept.  Eight is a pixel or
+two more than a hand needs and far less than the middle of a window.")
+
 (defparameter +boundary-tolerance+ 5
   "How far from a boundary a press still grabs it, in layout pixels.")
 
@@ -130,60 +137,29 @@ rattoon move drag starts with its toggle state clear."
 ;;; Which lines exist
 ;;; ---------------------------------------------------------------------------
 
-(defun region-splits (node)
-  "Every split of NODE, in layout order."
-  (if (typep node 'region-split)
-      (cons node (append (region-splits (region-first node))
-                         (region-splits (region-second node))))
-      '()))
+(defun layout-boundaries-of (workspace)
+  "Every draggable line of WORKSPACE's layout, or NIL when it shows none.
 
-(defun region-split-boundary (split)
-  "SPLIT as a boundary description, the line between its two sides.
-
-The position comes from the first side's own rectangle rather than from the ratio, so
-the line is exactly where the arithmetic that drew it put it; a region split has no gap,
-so the pointer and the line agree exactly."
-  (let ((first (region-first split)))
-    (ecase (region-split-direction split)
-      (:row (list :kind :region-split :target split :axis :x
-                  :origin (region-x split)
-                  :extent (max 1 (region-width split))
-                  :position (+ (region-x first) (region-width first))
-                  :start (region-y split)
-                  :length (region-height split)))
-      (:column (list :kind :region-split :target split :axis :y
-                     :origin (region-y split)
-                     :extent (max 1 (region-height split))
-                     :position (+ (region-y first) (region-height first))
-                     :start (region-x split)
-                     :length (region-width split))))))
-
-(defun region-split-boundaries (node)
-  "Every draggable line of the region tree NODE."
-  (mapcar #'region-split-boundary (region-splits node)))
-
-(defun layout-boundaries-of (region)
-  "Every draggable line of REGION's selected group, or NIL when it shows none."
-  (let ((group (region-selection region)))
-    (when group
-      (layout-boundaries (workspace-effective-layout group) group
-                         (region-x region) (region-y region)
-                         (region-width region) (region-height region)))))
+WORKSPACE may be a workspace or an output (its selected workspace is used)."
+  (let ((workspace (if (typep workspace 'rattoon-output)
+                       (output-selection workspace)
+                       workspace)))
+    (when workspace
+      (let ((area (workspace-area workspace)))
+        (layout-boundaries (workspace-effective-layout workspace) workspace
+                           (first area) (second area)
+                           (third area) (fourth area))))))
 
 (defun boundary-at (compositor x y)
   "The boundary of COMPOSITOR nearest (X, Y) within tolerance, or NIL.
 
-The nearest line wins, so a press in a corner where a region division and a frame
-division meet moves the one that is closer -- and a line whose span does not cover the
-press is not a candidate, which is what keeps a press on one half of a nested division
-from grabbing the other half's line."
+The nearest line wins, and a line whose span does not cover the press is not a candidate,
+which is what keeps a press on one side of a division from grabbing the other side's line."
   (let ((best nil)
         (best-distance (1+ +boundary-tolerance+)))
     (dolist (output (compositor-outputs compositor))
-      (let ((tree (first (output-regions output))))
-        (dolist (boundary (append (region-split-boundaries tree)
-                                  (loop for region in (region-leaves tree)
-                                        append (layout-boundaries-of region))))
+      (let ((workspace (output-selection output)))
+        (dolist (boundary (layout-boundaries-of workspace))
           (let ((distance (boundary-distance boundary x y)))
             (when (and distance (< distance best-distance))
               (setf best boundary
@@ -201,14 +177,11 @@ from grabbing the other half's line."
             (abs (- y (getf boundary :position))))))))
 
 (defun all-boundaries (compositor)
-  "Every draggable boundary of COMPOSITOR's visible regions and selected groups."
+  "Every draggable boundary of COMPOSITOR's visible workspaces."
   (let ((boundaries '()))
     (dolist (output (compositor-outputs compositor))
-      (let ((tree (first (output-regions output))))
-        (dolist (boundary (append (region-split-boundaries tree)
-                                  (loop for region in (region-leaves tree)
-                                        append (layout-boundaries-of region))))
-          (push boundary boundaries))))
+      (dolist (boundary (layout-boundaries-of (output-selection output)))
+        (push boundary boundaries)))
     (nreverse boundaries)))
 
 (defun nearest-boundary-at (compositor x y)
@@ -232,22 +205,17 @@ the point-to-line answer without BOUNDARY-AT's five-pixel press band (D337)."
 (defun even-out-boundary (compositor boundary)
   "Give the two sides of BOUNDARY an equal share and lay COMPOSITOR out.
 
-A frame split, master ratio or region split becomes 1/2; a scrolling strip's columns
-become half the region width so two of them share the screen, which is Umbriel's
+A frame split, master ratio or scrolling column becomes its equal share; a scrolling strip's
+columns become half the output width so two of them share the screen, which is Umbriel's
 double-click on a gap (D337).  Returns COMPOSITOR."
   (let ((target (getf boundary :target)))
     (ecase (getf boundary :kind)
-      (:region-split
-       (setf (region-split-ratio target) 1/2)
-       (region-resize target (region-x target) (region-y target)
-                      (region-width target) (region-height target)))
       (:frame-split
        (setf (split-ratio target) 1/2))
       (:master-ratio
        (setf (workspace-layout-setting target :master-ratio) 0.5))
       (:column-width
-       (let* ((region (workspace-region target))
-              (width (if region (max 1 (floor (region-width region) 2)) 1)))
+       (let ((width (max 1 (floor (third (workspace-area target)) 2))))
          (setf (workspace-layout-setting target :column-width) width))))
     (apply-layout compositor))
   compositor)
@@ -288,23 +256,23 @@ drag can resize (D337)."
 (defun mod-right-resize-target (compositor window x y &key frames)
   "What a Mod+right drag on WINDOW at (X, Y) would resize, as a plist, or NIL.
 
-A floating window gives (:kind :floating :frame F :group G :region R :rect RECT :edges
+A floating window gives (:kind :floating :frame F :group W :area A :rect RECT :edges
 EDGES); a tiled window gives (:kind :tiled :boundary BOUNDARY).  NIL means the window
 has no resizable edge -- a maximized tile, or a layout with no boundary near it (D337)."
   (when window
-    (multiple-value-bind (group region frame) (window-context window compositor)
-      (declare (ignore region))
+    (multiple-value-bind (group frame) (window-context window compositor)
       (when (and group frame)
         (cond
           ((window-movable-floating-slot window compositor)
            (let* ((slot (window-movable-floating-slot window compositor))
-                  (frame (third slot))
+                  (frame (second slot))
+                  (workspace (first slot))
                   (rect (or (and (floating-frame-at compositor x y :frames frames)
                                  (getf (floating-frame-at compositor x y :frames frames) :rect))
                             (frame-rect frame))))
              (when rect
                (list :kind :floating
-                     :frame frame :group (second slot) :region (first slot)
+                     :frame frame :group workspace :area (workspace-area workspace)
                      :rect rect
                      :edges (mod-right-floating-edges rect x y)))))
           ((and (tiled-window-p window compositor)
@@ -320,7 +288,7 @@ has no resizable edge -- a maximized tile, or a layout with no boundary near it 
      (begin-floating-grab compositor
                           (list :frame (getf target :frame)
                                 :group (getf target :group)
-                                :region (getf target :region)
+                                :area (getf target :area)
                                 :rect (getf target :rect))
                           x y
                           :mode :resize
@@ -339,8 +307,7 @@ when the window has no resizable edge (D337)."
     (when window
       (let ((target (mod-right-resize-target compositor window x y :frames frames)))
         (when target
-          (multiple-value-bind (group region frame) (window-context window compositor)
-            (declare (ignore region))
+          (multiple-value-bind (group frame) (window-context window compositor)
             (when (and group frame)
               (let ((node (scene-node window)))
                 (when node (cf:raise-window-with-popups compositor node)))
@@ -429,9 +396,8 @@ works for both a compositor drag and an application-requested move (D337)."
         (let ((node (cf.grab:grab-node grab)))
           (setf window (and node (client-of-node node)))))
       (when window
-        (multiple-value-bind (context-group context-region context-frame)
+        (multiple-value-bind (context-group context-frame)
             (window-context window compositor)
-          (declare (ignore context-region))
           (setf group context-group frame context-frame))))
     (setf (compositor-drag-toggle-target compositor) nil)
     (when (and target window frame group (live-window-p window))
@@ -480,8 +446,7 @@ scratchpad window has no arrangement to drop into and is skipped (D337)."
              (window (and node (client-of-node node))))
         (when (and window (live-window-p window)
                    (not (member window (compositor-scratchpad compositor) :test #'eq)))
-          (multiple-value-bind (group region frame) (window-context window compositor)
-            (declare (ignore region))
+          (multiple-value-bind (group frame) (window-context window compositor)
             (when (and group frame)
               (values compositor window frame group :move))))))))
 
@@ -547,20 +512,12 @@ sliver rather than turning a side inside out."
 (defun resize-boundary (boundary coordinate)
   "Move BOUNDARY to COORDINATE and return the value it now has.
 
-The value is a ratio for the things that divide space by a share -- a region split, a
-frame split, a master column -- and pixels for a scrolling column, which is a width.
-A region split is resized after its ratio changes, because its children's rectangles
-are derived from it; a frame split only records the ratio and the layout recomputes; a
-master ratio and a column width are written as the group's own settings, so the other
-groups of the region keep theirs (D148, D152)."
+The value is a ratio for the things that divide space by a share -- a frame split, a
+master column -- and pixels for a scrolling column, which is a width.  A frame split only
+records the ratio and the layout recomputes; a master ratio and a column width are
+written as the workspace's own settings, so the other workspaces keep theirs (D148, D152)."
   (let ((target (getf boundary :target)))
     (ecase (getf boundary :kind)
-      (:region-split
-       (let ((ratio (boundary-ratio boundary coordinate)))
-         (setf (region-split-ratio target) ratio)
-         (region-resize target (region-x target) (region-y target)
-                        (region-width target) (region-height target))
-         ratio))
       (:frame-split
        (let ((ratio (boundary-ratio boundary coordinate)))
          (setf (split-ratio target) ratio)
@@ -574,16 +531,15 @@ groups of the region keep theirs (D148, D152)."
       (:column-width
        ;; A strip's line is the focused column's right edge when it is the first column
        ;; and its left edge otherwise, because a strip that has overflowed is anchored to
-       ;; the region's right edge.  :SIDE names which edge the line is and :ORIGIN is the
+       ;; the output's right edge.  :SIDE names which edge the line is and :ORIGIN is the
        ;; column's other edge, so the width the drag means is the distance between them --
        ;; dragging the left edge leftward widens the column.
-       (let* ((region (workspace-region target))
-              (region-width (if region (region-width region) 1280))
+       (let* ((area-width (third (workspace-area target)))
               (distance (if (eq (getf boundary :side) :left)
                             (- (getf boundary :origin) coordinate)
                             (- coordinate (getf boundary :origin))))
-              (width (max (floor region-width 10)
-                          (min region-width distance))))
+              (width (max (floor area-width 10)
+                          (min area-width distance))))
          (setf (workspace-layout-setting target :column-width) width)
          width)))))
 
@@ -727,7 +683,7 @@ width."
 (defclass floating-grab (cf.grab:grab)
   ((frame :initarg :frame :reader floating-grab-frame)
    (group :initarg :group :reader floating-grab-group)
-   (region :initarg :region :reader floating-grab-region)
+   (area :initarg :area :reader floating-grab-area)
    (compositor :initarg :compositor :reader floating-grab-compositor)
    ;; :MOVE when the press was inside the window, :RESIZE when it was on an edge.
    (mode :initarg :mode :reader floating-grab-mode)
@@ -749,51 +705,52 @@ boundary drag has with a ratio.  There is nothing to commit on release: the rect
 is the state.  It is not written to the state file, so a restart cascades the window
 again (D156)."))
 
-(defun move-floating-rect (rect dx dy region)
-  "RECT moved by (DX, DY) on REGION, kept inside the region."
+(defun move-floating-rect (rect dx dy area)
+  "RECT moved by (DX, DY) on AREA, kept inside it."
   (destructuring-bind (x y width height) rect
-    (clamp-frame-rect (list (+ x dx) (+ y dy) width height)
-                      (region-x region) (region-y region)
-                      (region-width region) (region-height region))))
+    (destructuring-bind (area-x area-y area-width area-height) area
+      (clamp-frame-rect (list (+ x dx) (+ y dy) width height)
+                        area-x area-y area-width area-height))))
 
-(defun resize-floating-rect (rect edges dx dy region)
+(defun resize-floating-rect (rect edges dx dy area)
   "RECT resized from EDGES by (DX, DY), with the opposite edges held still.
 
 The edge or edges the drag started on follow the pointer; the others stay where they
 were, so dragging the left edge moves the left side under the hand and lets the right
-side alone.  The result stays inside REGION and no side goes below
-+FLOATING-MINIMUM-SIZE+.  A drag that cannot move a side as far as the pointer asks
-stops that side at the limit and lets the other axis keep following."
+side alone.  The result stays inside AREA and no side goes below +FLOATING-MINIMUM-SIZE+.
+A drag that cannot move a side as far as the pointer asks stops that side at the limit and
+lets the other axis keep following."
   (destructuring-bind (x y width height) rect
-    (let* ((left (region-x region))
-           (top (region-y region))
-           (right (+ left (region-width region)))
-           (bottom (+ top (region-height region)))
-           (new-x x) (new-y y) (new-width width) (new-height height))
-      (when (member :left edges)
-        (setf new-x (max left (min (+ x dx) (+ x width (- +floating-minimum-size+))))
-              new-width (- (+ x width) new-x)))
-      (when (member :right edges)
-        (setf new-width (max +floating-minimum-size+
-                             (min (+ width dx) (- right x)))))
-      (when (member :top edges)
-        (setf new-y (max top (min (+ y dy) (+ y height (- +floating-minimum-size+))))
-              new-height (- (+ y height) new-y)))
-      (when (member :bottom edges)
-        (setf new-height (max +floating-minimum-size+
-                              (min (+ height dy) (- bottom y)))))
-      (list new-x new-y new-width new-height))))
+    (destructuring-bind (area-x area-y area-width area-height) area
+      (let* ((left area-x)
+             (top area-y)
+             (right (+ left area-width))
+             (bottom (+ top area-height))
+             (new-x x) (new-y y) (new-width width) (new-height height))
+        (when (member :left edges)
+          (setf new-x (max left (min (+ x dx) (+ x width (- +floating-minimum-size+))))
+                new-width (- (+ x width) new-x)))
+        (when (member :right edges)
+          (setf new-width (max +floating-minimum-size+
+                               (min (+ width dx) (- right x)))))
+        (when (member :top edges)
+          (setf new-y (max top (min (+ y dy) (+ y height (- +floating-minimum-size+))))
+                new-height (- (+ y height) new-y)))
+        (when (member :bottom edges)
+          (setf new-height (max +floating-minimum-size+
+                                (min (+ height dy) (- bottom y)))))
+        (list new-x new-y new-width new-height)))))
 
 (defmethod cf.grab:grab-motion ((grab floating-grab) x y)
   "Move or resize the floating frame GRAB holds, and lay the screen out again."
   (let* ((rect (floating-grab-origin-rect grab))
          (dx (- x (floating-grab-start-x grab)))
          (dy (- y (floating-grab-start-y grab)))
-         (region (floating-grab-region grab))
+         (area (floating-grab-area grab))
          (moved (if (eq (floating-grab-mode grab) :move)
-                    (move-floating-rect rect dx dy region)
+                    (move-floating-rect rect dx dy area)
                     (resize-floating-rect rect (floating-grab-edges grab)
-                                          dx dy region))))
+                                          dx dy area))))
     (setf (frame-rect (floating-grab-frame grab)) moved)
     (let ((*animate-layout-changes* nil))
       (apply-layout (floating-grab-compositor grab)))
@@ -852,12 +809,14 @@ press anywhere else inside the window moves it.  MODE and EDGES are for a press 
 frame's own chrome: the title bar moves the window even at a point the tolerance would
 call an edge, and a corner of the bar still resizes from its corner.  Returns the grab."
   (let* ((rect (getf floating :rect))
+         (group (getf floating :group))
+         (area (or (getf floating :area) (workspace-area group)))
          (edges (if edges-supplied-p edges (floating-edges rect x y)))
          (mode (or mode (if edges :resize :move)))
          (grab (make-instance 'floating-grab
                               :frame (getf floating :frame)
-                              :group (getf floating :group)
-                              :region (getf floating :region)
+                              :group group
+                              :area area
                               :compositor compositor
                               :mode mode
                               :edges edges
@@ -868,8 +827,7 @@ call an edge, and a corner of the bar still resizes from its corner.  Returns th
       (setf (floating-grab-physics grab)
             (drag-physics-state compositor
                                 (getf floating :frame)
-                                (getf floating :group)
-                                (getf floating :region)
+                                group area
                                 rect x y)))
     (when (eq mode :move)
       (setf (compositor-drag-toggle-target compositor) nil))
@@ -882,7 +840,7 @@ call an edge, and a corner of the bar still resizes from its corner.  Returns th
 (defun frame-chrome-hit (compositor x y &key frames)
   "The topmost Frame under (X, Y) and what a bare press on its chrome would do, or NIL.
 
-Returns a plist (:frame FRAME :group GROUP :region REGION :rect RECT :mode MODE :edges
+Returns a plist (:frame FRAME :group GROUP :area AREA :rect RECT :mode MODE :edges
 EDGES), or NIL when the point is on a client's pixels rather than on chrome the
 compositor drew.  The bar of a frame is chrome: on a floating frame it moves the
 window, on a tiled one it focuses it.  A floating frame's border and edge tolerance
@@ -900,7 +858,6 @@ FRAMES, when given, is the list SHOWN-FRAMES returned for the caller's event."
     (when record
       (let* ((frame (getf record :frame))
              (group (getf record :group))
-             (region (getf record :region))
              (rect (getf record :rect))
              (decoration (frame-drawing-decoration frame)))
         (destructuring-bind (frame-x frame-y frame-width frame-height) rect
@@ -924,7 +881,7 @@ FRAMES, when given, is the list SHOWN-FRAMES returned for the caller's event."
                              ((and floating chrome edges) :resize)
                              (t nil))))
             (when mode
-              (list :frame frame :group group :region region :rect rect
+              (list :frame frame :group group :area (workspace-area group) :rect rect
                     :mode mode :edges edges))))))))
 
 (defun press-frame-chrome (compositor chrome x y)
@@ -945,7 +902,7 @@ A tiled frame's bar only focuses it, because the arrangement owns where it sits 
     (when (member (getf chrome :mode) '(:move :resize))
       (begin-floating-grab compositor
                            (list :frame frame :group group
-                                 :region (getf chrome :region)
+                                 :area (getf chrome :area)
                                  :rect (getf chrome :rect))
                            x y
                            :mode (getf chrome :mode)
@@ -986,21 +943,20 @@ never reaches this method; a request with no button down starts no grab."
           (begin-frame-drag-opacity compositor frame))))))
 
 (defun commit-floating-rect (slot rect)
-  "Set the floating frame in SLOT to RECT, clamped inside its region, or do nothing.
+  "Set the floating frame in SLOT to RECT, clamped inside its workspace, or do nothing.
 
-SLOT is the (REGION GROUP FRAME) membership the caller already found, so a drag never
+SLOT is the (WORKSPACE FRAME) membership the caller already found, so a drag never
 looks it up twice.  This is how a drag that the framework ran ends in the model: the
 grab moved a scene node, and a floating window's place is the frame's rectangle, so the
 node becomes the rectangle rather than the next layout pass undoing the move.  A tiled
 client has no floating slot, so nothing is committed and the layout pass is what puts it
 back where the arrangement says.  Returns the frame it wrote, or NIL."
   (when slot
-    (destructuring-bind (region group frame) slot
-      (declare (ignore group))
-      (setf (frame-rect frame)
-            (clamp-frame-rect rect
-                              (region-x region) (region-y region)
-                              (region-width region) (region-height region))))))
+    (destructuring-bind (workspace frame) slot
+      (let ((area (workspace-area workspace)))
+        (destructuring-bind (area-x area-y area-width area-height) area
+          (setf (frame-rect frame)
+                (clamp-frame-rect rect area-x area-y area-width area-height)))))))
 
 (defmethod cf.grab:grab-ended :after ((grab cf.grab:move-grab) reason)
   "A client-requested move of a floating window becomes the frame's rectangle.
@@ -1023,7 +979,7 @@ what it had done rather than losing it, so REASON is not consulted."
             (when frame (end-frame-drag-opacity frame)))
           (let ((slot (window-movable-floating-slot client compositor)))
             (when slot
-              (let ((frame (third slot)))
+              (let ((frame (second slot)))
                 (multiple-value-bind (content-x content-y) (client-visible-position client)
                   (multiple-value-bind (left top)
                       (frame-content-insets (frame-drawing-decoration frame))
@@ -1053,7 +1009,7 @@ as above."
         (when client
           (let ((slot (window-movable-floating-slot client compositor)))
             (when slot
-              (let ((frame (third slot)))
+              (let ((frame (second slot)))
                 (multiple-value-bind (content-x content-y) (client-visible-position client)
                   (multiple-value-bind (left top right bottom)
                       (frame-content-insets (frame-drawing-decoration frame))
@@ -1091,26 +1047,26 @@ would call an edge, so a key and a hand agree about where a window is at the edg
       (:top y)
       (:bottom (+ y height)))))
 
-(defun region-edge (region edge)
-  "The coordinate of REGION's EDGE, on the same axis RECT-EDGE works in."
-  (ecase edge
-    (:left (region-x region))
-    (:right (+ (region-x region) (region-width region)))
-    (:top (region-y region))
-    (:bottom (+ (region-y region) (region-height region)))))
+(defun area-edge (area edge)
+  "The coordinate of AREA's EDGE, on the same axis RECT-EDGE works in."
+  (destructuring-bind (area-x area-y area-width area-height) area
+    (ecase edge
+      (:left area-x)
+      (:right (+ area-x area-width))
+      (:top area-y)
+      (:bottom (+ area-y area-height)))))
 
-(defun floating-neighbours (group frame region)
-  "The rectangles of GROUP's frames other than FRAME, inside REGION.
+(defun floating-neighbours (group frame area)
+  "The rectangles of GROUP's frames other than FRAME, inside AREA.
 
-A tiled frame's rectangle is the one the arrangement divides the region into and a
+A tiled frame's rectangle is the one the arrangement divides the area into and a
 floating frame's is its own, so both are lines a nudged window can line up with.  FRAME
 is left out because a window cannot snap to the place it is already in."
-  (loop for (other x y width height)
-          in (workspace-frame-rects group
-                                    (region-x region) (region-y region)
-                                    (region-width region) (region-height region))
-        unless (eq other frame)
-          collect (list x y width height)))
+  (destructuring-bind (area-x area-y area-width area-height) area
+    (loop for (other x y width height)
+            in (workspace-frame-rects group area-x area-y area-width area-height)
+          unless (eq other frame)
+            collect (list x y width height))))
 
 (defun neighbour-lines (rects edge)
   "The coordinates RECTS offer a window's EDGE: flush against each, and in line with each.
@@ -1152,69 +1108,71 @@ enough, which is distinct from a line that is exactly where the edge already is.
   "The line of a STEP grid, measured from ORIGIN, nearest VALUE."
   (+ origin (* step (round (- value origin) step))))
 
-(defun snap-edge (rect before edge region neighbours grid)
+(defun snap-edge (rect before edge area neighbours grid)
   "Where EDGE of a nudged window lands, or NIL when it reached no line.
 
-The lines are the region's own edge, another window's edges -- flush against one, or in
-line with one -- and, when GRID is a step, the grid lines measured from the region's
-origin.  A window's edge and the region's edge win over the grid: a window that has a
+The lines are the area's own edge, another window's edges -- flush against one, or in
+line with one -- and, when GRID is a step, the grid lines measured from the area's
+origin.  A window's edge and the area's edge win over the grid: a window that has a
 neighbour to line up with does, and the grid is what is left for one that has none."
-  (let* ((value (rect-edge rect edge))
-         (was (rect-edge before edge))
-         (lines (cons (region-edge region edge)
-                      (neighbour-lines neighbours edge))))
-    (or (nearest-reached-line value was lines +floating-resize-tolerance+)
-        (and grid
-             (nearest-reached-line
-              value was
-              (list (grid-line value
-                               (if (member edge '(:left :right))
-                                   (region-x region)
-                                   (region-y region))
-                               grid))
-              +floating-resize-tolerance+)))))
+  (destructuring-bind (area-x area-y area-width area-height) area
+    (declare (ignore area-width area-height))
+    (let* ((value (rect-edge rect edge))
+           (was (rect-edge before edge))
+           (lines (cons (area-edge area edge)
+                        (neighbour-lines neighbours edge))))
+      (or (nearest-reached-line value was lines +floating-resize-tolerance+)
+          (and grid
+               (nearest-reached-line
+                value was
+                (list (grid-line value
+                                 (if (member edge '(:left :right))
+                                     area-x
+                                     area-y)
+                                 grid))
+                +floating-resize-tolerance+))))))
 
-(defun floating-rect-inside-p (rect region)
-  "True when RECT is at least +FLOATING-MINIMUM-SIZE+ and lies inside REGION."
+(defun floating-rect-inside-p (rect area)
+  "True when RECT is at least +FLOATING-MINIMUM-SIZE+ and lies inside AREA."
   (destructuring-bind (x y width height) rect
-    (and (>= width +floating-minimum-size+)
-         (>= height +floating-minimum-size+)
-         (<= (region-x region) x)
-         (<= (region-y region) y)
-         (<= (+ x width) (+ (region-x region) (region-width region)))
-         (<= (+ y height) (+ (region-y region) (region-height region))))))
+    (destructuring-bind (area-x area-y area-width area-height) area
+      (and (>= width +floating-minimum-size+)
+           (>= height +floating-minimum-size+)
+           (<= area-x x)
+           (<= area-y y)
+           (<= (+ x width) (+ area-x area-width))
+           (<= (+ y height) (+ area-y area-height))))))
 
-(defun snap-moved-rect (rect before edge region neighbours &key grid)
+(defun snap-moved-rect (rect before edge area neighbours &key grid)
   "RECT translated so EDGE, which the nudge brought to a line, sits on it.
 
 RECT is where the nudge put the window and BEFORE is where it was.  A move keeps the
 window's size, so the whole rectangle shifts by the distance the edge still has to go,
-and the result is clamped inside REGION again: a grid line just past the region's edge
-is a place the window may not end up."
-  (let* ((line (or (snap-edge rect before edge region neighbours grid)
+and the result is clamped inside AREA again: a grid line just past the area's edge is a
+place the window may not end up."
+  (let* ((line (or (snap-edge rect before edge area neighbours grid)
                    (rect-edge rect edge)))
          (shift (- line (rect-edge rect edge))))
     (if (zerop shift)
         rect
         (destructuring-bind (x y width height) rect
-          (if (member edge '(:left :right))
-              (clamp-frame-rect (list (+ x shift) y width height)
-                                (region-x region) (region-y region)
-                                (region-width region) (region-height region))
-              (clamp-frame-rect (list x (+ y shift) width height)
-                                (region-x region) (region-y region)
-                                (region-width region) (region-height region)))))))
+          (destructuring-bind (area-x area-y area-width area-height) area
+            (if (member edge '(:left :right))
+                (clamp-frame-rect (list (+ x shift) y width height)
+                                  area-x area-y area-width area-height)
+                (clamp-frame-rect (list x (+ y shift) width height)
+                                  area-x area-y area-width area-height)))))))
 
-(defun snap-resized-rect (rect before edge region neighbours &key grid)
+(defun snap-resized-rect (rect before edge area neighbours &key grid)
   "RECT with EDGE on the nearest line it reached, the opposite side held where it is.
 
 RECT is where the resize put the window and BEFORE is where it was, which is what says
 whether the edge is arriving or leaving.  A resize moves one side, so only that side
 changes: snapping the left edge moves the window's origin, and the right edge stays.  A
 line that would make the window smaller than the least size, or push it out of the
-region, is not taken: the resize has already stopped at that limit and snapping must not
+area, is not taken: the resize has already stopped at that limit and snapping must not
 undo it."
-  (let ((line (or (snap-edge rect before edge region neighbours grid)
+  (let ((line (or (snap-edge rect before edge area neighbours grid)
                   (rect-edge rect edge))))
     (if (= line (rect-edge rect edge))
         rect
@@ -1224,7 +1182,7 @@ undo it."
                            (:right (list x y (- line x) height))
                            (:top (list x line width (- (+ y height) line)))
                            (:bottom (list x y width (- line y))))))
-            (if (floating-rect-inside-p snapped region)
+            (if (floating-rect-inside-p snapped area)
                 snapped
                 rect))))))
 
@@ -1241,31 +1199,31 @@ This is the one place the two vocabularies meet."
     (:down :bottom)))
 
 (defun focused-floating-frame (&optional (compositor *compositor*))
-  "The floating frame the focused client is in, its region, and its group, or NIL.
+  "The floating frame the focused client is in, its area, and its workspace, or NIL.
 
 Three values: the frame, or NIL when the focused client is tiled or there is none; the
-region the frame is clamped to; and the group it belongs to.  Keyboard focus is what says
-which window a key means, so a key that nudges a floating window works on the window the
-person is looking at rather than on whichever floating window a pointer touched last, and
-the group is what says which other windows it can line up with."
+area the frame is clamped to; and the workspace it belongs to.  Keyboard focus is what
+says which window a key means, so a key that nudges a floating window works on the window
+the person is looking at rather than on whichever floating window a pointer touched last,
+and the workspace is what says which other windows it can line up with."
   (let ((slot (window-movable-floating-slot
                (first (cf:compositor-focus-stack compositor)) compositor)))
     (when slot
-      (destructuring-bind (region group frame) slot
-        (values frame region group)))))
+      (destructuring-bind (workspace frame) slot
+        (values frame (workspace-area workspace) workspace)))))
 
-(defun floating-frame-current-rect (group frame region)
+(defun floating-frame-current-rect (group frame area)
   "The rectangle GROUP's layout currently draws FRAME with, as (X Y WIDTH HEIGHT).
 
 A frame that has only just joined a :floating layout may have no FRAME-RECT yet and is
 still cascaded on screen; this asks WORKSPACE-FRAME-RECTS, which the drawing also reads,
 so a key that nudges the window starts from the pixels the person is looking at."
-  (let ((entry (find frame
-                     (workspace-frame-rects group
-                                            (region-x region) (region-y region)
-                                            (region-width region) (region-height region))
-                     :key #'first :test #'eq)))
-    (when entry (rest entry))))
+  (destructuring-bind (area-x area-y area-width area-height) area
+    (let ((entry (find frame
+                       (workspace-frame-rects group area-x area-y
+                                              area-width area-height)
+                       :key #'first :test #'eq)))
+      (when entry (rest entry)))))
 
 (defun move-floating (direction &key (step +floating-nudge-step+) (snap t) grid
                                   (compositor *compositor*))
@@ -1285,16 +1243,16 @@ holds it.
 
 Returns the rectangle the window now has, or NIL when the focused client is not a
 floating window, so a binding that moves one is harmless while a tile has the focus."
-  (multiple-value-bind (frame region group) (focused-floating-frame compositor)
+  (multiple-value-bind (frame area group) (focused-floating-frame compositor)
     (let ((before (and frame (or (frame-rect frame)
-                                 (floating-frame-current-rect group frame region)))))
+                                 (floating-frame-current-rect group frame area)))))
       (when before
         (let* ((dx (ecase direction (:left (- step)) (:right step) ((:up :down) 0)))
                (dy (ecase direction (:up (- step)) (:down step) ((:left :right) 0)))
-               (moved (move-floating-rect before dx dy region))
+               (moved (move-floating-rect before dx dy area))
                (rect (if snap
-                         (snap-moved-rect moved before (direction-edge direction) region
-                                          (floating-neighbours group frame region)
+                         (snap-moved-rect moved before (direction-edge direction) area
+                                          (floating-neighbours group frame area)
                                           :grid grid)
                          moved)))
           (setf (frame-rect frame) rect)
@@ -1314,17 +1272,17 @@ another window, in line with one, or on the grid GRID names.
 
 Returns the rectangle the window now has, or NIL when the focused client is not a
 floating window."
-  (multiple-value-bind (frame region group) (focused-floating-frame compositor)
+  (multiple-value-bind (frame area group) (focused-floating-frame compositor)
     (let ((before (and frame (or (frame-rect frame)
-                                 (floating-frame-current-rect group frame region)))))
+                                 (floating-frame-current-rect group frame area)))))
       (when before
         (let* ((dx (ecase direction (:left (- step)) (:right step) ((:up :down) 0)))
                (dy (ecase direction (:up (- step)) (:down step) ((:left :right) 0)))
                (resized (resize-floating-rect before (list (direction-edge direction))
-                                              dx dy region))
+                                              dx dy area))
                (rect (if snap
-                         (snap-resized-rect resized before (direction-edge direction) region
-                                            (floating-neighbours group frame region)
+                         (snap-resized-rect resized before (direction-edge direction) area
+                                            (floating-neighbours group frame area)
                                             :grid grid)
                          resized)))
           (setf (frame-rect frame) rect)
@@ -1587,9 +1545,8 @@ Mod+right click its maximize action while the first waits eight pixels before re
       (when (and right-press-p modified x y)
         (let ((window (mod-right-window-at compositor x y :frames frames)))
           (when window
-            (multiple-value-bind (group region frame)
+            (multiple-value-bind (group frame)
                 (window-context window compositor)
-              (declare (ignore region))
               (when (and group frame)
                 (let ((node (scene-node window)))
                   (when node (cf:raise-window-with-popups compositor node)))

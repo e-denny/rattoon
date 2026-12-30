@@ -953,36 +953,39 @@ Nodes are listed once each even if a frame's stack repeats one."
             (unless (eq node dim) (add node))))))
     nodes))
 
-(defun workspace-slide-offset (compositor region old new width)
-  "How far, in layout pixels, OLD slides away when REGION switches from OLD to NEW.
+(defun workspace-slide-offset (compositor output old new width)
+  "How far, in layout pixels, OLD slides away when OUTPUT switches from OLD to NEW.
 
-The direction follows the groups' order: going to a later group moves the old screen
-left and the new one in from the right; going back moves the other way."
+The direction follows the workspaces' order: going to a later workspace moves the old
+screen left and the new one in from the right; going back moves the other way."
   (declare (ignore compositor))
-  (let* ((old-index (or (region-group-index region old) 0))
-         (new-index (or (region-group-index region new) 0))
+  (let* ((old-index (or (output-workspace-index output old) 0))
+         (new-index (or (output-workspace-index output new) 0))
          (direction (if (>= new-index old-index) 1 -1)))
     (* direction (max 1 width))))
 
-(defun workspace-reveal-rect (region old new progress)
-  "The output-local rectangle of NEW revealed at PROGRESS in REGION.
+(defun workspace-reveal-rect (output old new progress)
+  "The output-local rectangle of NEW revealed at PROGRESS on OUTPUT.
 
-The reveal wipes horizontally: going to a later group uncovers the new screen from
+The reveal wipes horizontally: going to a later workspace uncovers the new screen from
 the left, and going back uncovers it from the right.  A zero progress rectangle has
 zero width, which gives every incoming node an empty clip and leaves the old screen
-alone; progress one is the whole region."
-  (let* ((width (region-width region))
-         (height (region-height region))
-         (old-index (or (region-group-index region old) 0))
-         (new-index (or (region-group-index region new) 0))
+alone; progress one is the whole output area."
+  (let* ((area (output-layout-area output))
+         (area-x (first area))
+         (area-y (second area))
+         (width (third area))
+         (height (fourth area))
+         (old-index (or (output-workspace-index output old) 0))
+         (new-index (or (output-workspace-index output new) 0))
          (revealed (max 0 (min width (round (* width (max 0d0 (min 1d0 progress)))))))
          (x (if (>= new-index old-index)
-                (region-x region)
-                (+ (region-x region) (- width revealed)))))
-    (list x (region-y region) revealed height)))
+                area-x
+                (+ area-x (- width revealed)))))
+    (list x area-y revealed height)))
 
-(defun animate-workspace-transition (compositor region old new)
-  "Animate REGION from OLD to NEW on COMPOSITOR, and return the animation or NIL.
+(defun animate-workspace-transition (compositor output old new)
+  "Animate OUTPUT from OLD to NEW on COMPOSITOR, and return the animation or NIL.
 
 The model has already switched and NEW is laid out.  The :WORKSPACES table's style
 picks the motion: :FADE crossfades the two groups' nodes, :SLIDE moves OLD out and NEW
@@ -1001,8 +1004,8 @@ whose timing is not active does nothing."
              (slide-p (eq style :slide))
              (reveal-p (eq style :reveal))
              (offset (if slide-p
-                         (workspace-slide-offset compositor region old new
-                                                  (region-width region))
+                         (workspace-slide-offset compositor output old new
+                                                  (third (output-layout-area output)))
                          0))
              (old-positions (loop for node in old-nodes
                                   collect (list node (scene:node-x node)
@@ -1018,7 +1021,7 @@ whose timing is not active does nothing."
           (when reveal-p
             (dolist (node new-nodes)
               (setf (scene:node-clip-rect node)
-                    (workspace-reveal-rect region old new 0d0))))
+                    (workspace-reveal-rect output old new 0d0))))
           (start-animation
            compositor
            :key :workspace
@@ -1040,7 +1043,7 @@ whose timing is not active does nothing."
                               (scene:set-node-position
                                node (- (+ x offset) (* offset progress)) y)))))
                        (reveal-p
-                        (let ((rect (workspace-reveal-rect region old new progress)))
+                        (let ((rect (workspace-reveal-rect output old new progress)))
                           (dolist (node old-nodes)
                             (setf (scene:node-opacity node) 1d0))
                           (dolist (node new-nodes)

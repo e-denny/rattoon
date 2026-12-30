@@ -15,7 +15,6 @@ and a control surface that is just the running Lisp image."
                (:file "src/frame")
                (:file "src/decoration")
                (:file "src/workspace")
-               (:file "src/region")
                ;; One file per layout policy.  Each registers itself with DEFINE-LAYOUT,
                ;; so a configuration names a policy and this file list is the only place
                ;; the built-in ones are enumerated.

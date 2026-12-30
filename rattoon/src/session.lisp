@@ -582,15 +582,13 @@ goes back to a single screen asks the backend for the plane again."
 (defun add-vt-screen (session vt-output)
   "Add VT-OUTPUT to SESSION -- a model output, a framework output, hooks -- and return the SCREEN.
 
-The new screen's groups start as the first screen's do: the same count, grouping model,
-lifecycle and minimum, read from the first screen's primary region, so a second monitor
-is a second area rather than a second policy.  The configuration's tree for that connector
-is installed if the file has one, and the output is placed beside the last one.  The
+The new screen's workspaces start as the first screen's do: the same count, workspace
+type, lifecycle and minimum, read from the first output, so a second monitor is a second
+area rather than a second policy.  The output is placed beside the last one.  The
 backend's hooks are installed on this output alone, because each screen has its own
 scanout buffers and its own flip."
   (let* ((compositor (session-compositor session))
          (first-output (first (compositor-outputs compositor)))
-         (primary (output-primary-region first-output))
          (scale (output-scale first-output))
          (name (screen-output-name session vt-output))
          (mode-width (vt:vt-output-width vt-output))
@@ -607,18 +605,18 @@ scanout buffers and its own flip."
                   :width layout-width
                   :height layout-height
                   :scale scale
-                  :workspace-count (region-group-count primary)
-                  :grouping (region-grouping primary)
-                  :lifecycle (region-lifecycle primary)
-                  :minimum (region-minimum primary)
+                  :workspace-count (output-workspace-count first-output)
+                  :grouping (if (eq (output-default-workspace-type first-output) :group)
+                                :tags :desktops)
+                  :lifecycle (output-lifecycle first-output)
+                  :minimum (output-minimum first-output)
                   :screen vt-output
-                  ;; The file's tree, not the default one, is what a returning window
-                  ;; goes back to, so the restore waits until it is installed.
+                  ;; Workspace declarations are applied before the restore, so a
+                  ;; returning window has a workspace of its name to go back to.
                   :restore-windows nil))
          (screen (make-vt-screen :vt-output vt-output :output output)))
     (vt:install-vt-frame-hooks compositor vt-output
                                :state (output-framework output))
-    (install-output-region-tree compositor output)
     (restore-output-windows compositor output)
     (setf (session-screens session)
           (append (session-screens session) (list screen)))
@@ -753,7 +751,7 @@ connectors are asked separately, because two cards can each have an `HDMI-A-1'."
                ;; An automatic screen followed the card to another socket, so the name
                ;; a configuration and a rule match has to follow it.
                (setf (output-name output) name)
-               (install-output-region-tree compositor output))
+               (apply-workspace-rules-to-output compositor output))
              ;; A screen that was programmed again holds nothing but the black its mode
              ;; was set with, so the frame that paints it is requested here and not left
              ;; to the layout below: a re-program is not a layout change, and a session

@@ -264,11 +264,11 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 (define-key (key "Shift+k") (move-window :direction :up))
 (define-key (key "Shift+l") (move-window :direction :right))
 
-;;; Groups.  A region is a screen or a side of a split, and its groups are its
-;;; workspaces -- or its tags, if the file says (define-region ... :grouping :tags).  The same
-;;; two keys mean both: a digit shows that group, and the digit with Shift files the
-;;; focused window into it, which in a tag region adds a tag rather than moving house.
-;;; The brackets step one group at a time and wrap.
+;;; Workspaces.  An output owns an ordered set of workspaces; a workspace is either a
+;;; desktop (a client may be in one workspace) or a group (a client may be tagged into
+;;; several groups).  A digit shows that workspace, and the digit with Shift files the
+;;; focused window into it, which in a group workspace adds a tag rather than moving
+;;; house.  The brackets step one workspace at a time and wrap.
 (define-key (key "1") (show-group "1"))
 (define-key (key "2") (show-group "2"))
 (define-key (key "3") (show-group "3"))
@@ -307,7 +307,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; A floating window, nudged by key: PREFIX+Alt and an arrow moves the focused one
 ;;; eight pixels (PREFIX+Ctrl when nested, because Alt is the prefix there), and Shift
 ;;; with those resizes from that edge.  A nudge that reaches the
-;;; region's edge or another window's edge lands on it, so a small window is put
+;;; output's edge or another window's edge lands on it, so a small window is put
 ;;; against a neighbour without counting pixels; a binding that wants a grid too says
 ;;; :grid, as (move-floating :left :grid 16) does.
 (define-key (key2 "Left")  (move-floating :left))
@@ -342,7 +342,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (set-xwayland :enabled t :command '("/usr/local/bin/xwayland-satellite"))
 
 ;;; The pointer gesture.  A modifier and the left button drag a floating window, resize it
-;;; from an edge or corner, or move a region split's line; Super is the default, and a
+;;; from an edge or corner, or move a layout boundary; Super is the default, and a
 ;;; session nested inside a compositor that takes Super names another one instead.
 ;;
 ;; (set-drag-modifier :alt)
@@ -390,10 +390,10 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;                          :repeat nil)
 ;; (define-key "Super+space" :unbind)
 
-;;; Workspaces.  Nine exist by default; SET-DEFAULT-LAYOUT is the rule for every group
-;;; that does not say otherwise, and SET-WORKSPACE-LAYOUT gives one group its own rule.
-;;; The gaps are the session's, so one line spaces every group that names none; a region
-;;; or a group that wants its own says :gaps and :margin on its layout instead.
+;;; Workspaces.  Nine exist by default; SET-DEFAULT-LAYOUT is the rule for every
+;;; workspace that does not say otherwise, and SET-WORKSPACE-LAYOUT gives one workspace
+;;; its own rule.  The gaps are the session's, so one line spaces every workspace that
+;;; names none; a workspace that wants its own says :gaps and :margin on its layout.
 ;;; The six layouts are :master (:master-stack), :dwindle, :scrolling, :monocle,
 ;;; :stacking (:tabbed) and :floating.  Every policy takes :gaps and :margin; master
 ;;; also takes :master-count, :master-ratio, :position (:left, :right or :center),
@@ -425,18 +425,14 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (set-workspace-layout "2" :dwindle :preserve-split t :new-toward-cursor t)
 ;; (set-workspace-layout "3" :scrolling :center-focused :always :scroll-step 80)
 ;; (set-workspace-layout "6" :stacking :step 32)
-;;; A screen can also be divided into regions.  DEFINE-REGION describes a leaf,
-;;; DEFINE-SPLIT joins two (nesting SPLIT for three or more), and SET-GROUP-LAYOUT
-;;; overrides one group's layout; the keys are :output, :grouping (:desktops or :tags),
-;;; :lifecycle (:fixed or :dynamic), :minimum (:min-workspaces is the dynamic alias),
-;;; :cyclic-workspaces, :workspace-axis, :groups, :workspace-count and :layout, with
-;;; layout options beside it.  One region is the whole screen, so these are omitted.
-;; (define-region "left"  :grouping :desktops :lifecycle :fixed :workspace-count 5
-;;                :layout :master :master-count 1)
-;; (define-region "right" :grouping :tags :lifecycle :dynamic :minimum 1
-;;                :groups '("code" "web" "chat" "media") :layout :dwindle)
-;; (define-split :row 1/2 "left" "right")
-;; (set-group-layout "left" "web" :layout :master :master-count 2)
+;;; DEFINE-WORKSPACE declares named workspaces, or a layout rule for a position, and
+;;; overrides one workspace's layout and tabs.  The keys are :home-output, :persistent,
+;;; :order, :layout (with layout options) and :tabs; :index N with :output names a
+;;; positional rule.
+;; (define-workspace "chat" :home-output "HDMI-A-1" :persistent nil :order 10
+;;                   :layout :master :master-count 2
+;;                   :tabs '(:default-display :tabbed :wrap-focus nil))
+;; (define-workspace :index 4 :output "eDP-1" :layout :master :gaps 0)
 ;;; Tab behaviour: :default-display :normal (the default) opens each window in its own
 ;;; frame, :tabbed joins the focused frame as a tab; :new-tab-position :end (the default)
 ;;; or :after-active places a joined tab in the stack; :wrap-focus defaults t and nil
@@ -453,12 +449,6 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; Per output: :min-workspaces makes the output dynamic with that floor,
 ;;; :cyclic-workspaces wraps or clamps stepping, :workspace-axis orders the overview.
 ;; (configure-output "eDP-1" :min-workspaces 4 :cyclic-workspaces t :workspace-axis :vertical)
-;;; Named workspaces map onto groups inside a region; a positional rule applies layout
-;;; and tab options to whichever group sits at that one-based position.
-;; (define-workspace "chat" :home-output "HDMI-A-1" :persistent nil :order 10
-;;                   :layout :master :master-count 2
-;;                   :tabs '(:default-display :tabbed :wrap-focus nil))
-;; (define-workspace :index 4 :output "eDP-1" :layout :master :gaps 0)
 
 ;;; Chrome: two-pixel rounded borders, a title bar that asks the client whether it draws
 ;;; its own, and the colours the active and inactive frames use.  :prefer-no-csd t asks
@@ -624,7 +614,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 
 ;;; Where a few known programs belong.  A rule matches the application id or the title,
 ;;; the first match wins, and a rule is about the next window unless it says :reapply t.
-;;; A rule takes :app-id, :title, :output, :region, :workspace, :float, :size,
+;;; A rule takes :app-id, :title, :output, :workspace, :float, :size,
 ;;; :size-fraction, :position, :fullscreen, :maximize, :maximize-to-edges, :focused,
 ;;; :pinned, :attach-to-parent, :scrolling-extent, :scrolling-extent-px,
 ;;; :scrolling-column, :scrolling-column-order, :column-display, :reapply, :decoration,

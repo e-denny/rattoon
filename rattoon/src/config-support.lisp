@@ -747,7 +747,7 @@ the order written; an unknown key or value is refused by name."
   "The selectors a window rule's :MATCH plist accepts.")
 
 (defparameter +window-rule-placement-keys+
-  '(:output :region :workspace :float :size :size-fraction :position :layout
+  '(:output :workspace :float :size :size-fraction :position :layout
     :reapply :opacity :decoration :fullscreen :maximize :maximize-to-edges :focused
     :pinned :attach-to-parent :scrolling-extent :scrolling-extent-px
     :scrolling-column :scrolling-column-order :column-display

@@ -28,8 +28,7 @@
 
 The selected region's selected group is the group a key is about; a minimized or hidden
 scratchpad window is in no group's focus, so it is not the answer here."
-  (let* ((region (current-region compositor))
-         (group (and region (region-selection region))))
+  (let ((group (current-workspace compositor)))
     (and group (workspace-focused group))))
 
 ;;; ---------------------------------------------------------------------------
@@ -81,37 +80,38 @@ two apart is whether it has a frame, so the answer is looked up rather than reme
   (find-if (lambda (window) (window-context window compositor))
            (compositor-scratchpad compositor)))
 
-(defun scratchpad-rect (window region)
-  "The rectangle a scratchpad WINDOW takes in REGION: its own size, near the middle.
+(defun scratchpad-rect (window area)
+  "The rectangle a scratchpad WINDOW takes in AREA: its own size, near the middle.
 
 A scratchpad window is a palette, so it keeps the size its client chose and is placed
-centred; the region's own size bounds it, because a client that asked for more than the
+centred; AREA's own size bounds it, because a client that asked for more than the
 screen would otherwise be put in the middle of somewhere it does not fit."
-  (let* ((preferred (or (window-preferred-size window) '(640 480)))
-         (width (max 120 (min (first preferred)
-                              (floor (* 4 (region-width region)) 5))))
-         (height (max 90 (min (second preferred)
-                              (floor (* 4 (region-height region)) 5)))))
-    (list (+ (region-x region) (floor (- (region-width region) width) 2))
-          (+ (region-y region) (floor (- (region-height region) height) 2))
-          width height)))
+  (destructuring-bind (area-x area-y area-width area-height) area
+    (let* ((preferred (or (window-preferred-size window) '(640 480)))
+           (width (max 120 (min (first preferred)
+                                (floor (* 4 area-width) 5))))
+           (height (max 90 (min (second preferred)
+                                (floor (* 4 area-height) 5)))))
+      (list (+ area-x (floor (- area-width width) 2))
+            (+ area-y (floor (- area-height height) 2))
+            width height))))
 
-(defun show-scratchpad-window (window group region &optional (compositor *compositor*))
-  "Put WINDOW into GROUP as a floating frame centred in REGION; returns WINDOW.
+(defun show-scratchpad-window (window workspace area &optional (compositor *compositor*))
+  "Put WINDOW into WORKSPACE as a floating frame centred in AREA; returns WINDOW.
 
 A floating frame because a scratchpad is outside the arrangement by definition: the
 tiles keep their slots and the palette is laid over them.  The frame's rectangle is the
 centred one, so a cascade's offset never moves it off the middle.  Returns WINDOW."
-  (workspace-add-window group window :float t :focus t)
-  (maybe-exit-fullscreen-for-arrival group window compositor)
-  (let ((frame (workspace-frame-of group window)))
-    (when frame (setf (frame-rect frame) (scratchpad-rect window region))))
+  (workspace-add-window workspace window :float t :focus t)
+  (maybe-exit-fullscreen-for-arrival workspace window compositor)
+  (let ((frame (workspace-frame-of workspace window)))
+    (when frame (setf (frame-rect frame) (scratchpad-rect window area))))
   (let ((node (cf:surface-scene-node window)))
     (when node (setf (scene:node-visible-p node) t)))
   (let ((toplevel (window-toplevel window)))
     (when toplevel (srv:clear-toplevel-minimized toplevel)))
-  (focus-change group window compositor)
-  (show-scratchpad-backdrop compositor window region)
+  (focus-change workspace window compositor)
+  (show-scratchpad-backdrop compositor window area)
   (cf:request-frame compositor)
   window)
 
@@ -139,7 +139,8 @@ is what makes the key a toggle for the window it is on.  Returns the window, or 
 nothing is focused."
   (let ((window (focused-window compositor)))
     (when window
-      (multiple-value-bind (group) (window-context window compositor)
+      (multiple-value-bind (group frame) (window-context window compositor)
+        (declare (ignore frame))
         (when group
           (if (scratchpad-window-p window compositor)
               (progn (hide-scratchpad-window window group compositor) window)
@@ -161,24 +162,24 @@ region; hiding takes it out and leaves it on the list.  A window that is showing
 another group is moved to this one rather than being hidden and shown again, so the key
 means the same thing on every group.  Returns the window when it is now showing, NIL
 when it was hidden or there was nothing to show."
-  (let* ((region (current-region compositor))
-         (group (and region (region-selection region)))
+  (let* ((workspace (current-workspace compositor))
+         (area (and workspace (workspace-area workspace)))
          (window (scratchpad-shown-window compositor)))
-    (when (and region group)
+    (when (and workspace area)
       (cond
-        ((and window (multiple-value-bind (shown-group shown-region frame)
+        ((and window (multiple-value-bind (shown-workspace frame)
                          (window-context window compositor)
-                       (declare (ignore shown-region frame))
-                       (eq shown-group group)))
-         (hide-scratchpad-window window group compositor)
+                       (declare (ignore frame))
+                       (eq shown-workspace workspace)))
+         (hide-scratchpad-window window workspace compositor)
          nil)
         (window
-         (multiple-value-bind (shown-group shown-region frame)
+         (multiple-value-bind (shown-workspace frame)
              (window-context window compositor)
-           (declare (ignore shown-region frame))
-           (when shown-group (hide-scratchpad-window window shown-group compositor)))
-         (show-scratchpad-window window group region compositor))
+           (declare (ignore frame))
+           (when shown-workspace (hide-scratchpad-window window shown-workspace compositor)))
+         (show-scratchpad-window window workspace area compositor))
         (t
          (let ((candidate (first (remove-if-not #'live-window-p
                                                 (compositor-scratchpad compositor)))))
-           (and candidate (show-scratchpad-window candidate group region compositor))))))))
+           (and candidate (show-scratchpad-window candidate workspace area compositor))))))))

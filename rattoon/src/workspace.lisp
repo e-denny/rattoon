@@ -1,14 +1,14 @@
 ;;;; SPDX-FileCopyrightText: 2026 Edgar Denny
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; A group: an ordered arrangement of frames, and which client has focus.
+;;;; A workspace: an ordered arrangement of frames, and which client has focus.
 ;;;;
-;;;; A group is policy state, not protocol state.  It names the clients a region has
-;;;; chosen to show together and keeps the frame tree that arranges them.  The same
-;;;; client can be in more than one group (a tag) or in exactly one (a desktop); that
-;;;; choice is the region's, and the group itself is the same object either way.  A
-;;;; group can also be empty, and it can hold a frame with no client in it: a slot
-;;;; made on purpose, waiting for a launch.
+;;;; A workspace is policy state, not protocol state.  It names the clients an output
+;;;; has chosen to show together and keeps the frame tree that arranges them.  The same
+;;;; client can be in more than one group workspace (a tag) or in exactly one desktop;
+;;;; that choice is the workspace's TYPE, and the workspace is the same object either
+;;;; way.  A workspace can also be empty, and it can hold a frame with no client in it:
+;;;; a slot made on purpose, waiting for a launch.
 ;;;;
 ;;;; APPLY-WORKSPACE-LAYOUT is the bridge to the scene: it turns the layout's
 ;;;; rectangles into node positions and asks each client for its slot's size.  A
@@ -19,22 +19,30 @@
 
 (in-package #:rattoon)
 
+(declaim (special *compositor*))
+
+(defvar *applying-workspace-rules* nil
+  "True while workspace declarations are being applied, so adding a workspace cannot
+recurse through APPLY-WORKSPACE-RULES forever.")
+
 (defclass workspace ()
   ((name :initarg :name :reader workspace-name)
+   (number :initarg :number :initform nil :accessor workspace-number)
+   (type :initarg :type :initform :desktop :accessor workspace-type)
    (layout :initarg :layout :initform nil :accessor workspace-layout)
    (frames :initform (make-frame) :accessor workspace-frames)
    (floating :initform nil :accessor workspace-floating-frames)
    (focused :initform nil :accessor workspace-focused)
    (target-frame :initform nil :accessor workspace-target-frame)
    (layout-state :initform nil :accessor workspace-layout-state)
-   (region :initform nil :accessor workspace-region)
+   (output :initarg :output :initform nil :accessor workspace-output)
    ;; Per-workspace overrides for SET-TABS, as a canonical plist of the keys a
    ;; DEFINE-WORKSPACE declaration named.  NIL falls back to the session's settings.
    (tab-options :initform nil :accessor workspace-tab-options)
    ;; Named-workspace metadata from DEFINE-WORKSPACE.  PERSISTENT-DECLARED-P says the
    ;; declaration named a persistence policy, so an empty group is kept or pruned
-   ;; against it instead of the region's lifecycle; ORDER places the group in the
-   ;; region's list; HOME-OUTPUT is the output whose name the workspace belongs to.
+   ;; against it instead of the output's lifecycle; ORDER places the group in the
+   ;; output's list; HOME-OUTPUT is the output whose name the workspace belongs to.
    (persistent :initform nil :accessor workspace-persistent)
    (persistent-declared-p :initform nil :accessor workspace-persistent-declared-p)
    (order :initform nil :accessor workspace-order)
@@ -44,71 +52,372 @@
    ;; is what makes them leave the layout rather than occupy a slot.
    (minimized :initform nil :accessor workspace-minimized))
   (:documentation
-   "One named set of clients arranged together in one region.
+   "One named set of clients arranged together on one output.
 
-NAME is what the group is called in bindings and queries, as a string.  LAYOUT is
-this group's own rule for dividing the region, or NIL to use the region's.
-FRAMES is the tree of containers: its leaves are frames, and a frame holds 0..n
-clients with one shown.  FLOATING is the frames that are not in that tree: a floating
-frame keeps its own rectangle and is laid over the tiles rather than given a share of
-the area, so a group can hold a file manager and its dialogs at once.  FOCUSED is the
-client that had the keyboard when the group was last shown, or NIL.  TARGET-FRAME is
-the frame a new client should join, set by focusing an empty frame, or NIL to let the
-layout decide.  LAYOUT-STATE is a plist a layout may keep per-group settings in -- a
-scrolling group's column width, for instance -- because a region's layout object is
-shared by its groups and a policy's per-group state cannot live on it.  REGION is the
-region this group belongs to, or NIL for a group that has not been given one.
-TAB-OPTIONS is the per-workspace SET-TABS override plist a declaration installed;
-PERSISTENT, PERSISTENT-DECLARED-P, ORDER and HOME-OUTPUT are the named-workspace
-metadata from DEFINE-WORKSPACE."))
+NAME is what the workspace is called in bindings and queries, as a string, and NUMBER
+is its stable positive-integer identity.  TYPE is :DESKTOP or :GROUP.  LAYOUT is this
+workspace's own rule for dividing the output area.  FRAMES is the tree of containers:
+its leaves are frames, and a frame holds 0..n clients with one shown.  FLOATING is the
+frames that are not in that tree: a floating frame keeps its own rectangle and is laid
+over the tiles rather than given a share of the area, so a workspace can hold a file
+manager and its dialogs at once.  FOCUSED is the client that had the keyboard when the
+workspace was last shown, or NIL.  TARGET-FRAME is the frame a new client should join,
+set by focusing an empty frame, or NIL to let the layout decide.  LAYOUT-STATE is a
+plist a layout may keep per-workspace settings in -- a scrolling workspace's column
+width, for instance.  OUTPUT is the output this workspace belongs to, or NIL for one
+that has not been given an output.  TAB-OPTIONS is the per-workspace SET-TABS override
+plist a declaration installed; PERSISTENT, PERSISTENT-DECLARED-P, ORDER and
+HOME-OUTPUT are the named-workspace metadata from DEFINE-WORKSPACE."))
 
-;; The two questions a group asks about the region it lives in.  They are declared
-;; here because this file asks them, and answered by REGION.lisp, which is where a
-;; region and its group set are built.
-(defgeneric region-rect (region)
-  (:documentation
-   "The rectangle REGION occupies, as (X Y WIDTH HEIGHT)."))
+(defun make-workspace (&key name number type layout output)
+  "A workspace named NAME, numbered NUMBER, of TYPE, using LAYOUT on OUTPUT.
 
-(defgeneric region-layout (region)
-  (:documentation
-   "REGION's own layout, or NIL when it has none and each group brings its own."))
+NAME defaults to the empty string and is stored as given.  The workspace starts with one
+empty frame, so a client that arrives has somewhere to go.  Returns the workspace."
+  (make-instance 'workspace :name (or name "") :number number
+                            :type (or type :desktop) :layout layout :output output))
 
-(defun make-workspace (&key name layout)
-  "A group named NAME using LAYOUT, which defaults to the region's own.
-
-NAME defaults to the empty string and is stored as given.  The group starts with one
-empty frame, so a client that arrives has somewhere to go.  Returns the group."
-  (make-instance 'workspace :name (or name "") :layout layout))
-
-(defun workspace-region-rect (workspace)
-  "The rectangle of WORKSPACE's region, or a stand-in for a group without one.
+(defun workspace-area (workspace)
+  "The rectangle of WORKSPACE's output, or a stand-in for one without an output.
 
 The stand-in is 1280 by 800 at the origin, the size the built-in defaults use, so a
-group built on its own (in a test, or before a region claims it) still has geometry to
-cascade a floating frame into."
-  (let ((region (workspace-region workspace)))
-    (or (and region (region-rect region))
+workspace built on its own (in a test, or before an output claims it) still has
+geometry to cascade a floating frame into."
+  (let ((output (workspace-output workspace)))
+    (or (and output (output-layout-area output))
         (list 0 0 1280 800))))
 
 (defun workspace-effective-layout (workspace)
-  "The layout that actually divides WORKSPACE's region.
+  "The layout that actually divides WORKSPACE's output area.
 
-The group's own LAYOUT when it has one, else the region's, else a master-and-stack
-layout made for the occasion, so a caller that asks twice gets two objects but the
-same geometry."
+The workspace's own LAYOUT when it has one, else a master-and-stack layout made for the
+occasion, so a caller that asks twice gets two objects but the same geometry."
   (or (workspace-layout workspace)
-      (let ((region (workspace-region workspace)))
-        (and region (region-layout region)))
       (make-master-stack-layout)))
 
-(defun workspace-layout-setting (workspace key &optional default)
-  "WORKSPACE's per-group setting called KEY, or DEFAULT.
+;;; ---------------------------------------------------------------------------
+;;; An output's workspace set
+;;; ---------------------------------------------------------------------------
+;;
+;; The workspace set belongs to the output directly.  Every lookup and mutation that a
+;; binding, rule or configuration makes goes through these functions, so a workspace is
+;; selected by its object, its name or its positive number in exactly one place.
 
-A layout's own slots are shared by every group of a region, because a region has one
-layout object; a policy's per-group state -- a scrolling group's column width, the
-frame a stack was last scrolled to -- goes here instead, under the keyword the policy
-names."
+(defun output-workspace-count (output)
+  "How many workspaces OUTPUT has now."
+  (length (output-workspaces output)))
+
+(defun output-workspace-names (output)
+  "The names of OUTPUT's workspaces, in order, as strings."
+  (map 'list #'workspace-name (output-workspaces output)))
+
+(defun workspace-name-number (name)
+  "NAME read as a positive integer, or NIL when it is not one."
+  (and (stringp name)
+       (handler-case (let ((number (parse-integer name :junk-allowed nil)))
+                       (and (plusp number) number))
+         (error () nil))))
+
+(defun output-workspace (output designator)
+  "The workspace of OUTPUT named or numbered DESIGNATOR, or NIL.
+
+DESIGNATOR may be a WORKSPACE object (returned when it belongs to OUTPUT), a string or
+symbol naming one, or a positive integer workspace number."
+  (cond
+    ((null designator) nil)
+    ((typep designator 'workspace)
+     (and (or (null output) (eq (workspace-output designator) output))
+          designator))
+    ((integerp designator)
+     (and (plusp designator)
+          (find designator (and output (output-workspaces output))
+                :key #'workspace-number :test #'=)))
+    ((or (stringp designator) (symbolp designator))
+     (let ((name (if (stringp designator) designator (string designator))))
+       (find name (and output (output-workspaces output))
+             :key #'workspace-name :test #'string=)))
+    (t nil)))
+
+(defun output-workspace-index (output workspace)
+  "The position of WORKSPACE in OUTPUT's workspace order, or NIL."
+  (position workspace (and output (output-workspaces output)) :test #'eq))
+
+(defun output-select (output workspace)
+  "Show WORKSPACE on OUTPUT and return it.
+
+WORKSPACE is a workspace of OUTPUT or a name or number for one.  Only the selection
+changes here: the caller shows and hides windows, because that is the scene's business.
+A workspace that does not belong to OUTPUT is an error rather than a silent NIL."
+  (let ((workspace (or (output-workspace output workspace)
+                       (error "no workspace named or numbered ~S on output ~S"
+                              workspace (and output (output-name output))))))
+    (unless (output-workspace-index output workspace)
+      (error "the workspace ~S is not on output ~S"
+             (workspace-name workspace) (and output (output-name output))))
+    (unless (eq (output-selection output) workspace)
+      (setf (output-previous-selection output) (output-selection output))
+      (setf (output-selection output) workspace))
+    workspace))
+
+(defun output-selected-p (output workspace)
+  "True when WORKSPACE is what OUTPUT is showing."
+  (eq workspace (output-selection output)))
+
+(defun output-clients (output &key all)
+  "The clients OUTPUT is showing, or with ALL every client of every one of its workspaces.
+
+The shown clients are those of the selected workspace: one per frame, the frame's tab.  A
+client that is a member of two workspaces appears once, in the workspace that is
+selected, which is the single-display rule seen from the output's side."
+  (if all
+      (loop for workspace across (output-workspaces output)
+            append (workspace-windows workspace))
+      (let ((selection (output-selection output)))
+        (and selection (workspace-visible-clients selection)))))
+
+(defun output-next-workspace-number (output)
+  "The smallest positive integer OUTPUT does not use as a workspace number or numeric name."
+  (let ((numbers (loop for workspace across (output-workspaces output)
+                       collect (workspace-number workspace)))
+        (names (map 'list #'workspace-name (output-workspaces output))))
+    (loop for index from 1
+          unless (or (member index numbers :test #'=)
+                     (member (format nil "~D" index) names :test #'string=))
+            return index)))
+
+(defun output-workspace-slot (output number)
+  "Where a workspace numbered NUMBER belongs in OUTPUT's order."
+  (let ((workspaces (output-workspaces output)))
+    (or (loop for index from 0 below (length workspaces)
+              for other = (workspace-number (aref workspaces index))
+              when (and other (> other number))
+                return index)
+        (length workspaces))))
+
+(defun output-add-workspace (output &key name number type layout select index)
+  "Add a workspace to OUTPUT and return it.
+
+NAME and NUMBER identify it: a missing number comes from a numeric name or the smallest
+free number, and a missing name is the number written as a string.  NAME and NUMBER must
+each be unique on OUTPUT.  TYPE defaults to OUTPUT's default workspace type (or
+:DESKTOP), and LAYOUT to the session default layout or master-and-stack.  SELECT says
+whether the new workspace becomes the shown one -- false by default.  The workspace is
+placed by number unless INDEX gives a zero-based position instead.  Returns the new
+WORKSPACE."
+  (let* ((name (and name (if (stringp name) name (string name))))
+         (number (cond
+                   (number number)
+                   ((and name (workspace-name-number name)))
+                   (t (output-next-workspace-number output))))
+         (name (or name (format nil "~D" number)))
+         (layout (or layout
+                     (let ((compositor (and (boundp '*compositor*) *compositor*)))
+                       (if (and compositor (compositor-default-layout-spec compositor))
+                           (layout-from-spec (compositor-default-layout-spec compositor)
+                                             :compositor compositor)
+                           (make-master-stack-layout)))))
+         (slot (if index
+                   (max 0 (min index (length (output-workspaces output))))
+                   (output-workspace-slot output number))))
+    (unless (and (integerp number) (plusp number))
+      (error "a workspace number must be a positive integer, not ~S" number))
+    (when (find number (output-workspaces output) :key #'workspace-number :test #'=)
+      (error "output ~S already has a workspace numbered ~D"
+             (output-name output) number))
+    (when (find name (output-workspaces output) :key #'workspace-name :test #'string=)
+      (error "output ~S already has a workspace named ~S"
+             (output-name output) name))
+    (let ((workspace (make-instance 'workspace
+                                    :name name :number number
+                                    :type (or type (output-default-workspace-type output)
+                                              :desktop)
+                                    :layout layout :output output)))
+      (setf (output-workspaces output)
+            (concatenate 'vector
+                         (subseq (output-workspaces output) 0 slot)
+                         (vector workspace)
+                         (subseq (output-workspaces output) slot)))
+      (when (or select (null (output-selection output)))
+        (output-select output workspace))
+      workspace)))
+
+(defun output-remove-workspace (output workspace)
+  "Remove WORKSPACE from OUTPUT and return it, or NIL when it was not there.
+
+An output always keeps one workspace, and a workspace that still holds clients is
+refused: a removal that silently dropped windows would be a worse answer than an error,
+and the caller that means it can move them first and remove the workspace after.  When
+the removed workspace was selected, the workspace before it takes the selection, or the
+first one when it was the first."
+  (let ((index (output-workspace-index output workspace)))
+    (when index
+      (when (= 1 (output-workspace-count output))
+        (error "an output keeps at least one workspace; ~S is the last one"
+               (workspace-name workspace)))
+      (when (workspace-windows workspace)
+        (error "the workspace ~S still holds ~D client~:P; move them before removing it"
+               (workspace-name workspace) (length (workspace-windows workspace))))
+      (setf (output-workspaces output)
+            (concatenate 'vector
+                         (subseq (output-workspaces output) 0 index)
+                         (subseq (output-workspaces output) (1+ index))))
+      (setf (workspace-output workspace) nil)
+      (when (eq workspace (output-selection output))
+        (setf (output-selection output)
+              (aref (output-workspaces output) (max 0 (1- index)))))
+      (when (eq workspace (output-previous-selection output))
+        (setf (output-previous-selection output) nil))
+      workspace)))
+
+(defun workspace-prunable-p (workspace output)
+  "Whether an empty WORKSPACE on OUTPUT represents a workspace that may be removed.
+
+A DEFINE-WORKSPACE declaration's :PERSISTENT beats OUTPUT's lifecycle both ways:
+persistent T keeps an empty workspace in a :dynamic output, and persistent NIL lets a
+:fixed output remove one once it is empty and no longer shown.  Without a declaration
+only :DYNAMIC outputs prune."
+  (if (workspace-persistent-declared-p workspace)
+      (not (workspace-persistent workspace))
+      (eq (output-lifecycle output) :dynamic)))
+
+(defun output-prune-workspaces (output &optional (compositor (and (boundp '*compositor*) *compositor*)))
+  "Remove the empty workspaces OUTPUT no longer needs, and return the count.
+
+A workspace is removed when it is empty, is not the selected one -- a user sitting in an
+empty workspace is not surprised by it disappearing -- and OUTPUT would still have at
+least MINIMUM workspaces without it.  :EMPTY-ABOVE protects the leading empty workspace.
+Returns how many workspaces were removed."
+  (let ((removed 0)
+        (minimum (output-minimum output))
+        (empty-above (and compositor (compositor-empty-above compositor))))
+    (dolist (workspace (coerce (output-workspaces output) 'list))
+      (when (and (> (output-workspace-count output) minimum)
+                 (not (eq workspace (output-selection output)))
+                 (null (workspace-windows workspace))
+                 (workspace-prunable-p workspace output)
+                 (not (and empty-above
+                           (eq workspace (aref (output-workspaces output) 0)))))
+        (when (output-remove-workspace output workspace)
+          (incf removed))))
+    removed))
+
+(defun output-ensure-leading-empty-workspace (output &optional compositor)
+  "Make sure OUTPUT has an empty workspace at the front when EMPTY-ABOVE is on.
+
+Only a :DYNAMIC output does anything, because the option is a workspace-inventory policy.
+The leading workspace is empty and stays empty: if the first workspace holds clients a
+new empty workspace is inserted before it.  Returns the leading workspace, or NIL when
+none was needed."
+  (when (and (eq (output-lifecycle output) :dynamic)
+             (or (and compositor (compositor-empty-above compositor))
+                 (and (boundp '*compositor*) *compositor*
+                      (compositor-empty-above *compositor*)))
+             (plusp (output-workspace-count output)))
+    (let ((first (aref (output-workspaces output) 0)))
+      (if (null (workspace-windows first))
+          first
+          (let ((workspace (output-add-workspace output :index 0)))
+            (setf (workspace-persistent-declared-p workspace) t
+                  (workspace-persistent workspace) t)
+            workspace)))))
+
+(defun output-ensure-empty-ahead (output)
+  "In a :DYNAMIC output, make sure there is an empty workspace after the selected one.
+
+This is the create-on-demand half: a launch into the output fills the workspace the user
+is in, and the output puts an empty workspace after it.  :FIXED outputs do nothing here.
+Returns the empty workspace, whether it was created or already there, or NIL when nothing
+was needed."
+  (when (eq (output-lifecycle output) :dynamic)
+    (output-ensure-leading-empty-workspace output)
+    (let* ((workspaces (coerce (output-workspaces output) 'list))
+           (selection (output-selection output))
+           (index (or (position selection workspaces :test #'eq) 0))
+           (after (nthcdr (1+ index) workspaces)))
+      (or (find-if (lambda (workspace) (null (workspace-windows workspace))) after)
+          (when (and selection (workspace-windows selection))
+            (output-add-workspace output))))))
+
+(defun output-live-workspaces (output)
+  "The workspaces of OUTPUT that hold at least one client, in order."
+  (remove-if (lambda (workspace) (null (workspace-windows workspace)))
+             (coerce (output-workspaces output) 'list)))
+
+(defun output-show-workspace (output workspace visible)
+  "Show or hide WORKSPACE's clients on OUTPUT.
+
+VISIBLE true shows each frame's tab and hides the other members of the frame; NIL hides
+the whole workspace.  A workspace that is not selected is not shown, whatever VISIBLE
+says, because an output displays one workspace and the selection is the answer to which.
+Only the scene nodes change here.  Returns WORKSPACE."
+  (let ((shown (and visible (output-selected-p output workspace)
+                    (workspace-visible-clients workspace))))
+    (dolist (frame (append (container-frames (workspace-frames workspace))
+                           (workspace-floating-frames workspace)))
+      (dolist (client (frame-stack frame))
+        (let ((node (and client (cf:surface-scene-node client))))
+          (when node
+            (setf (scene:node-visible-p node)
+                  (and shown (member client shown :test #'eq) t)))))))
+  workspace)
+
+(defun output-apply-order (output)
+  "Reorder OUTPUT's workspaces by their declared WORKSPACE-ORDER, stably.
+
+Workspaces with an order sort before unordered ones in ascending order; workspaces
+without an order keep their relative order.  Returns OUTPUT."
+  (let ((workspaces (coerce (output-workspaces output) 'list)))
+    (when (some #'workspace-order workspaces)
+      (setf (output-workspaces output)
+            (coerce (stable-sort (copy-list workspaces)
+                                 #'<
+                                 :key (lambda (workspace)
+                                        (or (workspace-order workspace)
+                                            most-positive-fixnum)))
+                    'vector))))
+  output)
+
+(defun output-ensure-minimum-workspaces (output &optional compositor)
+  "Add workspaces to OUTPUT until it holds its MINIMUM count, and return OUTPUT."
+  (let ((compositor (or compositor (and (boundp '*compositor*) *compositor*))))
+    (when compositor
+      (let ((*compositor* compositor)
+            (*applying-workspace-rules* t))
+        (loop while (< (output-workspace-count output) (output-minimum output))
+              do (output-add-workspace output)))))
+  output)
+
+(defun workspace-layout-setting (workspace key &optional default)
+  "WORKSPACE's own setting called KEY, or DEFAULT.
+
+A policy's per-workspace state -- a scrolling workspace's column width, the frame a
+stack was last scrolled to -- goes here under the keyword the policy names."
   (getf (workspace-layout-state workspace) key default))
+
+(defmethod (setf workspace-layout) :around (layout workspace)
+  "Keep WORKSPACE's frames where they are when the layout is replaced.
+
+A tiling layout computes each frame's rectangle and keeps none; the floating layout
+gives every frame the rectangle it remembers (FRAME-RECT) and cascades a frame that has
+none.  Without recording the rectangles in force first, converting a workspace from
+:master to :floating forgot where every window was and cascaded them from the corner, so
+the keypress meant to free the windows moved them all (D249).  Each frame that holds a
+client gets the rectangle the old layout gave it, so the new layout starts from what is
+on the screen; a tiling layout ignores FRAME-RECT and arranges the same frames by its own
+rule.  A workspace with no output has no place on a screen yet and nothing to record."
+  (when (and layout (not (eq layout (workspace-layout workspace))))
+    (let ((area (workspace-area workspace)))
+      (dolist (rect (workspace-frame-rects workspace
+                                           (first area) (second area)
+                                           (third area) (fourth area)))
+        (let ((frame (first rect)))
+          ;; A maximized or fullscreen frame is drawn at the workspace's area, not at its
+          ;; own rectangle, so recording that would make it restore into the whole area.
+          (when (and (frame-stack frame)
+                     (not (frame-maximized-p frame))
+                     (not (frame-fullscreen-p frame)))
+            (setf (frame-rect frame) (rest rect)))))))
+  (call-next-method))
 
 (defun (setf workspace-layout-setting) (value workspace key)
   "Store VALUE as WORKSPACE's per-group setting KEY and return VALUE."
@@ -290,20 +599,20 @@ third floating window step down and right from that middle rather than landing o
 first.  The client joins the frame as its tab, which is what makes a dialog with a
 floating window of its own fit the model.  Returns the frame."
   (let* ((frames (workspace-floating-frames workspace))
-         (rect (workspace-region-rect workspace))
-         (region-width (third rect))
-         (region-height (fourth rect))
+         (rect (workspace-area workspace))
+         (area-width (third rect))
+         (area-height (fourth rect))
          (size (or (window-preferred-size window)
-                   (list (floor (* 2 region-width) 3) (floor (* 2 region-height) 3))))
+                   (list (floor (* 2 area-width) 3) (floor (* 2 area-height) 3))))
          (placement (centred-window-rect (length frames)
                                          (first rect) (second rect)
-                                         region-width region-height
+                                         area-width area-height
                                          (first size) (second size)
                                          :offset +floating-cascade-offset+))
          (frame (make-frame
                  :rect (clamp-frame-rect placement
                                          (first rect) (second rect)
-                                         region-width region-height))))
+                                         area-width area-height))))
     (frame-add-client frame window)
     (setf (workspace-floating-frames workspace) (append frames (list frame)))
     frame))
@@ -439,7 +748,7 @@ taking the keyboard."
                                            :direction direction
                                            :before before)))
                 (:float
-                 (let ((rect (workspace-region-rect workspace)))
+                 (let ((rect (workspace-area workspace)))
                    (setf (frame-rect new-frame)
                          (cascade-rect (length frames)
                                        (first rect) (second rect)
@@ -622,14 +931,14 @@ overrides any of the five for that workspace's group.
 
 OPTIONS are :BACK-AND-FORTH (NIL by default; when true, selecting the workspace that
 is already shown returns to the one shown before), :EMPTY-ABOVE (NIL by default; a
-:dynamic region keeps an empty group at the front as well as after the selection),
+:dynamic output keeps an empty workspace at the front as well as after the selection),
 :SKIP-EMPTY (NIL by default; next and previous skip empty groups, while a direct
 choice or a move still reaches one) and :CROSS-OUTPUT-SWITCH (:focus by default, or
 :pull; switching to a named workspace on another monitor either moves focus there or
 brings the workspace to the monitor being used).
 
-Defaults preserve rattoon's previous behaviour, including a fixed region wrapping and
-a dynamic region growing when stepped past the end.  An omitted key keeps its previous
+Defaults preserve rattoon's previous behaviour, including a fixed output wrapping and
+a dynamic output growing when stepped past the end.  An omitted key keeps its previous
 value; a later call in the same load updates only the keys it names; an unknown key or
 value is refused by name.
 
@@ -660,8 +969,7 @@ value is refused by name.
           (compositor-cross-output-switch compositor) cross-output-switch)
     (when empty-above
       (dolist (output (compositor-outputs compositor))
-        (dolist (region (region-leaves (first (output-regions output))))
-          (region-ensure-leading-empty region compositor))))
+        (output-ensure-leading-empty-workspace output compositor)))
     (list :back-and-forth back-and-forth
           :empty-above empty-above
           :skip-empty skip-empty
@@ -937,14 +1245,10 @@ allow."
 A frame maximized to the edges fills the output's usable area without the session's
 :STRUTS, gaps or borders, while the layer-shell exclusive zones still keep panels
 visible.  OUTPUT-USABLE-AREA keeps that pre-strut area, so it is the answer when the
-region is the whole output; a region inside a split, or a group with no output, keeps
-its own rectangle because the output's usable area is not its area.  X, Y, WIDTH and
-HEIGHT are the region's rectangle, used as the fallback."
-  (let* ((region (workspace-region workspace))
-         (output (and region (region-output region)))
+workspace belongs to an output, and the fallback rectangle otherwise."
+  (let* ((output (workspace-output workspace))
          (area (and output (output-usable-area output))))
-    (if (and area
-             (= 1 (length (region-leaves (first (output-regions output))))))
+    (if area
         (copy-list area)
         (list x y width height))))
 

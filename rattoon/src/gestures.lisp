@@ -301,14 +301,13 @@ fullscreen window that is not the shown group's focused window does not either. 
 windowed fullscreen keeps an ordinary slot, so it is not a fullscreen view here."
   (let ((model (model-output-for compositor output)))
     (when model
-      (dolist (region (region-leaves (first (output-regions model))))
-        (let* ((group (region-selection region))
-               (window (and group (workspace-focused group))))
-          (when (and window
-                     (client-fullscreen-p window)
-                     (srv:surface-mapped-p window)
-                     (eq (cf:surface-output window) output))
-            (return-from output-focused-window-fullscreen-p t))))))
+      (let* ((group (output-selection model))
+             (window (and group (workspace-focused group))))
+        (when (and window
+                   (client-fullscreen-p window)
+                   (srv:surface-mapped-p window)
+                   (eq (cf:surface-output window) output))
+          (return-from output-focused-window-fullscreen-p t)))))
   nil)
 
 (defun hot-corner-suppressed-p (compositor output)

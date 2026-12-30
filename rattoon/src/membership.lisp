@@ -3,15 +3,15 @@
 ;;;;
 ;;;; Window membership: the one lookup for where a window is.
 ;;;;
-;;;; A window's place is its (Region, Group, Frame) slots in the model: tiled or
-;;;; floating frames, the Group that minimized it, and whether it is on the
-;;;; compositor's scratchpad.  The single-display rule stays in the model (D145):
-;;;; ASSIGN-CLIENT is the one thing that changes a membership, and this module
-;;;; answers questions over the data rather than keeping a second index beside it.
-;;;; Every location query -- the frame, group, region and slot questions, the
-;;;; frame that floats over the tiles, the minimized search and the scratchpad
-;;;; membership -- is answered here, so a new location or filter is learned in
-;;;; one place.
+;;;; A window's place is its (Workspace, Frame) slots in the model: tiled or floating
+;;;; frames, the Workspace that minimized it, and whether it is on the compositor's
+;;;; scratchpad.  A client may be a member of several group workspaces at once, so the
+;;;; single-display rule lives in the model: ASSIGN-CLIENT is the one thing that changes
+;;;; a membership, and this module answers questions over the data rather than keeping a
+;;;; second index beside it.  Every location query -- the frame, workspace and slot
+;;;; questions, the frame that floats over the tiles, the minimized search and the
+;;;; scratchpad membership -- is answered here, so a new location or filter is learned
+;;;; in one place.
 
 (in-package #:cl-user)
 
@@ -21,30 +21,22 @@
 ;;; Traversal
 ;;; ---------------------------------------------------------------------------
 
-(defun map-compositor-regions (function &optional (compositor *compositor*))
-  "Call FUNCTION on every leaf region of COMPOSITOR, in output order."
+(defun map-compositor-workspaces (function &optional (compositor *compositor*))
+  "Call FUNCTION on every workspace of COMPOSITOR, in output order."
   (when compositor
-    (dolist (region (screens compositor))
-      (funcall function region)))
+    (dolist (output (compositor-outputs compositor))
+      (dolist (workspace (coerce (output-workspaces output) 'list))
+        (funcall function workspace))))
   nil)
 
-(defun map-compositor-groups (function &optional (compositor *compositor*))
-  "Call FUNCTION with each REGION and GROUP of COMPOSITOR, in display order."
-  (map-compositor-regions
-   (lambda (region)
-     (dolist (group (coerce (region-groups region) 'list))
-       (funcall function region group)))
-   compositor)
-  nil)
+(defun group-frames (workspace)
+  "Every Frame of WORKSPACE: the tiled ones in layout order, then the floating ones."
+  (append (container-frames (workspace-frames workspace))
+          (workspace-floating-frames workspace)))
 
-(defun group-frames (group)
-  "Every Frame of GROUP: the tiled ones in layout order, then the floating ones."
-  (append (container-frames (workspace-frames group))
-          (workspace-floating-frames group)))
-
-(defun group-maximized-frame (group)
-  "The Frame of GROUP that is maximized, or NIL when none is."
-  (find-if #'frame-maximized-p (group-frames group)))
+(defun group-maximized-frame (workspace)
+  "The Frame of WORKSPACE that is maximized, or NIL when none is."
+  (find-if #'frame-maximized-p (group-frames workspace)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Shown frames
@@ -53,31 +45,29 @@
 (defun shown-frames (&optional (compositor *compositor*))
   "Every Shown frame of COMPOSITOR with its Layout rectangle, in screen order.
 
-Each entry is a plist (:FRAME FRAME :RECT (X Y WIDTH HEIGHT) :GROUP GROUP :REGION
-REGION :VISIBLE BOOLEAN).  The list covers every Frame of each leaf Region's selected
-Group, in output, region and frame order: groups that are not selected are not Shown
-frames, and a group with no Frame contributes nothing.  RECT is the Layout rectangle
-WORKSPACE-FRAME-RECTS reports, the one placement and hit testing share.  VISIBLE is
-NIL when another maximized Frame in the same Group hides this one; the Frame is still
-listed because the Screen settle places and configures it."
+Each entry is a plist (:FRAME FRAME :RECT (X Y WIDTH HEIGHT) :GROUP WORKSPACE :VISIBLE
+BOOLEAN).  The list covers every Frame of each output's selected Workspace, in output
+and frame order: workspaces that are not selected are not Shown frames, and a workspace
+with no Frame contributes nothing.  RECT is the Layout rectangle WORKSPACE-FRAME-RECTS
+reports, the one placement and hit testing share.  VISIBLE is NIL when another maximized
+Frame in the same Workspace hides this one; the Frame is still listed because the Screen
+settle places and configures it."
   (let ((frames '()))
     (when compositor
-      (dolist (region (screens compositor))
-        (let ((group (region-selection region)))
-          (when group
-            (let* ((fullscreen (workspace-fullscreen-frame group))
+      (dolist (output (compositor-outputs compositor))
+        (let ((workspace (output-selection output)))
+          (when workspace
+            (let* ((fullscreen (workspace-fullscreen-frame workspace))
                    (maximized (and (null fullscreen)
-                                   (group-maximized-frame group))))
-              (dolist (rect (workspace-frame-rects group
-                                                   (region-x region)
-                                                   (region-y region)
-                                                   (region-width region)
-                                                   (region-height region)))
+                                   (group-maximized-frame workspace)))
+                   (area (workspace-area workspace)))
+              (dolist (rect (workspace-frame-rects workspace
+                                                   (first area) (second area)
+                                                   (third area) (fourth area)))
                 (destructuring-bind (frame x y width height) rect
                   (push (list :frame frame
                               :rect (list x y width height)
-                              :group group
-                              :region region
+                              :group workspace
                               :visible (if fullscreen
                                            (eq frame fullscreen)
                                            (or (null maximized)
@@ -90,118 +80,118 @@ listed because the Screen settle places and configures it."
 ;;; ---------------------------------------------------------------------------
 
 (defun window-membership (window &optional (compositor *compositor*))
-  "Where WINDOW is in COMPOSITOR: slots, floating slot and holding group.
+  "Where WINDOW is in COMPOSITOR: slots, floating slot and holding workspace.
 
-The first value is every (REGION GROUP FRAME) slot WINDOW occupies, in output,
-region and group order -- more than one in a :TAGS region, always in one region
-under the single-display rule.  The second is the first slot whose Frame is
-floating under WORKSPACE-FLOATING-FRAME-P, which includes a :FLOATING layout's
-frames, or NIL; a rule that resizes a floating window finds it even when the
-window also lives in a tiled tag.  The third is the first Group that holds the
-window in a frame or in its minimized list, which is the group a minimize or
-taskbar-activation question asks for."
+The first value is every (WORKSPACE FRAME) slot WINDOW occupies, in output and workspace
+order -- more than one in a group workspace.  The second is the first slot whose Frame is
+floating under WORKSPACE-FLOATING-FRAME-P, which includes a :FLOATING layout's frames, or
+NIL; a rule that resizes a floating window finds it even when the window also lives in a
+tiled tag.  The third is the first Workspace that holds the window in a frame or in its
+minimized list, which is the workspace a minimize or taskbar-activation question asks
+for."
   (let ((slots '())
         (floating nil)
-        (holding-group nil))
+        (holding-workspace nil))
     (when (and window compositor)
-      (map-compositor-groups
-       (lambda (region group)
-         (let ((frame (workspace-frame-of group window)))
+      (map-compositor-workspaces
+       (lambda (workspace)
+         (let ((frame (workspace-frame-of workspace window)))
            (when frame
-             (let ((slot (list region group frame)))
+             (let ((slot (list workspace frame)))
                (push slot slots)
                (when (and (null floating)
-                          (workspace-floating-frame-p group frame))
+                          (workspace-floating-frame-p workspace frame))
                  (setf floating slot))
-               (unless holding-group
-                 (setf holding-group group)))))
-         (when (and (null holding-group)
-                    (member window (workspace-minimized group) :test #'eq))
-           (setf holding-group group)))
+               (unless holding-workspace
+                 (setf holding-workspace workspace)))))
+         (when (and (null holding-workspace)
+                    (member window (workspace-minimized workspace) :test #'eq))
+           (setf holding-workspace workspace)))
        compositor))
-    (values (nreverse slots) floating holding-group)))
+    (values (nreverse slots) floating holding-workspace)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Location queries
 ;;; ---------------------------------------------------------------------------
 
 (defun client-slots (&optional client (compositor *compositor*))
-  "Every (REGION GROUP FRAME) CLIENT is a member of, across every region.
+  "Every (WORKSPACE FRAME) CLIENT is a member of, across every output.
 
-A client may appear in several groups of one region -- that is what a :TAGS region is
-for -- but every slot it has is in the same region, which is the invariant the move
-operations keep."
+A client may appear in several group workspaces at once -- that is what a group
+workspace is for -- and an output selects one workspace at a time, which is what keeps it
+displayed at most once."
   (window-membership client compositor))
 
-(defun client-region (&optional client (compositor *compositor*))
-  "The region CLIENT's memberships all live in, or NIL when it is not placed."
+(defun client-workspace (&optional client (compositor *compositor*))
+  "The workspace CLIENT's memberships all live in, or NIL when it is not placed."
   (first (first (window-membership client compositor))))
 
 (defun client-displayed-p (&optional client (compositor *compositor*))
-  "True when CLIENT is the tab of a frame in a selected group of its region.
+  "True when CLIENT is the tab of a frame in its output's selected workspace.
 
-A :TAGS client has several slots and exactly one of them can be the displayed one, so
-the question is whether any slot is in its region's selection with the client shown --
-not whether the first one is."
+A client in several group workspaces has several slots and at most one of them can be
+the displayed one, so the question is whether any slot is selected by its output with
+the client shown -- not whether the first one is."
   (some (lambda (slot)
-          (and (region-selected-p (first slot) (second slot))
-               (eq client (frame-shown-client (third slot)))))
+          (let ((workspace (first slot))
+                (frame (second slot)))
+            (and (output-selected-p (workspace-output workspace) workspace)
+                 (eq client (frame-shown-client frame)))))
         (client-slots client compositor)))
 
 (defun window-frame (window &optional (compositor *compositor*))
   "The frame WINDOW is a member of in COMPOSITOR, or NIL.
 
-A client belongs to one frame of one group of one region per output, so the first frame
-that holds it is the answer; a client that is in no frame -- one being moved, or one
-that has just mapped -- answers NIL."
-  (third (first (window-membership window compositor))))
+A client belongs to one frame of one workspace per output, so the first frame that holds
+it is the answer; a client that is in no frame -- one being moved, or one that has just
+mapped -- answers NIL."
+  (second (first (window-membership window compositor))))
 
 (defun frame-workspace (frame &optional (compositor *compositor*))
-  "The group FRAME belongs to in COMPOSITOR, or NIL when it belongs to none.
+  "The workspace FRAME belongs to in COMPOSITOR, or NIL when it belongs to none.
 
-A frame is a leaf of one group's tree or one of its floating frames, so the first group
-that holds it is the answer."
+A frame is a leaf of one workspace's tree or one of its floating frames, so the first
+workspace that holds it is the answer."
   (when (and frame compositor)
     (block found
-      (map-compositor-groups
-       (lambda (region group)
-         (declare (ignore region))
-         (when (member frame (group-frames group) :test #'eq)
-           (return-from found group)))
+      (map-compositor-workspaces
+       (lambda (workspace)
+         (when (member frame (group-frames workspace) :test #'eq)
+           (return-from found workspace)))
        compositor))))
 
 (defun window-context (window &optional (compositor *compositor*))
-  "The group, region and frame WINDOW occupies, as three values, or NIL.
+  "The workspace and frame WINDOW occupies, as two values, or NIL.
 
-A client is in one frame of one group of one region per output.  Three values rather
-than one object because max and min need the frame for their question and the region
-for the area, and a minimized client has a group but no frame."
+A client is in one frame of one workspace per output.  Two values because max and min
+need the frame for their question and the workspace for the area, and a minimized client
+has a workspace but no frame."
   (let ((slot (first (window-membership window compositor))))
     (when slot
-      (values (second slot) (first slot) (third slot)))))
+      (values (first slot) (second slot)))))
 
 (defun workspace-holding (window &optional (compositor *compositor*))
-  "The group that holds WINDOW, in a frame or minimized, or NIL when none does.
+  "The workspace that holds WINDOW, in a frame or minimized, or NIL when none does.
 
 The minimized list is searched too, because a minimized window is exactly the one a
 taskbar activation has to find a home for."
   (nth-value 2 (window-membership window compositor)))
 
 (defun window-floating-slot (window &optional (compositor *compositor*))
-  "The (REGION GROUP FRAME) slot of WINDOW's first floating membership, or NIL.
+  "The (WORKSPACE FRAME) slot of WINDOW's first floating membership, or NIL.
 
-This is the frame SIZE-FLOATING-WINDOW resizes, so a tagged window that is tiled in one
-group and floating in another answers with the floating frame rather than the first
-slot.  A frame floating under a :FLOATING layout counts, like one in the group's
-floating list, and a maximized floating frame is still this slot because its rectangle
-remains the state a size rule writes."
+This is the frame SIZE-FLOATING-WINDOW resizes, so a client that is tiled in one workspace
+and floating in another answers with the floating frame rather than the first slot.  A
+frame floating under a :FLOATING layout counts, like one in the workspace's floating
+list, and a maximized floating frame is still this slot because its rectangle remains the
+state a size rule writes."
   (nth-value 1 (window-membership window compositor)))
 
 (defun movable-floating-frame-p (group frame)
   "True when FRAME is a movable floating Frame of GROUP.
 
 A Frame is movable floating when WORKSPACE-FLOATING-FRAME-P says it floats and it is
-not maximized: a maximized Frame is drawn at its Group's area rather than at its own
+not maximized: a maximized Frame is drawn at its Workspace's area rather than at its own
 rectangle, so its rectangle is not where its pixels are.  MOVABLE-FLOATING-SLOT-P and
 the pointer hit tests share this one rule."
   (and group frame
@@ -212,14 +202,13 @@ the pointer hit tests share this one rule."
 (defun movable-floating-slot-p (slot)
   "True when SLOT holds a floating frame a drag or nudge may move.
 
-A maximized frame is drawn at its Group's area rather than at its own rectangle, so it
-is a floating membership for a size rule but has nowhere to be dragged."
-  (destructuring-bind (region group frame) slot
-    (declare (ignore region))
-    (movable-floating-frame-p group frame)))
+A maximized frame is drawn at its Workspace's area rather than at its own rectangle, so
+it is a floating membership for a size rule but has nowhere to be dragged."
+  (destructuring-bind (workspace frame) slot
+    (movable-floating-frame-p workspace frame)))
 
 (defun window-movable-floating-slot (window &optional (compositor *compositor*))
-  "The (REGION GROUP FRAME) slot of WINDOW's first movable floating frame, or NIL.
+  "The (WORKSPACE FRAME) slot of WINDOW's first movable floating frame, or NIL.
 
 This is the frame a drag or nudge moves: the first slot whose frame floats and is not
 maximized.  WINDOW-FLOATING-SLOT answers the first floating slot including a maximized
@@ -233,8 +222,8 @@ differ only by the maximized filter."
 A client the model does not hold yet -- one being placed, or one that has mapped without
 a frame -- is not tiled: the arrangement has not claimed its rectangle, so a gesture on
 it is the framework's to make.  A maximized floating frame is arrangement-owned, and a
-tagged client with a movable floating slot is not tiled; both answers are what a
-client-requested move or resize in DRAG.LISP sees."
+client with a movable floating slot in one workspace is not tiled; both answers are what
+a client-requested move or resize in DRAG.LISP sees."
   (and client compositor
        (let ((slots (window-membership client compositor)))
          (and slots (notany #'movable-floating-slot-p slots)))))
@@ -249,25 +238,23 @@ client-requested move or resize in DRAG.LISP sees."
 Minimized and scratchpad windows are not in any frame, so a rule that reapplies to the
 windows already on screen leaves them where they are."
   (let ((windows '()))
-    (map-compositor-groups
-     (lambda (region group)
-       (declare (ignore region))
-       (dolist (window (workspace-windows group))
+    (map-compositor-workspaces
+     (lambda (workspace)
+       (dolist (window (workspace-windows workspace))
          (pushnew window windows :test #'eq)))
      compositor)
     (nreverse windows)))
 
 (defun minimized-window-entries (&optional (compositor *compositor*))
-  "Every (GROUP WINDOW) on a minimized list of COMPOSITOR, in traversal order.
+  "Every (WORKSPACE WINDOW) on a minimized list of COMPOSITOR, in traversal order.
 
 The entries are a fresh list, so a caller may restore a window and remove it from its
-group while walking the snapshot."
+workspace while walking the snapshot."
   (let ((entries '()))
-    (map-compositor-groups
-     (lambda (region group)
-       (declare (ignore region))
-       (dolist (window (workspace-minimized group))
-         (push (list group window) entries)))
+    (map-compositor-workspaces
+     (lambda (workspace)
+       (dolist (window (workspace-minimized workspace))
+         (push (list workspace window) entries)))
      compositor)
     (nreverse entries)))
 

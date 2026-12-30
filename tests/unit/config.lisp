@@ -5,7 +5,7 @@
 ;;;;
 ;;;; There is no schema and no configuration object.  A test loads a file into a headless
 ;;;; compositor and reads the compositor: the key table, the layouts on its groups, the
-;;;; region tree, the rules and the session settings.  A load that signals is reported by
+;;;; workspace set, the rules and the session settings.  A load that signals is reported by
 ;;;; the loader, and a later load replaces what the previous one installed.
 
 (in-package #:cl-user)
@@ -221,101 +221,21 @@
       (ok (search ":center-focused" (rattoon:config-error-detail condition))
           "an unknown scrolling centring policy is refused by name"))))
 
-(deftest define-region-describes-a-leaf
-  (with-compositor (compositor)
-    (load-text compositor
-               "(define-region \"left\" :groups '(\"code\" \"web\")
-                    :layout :dwindle :gaps 4)")
-    (let ((region (rattoon:region-named "left" compositor)))
-      (ok region "the region is in the tree")
-      (ok (equal '("code" "web")
-                 (map 'list #'rattoon:workspace-name
-                      (rattoon:region-groups region)))
-          "with the group names it named")
-      (ok (eq :desktops (rattoon:region-grouping region)))
-      (ok (eq :fixed (rattoon:region-lifecycle region)))
-      (ok (= 4 (rattoon:layout-gap (rattoon:workspace-layout
-                                    (rattoon:region-group region "code"))))
-          "and the region's layout on each group"))))
-
-(deftest a-region-with-no-groups-gets-one-numbered-group
-  (with-compositor (compositor)
-    (load-text compositor "(define-region \"main\")")
-    (ok (equal '("1")
-               (map 'list #'rattoon:workspace-name
-                    (rattoon:region-groups (rattoon:region-named "main" compositor)))))))
-
-(deftest define-split-joins-two-regions
-  (with-compositor (compositor)
-    (load-text compositor
-               "(define-region \"left\" :groups '(\"1\"))
-(define-region \"right\" :groups '(\"1\"))
-(define-split :row 1/2 \"left\" \"right\")")
-    (let ((screens (rattoon:screens compositor)))
-      (ok (= 2 (length screens)))
-      (ok (string= "left" (rattoon:region-name (first screens))))
-      (ok (string= "right" (rattoon:region-name (second screens))))
-      (ok (equal '(0 0 400 600) (rattoon:region-rect (first screens))))
-      (ok (equal '(400 0 400 600) (rattoon:region-rect (second screens)))))))
-
-(deftest a-split-may-nest
-  (with-compositor (compositor)
-    (load-text compositor
-               "(define-region \"left\" :groups '(\"1\"))
-(define-region \"top\" :groups '(\"1\"))
-(define-region \"bottom\" :groups '(\"1\"))
-(define-split :row 1/2 \"left\" (split :column 1/2 \"top\" \"bottom\"))")
-    (let* ((tree (first (rattoon:output-regions (rattoon:focused-output compositor))))
-           (right (rattoon:region-second tree)))
-      (ok (string= "left" (rattoon:region-name (rattoon:region-first tree))))
-      (ok (typep right 'rattoon:region-split)
-          "the second side is a split of its own")
-      (ok (string= "top" (rattoon:region-name (rattoon:region-first right))))
-      (ok (string= "bottom" (rattoon:region-name (rattoon:region-second right)))))))
-
-(deftest set-group-layout-gives-a-group-its-own-layout
-  (with-compositor (compositor)
-    (load-text compositor
-               "(define-region \"left\" :groups '(\"1\" \"2\"))
-(set-group-layout \"left\" \"2\" :layout :master :master-count 3)")
-    (let ((region (rattoon:region-named "left" compositor)))
-      (ok (= 3 (rattoon:master-count
-                (rattoon:workspace-layout (rattoon:region-group region "2"))))
-          "the named group has its own master count")
-      (ok (= 1 (rattoon:master-count
-                (rattoon:workspace-layout (rattoon:region-group region "1"))))
-          "and its neighbour keeps the default"))))
-
-(deftest an-output-has-its-own-regions
-  (with-compositor (compositor)
-    (load-text compositor
-               "(configure-output \"output-1\" :mode \"640x480\" :scale 1)
-(define-region \"main\" :output \"output-1\" :groups '(\"1\" \"2\"))")
-    (ok (= 640 (rattoon:output-width (rattoon:focused-output compositor)))
-        "the mode resized the output")
-    (ok (string= "main"
-                 (rattoon:region-name
-                  (first (rattoon:output-regions (rattoon:focused-output compositor)))))
-        "and the region is the output's tree")))
-
 (deftest a-virtual-output-is-configured-like-a-screen
   (with-compositor (compositor)
     (load-text compositor
                "(add-virtual-output :name \"virt-1\" :mode \"640x480\" :scale 2
                                  :workspace-count 2)
-(define-region \"main\" :output \"virt-1\" :groups '(\"a\" \"b\"))")
+(define-workspace \"a\" :home-output \"virt-1\")")
     (let ((output (rattoon:output-named "virt-1" compositor)))
       (ok output "the file declared a virtual output")
       (ok (rattoon:output-virtual-p output))
       (ok (= 640 (rattoon:output-width output)))
       (ok (= 480 (rattoon:output-height output)))
       (ok (= 2 (rattoon:output-scale output)))
-      (ok (string= "main"
-                   (rattoon:region-name
-                    (first (rattoon:output-regions output))))
-          "its region tree came from the file")
-      (ok (= 2 (length (rattoon:region-groups
-                        (rattoon:output-primary-region output)))))
+      (ok (rattoon:output-workspace output "a")
+          "its named workspace came from the file")
+      (ok (>= (rattoon:output-workspace-count output) 2))
       ;; A reload repeats the declaration; it must update rather than duplicate.
       (load-text compositor
                  "(add-virtual-output :name \"virt-1\" :mode \"800x600\" :scale 1)")
@@ -2054,9 +1974,9 @@
                 (define-workspace :index 3 :output \"output-1\"
                     :layout :scrolling :center-focused :always)
                 (define-workspace :index 9 :layout :monocle)")
-    (let* ((region (rattoon:output-primary-region (rattoon:focused-output compositor)))
-           (two (rattoon:region-group region "2"))
-           (three (rattoon:region-group region "3")))
+    (let* ((output (rattoon:focused-output compositor))
+           (two (rattoon:output-workspace output "2"))
+           (three (rattoon:output-workspace output "3")))
       (ok (string= "output-1" (rattoon:workspace-home-output two))
           "the named workspace records its home output")
       (ok (rattoon:workspace-persistent-declared-p two)
@@ -2078,21 +1998,19 @@
       (ok (eq :always
               (rattoon:scrolling-center-focused (rattoon:workspace-layout three)))
           "with its layout options")
-      (ok (= 3 (rattoon:region-group-count region))
+      (ok (= 3 (rattoon:output-workspace-count output))
           "an index rule never creates a workspace")
-      (ok (eq two (first (coerce (rattoon:region-groups region) 'list)))
+      (ok (eq two (first (coerce (rattoon:output-workspaces output) 'list)))
           "the declared order places the ordered workspace first"))
     ;; A reload updates the same group objects instead of recreating them.
-    (let ((before (rattoon:region-group
-                   (rattoon:output-primary-region (rattoon:focused-output compositor))
-                   "2")))
+    (let ((before (rattoon:output-workspace
+                   (rattoon:focused-output compositor) "2")))
       (load-text compositor
                  "(define-workspace \"2\" :persistent t :order 1
                       :layout :master :master-count 2
                       :tabs '(:wrap-focus t))")
-      (let ((after (rattoon:region-group
-                    (rattoon:output-primary-region (rattoon:focused-output compositor))
-                    "2")))
+      (let ((after (rattoon:output-workspace
+                    (rattoon:focused-output compositor) "2")))
         (ok (eq before after) "a reload keeps the same workspace object")
         (ok (eq t (rattoon:workspace-persistent after))
             "and updates its persistence")
@@ -2129,52 +2047,31 @@
     (load-text compositor
                "(configure-output \"output-1\" :min-workspaces 5
                                  :cyclic-workspaces t :workspace-axis \"horizontal\")")
-    (let ((region (rattoon:output-primary-region
-                   (rattoon:focused-output compositor))))
-      (ok (eq :dynamic (rattoon:region-lifecycle region))
-          ":min-workspaces makes the output's leaves dynamic")
-      (ok (= 5 (rattoon:region-minimum region))
+    (let ((output (rattoon:focused-output compositor)))
+      (ok (eq :dynamic (rattoon:output-lifecycle output))
+          ":min-workspaces makes the output dynamic")
+      (ok (= 5 (rattoon:output-minimum output))
           "with the floor it named")
-      (ok (= 5 (rattoon:region-group-count region))
-          "and the groups to match it")
-      (ok (eq t (rattoon:region-cyclic-workspaces region))
-          ":cyclic-workspaces is stored on the region")
-      (ok (rattoon:region-cyclic-workspaces-explicit-p region)
+      (ok (= 5 (rattoon:output-workspace-count output))
+          "and the workspaces to match it")
+      (ok (eq t (rattoon:output-cyclic-workspaces output))
+          ":cyclic-workspaces is stored on the output")
+      (ok (rattoon:output-cyclic-workspaces-explicit-p output)
           "as an explicit choice rather than the legacy default")
-      (ok (eq :horizontal (rattoon:region-workspace-axis region))
+      (ok (eq :horizontal (rattoon:output-workspace-axis output))
           "and the workspace axis accepts its string spelling"))
     (load-text compositor "(configure-output \"output-1\" :scale 1)")
-    (let ((region (rattoon:output-primary-region
-                   (rattoon:focused-output compositor))))
-      (ok (eq :fixed (rattoon:region-lifecycle region))
-          "a reload omitting :min-workspaces restores the region's own lifecycle")
-      (ok (= 1 (rattoon:region-minimum region))
+    (let ((output (rattoon:focused-output compositor)))
+      (ok (eq :fixed (rattoon:output-lifecycle output))
+          "a reload omitting :min-workspaces restores the output's own lifecycle")
+      (ok (= 1 (rattoon:output-minimum output))
           "and minimum")
-      (ok (null (rattoon:region-cyclic-workspaces region))
+      (ok (null (rattoon:output-cyclic-workspaces output))
           "the cyclic default")
-      (ok (null (rattoon:region-cyclic-workspaces-explicit-p region))
+      (ok (null (rattoon:output-cyclic-workspaces-explicit-p output))
           "is unset again")
-      (ok (eq :unset (rattoon:region-workspace-axis region))
+      (ok (eq :unset (rattoon:output-workspace-axis output))
           "and the axis is unset"))
-    (load-text compositor
-               "(configure-output \"output-1\" :min-workspaces 4 :workspace-axis :horizontal)
-                (define-region \"main\" :groups '(\"a\" \"b\" \"c\"))")
-    (let ((region (rattoon:region-named "main" compositor)))
-      (ok (eq :dynamic (rattoon:region-lifecycle region))
-          "a region installed after CONFIGURE-OUTPUT receives its policy")
-      (ok (= 4 (rattoon:region-minimum region))
-          "including the minimum floor")
-      (ok (eq :horizontal (rattoon:region-workspace-axis region))
-          "and the axis"))
-    (load-text compositor
-               "(define-region \"main\" :groups '(\"a\" \"b\" \"c\")
-                    :min-workspaces 2 :cyclic-workspaces t :workspace-axis :vertical)")
-    (let ((region (rattoon:region-named "main" compositor)))
-      (ok (eq :dynamic (rattoon:region-lifecycle region))
-          "DEFINE-REGION accepts :min-workspaces as a dynamic floor")
-      (ok (= 2 (rattoon:region-minimum region)))
-      (ok (eq t (rattoon:region-cyclic-workspaces region)))
-      (ok (eq :vertical (rattoon:region-workspace-axis region))))
     (let ((condition (load-fails compositor
                                  "(configure-output \"output-1\" :min-workspaces 0)")))
       (ok (search ":min-workspaces" (rattoon:config-error-detail condition))
@@ -2199,15 +2096,7 @@
     (ok (eq :monocle
             (rattoon:layout-name
              (rattoon:workspace-layout (rattoon:workspace-named "2" compositor))))
-        "a SET-WORKSPACE-LAYOUT after the declaration wins")
-    (load-text compositor
-               "(define-region \"main\" :groups '(\"1\" \"2\") :layout :scrolling)
-                (define-workspace \"2\" :layout :master)")
-    (ok (eq :master
-            (rattoon:layout-name
-             (rattoon:workspace-layout (rattoon:region-group
-                                        (rattoon:region-named "main" compositor) "2"))))
-        "a per-workspace declaration beats the region layout")))
+        "a SET-WORKSPACE-LAYOUT after the declaration wins")))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Pointer device sections, per-device overrides and swipe gestures (D334, D335)

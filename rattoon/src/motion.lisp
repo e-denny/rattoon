@@ -138,14 +138,12 @@ scale or slide it with the frame's own picture (D320)."
     (or (and nodes (frame-decoration-nodes-rect nodes))
         (let ((group (frame-workspace frame compositor)))
           (when group
-            (let ((region (workspace-region group)))
-              (when region
+            (let ((area (workspace-area group)))
+              (destructuring-bind (area-x area-y area-width area-height) area
                 (let ((entry (find frame
                                    (workspace-frame-rects group
-                                                          (region-x region)
-                                                          (region-y region)
-                                                          (region-width region)
-                                                          (region-height region))
+                                                          area-x area-y
+                                                          area-width area-height)
                                    :key #'first :test #'eq)))
                   (when entry (rest entry))))))))))
 
@@ -505,31 +503,32 @@ minimum keeps an event that asked for :BLUR t visible when no radius was configu
                                         +plain-decoration+)))
       0))
 
-(defun show-scratchpad-backdrop (compositor window region)
+(defun show-scratchpad-backdrop (compositor window area)
   "Put the scratchpad's dim/blur backdrop behind WINDOW and fade it in."
-  (let* ((scene (cf:compositor-scene compositor))
-         (existing (compositor-scratchpad-dim compositor))
-         (dim (event-dim compositor :scratchpad)))
-    (when (plusp dim)
-      (cancel-animation compositor :scratchpad-backdrop)
-      (let ((blur (scratchpad-backdrop-blur compositor)))
-        (unless existing
-          (setf existing (scene:make-rect-node (region-width region) (region-height region)
-                                               (scratchpad-backdrop-colour compositor)
-                                               :blur blur
-                                               :blur-options (and (plusp blur)
-                                                                  (blur-render-options compositor)))
-                (scene:node-hit-test-p existing) nil))
-        (setf (scene:rect-node-color existing) (scratchpad-backdrop-colour compositor)
-              (scene:rect-node-blur existing) blur
-              (scene:rect-node-blur-options existing)
-              (and (plusp blur) (blur-render-options compositor))))
-      (let ((anchor (cf:surface-scene-node window)))
-        (scene:scene-place-node-below scene existing :below anchor
-                                      :x (region-x region) :y (region-y region))
-        ;; A full-region shape, sized from the region every time it is shown.
-        (scene:set-node-size existing (max 1 (region-width region))
-                             (max 1 (region-height region))))
+  (destructuring-bind (area-x area-y area-width area-height) area
+    (let* ((scene (cf:compositor-scene compositor))
+           (existing (compositor-scratchpad-dim compositor))
+           (dim (event-dim compositor :scratchpad)))
+      (when (plusp dim)
+        (cancel-animation compositor :scratchpad-backdrop)
+        (let ((blur (scratchpad-backdrop-blur compositor)))
+          (unless existing
+            (setf existing (scene:make-rect-node area-width area-height
+                                                 (scratchpad-backdrop-colour compositor)
+                                                 :blur blur
+                                                 :blur-options (and (plusp blur)
+                                                                    (blur-render-options compositor)))
+                  (scene:node-hit-test-p existing) nil))
+          (setf (scene:rect-node-color existing) (scratchpad-backdrop-colour compositor)
+                (scene:rect-node-blur existing) blur
+                (scene:rect-node-blur-options existing)
+                (and (plusp blur) (blur-render-options compositor))))
+        (let ((anchor (cf:surface-scene-node window)))
+          (scene:scene-place-node-below scene existing :below anchor
+                                        :x area-x :y area-y)
+          ;; A full-area shape, sized from the area every time it is shown.
+          (scene:set-node-size existing (max 1 area-width)
+                               (max 1 area-height)))
       (setf (compositor-scratchpad-dim compositor) existing)
       (setf (scene:node-visible-p existing) t)
       (multiple-value-bind (active duration curve)
@@ -547,7 +546,7 @@ minimum keeps an event that asked for :BLUR t visible when no radius was configu
                                (max 0d0 (min 1d0 progress))))
                :finish (lambda ()
                          (setf (scene:node-opacity existing) 1d0))))
-            (setf (scene:node-opacity existing) 1d0))))))
+            (setf (scene:node-opacity existing) 1d0)))))))
 
 (defun hide-scratchpad-backdrop (compositor)
   "Fade out and remove COMPOSITOR's scratchpad backdrop, if it has one."
@@ -695,11 +694,11 @@ minimum keeps an event that asked for :BLUR t visible when no radius was configu
 RECT is the frame's rectangle before minimization, used for the width and height
 scale.  Returns the target rectangle for the :WINDOWS-MINIMIZE transition."
   (let* ((group (frame-workspace frame compositor))
-         (region (and group (workspace-region group)))
-         (area-x (if region (region-x region) 0))
-         (area-y (if region (region-y region) 0))
-         (area-w (if region (region-width region) (first rect)))
-         (area-h (if region (region-height region) (second rect)))
+         (area (and group (workspace-area group)))
+         (area-x (if area (first area) 0))
+         (area-y (if area (second area) 0))
+         (area-w (if area (third area) (first rect)))
+         (area-h (if area (fourth area) (second rect)))
          (scale (event-scale compositor :windows-minimize))
          (width (max 1 (round (* (third rect) scale))))
          (height (max 1 (round (* (fourth rect) scale)))))

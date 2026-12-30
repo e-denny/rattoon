@@ -130,7 +130,7 @@ compares Y.  A group without a region or a compositor has no pointer to ask, so 
 default after placement stays."
   (let ((compositor *compositor*))
     (when compositor
-      (destructuring-bind (x y width height) (workspace-region-rect group)
+      (destructuring-bind (x y width height) (workspace-area group)
         (let* ((rects (workspace-frame-rects group x y width height))
                (record (find frame rects :key #'first :test #'eq)))
           (when record

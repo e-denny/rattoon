@@ -102,10 +102,9 @@ The list is cleared after restoring, ready for this load's :UNBIND forms."
 
 A reload evaluates a file into the session that is already running, so what the previous
 file installed has to go first: the keys it bound, its window and layer rules, its
-templates for screens and regions, and the session settings a file sets.  What is not
-reset is structure: an output keeps its region tree and its clients until a file installs
-a new tree, which is what makes a reload that edits one binding leave every window where
-it was.
+templates for workspaces, and the session settings a file sets.  What is not
+reset is structure: an output keeps its workspaces and its clients, which is what makes
+a reload that edits one binding leave every window where it was.
 
 The reset is not a validation pass.  A file that fails part-way leaves the state it had
 already changed, because loading code is applying it; the caller reports the condition
@@ -152,9 +151,6 @@ and the session keeps running."
           (compositor-xwayland-enabled compositor) nil
           (compositor-xwayland-command compositor) nil
           (compositor-configured-outputs compositor) nil
-          (compositor-region-definitions compositor) nil
-          (compositor-region-splits compositor) nil
-          (compositor-group-layout-specs compositor) nil
           (compositor-default-layout-spec compositor) nil
           (compositor-workspace-layout-specs compositor) nil
           (compositor-workspace-rules compositor) nil)
@@ -198,7 +194,6 @@ and the session keeps running."
   (setf (compositor-transition-groups compositor) nil
         (compositor-scratchpad-dim compositor) nil
         (compositor-dialog-shades compositor) nil)
-  (clrhash *defined-regions*)
   (cf:set-idle-policy compositor :timeout nil :blank nil)
   (cf:set-pointer-settings compositor nil)
   ;; The pointer sections include gestures and hot corners, so their runtime state
@@ -229,13 +224,12 @@ and the session keeps running."
           (workspace-order group) nil
           (workspace-home-output group) nil))
   (dolist (output (compositor-outputs compositor))
-    (dolist (region (region-leaves (first (output-regions output))))
-      (setf (region-cyclic-workspaces region) nil
-            (region-cyclic-workspaces-explicit-p region) nil
-            (region-workspace-axis region) :unset
-            (region-lifecycle region) (region-base-lifecycle region)
-            (region-minimum region) (region-base-minimum region)
-            (region-previous-selection region) nil)))
+    (setf (output-cyclic-workspaces output) nil
+          (output-cyclic-workspaces-explicit-p output) nil
+          (output-workspace-axis output) :unset
+          (output-lifecycle output) (output-base-lifecycle output)
+          (output-minimum output) (output-base-minimum output)
+          (output-previous-selection output) nil))
   (answer-decoration-modes compositor)
   (refresh-cursor compositor)
   (refresh-layer-layout compositor)

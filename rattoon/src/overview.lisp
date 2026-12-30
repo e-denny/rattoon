@@ -128,18 +128,18 @@ moving to the next, following an output's WORKSPACE-AXIS."
                 collect (nth (+ (* row columns) column) rects))
           (subseq rects 0 (min count (length rects)))))))
 
-(defun overview-fit (region-width region-height box-width box-height)
-  "The scale and offset that fit REGION-WIDTH x REGION-HEIGHT inside a box, as three values.
+(defun overview-fit (area-width area-height box-width box-height)
+  "The scale and offset that fit AREA-WIDTH x AREA-HEIGHT inside a box, as three values.
 
-The scale, then the X and Y of the region's top-left corner inside the box.  The region
+The scale, then the X and Y of the area's top-left corner inside the box.  The area
 keeps its shape and is centred, and it is never blown up past its own size: a tile larger
-than the region it shows would turn a small arrangement into a blurry one, and the tiles
-of a grid are usually smaller than the region anyway."
+than the area it shows would turn a small arrangement into a blurry one, and the tiles
+of a grid are usually smaller than the area anyway."
   (let* ((scale (min 1.0
-                     (/ (float (max 1 box-width)) (max 1 region-width))
-                     (/ (float (max 1 box-height)) (max 1 region-height))))
-         (width (round (* region-width scale)))
-         (height (round (* region-height scale))))
+                     (/ (float (max 1 box-width)) (max 1 area-width))
+                     (/ (float (max 1 box-height)) (max 1 area-height))))
+         (width (round (* area-width scale)))
+         (height (round (* area-height scale))))
     (values scale
             (floor (- box-width width) 2)
             (floor (- box-height height) 2))))
@@ -148,16 +148,15 @@ of a grid are usually smaller than the region anyway."
 ;;; The tiles
 ;;; ---------------------------------------------------------------------------
 
-(defun overview-label (output region group multiple-output-p)
-  "The label of a tile: the region and the group, and the output when there is more than one.
+(defun overview-label (output workspace multiple-output-p)
+  "The label of a tile: the workspace, and the output when there is more than one.
 
-A name is the region's or the group's own, and a region or a group made by a command may
-have none; the placeholder says so rather than leaving the tile anonymous."
-  (let ((region-name (or (region-name region) "region"))
-        (group-name (or (workspace-name group) "?")))
+A name is the workspace's own, and a workspace made by a command may have none; the
+placeholder says so rather than leaving the tile anonymous."
+  (let ((name (or (workspace-name workspace) "?")))
     (if multiple-output-p
-        (format nil "~A ~A/~A" (or (output-name output) "output") region-name group-name)
-        (format nil "~A/~A" region-name group-name))))
+        (format nil "~A ~A" (or (output-name output) "output") name)
+        name)))
 
 (defun overview-close-rect (rect size bar)
   "The close box in RECT, SIZE pixels square, or NIL when RECT is too small for one.
@@ -224,116 +223,118 @@ away is not drawn."
                                         (max 1 (1- (- right left))) strip)
                             :shown (eq client shown)))))))
 
-(defun overview-tile-frames (region content rects)
+(defun overview-tile-frames (workspace content rects)
   "The frames of RECTS placed inside CONTENT, one plist per frame.
 
-RECTS is what WORKSPACE-FRAME-RECTS answers -- (FRAME X Y WIDTH HEIGHT) in the region's
+RECTS is what WORKSPACE-FRAME-RECTS answers -- (FRAME X Y WIDTH HEIGHT) in the workspace's
 coordinates -- and CONTENT is the part of the tile below the label.  Each plist holds the
 frame, its rectangle in output coordinates, the content rectangle inside its chrome, the
 bar it draws when its decoration draws one, the live clients of its stack, the client that
 is its tab, and the close box, if the frame is big enough for one.
 
-The arrangement is scaled rather than re-laid out: the group's own policy decided where its
-frames are, and a picture that rearranged them would be a second opinion about the same
-group."
-  (destructuring-bind (box-x box-y box-width box-height) content
-    (multiple-value-bind (scale offset-x offset-y)
-        (overview-fit (region-width region) (region-height region)
-                      box-width box-height)
-      ;; The frame's chrome is scaled with the frame, which is what makes the picture
-      ;; agree with the screen: a bar 26 pixels high on the screen is its own share of 26
-      ;; in the tile, the client's rectangle is the one below it, and a decoration that
-      ;; draws no bar leaves one rectangle with no band for a title to sit in.
-      (flet ((place (rect-x rect-y rect-width rect-height)
-               (list (+ box-x offset-x (round (* scale (- rect-x (region-x region)))))
-                     (+ box-y offset-y (round (* scale (- rect-y (region-y region)))))
-                     (round (* scale rect-width))
-                     (round (* scale rect-height)))))
-        (loop for (frame frame-x frame-y frame-width frame-height) in rects
-              for rect = (place frame-x frame-y frame-width frame-height)
-              for decoration = (frame-drawing-decoration frame)
-              for content-rect = (multiple-value-bind (x y width height)
-                                     (frame-content-rect decoration frame-x frame-y
-                                                         frame-width frame-height)
-                                   (place x y width height))
-              for bar = (let ((bar (frame-bar-rect decoration frame-x frame-y
-                                                  frame-width frame-height)))
-                          (and bar (apply #'place bar)))
-              for close-size = (max 2 (round (* +overview-close-size+ scale)))
-              ;; A frame that scaled away is left out rather than drawn as a sliver: it
-              ;; could not be identified, so it could not be chosen on purpose.
-              when (and (>= (third rect) +overview-minimum-frame-size+)
-                        (>= (fourth rect) +overview-minimum-frame-size+))
-                collect (let ((clients (remove-if-not #'live-window-p (frame-stack frame)))
-                              (shown (frame-shown-client frame)))
-                          (list :frame frame
-                                :rect rect
-                                :content content-rect
-                                :bar bar
-                                :clients clients
-                                :shown shown
-                                :title (overview-frame-title shown)
-                                :title-font (and bar
-                                                 (overview-bar-font decoration
-                                                                    (fourth bar)))
-                                :tabs (overview-tab-rects rect clients shown)
-                                :close (and clients
-                                            (overview-close-rect rect close-size
-                                                                 bar)))))))))
+The arrangement is scaled rather than re-laid out: the workspace's own policy decided where
+its frames are, and a picture that rearranged them would be a second opinion about the same
+workspace."
+  (let* ((area (workspace-area workspace))
+         (area-x (first area))
+         (area-y (second area))
+         (area-width (third area))
+         (area-height (fourth area)))
+    (destructuring-bind (box-x box-y box-width box-height) content
+      (multiple-value-bind (scale offset-x offset-y)
+          (overview-fit area-width area-height box-width box-height)
+        ;; The frame's chrome is scaled with the frame, which is what makes the picture
+        ;; agree with the screen: a bar 26 pixels high on the screen is its own share of 26
+        ;; in the tile, the client's rectangle is the one below it, and a decoration that
+        ;; draws no bar leaves one rectangle with no band for a title to sit in.
+        (flet ((place (rect-x rect-y rect-width rect-height)
+                 (list (+ box-x offset-x (round (* scale (- rect-x area-x))))
+                       (+ box-y offset-y (round (* scale (- rect-y area-y))))
+                       (round (* scale rect-width))
+                       (round (* scale rect-height)))))
+          (loop for (frame frame-x frame-y frame-width frame-height) in rects
+                for rect = (place frame-x frame-y frame-width frame-height)
+                for decoration = (frame-drawing-decoration frame)
+                for content-rect = (multiple-value-bind (x y width height)
+                                       (frame-content-rect decoration frame-x frame-y
+                                                           frame-width frame-height)
+                                     (place x y width height))
+                for bar = (let ((bar (frame-bar-rect decoration frame-x frame-y
+                                                    frame-width frame-height)))
+                            (and bar (apply #'place bar)))
+                for close-size = (max 2 (round (* +overview-close-size+ scale)))
+                ;; A frame that scaled away is left out rather than drawn as a sliver: it
+                ;; could not be identified, so it could not be chosen on purpose.
+                when (and (>= (third rect) +overview-minimum-frame-size+)
+                          (>= (fourth rect) +overview-minimum-frame-size+))
+                  collect (let ((clients (remove-if-not #'live-window-p (frame-stack frame)))
+                                (shown (frame-shown-client frame)))
+                            (list :frame frame
+                                  :rect rect
+                                  :content content-rect
+                                  :bar bar
+                                  :clients clients
+                                  :shown shown
+                                  :title (overview-frame-title shown)
+                                  :title-font (and bar
+                                                   (overview-bar-font decoration
+                                                                      (fourth bar)))
+                                  :tabs (overview-tab-rects rect clients shown)
+                                  :close (and clients
+                                              (overview-close-rect rect close-size
+                                                                   bar))))))))))
 
-(defun overview-tile (output region group rect index multiple-output-p)
-  "TILE for GROUP of REGION on OUTPUT, drawn in RECT; INDEX is the tile's place in the grid.
+(defun overview-tile (output workspace rect index multiple-output-p)
+  "TILE for WORKSPACE on OUTPUT, drawn in RECT; INDEX is the tile's place in the grid.
 
-Returns a plist of the output, the region, the group, the label, the tile's own rectangle,
-its frames, and its entries -- one per live client, in the order a key visits them."
+Returns a plist of the output, the workspace, the label, the tile's own rectangle, its
+frames, and its entries -- one per live client, in the order a key visits them."
   (destructuring-bind (x y width height) rect
-    (let* ((frames (overview-tile-frames
-                    region
+    (let* ((area (workspace-area workspace))
+           (frames (overview-tile-frames
+                    workspace
                     (list x (+ y +overview-label-height+)
                           width (max 1 (- height +overview-label-height+)))
-                    (workspace-frame-rects group
-                                           (region-x region) (region-y region)
-                                           (region-width region) (region-height region))))
+                    (workspace-frame-rects workspace
+                                           (first area) (second area)
+                                           (third area) (fourth area))))
            (entries (loop for frame in frames
                           append (loop for client in (getf frame :clients)
                                        collect (list :tile index
                                                      :client client
-                                                     :region region
-                                                     :group group
+                                                     :workspace workspace
+                                                     :group workspace
                                                      :frame (getf frame :frame)
                                                      :rect (getf frame :rect))))))
-      (list :output output :region region :group group :index index
-            :label (overview-label output region group multiple-output-p)
+      (list :output output :workspace workspace :group workspace :index index
+            :label (overview-label output workspace multiple-output-p)
             :rect rect :frames frames :entries entries))))
 
 (defun overview-layout (&optional (compositor *compositor*))
-  "Every group of every region of COMPOSITOR as a tile, with its arrangement scaled into it.
+  "Every workspace of every output of COMPOSITOR as a tile, with its arrangement scaled in.
 
-Returns a plist of :WIDTH and :HEIGHT (the screen the grid covers), :TILES in output,
-region and group order, and :ENTRIES, the clients of every tile in the order the keyboard
-visits them.  Empty frames are in the tiles and not in the entries, because they are drop
-targets rather than choices.
+Returns a plist of :WIDTH and :HEIGHT (the screen the grid covers), :TILES in output and
+workspace order, and :ENTRIES, the clients of every tile in the order the keyboard visits
+them.  Empty frames are in the tiles and not in the entries, because they are drop targets
+rather than choices.
 
 Nothing here is remembered: the tiles are the model's answer computed now, which is what
 keeps an overview from disagreeing with the screen (D146)."
   (let* ((width (cf:compositor-width compositor))
          (height (cf:compositor-height compositor))
          (slots (loop for output in (compositor-outputs compositor)
-                      nconc (loop for region in (region-leaves
-                                                 (first (output-regions output)))
-                                  nconc (loop for group across (region-groups region)
-                                              collect (list output region group)))))
+                      nconc (loop for workspace across (output-workspaces output)
+                                  collect (list output workspace))))
          (axis (let* ((output (or (focused-output compositor)
                                   (first (compositor-outputs compositor))))
-                      (region (and output (output-primary-region output)))
-                      (axis (and region (region-workspace-axis region))))
+                      (axis (and output (output-workspace-axis output))))
                  (if (member axis '(:vertical :horizontal)) axis :horizontal)))
          (rects (overview-tile-rects (length slots) width height :axis axis))
          (multiple-output-p (rest (compositor-outputs compositor)))
-         (tiles (loop for (output region group) in slots
+         (tiles (loop for (output workspace) in slots
                       for rect in rects
                       for index from 0
-                      collect (overview-tile output region group rect index
+                      collect (overview-tile output workspace rect index
                                              multiple-output-p))))
     (list :width width :height height :tiles tiles
           :entries (loop for tile in tiles append (getf tile :entries)))))
@@ -706,7 +707,7 @@ window cycle makes (D148): a separate first and last would be two keys nobody pr
 
 The three commands -- select, move and close -- took entries from OVERVIEW; this is the
 same shape, so the view reuses them rather than repeating what selecting a window means."
-  (make-overview-entry (getf entry :client) (getf entry :region) (getf entry :group)
+  (make-overview-entry (getf entry :client) (getf entry :workspace)
                        (getf entry :frame) (getf entry :rect) nil))
 
 (defun overview-step-tile (view step)
@@ -767,10 +768,9 @@ as showing it, and a picture chosen in the overview must not leave the group it 
 still on screen behind it."
   (declare (ignore view))
   (overview-hide compositor)
-  (let ((region (getf tile :region))
-        (group (getf tile :group)))
-    (switch-workspace group :region region :compositor compositor)
-    (workspace-focus-frame group frame)
+  (let ((workspace (getf tile :workspace)))
+    (switch-workspace workspace :compositor compositor)
+    (workspace-focus-frame workspace frame)
     (apply-layout compositor)
     (cf:request-frame compositor)
     frame))
@@ -800,7 +800,7 @@ client, or NIL when it has gone."
   (let ((client (getf entry :client))
         (tile (getf target :tile)))
     (when (live-window-p client)
-      (move-client client (getf tile :region) (getf tile :group)
+      (move-client client (getf tile :workspace)
                    :frame (getf target :frame) :compositor compositor))))
 
 ;;; ---------------------------------------------------------------------------
@@ -883,8 +883,7 @@ window, not a second copy of its pixels (D206)."
            ((:client :tab) (overview-choose-entry compositor entry))
            (:frame (overview-choose-frame compositor view (getf hit :tile) (getf hit :frame)))
            (:tile (overview-hide compositor)
-                  (switch-workspace (getf (getf hit :tile) :group)
-                                    :region (getf (getf hit :tile) :region)
+                  (switch-workspace (getf (getf hit :tile) :workspace)
                                     :compositor compositor))
            (t (overview-hide compositor))))))
   t)

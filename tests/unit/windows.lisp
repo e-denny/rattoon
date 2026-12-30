@@ -217,11 +217,11 @@
         "and the empty frame still gets its share")))
 
 (deftest a-floating-frame-keeps-the-rectangle-it-was-given
-  (let* ((region (rattoon:make-region :x 600 :y 0 :width 600 :height 400
-                                      :grouping :desktops
-                                      :layout (rattoon:make-floating-layout)
-                                      :workspace-count 1))
-         (group (rattoon:region-selection region)))
+  (let* ((output (rattoon:make-rattoon-output :x 600 :y 0 :width 600 :height 400
+                                              :grouping :desktops
+                                              :layout (rattoon:make-floating-layout)
+                                              :workspace-count 1))
+         (group (rattoon:output-selection output)))
     (rattoon:workspace-add-window group 'a)
     (setf (rattoon:frame-rect (rattoon:workspace-frame-of group 'a))
           '(700 50 300 200))
@@ -230,105 +230,57 @@
         "a floating frame is where the user put it")
     (ok (equal '(600 0 600 400)
                (rattoon:clamp-frame-rect '(0 0 900 900) 600 0 600 400))
-        "and a rectangle bigger than its region is clamped to the region")))
+        "and a rectangle bigger than its output area is clamped to it")))
 
 ;;; ---------------------------------------------------------------------------
-;;; Regions
+;;; Workspaces
 ;;; ---------------------------------------------------------------------------
 
-(deftest a-region-selects-one-of-its-groups
-  (let* ((region (rattoon:make-region :width 800 :height 600 :workspace-count 3))
-         (first-group (rattoon:region-selection region)))
-    (ok (string= "1" (rattoon:workspace-name first-group))
-        "the first group is selected when the region is made")
-    (ok (eq (rattoon:region-group region "2") (rattoon:region-select region "2"))
-        "a group can be selected by name")
-    (ok (string= "2" (rattoon:workspace-name (rattoon:region-selection region)))
-        "and the selection is what the region reports")
-    (ok (eq first-group (rattoon:region-group region "1"))
-        "the old group is still there, just not shown")))
+(deftest an-output-selects-one-of-its-workspaces
+  (let* ((output (rattoon:make-rattoon-output :width 800 :height 600
+                                              :workspace-count 3))
+         (first-workspace (rattoon:output-selection output)))
+    (ok (string= "1" (rattoon:workspace-name first-workspace))
+        "the first workspace is selected when the output is made")
+    (ok (eq (rattoon:output-workspace output "2")
+            (rattoon:output-select output "2"))
+        "a workspace can be selected by name")
+    (ok (string= "2" (rattoon:workspace-name (rattoon:output-selection output)))
+        "and the selection is what the output reports")
+    (ok (eq first-workspace (rattoon:output-workspace output "1"))
+        "the old workspace is still there, just not shown")
+    (ok (eq (rattoon:output-workspace output 2)
+            (rattoon:output-workspace output "2"))
+        "a workspace resolves by its number too")))
 
-(deftest a-region-keeps-its-groups-out-of-each-others-way
-  (let* ((region (rattoon:make-region :width 800 :height 600 :workspace-count 2))
-         (one (rattoon:region-group region "1"))
-         (two (rattoon:region-group region "2")))
+(deftest an-output-keeps-its-workspaces-out-of-each-others-way
+  (let* ((output (rattoon:make-rattoon-output :width 800 :height 600
+                                              :workspace-count 2))
+         (one (rattoon:output-workspace output "1"))
+         (two (rattoon:output-workspace output "2")))
     (rattoon:workspace-add-window one 'a)
     (rattoon:workspace-add-window two 'b)
-    (ok (equal '(a) (rattoon:region-clients region))
-        "only the selected group's clients are shown")
-    (rattoon:region-select region two)
-    (ok (equal '(b) (rattoon:region-clients region))
-        "selecting the other group shows its clients instead")
-    (ok (equal '(a b) (rattoon:region-clients region :all t))
-        "and every group keeps its own arrangement")))
+    (ok (equal '(a) (rattoon:output-clients output))
+        "only the selected workspace's clients are shown")
+    (rattoon:output-select output two)
+    (ok (equal '(b) (rattoon:output-clients output))
+        "selecting the other workspace shows its clients instead")
+    (ok (equal '(a b) (rattoon:output-clients output :all t))
+        "and every workspace keeps its own arrangement")))
 
-(deftest a-region-splits-into-two-halves-with-their-own-policy
-  (let* ((region (rattoon:make-region :width 1200 :height 800 :workspace-count 3))
-         (tree (rattoon:region-split-area region
-                                          :direction :row
-                                          :ratio 1/2
-                                          :grouping :tags
-                                          :layout (rattoon:make-floating-layout)))
-         (leaves (rattoon:region-leaves tree)))
-    (ok (= 2 (length leaves))
-        "the screen is two regions")
-    (ok (equal (list 0 0 600 800) (rattoon:region-rect (first leaves)))
-        "the left half starts at the origin")
-    (ok (equal (list 600 0 600 800) (rattoon:region-rect (second leaves)))
-        "the right half starts where the left one ends")
-    (ok (eq :desktops (rattoon:region-grouping (first leaves)))
-        "the original half keeps its grouping")
-    (ok (eq :tags (rattoon:region-grouping (second leaves)))
-        "the new half takes the grouping it was given")
-    (ok (typep (rattoon:region-layout (second leaves)) 'rattoon:floating)
-        "and each half runs its own layout")
-    (ok (equal (list "1" "2" "3") (rattoon:region-group-names (second leaves)))
-        "the new half has its own groups of the same names")))
-
-(deftest resizing-a-split-region-re-shares-the-space
-  (let* ((region (rattoon:make-region :width 1000 :height 500 :workspace-count 1))
-         (tree (rattoon:region-split-area region :direction :column :ratio 1/4)))
-    (rattoon:region-resize tree 0 0 1000 800)
-    (let ((leaves (rattoon:region-leaves tree)))
-      (ok (equal '(0 0 1000 200) (rattoon:region-rect (first leaves)))
-          "the top quarter follows the new height")
-      (ok (equal '(0 200 1000 600) (rattoon:region-rect (second leaves)))
-          "and the bottom takes the rest"))))
-
-(deftest a-dwindle-in-one-half-does-not-reach-into-the-other
-  (let* ((region (rattoon:make-region :x 0 :y 0 :width 1200 :height 600
-                                      :layout (rattoon:make-dwindle-layout)
-                                      :workspace-count 1))
-         (group (rattoon:region-selection region)))
-    (rattoon:workspace-add-window group 'a)
-    (rattoon:workspace-add-window group 'b)
-    (let ((rects (mapcar #'rest
-                         (rattoon:workspace-frame-rects group 0 0 600 600))))
-      (ok (= 2 (length rects))
-          "two frames in the left half")
-      (ok (every (lambda (rect) (<= (+ (first rect) (third rect)) 600)) rects)
-          "and neither of them crosses the half's edge"))))
-
-;;; ---------------------------------------------------------------------------
-;;; The layout a group falls back to
-;;; ---------------------------------------------------------------------------
-
-(deftest a-group-without-a-layout-borrows-its-regions
-  (let* ((region (rattoon:make-region :width 800 :height 600
-                                      :layout (rattoon:make-dwindle-layout)
-                                      :workspace-count 1))
-         (group (rattoon:region-selection region)))
-    (ok (typep (rattoon:workspace-effective-layout group) 'rattoon:dwindle)
-        "the region's layout is the group's when it has none")
-    (setf (rattoon:workspace-layout group) (rattoon:make-master-stack-layout))
+(deftest a-workspace-without-a-layout-falls-back-to-master-stack
+  (let ((group (rattoon:make-workspace :name "1")))
     (ok (typep (rattoon:workspace-effective-layout group) 'rattoon:master-stack)
-        "and a group's own layout wins over the region's")))
+        "a workspace with no layout falls back to master and stack")
+    (setf (rattoon:workspace-layout group) (rattoon:make-dwindle-layout))
+    (ok (typep (rattoon:workspace-effective-layout group) 'rattoon:dwindle)
+        "and a workspace's own layout wins")))
 
 (deftest a-group-on-its-own-still-has-geometry
   (let ((group (rattoon:make-workspace :name "1")))
     (ok (equal (list (list 0 0 1280 800))
                (mapcar #'rest (rattoon:workspace-frame-rects group 0 0 1280 800)))
-        "a group with no region lays out in the default rectangle")
+        "a workspace with no output lays out in the default rectangle")
     (ok (typep (rattoon:workspace-effective-layout group) 'rattoon:master-stack)
         "and falls back to master and stack")))
 
@@ -503,22 +455,22 @@ insertion path, so their frames are whatever LAYOUT makes of three clients."
           "and its frames stack from the top, each half the height"))))
 
 (deftest a-column-width-belongs-to-the-group
-  (let* ((region (rattoon:make-region :width 1000 :height 600
-                                      :layout (rattoon:make-scrolling-layout)
-                                      :workspace-count 2))
-         (one (rattoon:region-group region "1"))
-         (two (rattoon:region-group region "2")))
+  (let* ((output (rattoon:make-rattoon-output :width 1000 :height 600
+                                              :layout (rattoon:make-scrolling-layout)
+                                              :workspace-count 2))
+         (one (rattoon:output-workspace output "1"))
+         (two (rattoon:output-workspace output "2")))
     (rattoon:workspace-add-window one 'a)
     (rattoon:workspace-add-window one 'a2)
     (rattoon:workspace-add-window two 'b)
     (ok (= 700 (rattoon:adjust-column-width one 200))
-        "widening the group's column answers the new width")
+        "widening the workspace's column answers the new width")
     (ok (equal (list (list -400 0 700 600) (list 300 0 700 600))
                (mapcar #'rest (rattoon:workspace-frame-rects one 0 0 1000 600)))
         "and the layout uses it, scrolled so the focused column ends at the right edge")
     (ok (equal (list (list 0 0 1000 600))
                (mapcar #'rest (rattoon:workspace-frame-rects two 0 0 1000 600)))
-        "while the region's other group keeps its own width")))
+        "while the output's other workspace keeps its own width")))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Floating frames
@@ -550,16 +502,17 @@ insertion path, so their frames are whatever LAYOUT makes of three clients."
         "the frame is found by its client like any other")))
 
 (deftest a-floating-frame-keeps-its-own-rectangle
-  (let* ((region (rattoon:make-region :width 1000 :height 600 :grouping :desktops
-                                      :layout (rattoon:make-master-stack-layout)
-                                      :workspace-count 1))
-         (group (rattoon:region-selection region)))
+  (let* ((output (rattoon:make-rattoon-output :width 1000 :height 600
+                                              :grouping :desktops
+                                              :layout (rattoon:make-master-stack-layout)
+                                              :workspace-count 1))
+         (group (rattoon:output-selection output)))
     (rattoon:workspace-add-window group 'a)
     (rattoon:workspace-add-window group 'dialog :float t)
     (let ((rects (rattoon:workspace-frame-rects group 0 0 1000 600)))
       (ok (= 2 (length rects)) "the tile and the floating frame are both reported")
       (ok (equal '(0 0 1000 600) (rest (first rects)))
-          "the tile is the whole region, as the layout says")
+          "the tile is the whole output area, as the layout says")
       (ok (equal '(167 100 666 400) (rest (second rects)))
           "the floating frame is centred over the tile, not tiled")
       (ok (eq 'dialog (rattoon:frame-shown-client (first (second rects))))
@@ -618,120 +571,127 @@ insertion path, so their frames are whatever LAYOUT makes of three clients."
 ;;; Group lifecycle
 ;;; ---------------------------------------------------------------------------
 
-(deftest a-fixed-region-keeps-its-empty-groups
-  (let* ((region (rattoon:make-region :workspace-count 3))
-         (two (rattoon:region-group region "2")))
+(deftest a-fixed-output-keeps-its-empty-workspaces
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 3))
+         (two (rattoon:output-workspace output "2")))
     (rattoon:workspace-add-window two 'a)
     (rattoon:workspace-remove-window two 'a)
-    (ok (zerop (rattoon:region-prune-groups region))
-        "a fixed region removes nothing")
-    (ok (= 3 (rattoon:region-group-count region))
-        "and keeps every group it was made with")))
+    (ok (zerop (rattoon:output-prune-workspaces output))
+        "a fixed output removes nothing")
+    (ok (= 3 (rattoon:output-workspace-count output))
+        "and keeps every workspace it was made with")))
 
-(deftest a-dynamic-region-removes-a-group-that-lost-its-last-client
-  (let* ((region (rattoon:make-region :workspace-count 3 :lifecycle :dynamic
-                                      :minimum 2))
-         (two (rattoon:region-group region "2")))
+(deftest a-dynamic-output-removes-a-workspace-that-lost-its-last-client
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 3 :lifecycle :dynamic
+                                              :minimum 2))
+         (two (rattoon:output-workspace output "2")))
     (rattoon:workspace-add-window two 'a)
     (rattoon:workspace-remove-window two 'a)
-    (ok (= 1 (rattoon:region-prune-groups region))
-        "the empty group that is not selected goes")
-    (ok (= 2 (rattoon:region-group-count region))
-        "and the region is at its minimum")))
+    (ok (= 1 (rattoon:output-prune-workspaces output))
+        "the empty workspace that is not selected goes")
+    (ok (= 2 (rattoon:output-workspace-count output))
+        "and the output is at its minimum")))
 
-(deftest a-dynamic-region-never-prunes-below-its-minimum
-  (let* ((region (rattoon:make-region :workspace-count 3 :lifecycle :dynamic
-                                      :minimum 3)))
-    (ok (zerop (rattoon:region-prune-groups region))
-        "three empty groups against a minimum of three removes none")
-    (ok (= 3 (rattoon:region-group-count region))
-        "so a session can start with empty groups on purpose")))
+(deftest a-dynamic-output-never-prunes-below-its-minimum
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 3 :lifecycle :dynamic
+                                              :minimum 3)))
+    (ok (zerop (rattoon:output-prune-workspaces output))
+        "three empty workspaces against a minimum of three removes none")
+    (ok (= 3 (rattoon:output-workspace-count output))
+        "so a session can start with empty workspaces on purpose")))
 
-(deftest a-dynamic-region-keeps-the-group-being-shown
-  (let* ((region (rattoon:make-region :workspace-count 3 :lifecycle :dynamic
-                                      :minimum 1))
-         (one (rattoon:region-group region "1")))
-    (rattoon:region-select region one)
+(deftest a-dynamic-output-keeps-the-workspace-being-shown
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 3 :lifecycle :dynamic
+                                              :minimum 1))
+         (one (rattoon:output-workspace output "1")))
+    (rattoon:output-select output one)
     (rattoon:workspace-add-window one 'a)
     (rattoon:workspace-remove-window one 'a)
-    (rattoon:region-prune-groups region)
-    (ok (member one (coerce (rattoon:region-groups region) 'list) :test #'eq)
-        "the selected group is where the user is, so it stays")))
+    (rattoon:output-prune-workspaces output)
+    (ok (member one (coerce (rattoon:output-workspaces output) 'list) :test #'eq)
+        "the selected workspace is where the user is, so it stays")))
 
-(deftest a-dynamic-region-keeps-an-empty-group-ahead
-  (let* ((region (rattoon:make-region :workspace-count 1 :lifecycle :dynamic
-                                      :minimum 1))
-         (one (rattoon:region-group region "1")))
+(deftest a-dynamic-output-keeps-an-empty-workspace-ahead
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 1 :lifecycle :dynamic
+                                              :minimum 1))
+         (one (rattoon:output-workspace output "1")))
     (rattoon:workspace-add-window one 'a)
-    (let ((ahead (rattoon:region-ensure-empty-ahead region)))
+    (let ((ahead (rattoon:output-ensure-empty-ahead output)))
       (ok (and ahead (null (rattoon:workspace-windows ahead)))
-          "a group with nothing in it is waiting after the selected one")
-      (ok (= 2 (rattoon:region-group-count region))
-          "and the region grew by one")
-      (ok (eq one (rattoon:region-selection region))
+          "a workspace with nothing in it is waiting after the selected one")
+      (ok (= 2 (rattoon:output-workspace-count output))
+          "and the output grew by one")
+      (ok (eq one (rattoon:output-selection output))
           "without taking the screen from the user"))))
 
-(deftest a-new-group-is-named-with-the-first-free-number
-  (let* ((region (rattoon:make-region :group-names '("1" "2" "code")))
-         (group (rattoon:region-add-group region)))
-    (ok (string= "3" (rattoon:workspace-name group))
-        "a free number is the name a created group gets")
-    (ok (equal '("1" "2" "3" "code") (rattoon:region-group-names region))
-        "and a number lands before the hand-named groups")))
+(deftest a-new-workspace-is-named-with-the-first-free-number
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 2))
+         (named (rattoon:output-add-workspace output :name "code")))
+    (ok (= 3 (rattoon:workspace-number named))
+        "a hand-named workspace gets the lowest free number")
+    (let ((created (rattoon:output-add-workspace output)))
+      (ok (string= "4" (rattoon:workspace-name created))
+          "a default workspace is named after its number")
+      (ok (= 4 (rattoon:workspace-number created))
+          "and takes the next free number"))))
 
-(deftest a-created-group-lands-in-number-order
-  (let* ((region (rattoon:make-region :group-names '("1" "3")))
-         (group (rattoon:region-add-group region)))
+(deftest a-created-workspace-lands-in-number-order
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 1))
+         (three (rattoon:output-add-workspace output :name "3" :number 3))
+         (group (rattoon:output-add-workspace output)))
     (ok (string= "2" (rattoon:workspace-name group))
-        "the hole in the numbering is what a new group is called")
-    (ok (equal '("1" "2" "3") (rattoon:region-group-names region))
-        "and it is inserted where the number belongs, not appended")))
+        "the hole in the numbering is what a new workspace is called")
+    (ok (= 2 (rattoon:workspace-number group))
+        "and it gets that number")
+    (ok (equal '("1" "2" "3")
+               (rattoon:output-workspace-names output))
+        "it is inserted where the number belongs, not appended")))
 
-(defun phase-1-remove-ok-p (region group)
-  "Return T when GROUP was removed from REGION, and NIL otherwise.
+(defun phase-1-remove-ok-p (output workspace)
+  "Return T when WORKSPACE was removed from OUTPUT, and NIL otherwise.
 
-REGION signals an error rather than answering NIL when it refuses a removal, so a test
-that expects a refusal wraps the call in HANDLER-CASE; this wrapper hands the assertion
-a plain boolean for the removal that should succeed."
-  (and (rattoon:region-remove-group region group) t))
+Removal signals an error rather than answering NIL when it refuses, so a test that
+expects a refusal wraps the call in HANDLER-CASE; this wrapper hands the assertion a
+plain boolean for the removal that should succeed."
+  (and (rattoon:output-remove-workspace output workspace) t))
 
-(deftest removing-a-group-refuses-to-lose-windows-or-the-last-group
-  (let* ((region (rattoon:make-region :workspace-count 2))
-         (one (rattoon:region-group region "1"))
-         (two (rattoon:region-group region "2")))
+(deftest removing-a-workspace-refuses-to-lose-windows-or-the-last-one
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 2))
+         (one (rattoon:output-workspace output "1"))
+         (two (rattoon:output-workspace output "2")))
     (rattoon:workspace-add-window two 'a)
-    (ok (handler-case (progn (rattoon:region-remove-group region two) nil)
+    (ok (handler-case (progn (rattoon:output-remove-workspace output two) nil)
           (error () t))
-        "a group that still holds a client is refused")
-    (ok (phase-1-remove-ok-p region one)
-        "an empty group can be removed")
-    (ok (handler-case (progn (rattoon:region-remove-group region
-                                                            (rattoon:region-selection region))
+        "a workspace that still holds a client is refused")
+    (ok (phase-1-remove-ok-p output one)
+        "an empty workspace can be removed")
+    (ok (handler-case (progn (rattoon:output-remove-workspace
+                              output (rattoon:output-selection output))
                              nil)
           (error () t))
-        "and the last group cannot")))
+        "and the last workspace cannot")))
 
-(deftest switching-past-the-end-grows-a-dynamic-region
-  (let* ((region (rattoon:make-region :workspace-count 2 :lifecycle :dynamic
-                                      :minimum 1))
-         (two (rattoon:region-group region "2")))
+(deftest switching-past-the-end-grows-a-dynamic-output
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 2 :lifecycle :dynamic
+                                              :minimum 1))
+         (two (rattoon:output-workspace output "2")))
     (rattoon:workspace-add-window two 'a)
-    (rattoon:region-select region two)
-    (let ((next (rattoon:switch-group-by region 1)))
-      (ok (= 3 (rattoon:region-group-count region))
-          "the region grew a group rather than wrapping")
-      (ok (eq next (aref (rattoon:region-groups region) 2))
-          "and the answer is the new group"))))
+    (rattoon:output-select output two)
+    (let ((next (rattoon::switch-workspace-by output 1)))
+      (ok (= 3 (rattoon:output-workspace-count output))
+          "the output grew a workspace rather than wrapping")
+      (ok (eq next (aref (rattoon:output-workspaces output) 2))
+          "and the answer is the new workspace"))))
 
-(deftest switching-past-the-end-wraps-a-fixed-region
-  (let* ((region (rattoon:make-region :workspace-count 2))
-         (two (rattoon:region-group region "2")))
-    (rattoon:region-select region two)
-    (let ((next (rattoon:switch-group-by region 1)))
-      (ok (= 2 (rattoon:region-group-count region))
-          "a fixed region does not grow")
-      (ok (eq next (rattoon:region-group region "1"))
-          "it wraps to the first group"))))
+(deftest switching-past-the-end-wraps-a-fixed-output
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 2))
+         (two (rattoon:output-workspace output "2")))
+    (rattoon:output-select output two)
+    (let ((next (rattoon::switch-workspace-by output 1)))
+      (ok (= 2 (rattoon:output-workspace-count output))
+          "a fixed output does not grow")
+      (ok (eq next (rattoon:output-workspace output "1"))
+          "it wraps to the first workspace"))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Consuming and expelling a scrolling column

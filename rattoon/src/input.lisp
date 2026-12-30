@@ -169,8 +169,8 @@ the double-click and swallowed-button state is forgotten (D337)."
 (defun drag-edge-scroll-group (compositor)
   "The scrolling group and its layout under COMPOSITOR's pointer, or NIL and NIL.
 
-The output and region are the ones containing the pointer, so a drag on a split screen
-scrolls the strip it is actually over.  Returns GROUP and LAYOUT."
+The output is the one containing the pointer, so a drag scrolls the strip it is actually
+over.  Returns GROUP and LAYOUT."
   (let* ((x (cf:compositor-cursor-x compositor))
          (y (cf:compositor-cursor-y compositor))
          (output (find-if (lambda (candidate)
@@ -182,17 +182,14 @@ scrolls the strip it is actually over.  Returns GROUP and LAYOUT."
                                  (< y (+ (output-y candidate)
                                          (output-height candidate)))))
                           (compositor-outputs compositor)))
-         (region (and output (output-primary-region output)))
-         (group (and region (region-selection region)))
+         (group (and output (output-selection output)))
          (layout (and group (workspace-effective-layout group))))
     (values (and (typep layout 'scrolling) group)
             (and (typep layout 'scrolling) layout))))
 
 (defun drag-edge-scroll-region (group)
-  "The region rectangle a drag edge scroll for GROUP measures its edges against."
-  (let ((region (workspace-region group)))
-    (and region (list (region-x region) (region-y region)
-                      (region-width region) (region-height region)))))
+  "The area a drag edge scroll for GROUP measures its edges against."
+  (and group (workspace-area group)))
 
 (defun drag-edge-scroll-speed (compositor region)
   "The signed edge scroll speed for COMPOSITOR's pointer inside REGION, or 0.
@@ -219,7 +216,7 @@ zone to MAX-SPEED at the output edge (D337)."
   (let* ((columns (scrolling-columns (workspace-frames group)))
          (gap (layout-gap layout))
          (count (length columns))
-         (width (region-width (workspace-region group)))
+         (width (third (workspace-area group)))
          (widths (mapcar (lambda (column)
                            (scrolling-column-size layout group column width count))
                          columns))

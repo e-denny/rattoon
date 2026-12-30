@@ -115,34 +115,34 @@ allows only columns already fully visible (D336)."
     (or (null limit)
         (let* ((frame (window-frame surface compositor))
                (group (and frame (frame-workspace frame compositor)))
-               (region (and group (workspace-region group)))
+               (area (and group (workspace-area group)))
                (layout (and group (workspace-effective-layout group))))
-          (or (null frame) (null group) (null region)
+          (or (null frame) (null group) (null area)
               (not (typep layout 'scrolling))
               (member frame (workspace-floating-frames group) :test #'eq)
-              (<= (scrolling-reveal-fraction group region frame) limit))))))
+              (<= (scrolling-reveal-fraction group area frame) limit))))))
 
-(defun scrolling-reveal-fraction (group region frame)
-  "How many viewport widths scrolling is needed to show FRAME fully in REGION.
+(defun scrolling-reveal-fraction (group area frame)
+  "How many viewport widths scrolling is needed to show FRAME fully in AREA.
 
 The frame's current rectangle already carries the strip's offset.  A frame fully inside
-the region needs no scroll; one crossing an edge needs the distance to that edge divided
-by the region width (D336)."
-  (let ((entry (find frame
-                     (workspace-frame-rects group
-                                            (region-x region) (region-y region)
-                                            (region-width region) (region-height region))
-                     :key #'first :test #'eq)))
-    (if (null entry)
-        0d0
-        (let* ((rect (rest entry))
-               (x (first rect))
-               (width (third rect))
-               (left (region-x region))
-               (right (+ left (region-width region)))
-               (overflow (max 0 (- left x) (- (+ x width) right))))
-          (/ (coerce overflow 'double-float)
-             (max 1 (region-width region)))))))
+the area needs no scroll; one crossing an edge needs the distance to that edge divided
+by the area width (D336)."
+  (destructuring-bind (area-x area-y area-width area-height) area
+    (let ((entry (find frame
+                       (workspace-frame-rects group area-x area-y
+                                              area-width area-height)
+                       :key #'first :test #'eq)))
+      (if (null entry)
+          0d0
+          (let* ((rect (rest entry))
+                 (x (first rect))
+                 (width (third rect))
+                 (left area-x)
+                 (right (+ left area-width))
+                 (overflow (max 0 (- left x) (- (+ x width) right))))
+            (/ (coerce overflow 'double-float)
+               (max 1 area-width)))))))
 
 (defun hover-parent-protected-p (compositor surface)
   "True when SURFACE is an ancestor of the currently focused transient window.

@@ -552,34 +552,33 @@ the tests can observe what the advice does to its call and its result."
     (let ((path (write-file (merge-pathnames "init.lisp" directory)
                             "(define-key \"Super+a\" (quit))")))
       (with-rattoon-session (compositor :config-path path)
-        (let* ((region (first (rattoon:output-regions (rattoon:focused-output compositor))))
-               (groups (coerce (rattoon:region-groups region) 'list)))
+        (let* ((output (rattoon:focused-output compositor))
+               (workspaces (coerce (rattoon:output-workspaces output) 'list)))
           (write-file path "(define-key \"Super+b\" (quit))")
           (rattoon:reload-config compositor)
-          (let ((new-region (first (rattoon:output-regions
-                                    (rattoon:focused-output compositor)))))
-            (ok (eq region new-region)
-                "a binding-only reload keeps the region tree")
-            (ok (equal groups (coerce (rattoon:region-groups new-region) 'list))
-                "and the group objects in it")))))))
+          (let ((new-output (rattoon:focused-output compositor)))
+            (ok (eq output new-output)
+                "a binding-only reload keeps the output")
+            (ok (equal workspaces
+                       (coerce (rattoon:output-workspaces new-output) 'list))
+                "and the workspace objects in it")))))))
 
 (deftest a-reload-that-changes-the-layout-applies-the-new-one
   (with-test-directory (directory)
     (let ((path (write-file (merge-pathnames "init.lisp" directory)
                             "(set-default-layout :dwindle)")))
       (with-rattoon-session (compositor :config-path path)
-        (let* ((region (first (rattoon:output-regions (rattoon:focused-output compositor))))
-               (group (first (coerce (rattoon:region-groups region) 'list))))
-          (ok (eq :dwindle (rattoon:layout-name (rattoon:workspace-layout group)))
+        (let* ((output (rattoon:focused-output compositor))
+               (workspace (first (coerce (rattoon:output-workspaces output) 'list))))
+          (ok (eq :dwindle (rattoon:layout-name (rattoon:workspace-layout workspace)))
               "the session starts on the configured layout")
           (write-file path "(set-default-layout :master)")
           (rattoon:reload-config compositor)
-          (ok (eq group (first (coerce (rattoon:region-groups
-                                        (first (rattoon:output-regions
-                                                (rattoon:focused-output compositor))))
-                                       'list)))
-              "the group is the object that was there")
-          (ok (eq :master (rattoon:layout-name (rattoon:workspace-layout group)))
+          (ok (eq workspace (first (coerce (rattoon:output-workspaces
+                                             (rattoon:focused-output compositor))
+                                            'list)))
+              "the workspace is the object that was there")
+          (ok (eq :master (rattoon:layout-name (rattoon:workspace-layout workspace)))
               "with the layout the new file names"))))))
 
 ;;; ---------------------------------------------------------------------------

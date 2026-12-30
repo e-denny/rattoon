@@ -132,10 +132,6 @@ on a VT -- and START/STOP own the lifetime of both.")
    ;; the setters a configuration file calls
    #:set-default-layout
    #:set-workspace-layout
-   #:define-region
-   #:split
-   #:define-split
-   #:set-group-layout
    #:configure-output
    #:add-virtual-output
    #:remove-virtual-output
@@ -227,7 +223,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-window-cast-target
    #:add-layer-rule
    #:define-key
-   ;; outputs, regions and workspaces
+   ;; outputs and workspaces
    #:rattoon-output
    #:make-rattoon-output
    #:compositor-outputs
@@ -248,18 +244,40 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:output-y
    #:output-width
    #:output-height
-   #:output-regions
-   #:output-primary-region
+   #:output-layout-area
    #:output-workspaces
+   #:output-selection
+   #:output-previous-selection
    #:output-current-workspace
-   #:current-region
-   #:region-named
-   #:screens
+   #:output-workspace
+   #:output-workspace-count
+   #:output-workspace-names
+   #:output-workspace-index
+   #:output-add-workspace
+   #:output-remove-workspace
+   #:output-prune-workspaces
+   #:output-ensure-empty-ahead
+   #:output-ensure-leading-empty-workspace
+   #:output-apply-order
+   #:output-select
+   #:output-selected-p
+   #:output-clients
+   #:output-show-workspace
+   #:output-default-workspace-type
+   #:output-lifecycle
+   #:output-minimum
+   #:output-cyclic-workspaces
+   #:output-cyclic-workspaces-explicit-p
+   #:output-workspace-axis
+   #:workspace-number
+   #:workspace-type
+   #:workspace-output
+   #:workspace-area
+   #:workspace-designator
    #:surface-app-id
    #:surface-title
    #:matching-rule
    #:decoration-for-window
-   #:split-region
    #:resize-column
    #:adjust-master-ratio
    #:consume-frame
@@ -364,7 +382,6 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:workspace-focused
    #:workspace-frames
    #:workspace-target-frame
-   #:workspace-region
    #:workspace-minimized
    #:workspace-frame-of
    #:workspace-effective-layout
@@ -384,7 +401,6 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:switch-group-by
    #:apply-layout
    #:prune-workspaces
-   #:install-output-region-tree
    #:compositor-drag-modifier
    #:compositor-environment
    #:compositor-client-side-decorations
@@ -449,15 +465,14 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:move-client
    #:detach-client
    #:client-slots
-   #:client-region
+   #:client-workspace
    #:client-displayed-p
    ;; the overview
    #:overview
    #:overview-entry
    #:make-overview-entry
    #:overview-entry-client
-   #:overview-entry-region
-   #:overview-entry-group
+   #:overview-entry-workspace
    #:overview-entry-frame
    #:overview-entry-rect
    #:overview-entry-displayed
@@ -483,53 +498,6 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:cycle-layout
    #:rotate-frame
    #:quit
-   ;; regions
-   #:region-node
-   #:region
-   #:region-split
-   #:region-name
-   #:make-region
-   #:make-region-split
-   #:make-groups
-   #:region-set-groups
-   #:region-split-area
-   #:region-resize
-   #:region-rect
-   #:region-x
-   #:region-y
-   #:region-width
-   #:region-height
-   #:region-output
-   #:region-grouping
-   #:region-groups
-   #:region-group-names
-   #:region-selection
-   #:region-layout
-   #:region-group
-   #:region-group-index
-   #:region-select
-   #:region-selected-p
-   #:region-clients
-   #:region-all-groups
-   #:region-lifecycle
-   #:region-minimum
-   #:region-cyclic-workspaces
-   #:region-cyclic-workspaces-explicit-p
-   #:region-workspace-axis
-   #:region-previous-selection
-   #:region-group-count
-   #:region-next-group-name
-   #:region-add-group
-   #:region-remove-group
-   #:region-prune-groups
-   #:region-ensure-empty-ahead
-   #:region-live-groups
-   #:region-show
-   #:region-leaves
-   #:region-first
-   #:region-second
-   #:region-split-direction
-   #:region-split-ratio
    ;; frames
    #:container
    #:frame
@@ -740,7 +708,7 @@ on a VT -- and START/STOP own the lifetime of both.")
 ;;;; The configuration setters, re-exported for a configuration file.
 ;;;;
 ;;;; They are defined in the files they configure -- SET-DEFAULT-LAYOUT in layout.lisp,
-;;;; SET-DECORATION in decoration.lisp, DEFINE-REGION in region.lisp -- and change the
+;;;; SET-DECORATION in decoration.lisp, DEFINE-WORKSPACE in groups.lisp -- and change the
 ;;;; running compositor directly.  This package is the narrower namespace a file uses.
 
 (uiop:define-package #:rattoon.config
@@ -748,11 +716,7 @@ on a VT -- and START/STOP own the lifetime of both.")
   (:import-from #:rattoon
                 #:set-default-layout
                 #:set-workspace-layout
-                #:define-region
-                #:split
-                #:define-split
-                #:set-group-layout
-                #:configure-output
+                                                                    #:configure-output
                 #:add-virtual-output
                 #:remove-virtual-output
                 #:set-decoration
@@ -780,10 +744,6 @@ on a VT -- and START/STOP own the lifetime of both.")
   (:export
    #:set-default-layout
    #:set-workspace-layout
-   #:define-region
-   #:split
-   #:define-split
-   #:set-group-layout
    #:configure-output
    #:add-virtual-output
    #:remove-virtual-output
