@@ -1,6 +1,6 @@
 # Workspace and layout redesign — plan
 
-**Status:** slices 1–4 implemented; slices 5–7 remain.
+**Status:** slices 1–5 implemented; slices 6–7 remain.
 **Scope:** rattoon's workspace/layout model, configuration surface, commands, state
 handling, tests and docs.
 
@@ -169,20 +169,20 @@ handling, tests and docs.
 
 ### 5. Configuration, commands and shipped files
 
-- [ ] Migrate `rattoon/config/init.lisp`:
+- [x] Migrate `rattoon/config/init.lisp`:
       - replace the region/split examples with `define-workspace` declarations;
       - update group/workspace comments and selectors to name or number;
       - keep the shipped defaults equivalent to the intended default dynamic setup;
       - update window-rule examples (`:workspace` only, no `:region`).
-- [ ] Migrate the live `~/.config/rattoon/init.lisp` to the new workspace API
+- [x] Migrate the live `~/.config/rattoon/init.lisp` to the new workspace API
       (coordinate with the user; it is the file their session actually reads).
-- [ ] Update config validation (`--check-config` / `rattoon.init:load-config`) so old
+- [x] Update config validation (`--check-config` / `rattoon.init:load-config`) so old
       `define-region`/`define-split`/`split`/`set-group-layout` forms fail with a clear
       message pointing at `define-workspace`.
-- [ ] Verify keybinding command declarations and command registry references that
+- [x] Verify keybinding command declarations and command registry references that
       used `:region`/split commands; remove `split-region` and region-specific binding
       arguments, keep workspace name/number targets.
-- [ ] Keep `set-workspace-layout`, `set-default-layout`, `set-workspaces`, `set-tabs`
+- [x] Keep `set-workspace-layout`, `set-default-layout`, `set-workspaces`, `set-tabs`
       working with name/number selectors; update docstrings and error messages.
 
 ### 6. Tests, ADRs and documentation

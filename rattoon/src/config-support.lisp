@@ -900,6 +900,8 @@ fraction must be greater than zero and no more than one."
   (let ((result '()))
     (loop for (key selector) on value by #'cddr
           do (cond
+               ((eq key :region)
+                (error ":region was removed from window rules; use :workspace with a workspace name or positive number instead"))
                ((not (member key +window-rule-match-keys+))
                 (error "unknown window-rule selector ~S; :match accepts ~{~S~^, ~}"
                        key +window-rule-match-keys+))
@@ -976,6 +978,8 @@ booleans; the caller splits layout options away first."
         (top-app-id nil) (top-title nil))
     (loop for (key value) on options by #'cddr
           do (case key
+               (:region
+                (error ":region was removed from window rules; use :workspace with a workspace name or positive number instead"))
                ((:reapply :float :fullscreen :maximize :maximize-to-edges :focused
                  :pinned :attach-to-parent :blur :blur-popups :blur-client-requests
                  :blur-optimized :block-capture :allow-shortcuts-inhibit

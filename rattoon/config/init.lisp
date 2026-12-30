@@ -29,11 +29,11 @@
 ;; (configure-output "eDP-1" :mode "1920x1200" :scale 1)
 ;; (configure-output "HDMI-A-1" :scale 3/2 :position '(1920 0))
 ;; A mode may name a refresh rate, or :highest-refresh / :highest-resolution when the
-;; connector advertises modes.  :enabled nil keeps the output's windows and groups but
+;; connector advertises modes.  :enabled nil keeps the output's windows and workspaces but
 ;; draws nothing; :focus-at-startup t moves the pointer there when the session starts.
 ;; (configure-output "eDP-1" :mode "1920x1200@60" :focus-at-startup t)
-;; :vrr is :disabled (default), :always, :fullscreen (the groups the output shows) or
-;; :fullscreen-any (any group on it); :adaptive-sync t/nil still works as an alias.
+;; :vrr is :disabled (default), :always, :fullscreen (the workspaces the output shows) or
+;; :fullscreen-any (any workspace on it); :adaptive-sync t/nil still works as an alias.
 ;; :tearing gates a client's async presentation request (default t); :direct-scanout nil
 ;; makes the VT backend composite fullscreen clients instead of scanning them directly.
 ;; (configure-output "eDP-1" :vrr :fullscreen :tearing nil)
@@ -184,20 +184,21 @@
   "Change the default sink's volume by CHANGE, a wpctl step such as \"5%+\"."
   (spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" change))
 
-;;; The two group commands the key map below needs.  A session's number of groups is a
-;;; command-line choice (--workspaces), so a key that names group 7 in a four-group
-;;; session must do nothing rather than fail: these look the group up first.  A user
-;;; file that knows its own groups can call SWITCH-WORKSPACE and MOVE-WINDOW-TO-WORKSPACE
-;;; directly, which also checks the names when the file is read.
+;;; The two workspace helpers the key map below needs.  A fresh session starts with one
+;;; dynamic workspace, and later workspaces are created on demand or declared with
+;;; DEFINE-WORKSPACE, so a key that names workspace 7 must do nothing when it does not
+;;; exist rather than fail: these look the workspace up first.  A user file that knows
+;;; its own workspaces can call SWITCH-WORKSPACE and MOVE-WINDOW-TO-WORKSPACE directly,
+;;; which also checks the name when the file is read.
 (defun show-group (name)
-  "Show the group or tag called NAME; do nothing when this session has no such group."
-  (let ((group (workspace-named name)))
-    (when group (switch-workspace group))))
+  "Show the workspace called NAME; do nothing when this session has no such workspace."
+  (let ((workspace (workspace-named name)))
+    (when workspace (switch-workspace workspace))))
 
 (defun move-to-group (name)
-  "Move the focused window to the group or tag NAME, and follow it there."
-  (let ((group (workspace-named name)))
-    (when group (move-window-to-workspace group))))
+  "Move the focused window to the workspace called NAME, and follow it there."
+  (let ((workspace (workspace-named name)))
+    (when workspace (move-window-to-workspace workspace))))
 
 (add-hook *startup-hook*
           (lambda (compositor)
@@ -292,8 +293,8 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 (define-key (key "Shift+bracketleft")  (move-window-to-workspace :previous))
 (define-key (key "Shift+bracketright") (move-window-to-workspace :next))
 
-;;; Making and deleting a group, and the layout that divides one.  A group with windows
-;;; in it is not deleted: the command refuses it and the log says why.
+;;; Making and deleting a workspace, and the layout that divides one.  A workspace with
+;;; windows in it is not deleted: the command refuses it and the log says why.
 (define-key (key "Shift+n") (create-workspace))
 (define-key (key "Shift+c") (delete-workspace))
 (define-key (key "t")       (cycle-layout))
@@ -347,7 +348,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;
 ;; (set-drag-modifier :alt)
 
-;;; A modifier and the wheel are keys too: one gesture moves one group, whether it is a
+;;; A modifier and the wheel are keys too: one gesture moves one workspace, whether it is a
 ;;; notch of a wheel or a flick on a touchpad, and an ordinary scroll still goes to the
 ;;; window under the pointer.  ScrollLeft and ScrollRight are the horizontal axis.
 (define-key (key "ScrollDown") (switch-workspace :next))
@@ -355,7 +356,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 
 ;;; Windows, the session and the chrome.  These restate the built-in defaults so the
 ;;; file shows one map rather than half a one; the unminimize key moves, because Shift
-;;; with n is new group here.
+;;; with n is new workspace here.
 (define-key (key "Return") (launch "kitty"))
 (define-key (key "q") (close-window))
 (define-key (key "Shift+q") (kill-window))
@@ -390,10 +391,13 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;                          :repeat nil)
 ;; (define-key "Super+space" :unbind)
 
-;;; Workspaces.  Nine exist by default; SET-DEFAULT-LAYOUT is the rule for every
-;;; workspace that does not say otherwise, and SET-WORKSPACE-LAYOUT gives one workspace
-;;; its own rule.  The gaps are the session's, so one line spaces every workspace that
-;;; names none; a workspace that wants its own says :gaps and :margin on its layout.
+;;; Workspaces.  A fresh session starts with one empty dynamic workspace and grows on
+;;; demand as you step past it or launch into it; declare a fixed set with
+;;; DEFINE-WORKSPACE below to replace that default.  SET-DEFAULT-LAYOUT is the rule for
+;;; every workspace that does not say otherwise, and SET-WORKSPACE-LAYOUT gives one
+;;; workspace its own rule.  The gaps are the session's, so one line spaces every
+;;; workspace that names none; a workspace that wants its own says :gaps and :margin on
+;;; its layout.
 ;;; The six layouts are :master (:master-stack), :dwindle, :scrolling, :monocle,
 ;;; :stacking (:tabbed) and :floating.  Every policy takes :gaps and :margin; master
 ;;; also takes :master-count, :master-ratio, :position (:left, :right or :center),
@@ -405,7 +409,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 (set-gaps :width 8 :margin 8)
 (set-default-layout :master :master-count 1 :master-ratio 0.6)
 ;; The options above, and the session-wide layout policy keys that ride on
-;; SET-DEFAULT-LAYOUT whatever layout a group runs: :new-exits-fullscreen (:tiled,
+;; SET-DEFAULT-LAYOUT whatever layout a workspace runs: :new-exits-fullscreen (:tiled,
 ;; :floating or :all, or a list of them, with nil off), :client-maximize (:column keeps
 ;; the layout maximize, :edges fills the output's usable area) and :struts (signed
 ;; :left :right :top :bottom logical pixels inside the layer-shell exclusive zones).
@@ -415,24 +419,29 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;                     :center-on-overview-select t :scroll-step 60)
 ;; (set-default-layout :master :new-exits-fullscreen :all :client-maximize :edges
 ;;                     :struts '(:top 4 :bottom 4))
-;;; Group 4 is a strip: a new column takes half the screen, and Super+r steps the
-;;; focused one through a third, a half, two thirds and the whole of it.  A fixed
-;;; :column-width in pixels is the other way to say how wide a column is.
+;;; Workspace 4 is a strip: a new column takes half the screen, and the extent key
+;;; steps the focused one through a third, a half, two thirds and the whole of it.  A
+;;; fixed :column-width in pixels is the other way to say how wide a column is.  These
+;;; layout rules are remembered by name, so they apply whenever workspace 4 or 5 exists.
 (set-workspace-layout "4" :scrolling :extent-presets '(1/3 1/2 2/3 1) :default-extent 1/2)
 (set-workspace-layout "5" :monocle)
-;;; SET-WORKSPACE-LAYOUT accepts the same policy options for the one group it names.
+;;; SET-WORKSPACE-LAYOUT accepts a workspace name or positive number and the same policy
+;;; options for the one workspace it names.
 ;; (set-workspace-layout "1" :master :position :right :new-on-top t)
-;; (set-workspace-layout "2" :dwindle :preserve-split t :new-toward-cursor t)
+;; (set-workspace-layout 2 :dwindle :preserve-split t :new-toward-cursor t)
 ;; (set-workspace-layout "3" :scrolling :center-focused :always :scroll-step 80)
 ;; (set-workspace-layout "6" :stacking :step 32)
-;;; DEFINE-WORKSPACE declares named workspaces, or a layout rule for a position, and
-;;; overrides one workspace's layout and tabs.  The keys are :home-output, :persistent,
-;;; :order, :layout (with layout options) and :tabs; :index N with :output names a
-;;; positional rule.
-;; (define-workspace "chat" :home-output "HDMI-A-1" :persistent nil :order 10
+;;; DEFINE-WORKSPACE declares named workspaces, replacing the built-in empty dynamic
+;;; workspace, and sets their identity, type, layout and tabs.  The name may be omitted
+;;; when :number is given; an omitted number takes the lowest free positive integer.
+;;; Declared workspaces persist when empty unless declared :persistent nil.  The keys are
+;;; :number, :output (:output is the connector name; omitted means the focused output),
+;;; :type (:desktop or :group), :persistent, :layout (with layout options) and :tabs.
+;; (define-workspace "chat" :number 10 :output "HDMI-A-1" :type :group
+;;                   :persistent nil
 ;;                   :layout :master :master-count 2
 ;;                   :tabs '(:default-display :tabbed :wrap-focus nil))
-;; (define-workspace :index 4 :output "eDP-1" :layout :master :gaps 0)
+;; (define-workspace :number 4 :output "eDP-1" :layout :master :gaps 0)
 ;;; Tab behaviour: :default-display :normal (the default) opens each window in its own
 ;;; frame, :tabbed joins the focused frame as a tab; :new-tab-position :end (the default)
 ;;; or :after-active places a joined tab in the stack; :wrap-focus defaults t and nil
@@ -444,7 +453,8 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; Workspace policy: :back-and-forth returns to the previous workspace when the
 ;;; current one is selected again, :empty-above keeps an empty dynamic workspace at the
 ;;; front, :skip-empty skips empty ones when stepping, and :cross-output-switch is
-;;; :focus (show the other monitor) or :pull (bring the workspace here).
+;;; :focus (show the other monitor) or :pull (bring the workspace here).  Workspace
+;;; selectors take either the name or the positive number.
 ;; (set-workspaces :back-and-forth t :skip-empty t :cross-output-switch :focus)
 ;;; Per output: :cyclic-workspaces wraps or clamps stepping, :workspace-axis orders the
 ;;; overview; the workspace set itself comes from DEFINE-WORKSPACE declarations.

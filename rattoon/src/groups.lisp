@@ -14,7 +14,7 @@
 (in-package #:rattoon)
 
 ;;; ---------------------------------------------------------------------------
-;;; Moving a window between groups
+;;; Moving a window between workspaces
 ;;; ---------------------------------------------------------------------------
 
 (defun move-window-to-workspace (target &key (follow t) (compositor *compositor*))
@@ -53,7 +53,7 @@ NIL."
       client)))
 
 ;;; ---------------------------------------------------------------------------
-;;; Making and deleting a group
+;;; Making and deleting a workspace
 ;;; ---------------------------------------------------------------------------
 
 (defun create-workspace (&key name number (select t) (compositor *compositor*))
@@ -119,10 +119,10 @@ leaves the screen alone."
 ;; travels with the column and not with the keyboard, and the presets are the file's.
 
 (defun scrolling-group (group compositor)
-  "GROUP, or the group the session is showing, or NIL; and its layout when it scrolls.
+  "GROUP, or the workspace the session is showing, or NIL; and its layout when it scrolls.
 
-Returns two values: the group and its layout, or NIL for both when the group's layout is
-not a scrolling one, because widening a column is a question only a strip answers."
+Returns two values: the workspace and its layout, or NIL for both when the layout is not a
+scrolling one, because widening a column is a question only a strip answers."
   (let* ((group (or (group-designator group compositor)
                     (current-workspace compositor)))
          (layout (and group (workspace-effective-layout group))))
@@ -132,8 +132,8 @@ not a scrolling one, because widening a column is a question only a strip answer
   "Step the focused column's extent through the layout's presets; return the new extent.
 
 DIRECTION is :NEXT or :PREVIOUS and wraps, so repeated presses visit every preset once.
-GROUP defaults to the shown group of the focused region, and a group whose layout is not
-a scrolling one does nothing and answers NIL -- a key that widens a column must be
+GROUP defaults to the workspace shown on the focused output, and a workspace whose layout
+is not a scrolling one does nothing and answers NIL -- a key that widens a column must be
 harmless in a layout that has none.  The presets and the starting point are the
 configuration's: a column that has never been given an extent steps from the layout's
 default, or from the first preset when it has none either."
@@ -159,15 +159,15 @@ default, or from the first preset when it has none either."
           extent)))))
 
 (defun set-extent (extent &key group (compositor *compositor*))
-  "Give the focused column EXTENT, a fraction of the region's width, and return it.
+  "Give the focused column EXTENT, a fraction of the workspace's width, and return it.
 
 EXTENT is a number greater than zero and at most four viewports; anything else is an
 error.  An extent above one applies only to the scrolling layout, where the column is
-wider than the region and the strip scrolls across it (D321).  GROUP defaults to the
-shown group of the focused region, and a group whose layout is not a scrolling one
-answers NIL and changes nothing."
+wider than the workspace and the strip scrolls across it (D321).  GROUP defaults to the
+workspace shown on the focused output, and a layout that is not a scrolling one answers
+NIL and changes nothing."
   (unless (and (realp extent) (< 0 extent 4.001))
-    (error "an extent must be a fraction of the region's width, not ~S" extent))
+    (error "an extent must be a fraction of the workspace's width, not ~S" extent))
   (multiple-value-bind (group layout) (scrolling-group group compositor)
     (let* ((columns (and group (scrolling-columns (workspace-frames group))))
            (frame (and group (scrolling-focused-frame group)))
@@ -184,11 +184,11 @@ answers NIL and changes nothing."
 DIRECTION is :LEFT or :RIGHT and moves the strip's view that way: :RIGHT reveals columns
 to the right by shifting the strip left, and :LEFT reveals columns to the left.  The
 step is the layout's :scroll-step in logical pixels (60 by default) and the pan stops at
-the strip's own edges, so it never uncovers the region past the strip.  A strip no wider
-than the region has nowhere to pan and answers NIL.  GROUP defaults to the shown group of
-the focused region; a group whose layout is not scrolling answers NIL.  The pan is kept in
-the group's :SCROLL-OFFSET setting until the focused column changes, and returns the new
-offset in pixels."
+the strip's own edges, so it never uncovers the workspace past the strip.  A strip no wider
+than the workspace has nowhere to pan and answers NIL.  GROUP defaults to the workspace
+shown on the focused output; a layout that is not scrolling answers NIL.  The pan is kept
+in the workspace's :SCROLL-OFFSET setting until the focused column changes, and returns
+the new offset in pixels."
   (ecase direction (:left nil) (:right nil))
   (multiple-value-bind (group layout) (scrolling-group group compositor)
     (when (and group layout)
@@ -225,12 +225,12 @@ offset in pixels."
 (defun set-layout (type &key group (compositor *compositor*))
   "Give GROUP the layout policy named TYPE and return the new layout.
 
-GROUP defaults to the group shown in the focused region.  TYPE is a name the registry
+GROUP defaults to the workspace shown on the focused output.  TYPE is a name the registry
 has, so the built-in :MASTER, :DWINDLE, :MONOCLE, :SCROLLING, :FLOATING and :STACKING
 and any policy a file defined with DEFINE-LAYOUT are all the same call.  The gaps and
 the margin in force are kept, because they are the screen's spacing rather than the
-policy's; the new policy's own options start at their defaults.  The group is laid out
-again, so the change is visible at once.  Signals an error naming the registered
+policy's; the new policy's own options start at their defaults.  The workspace is laid
+out again, so the change is visible at once.  Signals an error naming the registered
 policies when TYPE is not one of them."
   (let* ((group (or (group-designator group compositor)
                     (current-workspace compositor)))
@@ -248,7 +248,7 @@ policies when TYPE is not one of them."
 (defun cycle-layout (&key group (compositor *compositor*))
   "Give GROUP the next layout policy in the registry and return the new layout.
 
-GROUP defaults to the group shown in the focused region.  The order is LAYOUT-TYPES's
+GROUP defaults to the workspace shown on the focused output.  The order is LAYOUT-TYPES's
 own and wraps, so repeated presses visit every policy once.  Two registry names that
 build the same policy -- :MASTER and :MASTER-STACK are one -- count as one step, so a
 press always changes the geometry.  Gaps and margin are kept, as SET-LAYOUT keeps them."

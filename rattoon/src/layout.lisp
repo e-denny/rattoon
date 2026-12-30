@@ -435,14 +435,15 @@ configured for.  Returns four values X, Y, WIDTH and HEIGHT."
             (max 1 (- height top bottom)))))
 
 (defun set-default-layout (type &rest options)
-  "Make TYPE, with OPTIONS, the layout every group has now and every new group starts with.
+  "Make TYPE, with OPTIONS, the layout every workspace has now and every new one starts with.
 
     (set-default-layout :master :master-count 1 :master-ratio 0.6)
 
 OPTIONS are TYPE's own layout options plus the session-wide layout keys
 :new-exits-fullscreen, :client-maximize and :struts, which apply to every layout and
-every group rather than to this policy object.  A later `SET-WORKSPACE-LAYOUT` overrides the
-policy for the workspace it names; the session-wide keys stay session-wide."
+every workspace rather than to this policy object.  A later `SET-WORKSPACE-LAYOUT`
+overrides the policy for the workspace it names or numbers; the session-wide keys stay
+session-wide."
   (let* ((compositor (config-compositor))
          (options (apply-global-layout-options compositor options))
          (spec (config-layout-spec type options)))
@@ -462,7 +463,10 @@ WORKSPACE is a workspace, a name, a positive workspace number, or :NEXT/:PREVIOU
 resolved across the session: a name or number applies to every workspace that carries
 it, while an object or a directional selector names one workspace.  The spec is
 remembered under the name (a selector's own name, or a resolved workspace's name), so a
-workspace created later with that name gets it too."
+workspace created later with that name gets it too.  A non-positive workspace number is
+refused."
+  (when (and (integerp workspace) (not (plusp workspace)))
+    (error "a workspace number must be a positive integer, not ~S" workspace))
   (let* ((compositor (config-compositor))
          (spec (config-layout-spec type options))
          (named (or (and (or (stringp workspace) (symbolp workspace))
@@ -498,7 +502,7 @@ workspace created later with that name gets it too."
     spec))
 
 (defun set-gaps (&rest options)
-  "Set the session's spacing: :width between neighbours and :margin at a region's edge.
+  "Set the session's spacing: :width between neighbours and :margin at a workspace's edge.
 
 A layout that names its own :gaps or :margin keeps it; this is the default a layout built
 after this call inherits.  The layouts already built are not rebuilt, so set the spacing

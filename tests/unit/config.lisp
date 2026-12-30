@@ -2173,6 +2173,42 @@
       (ok (eq chat (rattoon:output-selection second))
           "and the new output starts on its lowest-numbered workspace"))))
 
+(deftest removed-region-configuration-forms-fail-clearly
+  (with-compositor (compositor)
+    (dolist (form '("(define-region \"left\" :grouping :desktops)"
+                    "(define-split :row 1/2 \"left\" \"right\")"
+                    "(split :column 1/2 \"top\" \"bottom\")"
+                    "(set-group-layout \"left\" \"web\" :layout :master)"))
+      (let ((condition (load-fails compositor form)))
+        (ok (search "DEFINE-WORKSPACE" (rattoon:config-error-detail condition))
+            (format nil "~A points at DEFINE-WORKSPACE" form))))))
+
+(deftest window-rules-refuse-the-removed-region-selector
+  (with-compositor (compositor)
+    (dolist (form '("(add-window-rule :app-id \"x\" :region \"left\")"
+                    "(add-window-rule :app-id \"x\" :match '(:region \"left\"))"))
+      (let ((condition (load-fails compositor form)))
+        (ok (search ":workspace" (rattoon:config-error-detail condition))
+            (format nil "~A points at :workspace" form))))))
+
+(deftest workspace-layout-selectors-take-name-or-number
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-workspace-layout 2 :dwindle)
+                (set-workspace-layout \"3\" :monocle)")
+    (ok (eq :dwindle
+            (rattoon:layout-name
+             (rattoon:workspace-layout (rattoon:workspace-named 2 compositor))))
+        "a positive number names the workspace to configure")
+    (ok (eq :monocle
+            (rattoon:layout-name
+             (rattoon:workspace-layout (rattoon:workspace-named "3" compositor))))
+        "and a name does the same")
+    (let ((condition (load-fails compositor
+                                 "(set-workspace-layout 0 :master)")))
+      (ok (search "positive integer" (rattoon:config-error-detail condition))
+          "a non-positive workspace number is refused clearly"))))
+
 (deftest workspace-declaration-layout-precedence-follows-call-order
   (with-compositor (compositor)
     (load-text compositor

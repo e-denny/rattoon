@@ -3497,8 +3497,8 @@ further.  Returns the window, or NIL when there was nothing that way to swap wit
 (defun consume-frame (&key group (compositor *compositor*))
   "Move the focused frame into the column before it, in a scrolling group.
 
-GROUP is a group, its name, or NIL for the focused region's group, and the frame that
-moves is the one holding the focused client.  The screen is laid out again and the frame
+GROUP is a workspace, its name or number, or NIL for the focused output's workspace, and
+the frame that moves is the one holding the focused client.  The screen is laid out again and the frame
 is returned, or NIL when the frame is already in the first column (there is nothing to
 consume into) or the group's layout is not scrolling.  Expelling is the other direction;
 together they are how a stack of windows becomes a row of columns and back."
@@ -3513,8 +3513,9 @@ together they are how a stack of windows becomes a row of columns and back."
 (defun expel-frame (&key group (compositor *compositor*))
   "Give the focused frame a column of its own, after its column, in a scrolling group.
 
-GROUP is a group, its name, or NIL for the focused region's group.  The focused client's
-frame leaves its column and becomes the next one, so a stack walks out to the right; a
+GROUP is a workspace, its name or number, or NIL for the focused output's workspace.  The
+focused client's frame leaves its column and becomes the next one, so a stack walks out
+to the right; a
 frame already alone in its column is left alone and NIL is returned.  The screen is laid
 out again and the frame is returned, or NIL when nothing moved."
   (let ((group (or (group-designator group compositor)
@@ -3528,21 +3529,21 @@ out again and the frame is returned, or NIL when nothing moved."
 (defun resize-column (delta &key group (compositor *compositor*))
   "Widen (positive DELTA pixels) or narrow GROUP's scrolling columns.
 
-GROUP is a group, the name of one, or NIL for the focused region's group.  The width is
-stored as the group's own :COLUMN-WIDTH setting, so the other groups of the region keep
-theirs (D148); the value is clamped by ADJUST-COLUMN-WIDTH, which this is the
-binding-shaped name for -- a key passes a delta and the focused group, not a group and a
-delta.  Returns the new width."
+GROUP is a workspace, its name or number, or NIL for the focused output's workspace.  The
+width is stored as the workspace's own :COLUMN-WIDTH setting, so the other workspaces of
+the output keep theirs (D148); the value is clamped by ADJUST-COLUMN-WIDTH, which this is
+the binding-shaped name for -- a key passes a delta and the focused workspace, not a
+workspace and a delta.  Returns the new width."
   (adjust-column-width (or (group-designator group compositor)
                            (current-workspace compositor))
                        delta))
 
 (defun adjust-master-ratio (delta &key group (compositor *compositor*))
-  "Change the master share of GROUP's region by DELTA and return the new ratio.
+  "Change the master share of GROUP's workspace by DELTA and return the new ratio.
 
-GROUP is a group, the name of one, or NIL for the focused region's group.  The ratio is
-stored as the group's own :MASTER-RATIO setting (D152), so a binding that widens the
-master column in one group leaves the others alone.  It is clamped to 0.1 to 0.9, the
+GROUP is a workspace, its name or number, or NIL for the focused output's workspace.
+The ratio is stored as the workspace's own :MASTER-RATIO setting (D152), so a binding that
+widens the master column in one workspace leaves the others alone.  It is clamped to 0.1 to 0.9, the
 range a master-and-stack layout accepts, and takes effect on the next layout, which a
 command that has just run is about to do.  Returns the new ratio."
   (let* ((group (or (group-designator group compositor)
@@ -3560,7 +3561,7 @@ command that has just run is about to do.  Returns the new ratio."
   "Show the next or previous tab of the focused client's frame and return the client.
 
 DIRECTION is :NEXT or :PREVIOUS.  A frame with one client rotates to itself, so the
-command is a no-op there rather than an error.  Returns NIL when the focused region
+command is a no-op there rather than an error.  Returns NIL when the focused workspace
 has no focused client."
   (let* ((workspace (current-workspace compositor))
          (client (and workspace (workspace-focused workspace))))
@@ -3590,9 +3591,10 @@ signal takes."
   "Install rattoon's default bindings and return COMPOSITOR.
 
 Alt+Escape stops the compositor.  Alt+j and Alt+k focus the next and previous window.
-Alt along with a digit from 1 to 9 shows that group.  The group bindings stop at the
-number of groups the focused region actually has, so a key that would name a group
-nobody created is never bound.  Alt+Tab is left to the framework's window switcher;
+Alt along with a digit from 1 to 9 shows that workspace.  The workspace bindings stop at
+the number of workspaces the focused output actually has, so a key that would name a
+workspace nobody created is never bound.  Alt+Tab is left to the framework's window
+switcher;
 the tab command (ROTATE-FRAME) is a function a configuration binds, not a default,
 because which frames are tabbed is a user's structure and not a policy this file can
 guess."

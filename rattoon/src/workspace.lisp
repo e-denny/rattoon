@@ -925,7 +925,7 @@ asks a tab's client to close when its slot is middle-clicked.
 
 An omitted key keeps its previous value; BEGIN-CONFIGURATION resets all five before a
 reload.  An unknown key or value is refused by name.  A DEFINE-WORKSPACE :TABS plist
-overrides any of the five for that workspace's group.
+overrides any of the five for that workspace.
 
     (set-tabs :default-display :tabbed
               :new-tab-position :after-active
@@ -963,17 +963,19 @@ overrides any of the five for that workspace's group.
   "Set the session's workspace behaviour and return the plist now in force.
 
 OPTIONS are :BACK-AND-FORTH (NIL by default; when true, selecting the workspace that
-is already shown returns to the one shown before), :EMPTY-ABOVE (NIL by default; a
-:dynamic output keeps an empty workspace at the front as well as after the selection),
-:SKIP-EMPTY (NIL by default; next and previous skip empty groups, while a direct
-choice or a move still reaches one) and :CROSS-OUTPUT-SWITCH (:focus by default, or
-:pull; switching to a named workspace on another monitor either moves focus there or
-brings the workspace to the monitor being used).
+is already shown returns to the one shown before), :EMPTY-ABOVE (NIL by default; an
+output holding a dynamic workspace keeps an empty workspace at the front as well as
+after the selection), :SKIP-EMPTY (NIL by default; next and previous skip empty
+workspaces, while a direct choice by name or number or a move still reaches one) and
+:CROSS-OUTPUT-SWITCH (:focus by default, or :pull; switching to a workspace name or
+number on another monitor either moves focus there or brings the workspace to the
+monitor being used).
 
-Defaults preserve rattoon's previous behaviour, including a fixed output wrapping and
-a dynamic output growing when stepped past the end.  An omitted key keeps its previous
-value; a later call in the same load updates only the keys it names; an unknown key or
-value is refused by name.
+Defaults preserve rattoon's previous behaviour: an output whose workspaces all persist
+wraps at the ends, while one holding a dynamic workspace grows when stepped past the end
+and prunes empty workspaces it no longer needs.  An omitted key keeps its previous value;
+a later call in the same load updates only the keys it names; an unknown key or value is
+refused by name.
 
     (set-workspaces :back-and-forth t :skip-empty t :cross-output-switch :pull)"
   (let* ((compositor (config-compositor))

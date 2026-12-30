@@ -6,7 +6,7 @@
 ;;;; A configuration is code.  The file is loaded into RATTOON-USER and every form is
 ;;;; evaluated: defun, defmethod, setf, when, dolist and a call to a function the file
 ;;;; just defined all work the way they do in init.el.  What a file says about the
-;;;; session is said by calling a setter -- SET-DEFAULT-LAYOUT, DEFINE-REGION,
+;;;; session is said by calling a setter -- SET-DEFAULT-LAYOUT, DEFINE-WORKSPACE,
 ;;;; DEFINE-KEY, SET-ENVIRONMENT-VARIABLES and the rest -- and the setter changes the
 ;;;; running compositor there and then.  There is no schema, no reader, no configuration
 ;;;; object and no apply step: the language is Lisp, the values are whatever the
@@ -21,7 +21,7 @@
 ;;;;
 ;;;; Three other things live here because they are the same idea from other directions:
 ;;;;
-;;;;   * HOOKS.  An event -- startup, a reload, a mapped window, a closed one, a group
+;;;;   * HOOKS.  An event -- startup, a reload, a mapped window, a closed one, a workspace
 ;;;;     switch, a focus change -- has a list of functions, and ADD-HOOK/REMOVE-HOOK/
 ;;;;     RUN-HOOKS are how a file reacts without replacing the code that handled it.
 ;;;;   * ADVICE.  ADVISE wraps a named function with :before, :after or :around code, so a
@@ -110,13 +110,13 @@ Each function is called with the compositor and the configuration file's pathnam
 
 Each function is called with the new surface and the compositor.")
 (defvar *window-closed-hook* nil
-  "Functions called when a window leaves its group: closed, or moved elsewhere.
+  "Functions called when a window leaves its workspace: closed, or moved elsewhere.
 
-Each function is called with the surface, as the group is about to forget it.")
+Each function is called with the surface, as the workspace is about to forget it.")
 (defvar *workspace-switched-hook* nil
-  "Functions called when a region shows a different group.
+  "Functions called when an output shows a different workspace.
 
-Each function is called with the new group and the compositor.")
+Each function is called with the new workspace and the compositor.")
 (defvar *focus-changed-hook* nil
   "Functions called when the keyboard moves to another window.
 
@@ -435,6 +435,27 @@ a reload has (D140).  Signals an error for a plugin that is not loaded."
 ;;; Evaluation
 ;;; ---------------------------------------------------------------------------
 
+(defparameter +removed-region-forms+
+  '("DEFINE-REGION" "DEFINE-SPLIT" "SPLIT" "SET-GROUP-LAYOUT")
+  "The old region and split declarations the workspace redesign removed.
+
+They are not defined anywhere any more.  LOAD-CONFIG recognises an undefined-function
+call to one of them and turns it into a message that points at DEFINE-WORKSPACE, so a
+configuration written for the old model fails at the first form rather than with a
+bare undefined-function error.")
+
+(defun removed-region-form-message (condition)
+  "The clear replacement message when CONDITION calls a removed region form, or NIL.
+
+Only an UNDEFINED-FUNCTION condition for one of +REMOVED-REGION-FORMS+ matches; every
+other undefined function stays the ordinary error it was."
+  (when (typep condition 'undefined-function)
+    (let ((name (cell-error-name condition)))
+      (when (and (symbolp name)
+                 (member (symbol-name name) +removed-region-forms+ :test #'string-equal))
+        (format nil "~A was removed: regions and splits no longer exist; declare workspaces with DEFINE-WORKSPACE instead"
+                (symbol-name name))))))
+
 (defun load-config (compositor path &key (activate t))
   "Load PATH into COMPOSITOR, changing the running session as each form runs.
 
@@ -462,7 +483,12 @@ bookkeeping.  A check passes NIL and removes the hooks it installed when it retu
     (rattoon::begin-configuration compositor)
     (handler-case
         (progn
-          (load path :verbose nil :print nil)
+          (handler-bind
+              ((undefined-function
+                 (lambda (condition)
+                   (let ((message (removed-region-form-message condition)))
+                     (when message (error message))))))
+            (load path :verbose nil :print nil))
           (setf (rattoon:compositor-config-file compositor) (pathname path))
           ;; The first configuration load settles each output on its lowest-numbered
           ;; workspace when a declaration set replaced the built-in default, because
