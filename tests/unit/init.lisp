@@ -66,8 +66,7 @@
   "Run BODY with COMPOSITOR bound in a headless RATTOON session.
 
 The session listens on a private socket in a private runtime directory, logs only
-warnings and keeps no state file.  CONFIG-PATH names the configuration file the
-session loads, or NIL for none.  The session is stopped and its directory deleted
+warnings.  CONFIG-PATH names the configuration file the session loads, or NIL for none.  The session is stopped and its directory deleted
 afterwards; returns BODY's value."
   (let ((directory (gensym "DIRECTORY"))
         (session (gensym "SESSION")))
@@ -78,7 +77,6 @@ afterwards; returns BODY's value."
                                             :width 400 :height 300
                                             :display-name "rattoon-init-test"
                                             :runtime-dir ,directory
-                                            :state-file nil
                                             :config-path ,config-path))
                    (,compositor (rattoon:session-compositor ,session)))
               (unwind-protect (locally ,@body)
@@ -403,7 +401,7 @@ the tests can observe what the advice does to its call and its result."
            (let ((session (rattoon:start :mode :headless :width 200 :height 150
                                          :display-name "rattoon-init-start"
                                          :runtime-dir directory
-                                         :state-file nil :config-path nil)))
+ :config-path nil)))
              (unwind-protect
                   (ok (eq (rattoon:session-compositor session) started)
                       "the hook saw the compositor the session started")
@@ -447,7 +445,7 @@ the tests can observe what the advice does to its call and its result."
            (let ((session (rattoon:start :mode :headless :width 400 :height 300
                                          :display-name "rattoon-init-reload"
                                          :runtime-dir directory
-                                         :state-file nil :config-path path)))
+ :config-path path)))
              (unwind-protect
                   (let ((compositor (rattoon:session-compositor session)))
                     (ok (= 2 (rattoon:master-count
@@ -482,7 +480,7 @@ the tests can observe what the advice does to its call and its result."
            (let ((session (rattoon:start :mode :headless :width 400 :height 300
                                          :display-name "rattoon-init-bad-reload"
                                          :runtime-dir directory
-                                         :state-file nil :config-path path)))
+ :config-path path)))
              (unwind-protect
                   (let ((compositor (rattoon:session-compositor session)))
                     (write-file path "(set-default-layout :master :master-count 2)\n(error \"bad file\")")

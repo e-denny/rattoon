@@ -64,7 +64,6 @@ claimed in /tmp."
                                        :workspace-count ,workspace-count
                                        :display-name "rattoon-xwayland-test"
                                        :runtime-dir (namestring ,runtime)
-                                       :state-file nil
                                        :config-path nil))
               (,compositor (rattoon:session-compositor ,session)))
          (declare (ignorable ,session ,compositor))

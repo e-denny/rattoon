@@ -5,10 +5,10 @@
 ;;;;
 ;;;; A compositor that ends with an unhandled condition or a stalled loop would
 ;;;; otherwise leave only a line on the terminal it was started from.  The report
-;;;; is a small text file beside the state file, with the time, the reason, the
-;;;; condition, a backtrace when the implementation can take one, and the
+;;;; is a small text file under the state directory, with the time, the reason,
+;;;; the condition, a backtrace when the implementation can take one, and the
 ;;;; framework's state dump.  Writing it is best effort: a crash path must not
-;;;; fail because the state directory is unwritable.
+;;;; fail because the directory is unwritable.
 
 (in-package #:cl-user)
 

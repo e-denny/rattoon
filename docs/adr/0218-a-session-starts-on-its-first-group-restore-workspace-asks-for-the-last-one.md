@@ -36,3 +36,9 @@ pins the flag's spelling.  `rattoon.sh --check-config` still accepts a user file
 startup hook that pins group 1, and a headless session started against a state file
 saying `"2"` now shows group 1 while writing `"1"` back when the hook switches.  Suite:
 43 suites / 1363 tests green.
+
+**Superseded by the workspace/layout redesign (slice 4).**  Session workspace state
+persistence is gone completely: there is no state file, no `RESTORE-STATE`, no
+`--state-file` or `--restore-workspace`, and startup never reads or writes a state file.
+The workspace and layout setup comes only from the configuration file (or the built-in
+default), so a session starts on each output's lowest-numbered workspace.

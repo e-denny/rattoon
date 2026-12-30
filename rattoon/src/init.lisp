@@ -533,8 +533,7 @@ compositor, or NIL and the CONFIG-ERROR.  The compositor is closed before return
                (setf compositor
                      (rattoon:make-rattoon :width 1280 :height 800
                                            :display-name "rattoon-check"
-                                           :runtime-dir directory
-                                           :state-file nil))
+                                           :runtime-dir directory))
                (values t (load-config compositor path :activate nil)))
            (config-error (condition)
              (values nil condition)))

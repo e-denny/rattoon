@@ -77,7 +77,6 @@
                                             :workspace-count 3
                                             :display-name "rattoon-config-test"
                                             :runtime-dir ,directory
-                                            :state-file nil
                                             :config-path nil))
                    (,compositor (rattoon:session-compositor ,session)))
               (unwind-protect (locally ,@body)
@@ -96,7 +95,6 @@
                                             :width 800 :height 600
                                             :display-name "rattoon-default-test"
                                             :runtime-dir ,directory
-                                            :state-file nil
                                             :config-path nil))
                    (,compositor (rattoon:session-compositor ,session)))
               (unwind-protect (locally ,@body)
@@ -1775,7 +1773,6 @@
                                    :width 400 :height 300
                                    :display-name "rattoon-config-start"
                                    :runtime-dir directory
-                                   :state-file nil
                                    :config-path path)))
       (unwind-protect
            (let ((compositor (rattoon:session-compositor session)))
@@ -1797,7 +1794,6 @@
                                    :width 400 :height 300
                                    :display-name "rattoon-config-focus"
                                    :runtime-dir directory
-                                   :state-file nil
                                    :config-path path)))
       (unwind-protect
            (let ((compositor (rattoon:session-compositor session)))
@@ -1814,7 +1810,6 @@
                                   :width 400 :height 300
                                   :display-name "rattoon-config-bad"
                                   :runtime-dir directory
-                                  :state-file nil
                                   :config-path path)
                    'rattoon:config-error)
           "a file that signals is refused before a session exists")

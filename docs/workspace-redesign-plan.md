@@ -1,6 +1,6 @@
 # Workspace and layout redesign — plan
 
-**Status:** slices 1–3 implemented; slices 4–7 remain.
+**Status:** slices 1–4 implemented; slices 5–7 remain.
 **Scope:** rattoon's workspace/layout model, configuration surface, commands, state
 handling, tests and docs.
 
@@ -148,22 +148,22 @@ handling, tests and docs.
 
 ### 4. Remove the session state file completely
 
-- [ ] Delete `rattoon/src/state.lisp` and remove `state-file`/`restore-workspace`
+- [x] Delete `rattoon/src/state.lisp` and remove `state-file`/`restore-workspace`
       slots and functions (`compositor-state-file`, `compositor-state`, `save-state`,
       `restore-state`, `default-state-file`, `make-state`, `valid-state-p`,
       `read-state`, `write-state`, `state-output-workspace`) and their exports.
-- [ ] Remove `--state-file` and `--restore-workspace` from `main.lisp` argument
+- [x] Remove `--state-file` and `--restore-workspace` from `main.lisp` argument
       parsing and help text; remove `state-file`/`restore-workspace` arguments from
       `session:start`, `initialize-rattoon`, `make-rattoon` and all call sites
       (including `groups.lisp`, `compositor.lisp`, `session.lisp`, scripts and tests).
-- [ ] Remove state-file writes on workspace selection/creation/deletion and session
+- [x] Remove state-file writes on workspace selection/creation/deletion and session
       stop; confirm startup never reads or writes a state file.
-- [ ] Keep crash reports (`*crash-report-directory*`) and in-memory remembered-output
+- [x] Keep crash reports (`*crash-report-directory*`) and in-memory remembered-output
       windows untouched; delete only the workspace/session state path.
-- [ ] Remove or rewrite state tests (`a-state-file-round-trips`,
+- [x] Remove or rewrite state tests (`a-state-file-round-trips`,
       `an-unreadable-state-file-is-ignored`, restore-on-start tests and
       `parse-arguments` assertions for the removed flags).
-- [ ] Update `README.md`, `docs/config-and-control.md`, `docs/testing.md` and
+- [x] Update `README.md`, `docs/config-and-control.md`, `docs/testing.md` and
       `docs/adr/0218-*` consequences/status to reflect that workspace state persistence
       is gone.
 

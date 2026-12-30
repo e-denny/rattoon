@@ -84,17 +84,6 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:rattoon-compositor
    #:make-rattoon
    #:initialize-rattoon
-   ;; remembered state
-   #:compositor-state-file
-   #:compositor-state
-   #:save-state
-   #:restore-state
-   #:default-state-file
-   #:make-state
-   #:read-state
-   #:write-state
-   #:state-output-workspace
-   #:+state-version+
    ;; configuration
    #:config-error
    #:config-error-file

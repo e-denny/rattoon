@@ -42,7 +42,7 @@ that the session loop and the stall guard write before ending.
 failure, carries a backtrace where the implementation can take one, and lists
 the compositor's clients, outputs and surfaces; `(cf:dump-state *compositor*)`
 also answers the same question from a live REPL.  The report directory is
-independent of `--state-file`, so a session that disables workspace state still
+independent of the configuration, so a session that writes no workspace state still
 writes crash reports unless `*crash-report-directory*` is redirected.
 
 Known limits: native fatal signals, segmentation faults and aborts are not

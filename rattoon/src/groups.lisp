@@ -76,11 +76,8 @@ it was looks like nothing happened.  The output keeps its order.  Returns the WO
              (workspace-name clash) (workspace-number clash)))
     (let ((workspace (and output
                           (output-add-workspace output :name name :number number))))
-      (when workspace
-        (when select
-          (select-workspace workspace compositor))
-        (when (compositor-state-file compositor)
-          (ignore-errors (save-state compositor))))
+      (when (and workspace select)
+        (select-workspace workspace compositor))
       workspace)))
 
 (defun delete-workspace (&key workspace (compositor *compositor*))
@@ -110,9 +107,7 @@ leaves the screen alone."
           (show-workspace now t)
           (let ((focus (or (workspace-focused now)
                            (first (remove nil (workspace-shown-windows now))))))
-            (focus-change now (and (live-window-p focus) focus) compositor)))
-        (when (compositor-state-file compositor)
-          (ignore-errors (save-state compositor)))))
+            (focus-change now (and (live-window-p focus) focus) compositor)))))
     removed))
 
 ;;; ---------------------------------------------------------------------------

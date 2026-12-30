@@ -517,9 +517,9 @@ prefixed with their own card node so two cards' `HDMI-A-1' connectors cannot col
 
 On SESSION's first card this is the connector's own name (`HDMI-A-1'), unchanged from
 the single-card sessions a configuration names.  On any other card it is the card's node
-name followed by the connector (`card2-HDMI-A-1'), because a name is what a region tree,
-a window rule and the state file key on and two cards can each report the same connector
-name.  Falls back to \"output\" while the connector is not known."
+name followed by the connector (`card2-HDMI-A-1'), because a name is what a configuration
+and a window rule key on and two cards can each report the same connector name.  Falls
+back to \"output\" while the connector is not known."
   (let* ((connector (or (vt:vt-output-connector-name vt-output) "output"))
          (path (vt:vt-output-path vt-output))
          (primary (session-primary-card-path session)))
@@ -821,8 +821,6 @@ how a person asks for the fallback on purpose."
                    (seat-name "seat0")
                    (renderer nil)
                    (gl nil)
-                   (state-file :default)
-                   (restore-workspace nil)
                    (config-path :default)
                    (eval-socket nil)
                    (eval-read-only nil)
@@ -841,8 +839,8 @@ commands.
 BACKGROUND is the premultiplied 0xAARRGGBB colour the frame is cleared to.
 
 OUTPUT-NAME is what the output is called, which is what a configuration's (output ...)
-section and a rule's :OUTPUT key match, and what the state file remembers a group under.
-A :DRM session names the output after the connector it programmed whatever OUTPUT-NAME
+section and a rule's :OUTPUT key match.  A :DRM session names the output after the
+connector it programmed whatever OUTPUT-NAME
 says, because that is the name a person and a configuration know the screen by; the
 other modes have no connector, so they keep the default.
 
@@ -866,10 +864,7 @@ for the GPU renderer when there is one.  GL is not START's default -- the comman
 where `the GPU unless told otherwise' lives (D229) -- because a caller that builds a
 compositor for a test wants the reference renderer and no driver in the way.
 
-STATE-FILE is where the current workspaces are remembered and defaults to
-DEFAULT-STATE-FILE; NIL starts a session that writes no state, which is what a test
-wants.  RESTORE-WORKSPACE true starts on the group the state file remembers instead of
-on each output's first group, which is what --restore-workspace asks for (D218).  CONFIG-PATH is the configuration file and defaults to CONFIG-FILE-FOR-START; a
+CONFIG-PATH is the configuration file and defaults to CONFIG-FILE-FOR-START; a
 missing default file means the built-in defaults.  The session is created first and the
 file is then loaded into it, because the setters change a running compositor; a named
 file that does not exist or that signals is an error and the session is torn down.  NIL
@@ -882,8 +877,7 @@ one form in seconds.
 
 Signals an error, after tearing down anything it had already opened, when the parent
 is missing, the seat is refused, or the screen cannot be programmed."
-  (let* ((state-path (if (eq state-file :default) (default-state-file) state-file))
-         (config-file (cond
+  (let* ((config-file (cond
                         ((eq config-path :default) (rattoon:config-file-for-start))
                         (t config-path))))
     (let ((session
@@ -897,9 +891,7 @@ is missing, the seat is refused, or the screen cannot be programmed."
                           :display-name (or display-name "rattoon-1")
                           :runtime-dir runtime-dir
                           :renderer (or renderer
-                                        (when gl (gpu-renderer-or-reference)))
-                          :restore-workspace restore-workspace
-                          :state-file state-path)))
+                                        (when gl (gpu-renderer-or-reference))))))
          (make-instance 'session :mode :headless :compositor compositor)))
       (:nested
        (let* ((parent (parent-socket-path (or parent-path
@@ -936,9 +928,7 @@ is missing, the seat is refused, or the screen cannot be programmed."
                (initialize-rattoon (nested:nested-compositor backend)
                                    :width (or width 1280) :height (or height 800)
                                    :workspace-count workspace-count
-                                   :name output-name
-                                   :restore-workspace restore-workspace
-                                   :state-file state-path)
+                                   :name output-name)
                (make-instance 'session :mode :nested
                                       :compositor (nested:nested-compositor backend)
                                       :nested backend))
@@ -1014,9 +1004,7 @@ is missing, the seat is refused, or the screen cannot be programmed."
                         :main-device (drm:drm-render-node-number card)
                         :display-name (or display-name "rattoon-1")
                         :runtime-dir runtime-dir
-                        :renderer (or renderer (cf.render:reference-renderer))
-                        :restore-workspace restore-workspace
-                        :state-file state-path))
+                        :renderer (or renderer (cf.render:reference-renderer))))
                  (vt:install-vt-frame-hooks compositor output)
                  (seat:add-session-enable-hook
                   seat (lambda (session)
@@ -1220,12 +1208,11 @@ a session that disappears leaves evidence for a bug report."
 (defun stop (session)
   "Stop SESSION, give back what it owns and return it.
 
-The state is written first, while the model is still whole.  Then the screen goes
-back: the input driver stops, a VT session closes its output -- which restores the
-CRTC and gives the seat up -- and a nested session destroys its window in the parent
-before its own display and buffers.  The seat and the display close last.  Every step
-is independent, so one failing cleanup does not leave the rest undone, and stopping
-twice finds the work already done."
+Then the screen goes back: the input driver stops, a VT session closes its output --
+which restores the CRTC and gives the seat up -- and a nested session destroys its
+window in the parent before its own display and buffers.  The seat and the display
+close last.  Every step is independent, so one failing cleanup does not leave the rest
+undone, and stopping twice finds the work already done."
   (when session
     (let ((compositor (session-compositor session))
           (input (session-input session))
@@ -1236,7 +1223,6 @@ twice finds the work already done."
       ;; Before anything else: the teardown below is allowed to be slow, and a slow
       ;; teardown is not a hang.
       (stop-stall-guard session)
-      (ignore-errors (save-state compositor))
       (ignore-errors (stop-eval-channel (session-eval-channel session)))
       (stop-config-watch session)
       (stop-logind-monitor compositor)

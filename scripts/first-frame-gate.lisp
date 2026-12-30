@@ -106,7 +106,6 @@ it: polling for a boolean and then looking again would race the client."
                                       :display-name "wayland-0"
                                       :runtime-dir runtime-dir
                                       :background *background*
-                                      :state-file nil
                                       :config-path nil
                                       :gl t))
          (let ((compositor (rattoon:session-compositor session)))

@@ -213,8 +213,8 @@ again, and the process exits 70 rather than printing the command-line usage as i
 arguments were wrong.  The report names the time, reason, condition, backtrace and a state
 dump of the clients, resources, globals, outputs and surfaces; a stalled loop writes a
 reason-only report before its emergency exit.  From a live REPL, `(cf:dump-state
-*compositor*)` prints the same snapshot.  The report directory is independent of
-`--state-file`, and tests or embedders can bind `rattoon:*crash-report-directory*`.
+*compositor*)` prints the same snapshot.  The report directory is independent of the
+configuration, and tests or embedders can bind `rattoon:*crash-report-directory*`.
 
 ## 5. Configuration (D11, D141)
 
@@ -1645,18 +1645,18 @@ side left to right.  A cable plugged in or pulled out is noticed within a second
 screen is added with the tree the file describes for it, a vanished one is removed with
 its windows filed onto the first screen, and a monitor that comes back gets those windows
 again in the region and group they were in, showing the group it showed before (D192,
-D205, D275).  The remembering lasts one session: a client cannot be given back by a state
-file it does not outlive.
+D205, D275).  The remembering lasts one session: a client cannot be given back by a file
+it does not outlive.
 What does not: a way to name a client or an overview entry, so
 the drag and the overview's commands stay REPL calls, a dragged `master-count` (a count is discrete, not a line), a
 snap while a pointer drag is in flight (a continuous gesture that jumps fights the hand, so
 snapping is what a key press does), a
 tab strip in an overview tile (a stacked frame shows only its shown tab), a titled frame or a
 drag ghost, a tiled grid that paginates, the overview opening when a window
-closes behind it, a rule that names a layer surface, and a state file that remembers a region
-tree -- structure belongs to the configuration, so a restart rebuilds it from the file, and
-the windows a vanished output held are remembered in the image rather than in the file,
-because they last only as long as their clients (D143, D205).
+closes behind it, a rule that names a layer surface, and session state persistence --
+structure belongs to the configuration, so a restart rebuilds it from the file, and the
+windows a vanished output held are remembered in the image rather than on disk, because
+they last only as long as their clients (D143, D205).
 A second screen on a card has its own target, its own frame and its own regions, but the
 pointer is drawn into its frames rather than moved by a cursor plane of its own, and its
 dmabuf formats are the first screen's.

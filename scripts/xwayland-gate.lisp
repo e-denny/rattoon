@@ -114,7 +114,7 @@ not finish within TIMEOUT seconds."
                                        :workspace-count 1
                                        :display-name "wayland-0"
                                        :runtime-dir runtime-dir
-                                       :state-file nil :config-path nil))
+ :config-path nil))
            (setf compositor (rattoon:session-compositor session))
            (rattoon:set-xwayland :enabled t)
            (setf supervisor (rattoon:compositor-xwayland-supervisor compositor))

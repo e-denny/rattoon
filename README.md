@@ -67,7 +67,7 @@ divided into regions, a region showing one of its groups, a group arranging fram
 one window, a tab stack, or an empty slot; two grouping models (`:desktops` and `:tags`)
 chosen per region; three layouts (master/stack, dwindle, floating); a client displayed once
 across every output; and an overview over all of it (D142-D146) -- plus headless, nested and
-VT sessions with a state file that remembers each output's group, and a configuration file
+VT sessions, and a configuration file
 that is Lisp loaded into the image: each setter changes the running compositor, and
 definitions and hooks apply as they are evaluated.  `--check-config` evaluates the file
 against a throwaway session (D137-D141, D222).  Triple-buffered presentation landed in D283:
@@ -274,11 +274,9 @@ What exists:
   group, Shift+n and Shift+c make and delete one, `PREFIX+t` cycles the layout,
   `PREFIX+Escape` locks (D191) -- where `PREFIX` is Super when rattoon has the machine's
   keyboard (a TTY session) and Alt when it runs nested inside a compositor that already
-  holds Super, because that parent does not pass it down (D236). The current group per
-  output is written to
-  `$XDG_STATE_HOME/rattoon/state.sexp` atomically, so `--restore-workspace` can bring a
-  session back to the group it was showing; without that flag a session starts on each
-  output's first group (D218). The
+  holds Super, because that parent does not pass it down (D236). There is no session
+  state file: a session starts on each output's lowest-numbered workspace, and the
+  workspace setup comes from the configuration file (or the built-in default). The
   configuration file (`$XDG_CONFIG_HOME/rattoon/init.lisp`, else the first
   `rattoon/init.lisp` under `$XDG_DATA_DIRS`, else the typical one shipped in
   `rattoon/config/init.lisp` -- copy it to your home and edit, D190) is Lisp loaded into

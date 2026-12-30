@@ -246,14 +246,13 @@ dynamic by clearing its persistence.  Returns the output."
 (defclass rattoon-compositor (cf:compositor)
   ((outputs :initform nil :accessor compositor-outputs)
    (focused-output :initform nil :accessor focused-output)
-   (state-file :initform nil :accessor compositor-state-file)
    ;; Monotonic time this compositor was created, so a rule's :AT-STARTUP
    ;; selector can mean the session's first sixty seconds.
    (start-time :initform nil :accessor compositor-start-time)
    ;; What a vanished output's windows were doing, keyed by output name: the group each
    ;; window was in and the group the output was showing.  A monitor that comes back gets
    ;; them again (REMEMBER-OUTPUT-WINDOWS, RESTORE-OUTPUT-WINDOWS).  It is memory, not
-   ;; state: a client cannot outlive the session, so a restart has nothing to restore.
+   ;; persistence: a client cannot outlive the session, so a restart has nothing to restore.
    (remembered-outputs :initform nil :accessor compositor-remembered-outputs)
    ;; The file the running configuration came from, and the (KEY . MODIFIERS) pairs
    ;; DEFINE-KEY installed.  The file is what a reload reads and what the watch polls;
@@ -506,26 +505,19 @@ dynamic by clearing its persistence.  Returns the output."
    "A compositor core whose placement policy is outputs, workspaces and frames.
 
 OUTPUTS is the list of RATTOON-OUTPUT objects, and FOCUSED-OUTPUT is the one that has
-the keyboard.  STATE-FILE is the file this session remembers its selections in, or NIL
-for a session that should not touch the disk.  The framework's compositor core is one
-output; the model here separates output, workspace and frame so that a second output is
-another object, not a rewrite."))
+the keyboard.  The framework's compositor core is one output; the model here separates
+output, workspace and frame so that a second output is another object, not a rewrite."))
 
 (defun initialize-rattoon (compositor &key width height (workspace-count nil)
-                                          state-file restore-workspace
                                           (name "output-1"))
   "Give COMPOSITOR its output, workspaces, bindings and remembered state.
 
 COMPOSITOR is a RATTOON-COMPOSITOR made by the framework, either directly or by a
-backend such as the nested one, which creates the compositor itself.  WIDTH, HEIGHT,
-WORKSPACE-COUNT and STATE-FILE have the same meaning as in MAKE-RATTOON, and NAME is
-what the output is called -- a backend that knows the connector it programmed passes it,
-because that is the name a configuration and the state file use.  With no
-WORKSPACE-COUNT each output starts with one empty dynamic workspace.  When STATE-FILE is
-non-NIL and holds a state this build understands, RESTORE-WORKSPACE true shows the group
-each output was showing when the file was written; the default is NIL, so a session
-starts on the first group of each output unless a caller asks for the remembered one.
-Makes COMPOSITOR *COMPOSITOR* and returns it."
+backend such as the nested one, which creates the compositor itself.  WIDTH, HEIGHT and
+WORKSPACE-COUNT have the same meaning as in MAKE-RATTOON, and NAME is what the output is
+called -- a backend that knows the connector it programmed passes it, because that is
+the name a configuration uses.  With no WORKSPACE-COUNT each output starts with one
+empty dynamic workspace.  Makes COMPOSITOR *COMPOSITOR* and returns it."
   (let ((outputs (loop for framework in (cf:compositor-outputs compositor)
                        for index from 0
                        collect (make-rattoon-output
@@ -545,10 +537,7 @@ Makes COMPOSITOR *COMPOSITOR* and returns it."
               ;; exercises the model -- still gets the one output it asked for.
               (list (make-rattoon-output :name name :width width :height height
                                          :workspace-count workspace-count)))
-          (focused-output compositor) (first (compositor-outputs compositor))
-          (compositor-state-file compositor) state-file)
-    (when (and state-file restore-workspace)
-      (restore-state compositor))
+          (focused-output compositor) (first (compositor-outputs compositor)))
     (unless (compositor-start-time compositor)
       (setf (compositor-start-time compositor) (ffi:monotonic-seconds)))
     (install-keybindings compositor)
@@ -564,9 +553,7 @@ Makes COMPOSITOR *COMPOSITOR* and returns it."
                           (renderer nil)
                           (scanout-formats nil)
                           (scanout-device nil)
-                          (main-device nil)
-                          (state-file nil)
-                          (restore-workspace nil))
+                          (main-device nil))
   "A rattoon compositor with one output and WORKSPACE-COUNT groups.
 
 WIDTH and HEIGHT are the output's size in layout coordinates and default to 1280 by
@@ -582,9 +569,7 @@ SCANOUT-FORMATS, SCANOUT-DEVICE and MAIN-DEVICE describe the primary plane and t
 GPU when a session has them; a session that renders into memory passes none of them.
 TARGET is the primary output's target: T makes a renderer-allocated memory target,
 NIL leaves it for a backend frame hook (the VT path passes NIL), and a render target is
-used as given.  STATE-FILE is where the selections are remembered, and NIL keeps a
-session from touching the disk; RESTORE-WORKSPACE true starts on the group the file
-remembers rather than on the output's first group (D218).
+used as given.
 
 Installs the default keybindings and makes the new compositor *COMPOSITOR*.  Returns
 the compositor."
@@ -602,7 +587,6 @@ the compositor."
     :main-device main-device
     :compositor-class 'rattoon-compositor)
    :width width :height height :workspace-count workspace-count
-   :state-file state-file :restore-workspace restore-workspace
    :name output-name))
 
 ;;; ---------------------------------------------------------------------------
@@ -2004,9 +1988,8 @@ gets them back."
 ;; A cable going out is not a session ending: D192 files a vanished output's windows onto
 ;; the first screen so nothing is lost, and this is the other half -- the mapping from a
 ;; group to the screen it was on is remembered and given back when a monitor with the
-;; same name appears again.  It is memory and not state, because the clients themselves
-;; do not survive a restart; the state file keeps only which group an output shows, which
-;; is what a new session can honour (D138).
+;; same name appears again.  It is memory and not persistence, because the clients
+;; themselves do not survive a restart; a new session starts from its configuration.
 ;; ---------------------------------------------------------------------------
 
 (defun output-workspace-clients (output)
@@ -2021,8 +2004,8 @@ gets them back."
 Every client of every workspace of OUTPUT is recorded with the workspace name it was in,
 and the workspace the output was showing is recorded beside them.  The entry replaces an
 older one of the same name, so a screen removed twice without coming back describes its
-last arrangement.  Returns the entry.  Nothing is written to the state file: a client
-cannot be given back by a file that outlives it."
+last arrangement.  Returns the entry.  Nothing is written to disk: a client cannot be
+given back by a file that outlives it."
   (let ((entry
           (list :workspace (let ((workspace (output-current-workspace output)))
                              (and workspace (workspace-name workspace)))
@@ -2447,60 +2430,6 @@ already gone."
     (when (typep toplevel 'srv:xdg-toplevel)
       (srv:close-toplevel toplevel)
       client)))
-
-;;; ---------------------------------------------------------------------------
-;;; Remembered state
-;;; ---------------------------------------------------------------------------
-
-(defun compositor-state (compositor)
-  "COMPOSITOR's state as a plist the state file can write.
-
-Each output contributes its name and the name of the group its primary region is
-showing, so a restart shows the same groups again.  Returns the plist."
-  (make-state
-   :outputs (loop for output in (compositor-outputs compositor)
-                  for workspace = (output-current-workspace output)
-                  collect (list (output-name output)
-                                (or (and workspace (workspace-name workspace)) "")))))
-
-(defun save-state (&optional (compositor *compositor*) path)
-  "Write COMPOSITOR's state to PATH, or to its STATE-FILE, and return the path.
-
-COMPOSITOR defaults to *COMPOSITOR*.  PATH defaults to the compositor's STATE-FILE;
-when neither is set, nothing is written and the answer is NIL, which is what a test
-session or a session started without a state file wants.  Signals an error when the
-write fails; callers that must not stop for a disk problem ignore it."
-  (let ((path (or path (and compositor (compositor-state-file compositor)))))
-    (when path
-      (write-state path (compositor-state compositor)))))
-
-(defun restore-state (&optional (compositor *compositor*) state)
-  "Show the groups COMPOSITOR's state file records and return COMPOSITOR.
-
-STATE defaults to the result of reading the compositor's STATE-FILE.  An output whose
-recorded group no longer exists keeps the group it has, because a renamed or removed
-group is not a reason to refuse to start.  A session start does this only when its
-caller asked for it (INITIALIZE-RATTOON's RESTORE-WORKSPACE, the command line's
---restore-workspace), so that a session starts on its first group by default (D218)."
-  (let ((state (or state
-                   (and compositor
-                        (compositor-state-file compositor)
-                        (read-state (compositor-state-file compositor))))))
-    (when state
-      (let ((changed nil))
-        (dolist (output (compositor-outputs compositor))
-          (let* ((name (state-output-workspace state (output-name output)))
-                 (workspace (and name (output-workspace output name))))
-            (when (and workspace (not (eq workspace (output-selection output))))
-              (show-workspace (output-selection output) nil)
-              (output-select output workspace)
-              (show-workspace workspace t)
-              (setf changed t))))
-        ;; SHOW-WORKSPACE only flips visibility; the settle pass places the shown group
-        ;; when restore-state runs on a compositor that already has clients.
-        (when changed
-          (apply-layout compositor))))
-    compositor))
 
 (defun sync-usable-area (&optional (compositor *compositor*))
   "Fit every output's layout area to the area the layer shells' exclusive zones leave.
@@ -3411,8 +3340,8 @@ created on OUTPUT if it is not there yet.  Returns the WORKSPACE."
   "Show WORKSPACE, lay it out, and give its remembered window the keyboard.
 
 The workspace that was shown is hidden first, so a switch is one arrangement of the screen
-rather than two; the state file is written when the session keeps one.  Naming the
-workspace already shown does nothing and is not an error.  Returns WORKSPACE."
+rather than two.  Naming the workspace already shown does nothing and is not an error.
+Returns WORKSPACE."
   (let* ((output (workspace-output workspace))
          (old (and output (output-selection output))))
     (unless (eq old workspace)
@@ -3434,9 +3363,7 @@ workspace already shown does nothing and is not an error.  Returns WORKSPACE."
           (focus-change workspace (and (live-window-p focus) focus) compositor
                         :reason :workspace))
         (when (and animate-p output)
-          (animate-workspace-transition compositor output old workspace))
-        (when (and compositor (compositor-state-file compositor))
-          (ignore-errors (save-state compositor)))))
+          (animate-workspace-transition compositor output old workspace))))
     workspace))
 
 ;;; ---------------------------------------------------------------------------

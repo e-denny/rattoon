@@ -42,7 +42,7 @@
   (rattoon:start :mode :headless :width 200 :height 150
                  :display-name name
                  :runtime-dir directory
-                 :state-file nil :config-path nil
+ :config-path nil
                  :eval-socket (or socket t)
                  :eval-read-only read-only
                  :eval-deadline deadline))
@@ -214,7 +214,7 @@ tries the descriptor once.  An empty string means nothing arrived within CYCLES.
   (let* ((directory (make-runtime-directory))
          (session (rattoon:start :mode :headless :width 200 :height 150
                                  :display-name "eval-off" :runtime-dir directory
-                                 :state-file nil :config-path nil)))
+ :config-path nil)))
     (unwind-protect
          (progn
            (ok (null (rattoon:session-eval-channel session))
@@ -236,7 +236,7 @@ tries the descriptor once.  An empty string means nothing arrived within CYCLES.
            (progn
              (ok (signals (rattoon:start :mode :headless :width 200 :height 150
                                          :display-name "eval-clash" :runtime-dir directory
-                                         :state-file nil :config-path nil
+ :config-path nil
                                          :eval-socket path)
                           'error)
                  "a socket somebody is listening on is not taken over silently"))

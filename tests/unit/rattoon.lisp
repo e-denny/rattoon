@@ -62,8 +62,7 @@
                         &body body)
   "A headless rattoon session on a private socket, with a quiet server.
 
-The state file is off, so a test never writes to the person's own state, and no
-configuration file is read.  COMPOSITOR is bound to the session's compositor, which is
+No configuration file is read.  COMPOSITOR is bound to the session's compositor, which is
 what BODY exercises; stopping the session and removing the directory are the
 macro's business.  WIDTH and HEIGHT are the output's size and WORKSPACE-COUNT the
 workspaces the output starts with; each workspace's type and persistence are per
@@ -82,7 +81,6 @@ machine running the tests; the shaped path has its own tests."
                               :workspace-count ,workspace-count
                               :display-name "rattoon-test-0"
                               :runtime-dir ,directory
-                              :state-file nil
                               :config-path nil))
                    (,compositor (rattoon:session-compositor ,session)))
               (unwind-protect (locally ,@body)
@@ -986,7 +984,6 @@ to go out."
                                         :workspace-count 3
                                         :display-name "rattoon-session-test"
                                         :runtime-dir directory
-                                        :state-file nil
                                         :config-path nil))
            (ok (eq :headless (rattoon:session-mode session))
                "the session says where it draws")
@@ -1109,133 +1106,46 @@ to go out."
         "and adding a virtual output over a physical name is refused")))
 
 ;;; ---------------------------------------------------------------------------
-;;; The state file
+;;; Session state is gone
+;;;
+;;; There is no state file, no remembered selection and no restore at startup: the
+;;; configuration (or the built-in default) is the whole workspace setup.  A session still
+;;; keeps the in-memory mapping a returning output uses, which is not a file on disk.
 ;;; ---------------------------------------------------------------------------
 
-(deftest a-state-file-round-trips
+(deftest a-session-writes-no-state-file
   (let* ((directory (make-test-directory))
-         (path (merge-pathnames "state.sexp" directory))
-         (state (rattoon:make-state :outputs '(("output-1" "3")))))
-    (unwind-protect
-         (progn
-           (ok (equal path (rattoon:write-state path state))
-               "writing returns the path it wrote")
-           (ok (equal state (rattoon:read-state path))
-               "reading gives the state back")
-           (ok (= #o600 (logand #o777 (sb-posix:stat-mode (sb-posix:stat (namestring path)))))
-               "the file is private to its owner")
-           (ok (null (probe-file (merge-pathnames "state.sexp.tmp" directory)))
-               "the temporary file was renamed away, not left behind")
-           (ok (equal "3" (rattoon:state-output-workspace
-                           (rattoon:read-state path) "output-1"))
-               "and the output's workspace comes back by name"))
-      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
-
-(deftest an-unreadable-state-file-is-ignored
-  (let* ((directory (make-test-directory))
-         (path (merge-pathnames "state.sexp" directory)))
-    (unwind-protect
-         (progn
-           (with-open-file (stream path :direction :output
-                                        :if-exists :supersede
-                                        :if-does-not-exist :create)
-             (write-string "this is not a state" stream))
-           (ok (null (rattoon:read-state path))
-               "a file that is not a state is not trusted")
-           (with-open-file (stream path :direction :output
-                                        :if-exists :supersede
-                                        :if-does-not-exist :create)
-             (write-string "(:version 99 :outputs nil)" stream))
-           (ok (null (rattoon:read-state path))
-               "a version this build does not know is refused")
-           (ok (null (rattoon:read-state (merge-pathnames "absent.sexp" directory)))
-               "a missing file is not an error"))
-      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
-
-(deftest switching-a-workspace-remembers-it
-  (let* ((directory (make-test-directory))
-         (path (merge-pathnames "state.sexp" directory))
-         (compositor (rattoon:make-rattoon :width 400 :height 300
-                                           :workspace-count 3
-                                           :display-name "rattoon-state-test"
-                                           :runtime-dir directory
-                                           :state-file path)))
-    (unwind-protect
-         (progn
-           (rattoon:switch-workspace "2" :compositor compositor)
-           (ok (equal "2" (rattoon:state-output-workspace
-                           (rattoon:read-state path) "output-1"))
-               "the state file says which workspace is showing"))
-      (srv:close-display (cf:compositor-display compositor))
-      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
-
-(deftest a-new-session-shows-the-workspace-it-remembers-when-asked
-  (let* ((directory (make-test-directory))
-         (path (merge-pathnames "state.sexp" directory)))
-    (unwind-protect
-         (progn
-           (rattoon:write-state path (rattoon:make-state :outputs '(("output-1" "3"))))
-           (let ((compositor (rattoon:make-rattoon :width 400 :height 300
-                                                   :workspace-count 3
-                                                   :display-name "rattoon-restore-test"
-                                                   :runtime-dir directory
-                                                   :state-file path
-                                                   :restore-workspace t)))
-             (unwind-protect
-                  (ok (equal "3" (rattoon:workspace-name
-                                  (rattoon:current-workspace compositor)))
-                      "a session that asks for it shows the remembered workspace")
-               (srv:close-display (cf:compositor-display compositor)))))
-      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
-
-(deftest a-new-session-starts-on-the-first-workspace
-  (let* ((directory (make-test-directory))
-         (path (merge-pathnames "state.sexp" directory)))
-    (unwind-protect
-         (progn
-           (rattoon:write-state path (rattoon:make-state :outputs '(("output-1" "3"))))
-           (let ((compositor (rattoon:make-rattoon :width 400 :height 300
-                                                   :workspace-count 3
-                                                   :display-name "rattoon-first-test"
-                                                   :runtime-dir directory
-                                                   :state-file path)))
-             (unwind-protect
-                  (ok (equal "1" (rattoon:workspace-name
-                                  (rattoon:current-workspace compositor)))
-                      (format nil "a session starts on its first workspace, not the remembered ~S (D218)"
-                              (rattoon:state-output-workspace
-                               (rattoon:read-state path) "output-1")))
-               (srv:close-display (cf:compositor-display compositor)))))
-      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
-
-(deftest stopping-a-session-writes-what-it-was-showing
-  (let* ((directory (make-test-directory))
-         (path (merge-pathnames "state.sexp" directory))
          (srv:*log-level* :warn)
          (session nil))
     (unwind-protect
          (progn
            (setf session (rattoon:start :mode :headless :width 400 :height 300
                                         :workspace-count 3
-                                        :display-name "rattoon-stop-test"
+                                        :display-name "rattoon-no-state-test"
                                         :runtime-dir directory
-                                        :state-file path
                                         :config-path nil))
            (rattoon:switch-workspace "3" :compositor (rattoon:session-compositor session))
            (rattoon:stop session)
-           (ok (equal "3" (rattoon:state-output-workspace
-                           (rattoon:read-state path) "output-1"))
-               "the state written on the way out is the last workspace"))
+           (setf session nil)
+           (ok (notany (lambda (path) (equal "sexp" (pathname-type path)))
+                       (uiop:directory-files directory))
+               "switching and stopping a session writes no state file (D138 removed)")
+           (ok (null (getf (rattoon::parse-arguments '()) :state-file))
+               "there is no state-file option to set")
+           (dolist (name '("COMPOSITOR-STATE-FILE" "COMPOSITOR-STATE" "SAVE-STATE"
+                           "RESTORE-STATE" "DEFAULT-STATE-FILE" "MAKE-STATE"
+                           "READ-STATE" "WRITE-STATE" "STATE-OUTPUT-WORKSPACE"
+                           "+STATE-VERSION+"))
+             (ok (null (find-symbol name :rattoon))
+                 (format nil "~A is not part of the rattoon package" name))))
       (when session (ignore-errors (rattoon:stop session)))
       (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
 
-(deftest the-command-line-asks-for-the-remembered-workspace
-  (ok (null (getf (rattoon::parse-arguments '()) :restore-workspace))
-      "a session starts on the first workspace unless it is asked otherwise")
-  (ok (eq t (getf (rattoon::parse-arguments '("--restore-workspace"))
-                  :restore-workspace))
-      (format nil "--restore-workspace asks for the remembered one, got ~S"
-              (rattoon::parse-arguments '("--restore-workspace")))))
+(deftest the-command-line-refuses-the-removed-state-flags
+  (ok (signals (rattoon::parse-arguments '("--state-file" "state.sexp")) 'error)
+      "--state-file is an unknown option now")
+  (ok (signals (rattoon::parse-arguments '("--restore-workspace")) 'error)
+      "--restore-workspace is an unknown option now"))
 
 (deftest the-command-line-takes-the-screen-when-there-is-no-parent
   ;; A command line that names no mode is a person starting a compositor, so it means one
@@ -4799,7 +4709,7 @@ the workspaces it starts with."
 
 (deftest screens-on-a-second-card-are-named-with-their-card
   ;; Two cards can each report a connector called HDMI-A-1, while an output name is what
-  ;; a configuration tree, a rule and the state file key on.  The first card keeps the
+  ;; a configuration and a rule key on.  The first card keeps the
   ;; plain connector name every single-card configuration already uses; a screen on a
   ;; later card is prefixed with its card node (D275).
   (with-rattoon (compositor :width 400 :height 300)
@@ -5268,7 +5178,7 @@ the workspaces it starts with."
 
 (deftest a-fractional-scale-is-a-positive-ratio-the-model-keeps-exactly
   ;; 1.5 read by the Lisp reader is a single float; the setter stores the ratio it names
-  ;; so that a configuration, a query and a state file all say 3/2 rather than two
+  ;; so that a configuration and a query both say 3/2 rather than two
   ;; slightly different numbers.  The layout size is unchanged and the target is the
   ;; layout times the ratio, rounded.
   (with-rattoon (compositor :width 400 :height 300)
@@ -6105,7 +6015,7 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
          (session (rattoon:start :mode :headless :width 320 :height 240
                                  :workspace-count 2
                                  :display-name "rattoon-output-name-test"
-                                 :runtime-dir directory :state-file nil
+                                 :runtime-dir directory
                                  :config-path nil
                                  :output-name "eDP-1")))
     (unwind-protect

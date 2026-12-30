@@ -560,10 +560,9 @@ written as the workspace's own settings, so the other workspaces keep theirs (D1
 The grab holds the boundary description, the compositor, and the pointer's offset from
 the line.  Every motion writes the new value through RESIZE-BOUNDARY and lays the screen
 out again, so the window keeps up with the mouse; there is nothing to commit when the
-button is released, because the value *is* the state.  A region split's ratio is not
-written to the state file (a region tree is configuration, D143); a frame split's lives
-in the group's frame tree, and a master ratio or column width in the group's layout
-settings -- both the group's own arrangement, not the region's."))
+button is released, because the value *is* the state.  A frame split's ratio lives in
+the group's frame tree, and a master ratio or column width in the group's layout
+settings -- both the group's own arrangement, not persisted across restarts."))
 
 (defmethod cf.grab:grab-motion ((grab boundary-grab) x y)
   "Move the boundary GRAB holds to the pointer, and lay the screen out again."
@@ -702,8 +701,7 @@ when the press was on an edge.
 The grab writes the frame's rectangle and lays the screen out again, so the window's
 place is model state that the next layout pass agrees with -- the same contract a
 boundary drag has with a ratio.  There is nothing to commit on release: the rectangle
-is the state.  It is not written to the state file, so a restart cascades the window
-again (D156)."))
+is the state.  It is not persisted, so a restart cascades the window again (D156)."))
 
 (defun move-floating-rect (rect dx dy area)
   "RECT moved by (DX, DY) on AREA, kept inside it."

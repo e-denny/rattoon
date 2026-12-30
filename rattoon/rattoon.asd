@@ -26,7 +26,6 @@ and a control surface that is just the running Lisp image."
                              (:file "scrolling")
                              (:file "monocle")
                              (:file "stacking")))
-               (:file "src/state")
                (:file "src/compositor")
                ;; Window membership: the one lookup for where a window is.
                (:file "src/membership")
