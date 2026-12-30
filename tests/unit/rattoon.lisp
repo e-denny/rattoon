@@ -2391,7 +2391,7 @@ the group and the frame of each column."
 (deftest a-rule-sends-a-window-to-the-workspace-it-names
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
     (apply-rule-config compositor
-                       "(define-workspace \"chat\" :home-output \"output-1\")
+                       "(define-workspace \"chat\" :output \"output-1\")
 (add-window-rule :app-id \"chatty\" :workspace \"chat\")")
     (let ((output (rattoon:focused-output compositor)))
       (ok (eq (rattoon:output-workspace output "1")
@@ -5775,7 +5775,7 @@ Returns the node."
 (deftest a-layout-that-names-its-gaps-keeps-them
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
     (apply-rule-config compositor "(set-gaps :width 8 :margin 12)
-(define-workspace \"1\" :home-output \"output-1\" :layout :master :gaps 2 :margin 0)")
+(define-workspace \"1\" :output \"output-1\" :layout :master :gaps 2 :margin 0)")
     (let ((layout (rattoon:workspace-layout (rattoon:workspace-named "1" compositor))))
       (ok (= 2 (rattoon:layout-gap layout))
           "a workspace that says two means two, not the session's eight")
@@ -11184,7 +11184,7 @@ the point of the fake is that nobody has to remember to pass anything."
            (second (rattoon:add-output :compositor compositor :name "SECOND-1"
                                        :width 320 :height 240 :workspace-count 2)))
       (apply-rule-config compositor
-                         "(define-workspace \"chat\" :home-output \"SECOND-1\")
+                         "(define-workspace \"chat\" :output \"SECOND-1\")
                           (set-workspaces :cross-output-switch :focus)")
       (let ((chat (rattoon:output-workspace second "chat")))
         (multiple-value-bind (surface) (fake-window compositor :title "chat")
@@ -11198,7 +11198,7 @@ the point of the fake is that nobody has to remember to pass anything."
                              (rattoon:output-selection second)))
             "and shows the workspace there"))
       (apply-rule-config compositor
-                         "(define-workspace \"chat\" :home-output \"SECOND-1\")
+                         "(define-workspace \"chat\" :output \"SECOND-1\")
                           (set-workspaces :cross-output-switch \"pull\")")
       (let ((second (rattoon:output-named "SECOND-1" compositor)))
         (setf (rattoon:focused-output compositor) first)
@@ -11404,7 +11404,7 @@ the point of the fake is that nobody has to remember to pass anything."
                                        :width 320 :height 240 :workspace-count 2))
            (second-region second))
       (apply-rule-config compositor
-                         "(define-workspace \"chat\" :home-output \"HDMI-1\"
+                         "(define-workspace \"chat\" :output \"HDMI-1\"
                               :layout :dwindle)")
       (ok (rattoon:output-workspace second-region "chat")
           "the declaration creates the workspace on its home output")

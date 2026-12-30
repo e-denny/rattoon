@@ -216,15 +216,17 @@ and the session keeps running."
   ;; Session input policy and primary selection belong to the file (D337).
   (reset-input-policy compositor)
   (dolist (group (compositor-groups compositor))
-    ;; Persistence itself is left alone: an undeclared workspace created on demand and a
-    ;; persistent workspace both keep the policy they had until the new file declares a
-    ;; rule for them, while the declaration metadata is cleared and reapplied.
+    ;; A workspace that was declared and is no longer declared returns to the
+    ;; undeclared default: dynamic and desktop.  An explicit persistent inventory
+    ;; (one made with WORKSPACE-COUNT rather than a declaration) is untouched.
+    (when (workspace-persistent-declared-p group)
+      (setf (workspace-persistent group) nil
+            (workspace-type group) :desktop))
     (setf (workspace-layout group)
           (layout-from-spec (list :type :master) :compositor compositor)
           (workspace-tab-options group) nil
           (workspace-persistent-declared-p group) nil
-          (workspace-order group) nil
-          (workspace-home-output group) nil))
+          (workspace-declared-output group) nil))
   (dolist (output (compositor-outputs compositor))
     (setf (output-cyclic-workspaces output) nil
           (output-cyclic-workspaces-explicit-p output) nil

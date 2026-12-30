@@ -1,6 +1,6 @@
 # Workspace and layout redesign — plan
 
-**Status:** slices 1–2 implemented; slices 3–7 remain.
+**Status:** slices 1–3 implemented; slices 4–7 remain.
 **Scope:** rattoon's workspace/layout model, configuration surface, commands, state
 handling, tests and docs.
 
@@ -123,26 +123,26 @@ handling, tests and docs.
 
 ### 3. Dynamic default set, persistence and numbering
 
-- [ ] Remove the default nine workspaces from `make-rattoon-output`, `add-output`,
+- [x] Remove the default nine workspaces from `make-rattoon-output`, `add-output`,
       `initialize-rattoon`, `make-rattoon`, `session:start` and the `--workspaces`
       command-line default; replace with the one-empty dynamic default.
-- [ ] Implement stable workspace numbers: `:number` declaration, lowest-free automatic
+- [x] Implement stable workspace numbers: `:number` declaration, lowest-free automatic
       assignment, ordering by number, and name defaulting to the number string.
-- [ ] Implement workspace name/number uniqueness and validation (duplicate number,
+- [x] Implement workspace name/number uniqueness and validation (duplicate number,
       duplicate name, non-positive number, unknown workspace references refused at
       config load or command time with clear errors).
-- [ ] Rework `define-workspace` as the single workspace declaration form:
+- [x] Rework `define-workspace` as the single workspace declaration form:
       `name` (optional when `:number` given), `:number`, `:output`, `:type`
       (`:desktop`/`:group`), `:layout` plus layout options, `:tabs`, `:persistent`,
       and remove the old `:index` positional rule and `:region`/`:home-output`
       vocabulary in favour of `:output`.
-- [ ] Ensure a declared set replaces the built-in default; declared workspaces persist
+- [x] Ensure a declared set replaces the built-in default; declared workspaces persist
       when empty unless `:persistent nil`; undeclared dynamic workspaces are created on
       demand (lowest free number) and pruned when empty, never removing the selected
       workspace or the last workspace on an output.
-- [ ] Keep `:empty-above`, empty-ahead creation on launch, and skip-empty stepping
+- [x] Keep `:empty-above`, empty-ahead creation on launch, and skip-empty stepping
       working against the flattened workspace collection.
-- [ ] Remember declarations as configuration rules so hotplugged/re-appearing outputs
+- [x] Remember declarations as configuration rules so hotplugged/re-appearing outputs
       and reloads rebuild the declared workspaces with the same names, numbers, types,
       layouts, tabs and persistence.
 

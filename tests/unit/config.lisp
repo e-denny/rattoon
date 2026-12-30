@@ -85,6 +85,25 @@
          (ignore-errors (uiop:delete-directory-tree (pathname ,directory)
                                                     :validate t))))))
 
+(defmacro with-default-compositor ((compositor) &body body)
+  "Run BODY against a headless session started with the built-in default workspace set."
+  (let ((directory (gensym "DIRECTORY"))
+        (session (gensym "SESSION")))
+    `(let ((,directory (make-test-directory))
+           (srv:*log-level* :warn))
+       (unwind-protect
+            (let* ((,session (rattoon:start :mode :headless
+                                            :width 800 :height 600
+                                            :display-name "rattoon-default-test"
+                                            :runtime-dir ,directory
+                                            :state-file nil
+                                            :config-path nil))
+                   (,compositor (rattoon:session-compositor ,session)))
+              (unwind-protect (locally ,@body)
+                (rattoon:stop ,session)))
+         (ignore-errors (uiop:delete-directory-tree (pathname ,directory)
+                                                    :validate t))))))
+
 (defun binding-for (compositor key modifiers)
   (kb:binding-for (cf:compositor-keybindings compositor) key modifiers))
 
@@ -224,9 +243,8 @@
 (deftest a-virtual-output-is-configured-like-a-screen
   (with-compositor (compositor)
     (load-text compositor
-               "(add-virtual-output :name \"virt-1\" :mode \"640x480\" :scale 2
-                                 :workspace-count 2)
-(define-workspace \"a\" :home-output \"virt-1\")")
+               "(add-virtual-output :name \"virt-1\" :mode \"640x480\" :scale 2)
+(define-workspace \"a\" :output \"virt-1\")")
     (let ((output (rattoon:output-named "virt-1" compositor)))
       (ok output "the file declared a virtual output")
       (ok (rattoon:output-virtual-p output))
@@ -234,8 +252,9 @@
       (ok (= 480 (rattoon:output-height output)))
       (ok (= 2 (rattoon:output-scale output)))
       (ok (rattoon:output-workspace output "a")
-          "its named workspace came from the file")
-      (ok (>= (rattoon:output-workspace-count output) 2))
+          "its declared workspace came from the file")
+      (ok (= 1 (rattoon:output-workspace-count output))
+          "and replaced the built-in default workspace")
       ;; A reload repeats the declaration; it must update rather than duplicate.
       (load-text compositor
                  "(add-virtual-output :name \"virt-1\" :mode \"800x600\" :scale 1)")
@@ -1968,62 +1987,58 @@
 (deftest define-workspace-declares-metadata-layout-and-tabs
   (with-compositor (compositor)
     (load-text compositor
-               "(define-workspace \"2\" :home-output \"output-1\" :persistent nil :order 5
-                    :layout :dwindle :preserve-split t
+               "(define-workspace \"2\" :number 2 :output \"output-1\" :type :group
+                    :persistent nil :layout :dwindle :preserve-split t
                     :tabs '(:default-display :tabbed :wrap-focus nil))
-                (define-workspace :index 3 :output \"output-1\"
-                    :layout :scrolling :center-focused :always)
-                (define-workspace :index 9 :layout :monocle)")
+                (define-workspace :number 4 :output \"output-1\"
+                    :layout :scrolling :center-focused :always)")
     (let* ((output (rattoon:focused-output compositor))
            (two (rattoon:output-workspace output "2"))
-           (three (rattoon:output-workspace output "3")))
-      (ok (string= "output-1" (rattoon:workspace-home-output two))
-          "the named workspace records its home output")
+           (four (rattoon:output-workspace output "4")))
       (ok (rattoon:workspace-persistent-declared-p two)
           "the declaration records that persistence was declared")
       (ok (null (rattoon:workspace-persistent two))
           "with the persistent=false value it named")
-      (ok (= 5 (rattoon:workspace-order two))
-          "and its order")
+      (ok (eq :group (rattoon:workspace-type two))
+          "and its declared type")
       (ok (eq :dwindle (rattoon:layout-name (rattoon:workspace-layout two)))
-          "the layout override reaches the group")
+          "the layout override reaches the workspace")
       (ok (rattoon:dwindle-preserve-split (rattoon:workspace-layout two))
           "with its layout option")
       (ok (eq :tabbed (getf (rattoon:workspace-tab-options two) :default-display))
           "the per-workspace tab override is stored")
       (ok (eq nil (getf (rattoon:workspace-tab-options two) :wrap-focus))
           "including a false override")
-      (ok (eq :scrolling (rattoon:layout-name (rattoon:workspace-layout three)))
-          "an index rule applies to the group at that one-based position")
+      (ok four
+          "a declaration with only :number defaults its name to that number")
+      (ok (= 4 (rattoon:workspace-number four)))
+      (ok (eq :scrolling (rattoon:layout-name (rattoon:workspace-layout four)))
+          "and carries its layout")
       (ok (eq :always
-              (rattoon:scrolling-center-focused (rattoon:workspace-layout three)))
+              (rattoon:scrolling-center-focused (rattoon:workspace-layout four)))
           "with its layout options")
-      (ok (= 3 (rattoon:output-workspace-count output))
-          "an index rule never creates a workspace")
-      (ok (eq two (first (coerce (rattoon:output-workspaces output) 'list)))
-          "the declared order places the ordered workspace first"))
+      (ok (= 4 (rattoon:output-workspace-count output))
+          "declarations updated the existing workspaces and added the numbered one"))
     ;; A reload updates the same group objects instead of recreating them.
     (let ((before (rattoon:output-workspace
                    (rattoon:focused-output compositor) "2")))
       (load-text compositor
-                 "(define-workspace \"2\" :persistent t :order 1
-                      :layout :master :master-count 2
+                 "(define-workspace \"2\" :number 2 :output \"output-1\"
+                      :persistent t :layout :master :master-count 2
                       :tabs '(:wrap-focus t))")
       (let ((after (rattoon:output-workspace
                     (rattoon:focused-output compositor) "2")))
         (ok (eq before after) "a reload keeps the same workspace object")
         (ok (eq t (rattoon:workspace-persistent after))
             "and updates its persistence")
-        (ok (= 1 (rattoon:workspace-order after))
-            "its order")
+        (ok (eq :desktop (rattoon:workspace-type after))
+            "restores the default type when the new declaration names none")
         (ok (eq :master (rattoon:layout-name (rattoon:workspace-layout after)))
             "its layout")
         (ok (= 2 (rattoon:master-count (rattoon:workspace-layout after)))
             "with the new layout option")
         (ok (equal '(:wrap-focus t) (rattoon:workspace-tab-options after))
-            "and its tab overrides, with the omitted home output cleared")
-        (ok (null (rattoon:workspace-home-output after))
-            "the home output a reload omits is cleared"))))
+            "and its tab overrides"))))
   (with-compositor (compositor)
     (let ((condition (load-fails compositor
                                  "(define-workspace \"x\")
@@ -2031,16 +2046,83 @@
       (ok (search "declared twice" (rattoon:config-error-detail condition))
           "declaring the same name twice is refused"))
     (let ((condition (load-fails compositor
-                                 "(define-workspace :index 2 :persistent t)")))
-      (ok (search ":persistent" (rattoon:config-error-detail condition))
-          "persistence belongs to a named workspace, not an index rule"))
-    (let ((condition (load-fails compositor "(define-workspace :index 0)")))
+                                 "(define-workspace \"a\" :number 7)
+                                  (define-workspace \"b\" :number 7)")))
+      (ok (search "already declared" (rattoon:config-error-detail condition))
+          "declaring two workspaces with one number is refused"))
+    (let ((condition (load-fails compositor "(define-workspace :number 0)")))
+      (ok (search "positive integer" (rattoon:config-error-detail condition))
+          "a non-positive workspace number is refused"))
+    (let ((condition (load-fails compositor
+                                 "(define-workspace \"x\" :home-output \"output-1\")")))
+      (ok (search ":home-output" (rattoon:config-error-detail condition))
+          "the old :home-output vocabulary is refused by name"))
+    (let ((condition (load-fails compositor "(define-workspace :index 2)")))
       (ok (search ":index" (rattoon:config-error-detail condition))
-          "an index outside 1..64 is refused"))
+          "the old positional :index rule is refused by name"))
     (let ((condition (load-fails compositor
                                  "(define-workspace \"x\" :tabs '(:default-display :floating))")))
       (ok (search ":default-display" (rattoon:config-error-detail condition))
           "an unknown per-workspace tab value is refused by name"))))
+
+(deftest built-in-default-workspace-is-one-dynamic-workspace
+  (with-default-compositor (compositor)
+    (let* ((output (rattoon:focused-output compositor))
+           (one (rattoon:output-workspace output "1")))
+      (ok (= 1 (rattoon:output-workspace-count output))
+          "a fresh session starts with one workspace")
+      (ok (eq one (rattoon:output-selection output))
+          "and shows it")
+      (ok (= 1 (rattoon:workspace-number one)))
+      (ok (string= "1" (rattoon:workspace-name one)))
+      (ok (eq :desktop (rattoon:workspace-type one)))
+      (ok (null (rattoon:workspace-persistent one))
+          "it is dynamic, not a fixed nine-workspace inventory"))))
+
+(deftest declared-workspaces-replace-default-and-assign-numbers
+  (with-default-compositor (compositor)
+    (load-text compositor
+               "(define-workspace \"chat\" :number 2 :type :group)
+                (define-workspace \"web\")")
+    (let* ((output (rattoon:focused-output compositor))
+           (web (rattoon:output-workspace output "web"))
+           (chat (rattoon:output-workspace output "chat")))
+      (ok (= 2 (rattoon:output-workspace-count output))
+          "the declared set replaced the built-in default")
+      (ok (null (rattoon:output-workspace output "1"))
+          "the default workspace is gone")
+      (ok (equal '("web" "chat") (rattoon:output-workspace-names output))
+          "workspaces are ordered by number")
+      (ok (= 1 (rattoon:workspace-number web))
+          "an omitted :number takes the lowest free positive integer")
+      (ok (= 2 (rattoon:workspace-number chat))
+          "an explicit :number is kept")
+      (ok (eq :group (rattoon:workspace-type chat)))
+      (ok (eq web (rattoon:output-selection output))
+          "a session starts on the lowest-numbered workspace")
+      (ok (rattoon:workspace-persistent web)
+          "declared workspaces persist when empty"))))
+
+(deftest declared-persistent-false-workspace-prunes-and-recreates
+  (with-default-compositor (compositor)
+    (load-text compositor
+               "(define-workspace \"work\")
+                (define-workspace \"scratch\" :persistent nil)")
+    (let* ((output (rattoon:focused-output compositor))
+           (scratch (rattoon:output-workspace output "scratch")))
+      (ok scratch "a declared dynamic workspace exists when declared")
+      (ok (null (rattoon:workspace-persistent scratch)))
+      (ok (= 1 (rattoon:output-prune-workspaces output))
+          "the empty, unselected dynamic workspace is pruned")
+      (ok (null (rattoon:output-workspace output "scratch"))
+          "and gone from the output")
+      (rattoon:switch-workspace "scratch" :compositor compositor)
+      (let ((recreated (rattoon:output-workspace output "scratch")))
+        (ok recreated "selecting the declared name creates it again on demand")
+        (ok (rattoon:workspace-persistent-declared-p recreated)
+            "with its declaration metadata")
+        (ok (null (rattoon:workspace-persistent recreated))
+            "and its dynamic persistence")))))
 
 (deftest per-output-workspace-options-are-validated-and-reset
   (with-compositor (compositor)
@@ -2072,6 +2154,29 @@
                                  "(configure-output \"output-1\" :workspace-axis :diagonal)")))
       (ok (search ":workspace-axis" (rattoon:config-error-detail condition))
           "an unknown workspace axis is refused by name"))))
+
+(deftest declared-workspaces-rebuild-on-hotplug
+  (with-default-compositor (compositor)
+    (load-text compositor
+               "(define-workspace \"chat\" :number 4 :output \"HDMI-1\" :type :group
+                    :layout :dwindle :tabs '(:wrap-focus nil) :persistent nil)")
+    (ok (= 1 (rattoon:output-workspace-count (rattoon:focused-output compositor)))
+        "the missing output's declaration left the other output's default alone")
+    (let* ((second (rattoon:add-output :compositor compositor :name "HDMI-1"
+                                       :width 320 :height 240))
+           (chat (rattoon:output-workspace second "chat")))
+      (ok chat "a hotplugged output gets the declared workspace")
+      (ok (= 1 (rattoon:output-workspace-count second))
+          "the declaration replaced the hotplugged output's dynamic default")
+      (ok (string= "chat" (rattoon:workspace-name chat)))
+      (ok (= 4 (rattoon:workspace-number chat)))
+      (ok (eq :group (rattoon:workspace-type chat)))
+      (ok (eq :dwindle (rattoon:layout-name (rattoon:workspace-layout chat))))
+      (ok (equal '(:wrap-focus nil) (rattoon:workspace-tab-options chat)))
+      (ok (rattoon:workspace-persistent-declared-p chat))
+      (ok (null (rattoon:workspace-persistent chat)))
+      (ok (eq chat (rattoon:output-selection second))
+          "and the new output starts on its lowest-numbered workspace"))))
 
 (deftest workspace-declaration-layout-precedence-follows-call-order
   (with-compositor (compositor)

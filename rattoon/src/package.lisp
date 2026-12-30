@@ -258,7 +258,6 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:output-prune-workspaces
    #:output-ensure-empty-ahead
    #:output-ensure-leading-empty-workspace
-   #:output-apply-order
    #:output-select
    #:output-selected-p
    #:output-clients
@@ -367,8 +366,6 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:workspace-tab-options
    #:workspace-persistent
    #:workspace-persistent-declared-p
-   #:workspace-order
-   #:workspace-home-output
    #:workspace-tab-option
    #:workspace-windows
    #:workspace-shown-windows

@@ -36,9 +36,11 @@ NIL."
            (cond
              ((member target '(:next :previous) :test #'eq)
               (and output (workspace-designator target compositor output)))
-             ((or (stringp target) (symbolp target))
+             ((or (stringp target) (symbolp target) (integerp target))
               (let ((name (if (stringp target) target (string target))))
                 (or (and output (output-workspace output target))
+                    (and output (output-create-declared-workspace-for
+                                 output target compositor))
                     (and output (output-create-declared-workspace output name
                                                                   compositor))
                     (workspace-designator target compositor))))
@@ -278,116 +280,108 @@ press always changes the geometry.  Gaps and margin are kept, as SET-LAYOUT keep
 ;;; ---------------------------------------------------------------------------
 
 (defun workspace-declaration-for (name &optional (compositor *compositor*))
-  "The named workspace declaration for NAME on COMPOSITOR, or NIL."
+  "The workspace declaration for NAME on COMPOSITOR, or NIL."
   (and compositor
        (find (string name) (compositor-workspace-rules compositor)
-             :key (lambda (rule) (and (not (member :index rule))
-                                      (getf rule :name)))
+             :key (lambda (rule) (getf rule :name))
              :test #'string-equal)))
 
 (defun workspace-rule-matches-output-p (compositor rule output)
-  "Whether RULE applies to OUTPUT in COMPOSITOR."
+  "Whether RULE declares workspaces on OUTPUT in COMPOSITOR."
   (declare (ignore compositor))
-  (let ((wanted-home (getf rule :home-output))
-        (wanted-output (getf rule :output)))
+  (let ((wanted (getf rule :output)))
     (and output
-         (or (null wanted-home)
-             (string-equal (output-name output) wanted-home))
-         (or (null wanted-output)
-             (string-equal (output-name output) wanted-output)))))
+         (or (null wanted)
+             (string-equal (output-name output) wanted)))))
 
-(defun workspace-rule-default-output-p (compositor output)
-  "Whether OUTPUT is the one a named declaration without a home output creates in."
-  (let ((focused (focused-output compositor)))
-    (eq output (or focused (first (compositor-outputs compositor))))))
+(defun apply-workspace-rule-to-output (compositor rule output &key (create t))
+  "Apply RULE to OUTPUT in COMPOSITOR, creating its workspace when CREATE.
 
-(defun apply-workspace-rule-to-output (compositor rule output &key create)
-  "Apply RULE to OUTPUT in COMPOSITOR, creating its workspace when CREATE and allowed.
-
-A named rule applies its metadata, layout and tab overrides to the workspace called its
-name, and an index rule applies its layout and tab overrides to whichever workspace sits
-at that one-based position.  An index rule never creates a workspace, and a named rule
-with :persistent NIL does not create one at declaration load.  Returns the workspace or
-NIL."
+A declaration is a workspace with a name, optional number, output, type, layout, tab
+overrides and persistence.  A named rule with :PERSISTENT NIL still creates its
+workspace when a selector reaches it; on a fresh load its dynamic workspace exists
+until it is empty and left, then prunes like any other.  When OUTPUT still holds the
+built-in default workspace and RULE declares another identity, the default is dropped
+so the declared set replaces it.  Returns the workspace or NIL."
   (when (workspace-rule-matches-output-p compositor rule output)
-    (let* ((index-rule (member :index rule))
-           (name (getf rule :name))
-           (wanted-index (getf rule :index))
-           (workspace (cond
-                        (index-rule
-                         (let ((position (1- wanted-index)))
-                           (and (<= 0 position (1- (output-workspace-count output)))
-                                (aref (output-workspaces output) position))))
-                        ((null name) nil)
-                        (t
-                         (or (output-workspace output name)
-                             (when (and create
-                                        (getf rule :persistent)
-                                        (not (and (getf rule :output)
-                                                  (null (output-named (getf rule :output)
-                                                                      compositor)))))
-                               (if (or (getf rule :home-output)
-                                       (workspace-rule-default-output-p compositor output))
-                                   (let ((*applying-workspace-rules* t))
-                                     (output-add-workspace output :name name))
-                                   nil)))))))
+    (let* ((name (getf rule :name))
+           (number (getf rule :number))
+           (workspace (output-workspace output name)))
+      ;; The built-in default is adopted when the declaration names the same
+      ;; workspace; otherwise an empty default is removed so the declared set
+      ;; replaces it and its number can be reused.
+      (when (null workspace)
+        (let ((default (find-if #'workspace-built-in-default-p
+                                (coerce (output-workspaces output) 'list))))
+          (when default
+            (setf (workspace-built-in-default-p default) nil
+                  *declaration-replaced-default* t)
+            (if (and (string= (workspace-name default) name)
+                     (or (null number) (= number (workspace-number default))))
+                (setf workspace default)
+                (when (workspace-empty-p default)
+                  (output-remove-workspace-raw output default))))))
+      (when (and workspace number (/= number (workspace-number workspace)))
+        (if (workspace-built-in-default-p workspace)
+            (progn
+              (output-remove-workspace-raw output workspace)
+              (setf workspace nil))
+            (error "workspace ~S is numbered ~D and cannot be declared as ~D"
+                   (workspace-name workspace) (workspace-number workspace) number)))
+      (when (and (null workspace) create)
+        (when number
+          (let ((clash (find number (output-workspaces output)
+                             :key #'workspace-number :test #'=)))
+            (when clash
+              (error "output ~S already has workspace ~S numbered ~D; cannot declare ~S with that number"
+                     (output-name output) (workspace-name clash)
+                     (workspace-number clash) name))))
+        (let ((layout (and (getf rule :layout-spec)
+                           (layout-from-spec (getf rule :layout-spec)
+                                             :compositor compositor))))
+          (setf workspace
+                (output-add-workspace
+                 output
+                 :name name
+                 :number number
+                 :type (or (getf rule :type) :desktop)
+                 :layout layout
+                 :persistent (and (getf rule :persistent) t)))))
       (when workspace
-        (when (not index-rule)
-          (setf (workspace-persistent-declared-p workspace) t
-                (workspace-persistent workspace)
-                (and (getf rule :persistent) t))
-          (when (member :home-output rule)
-            (setf (workspace-home-output workspace) (getf rule :home-output)))
-          (when (member :order rule)
-            (setf (workspace-order workspace) (getf rule :order))))
+        (setf (workspace-persistent-declared-p workspace) t
+              (workspace-persistent workspace) (and (getf rule :persistent) t)
+              (workspace-declared-output workspace) (getf rule :output)
+              (workspace-type workspace) (or (getf rule :type) :desktop)
+              (workspace-built-in-default-p workspace) nil)
         (when (getf rule :layout-spec)
           (setf (workspace-layout workspace)
                 (layout-from-spec (getf rule :layout-spec)
-                                   :compositor compositor)))
+                                  :compositor compositor)))
         (when (member :tabs rule)
           (setf (workspace-tab-options workspace)
-                (plist-merged (workspace-tab-options workspace)
-                              (getf rule :tabs))))
+                (copy-list (getf rule :tabs))))
         workspace))))
 
 (defun apply-workspace-rules-to-output (compositor output &key (create t))
-  "Apply every remembered workspace declaration that matches OUTPUT and return OUTPUT."
+  "Apply every remembered workspace declaration that matches OUTPUT and return OUTPUT.
+
+A newly added or returning output is rebuilt from the declarations that name it, so
+its declared workspaces carry the same names, numbers, types, layouts, tabs and
+persistence they were declared with, rather than being copied from another output."
   (unless *applying-workspace-rules*
     (let ((*applying-workspace-rules* t))
       (dolist (rule (compositor-workspace-rules compositor))
-        (apply-workspace-rule-to-output compositor rule output :create create))
-      (output-apply-order output)))
+        (apply-workspace-rule-to-output compositor rule output :create create))))
   output)
 
 (defun workspace-rule-target-outputs (compositor rule)
   "The outputs a new declaration should touch on COMPOSITOR now."
-  (let* ((home (getf rule :home-output))
-         (wanted-output (getf rule :output))
-         (index-rule (member :index rule)))
+  (let ((wanted (getf rule :output)))
     (cond
-      ((and index-rule wanted-output)
-       (let ((output (output-named wanted-output compositor)))
-         (and output (list output))))
-      ((and (not index-rule) home)
-       (let ((output (output-named home compositor)))
-         (and output (list output))))
+      ((null wanted) (compositor-outputs compositor))
       (t
-       (let* ((outputs (if (and index-rule wanted-output)
-                           (let ((o (output-named wanted-output compositor)))
-                             (and o (list o)))
-                           (compositor-outputs compositor)))
-              (existing (remove-if-not
-                         (lambda (output)
-                           (and (getf rule :name)
-                                (output-workspace output (getf rule :name))))
-                         outputs)))
-         (cond
-           (index-rule outputs)
-           (existing existing)
-           (t
-            (let ((output (or (focused-output compositor)
-                              (first (compositor-outputs compositor)))))
-              (and output (list output))))))))))
+       (let ((output (output-named wanted compositor)))
+         (and output (list output)))))))
 
 (defun apply-workspace-rule (compositor rule)
   "Apply RULE to the outputs it targets on COMPOSITOR and return its targets."
@@ -397,127 +391,193 @@ NIL."
       (dolist (output outputs)
         (let ((workspace (apply-workspace-rule-to-output compositor rule output
                                                          :create t)))
-          (when workspace (push (list output workspace) targets))
-          (output-apply-order output))))
+          (when workspace (push (list output workspace) targets)))))
     (nreverse targets)))
 
 (defun output-create-declared-workspace (output name compositor)
   "Create the declared workspace NAME on OUTPUT when a selector reaches it, or NIL.
 
-Only a name a DEFINE-WORKSPACE declaration introduced is created on demand; an
-undeclared name still fails as a typo.  The workspace is given the declaration's
-metadata, layout and tab overrides immediately.  Returns the new workspace."
+Only a name a DEFINE-WORKSPACE declaration introduced for this output is created on
+demand; a name that belongs to another output or is not declared still fails as a
+typo.  The workspace is given the declaration's metadata, layout and tab overrides
+immediately.  Returns the new workspace."
   (let ((rule (workspace-declaration-for name compositor)))
-    (when rule
+    (when (and rule (workspace-rule-matches-output-p compositor rule output))
       (let ((*applying-workspace-rules* t))
-        (let ((workspace (output-add-workspace output :name name)))
-          (let ((*applying-workspace-rules* nil))
-            (apply-workspace-rule-to-output compositor rule output :create nil))
-          (output-apply-order output)
-          workspace)))))
+        (apply-workspace-rule-to-output compositor rule output :create t))
+      (output-workspace output name))))
+
+(defun output-create-declared-workspace-for (output designator compositor)
+  "Create the declared workspace DESIGNATOR names or numbers on OUTPUT, or NIL.
+
+DESIGNATOR is a workspace name or a positive number; only a declaration targeting
+OUTPUT creates anything, so a typo or a name that belongs to another output still
+fails at the caller."
+  (let ((rule
+          (if (integerp designator)
+              (find-if (lambda (rule)
+                         (and (eql designator (getf rule :number))
+                              (workspace-rule-matches-output-p compositor rule output)))
+                       (compositor-workspace-rules compositor))
+              (let ((name (if (stringp designator)
+                              designator
+                              (string designator))))
+                (let ((rule (workspace-declaration-for name compositor)))
+                  (and rule
+                       (workspace-rule-matches-output-p compositor rule output)
+                       rule))))))
+    (when rule
+      (output-create-declared-workspace output (getf rule :name) compositor))))
 
 (defun define-workspace (&rest arguments)
-  "Declare a named workspace, or a layout rule for a position, and return its rule.
+  "Declare a workspace and return its rule.
 
-The first argument is a name, or `:index N` for a positional rule.  Named options are:
+    (define-workspace \"chat\" :number 2 :output \"HDMI-A-1\" :type :group
+                      :layout :master :master-count 2
+                      :tabs '(:default-display :tabbed) :persistent t)
 
-  :home-output NAME    tie the workspace to that output (hotplug and unplug move it)
-  :persistent BOOL     keep it when empty (default true); NIL creates and prunes on use
-  :order N             place it before higher orders in its output's list
-  :layout TYPE ...     the layout policy and its options for this workspace
-  :tabs PLIST          per-workspace SET-TABS overrides
+The first argument is the workspace name; it may be omitted when :NUMBER is given,
+in which case the name defaults to the number written as a string.  Options are:
 
-A positional rule is `(define-workspace :index 4 :output \"DP-1\" :layout :master
-:gaps 0)`: it applies its layout and tab overrides to whichever workspace sits at that
-one-based position, optionally on one output, and never creates a workspace.  Named and
-positional rules apply in declaration order, so a later rule overrides an earlier one.
-Unknown keys and values are refused by name, and declaring the same name twice in one
-load is an error.  A reload clears the declarations and applies the new file's rules to
-the existing workspaces rather than recreating them."
-  (let* ((compositor (config-compositor)))
+  :number N        positive integer identity; omitted takes the lowest free number
+  :output NAME     the output the declaration belongs to (focused output when omitted)
+  :type TYPE       :desktop (default) or :group
+  :persistent BOOL keep the workspace when empty (default true); NIL makes it dynamic
+  :layout TYPE ... the layout policy and its own options for this workspace
+  :tabs PLIST      per-workspace SET-TABS overrides
+
+A declaration set replaces an output's built-in empty dynamic workspace.  Declared
+workspaces keep their names and numbers across reloads and returning outputs; the
+rules are remembered so a hotplugged output declared here is rebuilt.  Unknown keys,
+non-positive numbers, duplicate names, duplicate numbers on one output and unknown
+tab or layout values are refused by name.  Declaring the same name twice in one load
+is an error.  A reload clears the declarations and updates existing workspace objects
+rather than recreating them."
+  (let* ((compositor (config-compositor))
+         (positional-name nil)
+         (keyword-name nil)
+         (keyword-name-given nil)
+         (options nil))
     (when (null arguments)
-      (error "DEFINE-WORKSPACE needs a name or :index N"))
-    (multiple-value-bind (name index options)
-        (cond
-          ((eq (first arguments) :index)
-           (unless (and (integerp (second arguments))
-                        (<= 1 (second arguments) 64))
-             (error ":index must be an integer from 1 to 64, not ~S" (second arguments)))
-           (values nil (second arguments) (cddr arguments)))
-          ((eq (first arguments) :name)
-           (unless (second arguments)
-             (error "DEFINE-WORKSPACE :name needs a workspace name"))
-           (values (config-group-name (second arguments)) nil (cddr arguments)))
-          ((keywordp (first arguments))
-           (error "unknown DEFINE-WORKSPACE key ~S; write a name first or :index N"
-                  (first arguments)))
-          (t (values (config-group-name (first arguments)) nil (cdr arguments))))
-      (let ((index-rule (not (null index)))
-            (wanted-output nil)
-            (home-output nil)
-            (home-given nil)
-            (persistent-given nil)
-            (persistent nil)
-            (order-given nil)
-            (order nil)
-            (tabs-given nil)
-            (tabs nil))
-        (loop for (key value) on options by #'cddr
-              do (case key
+      (error "DEFINE-WORKSPACE needs a name or :number"))
+    (if (keywordp (first arguments))
+        (setf options arguments)
+        (setf positional-name (config-group-name (first arguments))
+              options (rest arguments)))
+    (let ((number-given nil)
+          (number nil)
+          (output-given nil)
+          (output-name nil)
+          (type :desktop)
+          (persistent t)
+          (tabs-given nil)
+          (tabs nil)
+          (layout-type nil)
+          (layout-options '()))
+      (loop while options
+            for key = (pop options)
+            do (when (null options)
+                 (error "DEFINE-WORKSPACE option ~S needs a value" key))
+               (let ((value (pop options)))
+                 (case key
+                   (:number
+                    (unless (and (integerp value) (plusp value))
+                      (error "a workspace number must be a positive integer, not ~S"
+                             value))
+                    (setf number-given t
+                          number value))
+                   (:name
+                    (when positional-name
+                      (error "DEFINE-WORKSPACE takes a name in one place, not both ~S and :name"
+                             positional-name))
+                    (unless value
+                      (error "DEFINE-WORKSPACE :name needs a workspace name"))
+                    (setf keyword-name (config-group-name value)
+                          keyword-name-given t))
                    (:output
-                    (when (null index-rule)
-                      (error ":output is only for an index rule; use :home-output for a named workspace"))
-                    (setf wanted-output (and value
-                                             (config-name-string value :downcase t))))
-                   (:home-output
-                    (when index-rule
-                      (error ":home-output belongs to a named workspace, not an index rule"))
-                    (setf home-given t
-                          home-output (and value
-                                           (config-name-string value :downcase t))))
+                    (unless value
+                      (error "DEFINE-WORKSPACE :output needs an output name"))
+                    (setf output-given t
+                          output-name (config-name-string value)))
+                   (:type
+                    (let ((wanted (config-keyword value)))
+                      (unless (member wanted '(:desktop :group))
+                        (error "a workspace type must be :desktop or :group, not ~S"
+                               value))
+                      (setf type wanted)))
                    (:persistent
-                    (when index-rule
-                      (error ":persistent belongs to a named workspace, not an index rule"))
-                    (setf persistent-given t
-                          persistent (and value t)))
-                   (:order
-                    (when index-rule
-                      (error ":order belongs to a named workspace, not an index rule"))
-                    (unless (integerp value)
-                      (error ":order must be an integer, not ~S" value))
-                    (setf order-given t
-                          order value))
+                    (setf persistent (and value t)))
                    (:tabs
                     (unless (config-proper-list-p value)
                       (error ":tabs must be a plist of tab options, not ~S" value))
                     (setf tabs-given t
                           tabs (normalize-tab-options value)))
-                   (:layout nil)
-                   (otherwise nil)))
-        (when (and index-rule (or home-given persistent-given order-given))
-          (error "an index rule takes :output, :layout and :tabs only"))
-        (let* ((layout-options (plist-without-keys options
-                                                   '(:output :home-output
-                                                     :persistent :order :tabs :layout)))
-               (spec (config-layout-spec (getf options :layout) layout-options)))
+                   (:layout
+                    (setf layout-type value))
+                   ((:index :region :home-output :order)
+                    (error "DEFINE-WORKSPACE no longer accepts :~(~A~); declare the workspace with :number, :output, :type, :layout, :tabs and :persistent"
+                           key))
+                   (otherwise
+                    (setf layout-options
+                          (append layout-options (list key value)))))))
+      (let* ((name (or positional-name
+                       (and keyword-name-given keyword-name)
+                       (and number-given (format nil "~D" number))))
+             (number (or (and number-given number)
+                         (and name (workspace-name-number name)))))
+        (unless name
+          (error "DEFINE-WORKSPACE needs a name or :number"))
+        (unless output-given
+          (let ((target (or (focused-output compositor)
+                            (first (compositor-outputs compositor)))))
+            (unless target
+              (error "DEFINE-WORKSPACE has no output to declare workspace ~S on"
+                     name))
+            (setf output-name (output-name target))))
+        (let* ((spec (config-layout-spec layout-type layout-options)))
           (when spec
-            ;; Build once so an unknown layout option fails the load here rather than
-            ;; waiting for a matching workspace.
+            ;; Build once so an unknown layout or option fails the load here rather
+            ;; than waiting for a matching workspace.
             (layout-from-spec spec :compositor compositor))
-          (when (and (not index-rule)
-                     (workspace-declaration-for name compositor))
+          (when (workspace-declaration-for name compositor)
             (error "workspace ~S is declared twice" name))
+          (when number
+            (let ((clash (find-if
+                          (lambda (rule)
+                            (and (eql number (getf rule :number))
+                                 (string-equal output-name (getf rule :output))))
+                          (compositor-workspace-rules compositor))))
+              (when clash
+                (error "workspace number ~D on output ~S is already declared for workspace ~S"
+                       number output-name (getf clash :name)))))
+          (let ((target (output-named output-name compositor)))
+            (when target
+              (let* ((existing (output-workspace target name))
+                     (default (find-if #'workspace-built-in-default-p
+                                       (coerce (output-workspaces target) 'list))))
+                (when (and existing (not (eq existing default)) number
+                           (/= number (workspace-number existing)))
+                  (error "workspace ~S is numbered ~D and cannot be declared as ~D"
+                         (workspace-name existing)
+                         (workspace-number existing) number))
+                (when number
+                  (let ((other (find-if
+                                (lambda (workspace)
+                                  (and (= number (workspace-number workspace))
+                                       (not (eq workspace existing))
+                                       (not (eq workspace default))))
+                                (coerce (output-workspaces target) 'list))))
+                    (when other
+                      (error "output ~S already has workspace ~S numbered ~D; cannot declare ~S with that number"
+                             (output-name target) (workspace-name other)
+                             (workspace-number other) name)))))))
           (let ((rule
                   (append
-                   (if index-rule
-                       (list :index index)
-                       (list :name name
-                             :persistent (if persistent-given
-                                             persistent
-                                             t)))
-                   (when wanted-output (list :output wanted-output))
-                   (when home-output (list :home-output home-output))
-                   (when order-given (list :order order))
+                   (list :name name)
+                   (when number (list :number number))
+                   (list :output output-name
+                         :type type
+                         :persistent persistent)
                    (when spec (list :layout-spec spec))
                    (when tabs-given (list :tabs tabs)))))
             (setf (compositor-workspace-rules compositor)

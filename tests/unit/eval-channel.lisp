@@ -206,7 +206,7 @@ tries the descriptor once.  An empty string means nothing arrived within CYCLES.
                (ok (search "read-only" reply)
                    (format nil "a definition is refused, got ~S" reply)))
              (send fd "(length (rattoon:workspaces))")
-             (ok (equal "9" (string-trim '(#\Newline) (receive session fd)))
+             (ok (equal "1" (string-trim '(#\Newline) (receive session fd)))
                  "a query is answered: the channel is a guard, not a closed door"))
         (ffi:close-fd fd)))))
 

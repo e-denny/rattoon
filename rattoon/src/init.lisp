@@ -452,6 +452,8 @@ running.
 ACTIVATE says whether this load becomes the configuration in force for hook and advice
 bookkeeping.  A check passes NIL and removes the hooks it installed when it returns."
   (let ((rattoon:*compositor* compositor)
+        (initial-load (null (rattoon:compositor-config-file compositor)))
+        (rattoon::*declaration-replaced-default* nil)
         (*extension-context* (list :config (gensym "CONFIG-")))
         (*config-file* path)
         (*package* (find-package :rattoon-user))
@@ -462,6 +464,14 @@ bookkeeping.  A check passes NIL and removes the hooks it installed when it retu
         (progn
           (load path :verbose nil :print nil)
           (setf (rattoon:compositor-config-file compositor) (pathname path))
+          ;; The first configuration load settles each output on its lowest-numbered
+          ;; workspace when a declaration set replaced the built-in default, because
+          ;; declarations may have replaced it in any number order.  A reload, or a
+          ;; load that declared nothing on the default inventory, leaves the selection
+          ;; alone.
+          (when (and initial-load rattoon::*declaration-replaced-default*)
+            (dolist (output (rattoon:compositor-outputs compositor))
+              (rattoon::output-select-lowest-workspace output)))
           (if activate
               ;; The file loaded: the previous load's hooks and advice go, so a reload
               ;; that repeats an ADD-HOOK has one copy of it, not one per load.
@@ -522,7 +532,6 @@ compositor, or NIL and the CONFIG-ERROR.  The compositor is closed before return
              (progn
                (setf compositor
                      (rattoon:make-rattoon :width 1280 :height 800
-                                           :workspace-count 9
                                            :display-name "rattoon-check"
                                            :runtime-dir directory
                                            :state-file nil))

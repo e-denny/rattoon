@@ -137,7 +137,10 @@ cleared, so one test cannot leak into another."
   (with-rattoon-session (compositor)
     (with-test-directory (directory)
       (let ((path (write-file (merge-pathnames "init.lisp" directory)
-                              "(defun choose-layout ()
+                              "(define-workspace \"1\")
+(define-workspace \"2\")
+(define-workspace \"3\")
+(defun choose-layout ()
   (if t :dwindle :master))
 (when t
   (set-default-layout (choose-layout)))

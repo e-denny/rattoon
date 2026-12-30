@@ -25,6 +25,12 @@
   "True while workspace declarations are being applied, so adding a workspace cannot
 recurse through APPLY-WORKSPACE-RULES forever.")
 
+(defvar *declaration-replaced-default* nil
+  "True when a declaration set replaced an output's built-in default workspace.
+
+Bound by the configuration loader, which then settles each output on its
+lowest-numbered workspace once the file has been read.")
+
 (defclass workspace ()
   ((name :initarg :name :reader workspace-name)
    (number :initarg :number :initform nil :accessor workspace-number)
@@ -39,13 +45,15 @@ recurse through APPLY-WORKSPACE-RULES forever.")
    ;; Per-workspace overrides for SET-TABS, as a canonical plist of the keys a
    ;; DEFINE-WORKSPACE declaration named.  NIL falls back to the session's settings.
    (tab-options :initform nil :accessor workspace-tab-options)
-   ;; Named-workspace metadata from DEFINE-WORKSPACE.  PERSISTENT-DECLARED-P says the
-   ;; declaration named a persistence policy; ORDER places the workspace in its
-   ;; output's list; HOME-OUTPUT is the output whose name the workspace belongs to.
+   ;; Declaration metadata from DEFINE-WORKSPACE.  PERSISTENT-DECLARED-P says the
+   ;; declaration named a persistence policy; DECLARED-OUTPUT is the output name the
+   ;; declaration targets, kept beside the live owner so a returning connector can
+   ;; reclaim its declared workspaces.  BUILT-IN-DEFAULT marks the one dynamic
+   ;; workspace a fresh output starts with, so a declaration set can replace it.
    (persistent :initform nil :accessor workspace-persistent)
    (persistent-declared-p :initform nil :accessor workspace-persistent-declared-p)
-   (order :initform nil :accessor workspace-order)
-   (home-output :initform nil :accessor workspace-home-output)
+   (declared-output :initform nil :accessor workspace-declared-output)
+   (built-in-default :initform nil :accessor workspace-built-in-default-p)
    ;; Clients that were minimized out of the arrangement: still mapped, hidden, and
    ;; remembered so they can be put back.  They are not in any frame while here, which
    ;; is what makes them leave the layout rather than occupy a slot.
@@ -65,8 +73,8 @@ set by focusing an empty frame, or NIL to let the layout decide.  LAYOUT-STATE i
 plist a layout may keep per-workspace settings in -- a scrolling workspace's column
 width, for instance.  OUTPUT is the output this workspace belongs to, or NIL for one
 that has not been given an output.  TAB-OPTIONS is the per-workspace SET-TABS override
-plist a declaration installed; PERSISTENT, PERSISTENT-DECLARED-P, ORDER and
-HOME-OUTPUT are the named-workspace metadata from DEFINE-WORKSPACE."))
+plist a declaration installed; PERSISTENT, PERSISTENT-DECLARED-P, DECLARED-OUTPUT
+and BUILT-IN-DEFAULT are the declaration metadata from DEFINE-WORKSPACE."))
 
 (defun make-workspace (&key name number type layout output)
   "A workspace named NAME, numbered NUMBER, of TYPE, using LAYOUT on OUTPUT.
@@ -256,9 +264,11 @@ first one when it was the first."
       (when (= 1 (output-workspace-count output))
         (error "an output keeps at least one workspace; ~S is the last one"
                (workspace-name workspace)))
-      (when (workspace-windows workspace)
+      (when (or (workspace-windows workspace) (workspace-minimized workspace))
         (error "the workspace ~S still holds ~D client~:P; move them before removing it"
-               (workspace-name workspace) (length (workspace-windows workspace))))
+               (workspace-name workspace)
+               (+ (length (workspace-windows workspace))
+                  (length (workspace-minimized workspace)))))
       (setf (output-workspaces output)
             (concatenate 'vector
                          (subseq (output-workspaces output) 0 index)
@@ -270,6 +280,41 @@ first one when it was the first."
       (when (eq workspace (output-previous-selection output))
         (setf (output-previous-selection output) nil))
       workspace)))
+
+(defun output-remove-workspace-raw (output workspace)
+  "Remove WORKSPACE from OUTPUT without the client or last-workspace checks.
+
+Only the built-in default replacement uses this: the default is empty and the
+declaration about to replace it becomes the output's workspace, so the one-workspace
+floor must not refuse the swap.  Returns WORKSPACE when it was there, or NIL."
+  (let ((index (output-workspace-index output workspace)))
+    (when index
+      (setf (output-workspaces output)
+            (concatenate 'vector
+                         (subseq (output-workspaces output) 0 index)
+                         (subseq (output-workspaces output) (1+ index))))
+      (setf (workspace-output workspace) nil)
+      (when (eq workspace (output-selection output))
+        (setf (output-selection output) nil))
+      (when (eq workspace (output-previous-selection output))
+        (setf (output-previous-selection output) nil))
+      workspace)))
+
+(defun output-select-lowest-workspace (output)
+  "Select OUTPUT's lowest-numbered workspace and return it, or NIL.
+
+Workspaces are kept in number order, so the first element is the lowest-numbered
+one.  Used when a session starts and after declarations replace the built-in
+default, so the initial selection follows the settled decision that a session
+starts on the lowest-numbered workspace of each output."
+  (let ((workspaces (output-workspaces output)))
+    (when (plusp (length workspaces))
+      (let ((lowest (reduce (lambda (a b)
+                              (if (< (workspace-number a) (workspace-number b))
+                                  a b))
+                            workspaces)))
+        (setf (output-selection output) lowest)
+        lowest))))
 
 (defun output-dynamic-p (output)
   "True when OUTPUT has a dynamic workspace inventory.
@@ -304,7 +349,7 @@ workspace.  Returns how many workspaces were removed."
     (dolist (workspace (coerce (output-workspaces output) 'list))
       (when (and (> (output-workspace-count output) 1)
                  (not (eq workspace (output-selection output)))
-                 (null (workspace-windows workspace))
+                 (workspace-empty-p workspace)
                  (workspace-prunable-p workspace output)
                  (not (and empty-above
                            (eq workspace (aref (output-workspaces output) 0)))))
@@ -326,12 +371,9 @@ none was needed."
                       (compositor-empty-above *compositor*)))
              (plusp (output-workspace-count output)))
     (let ((first (aref (output-workspaces output) 0)))
-      (if (null (workspace-windows first))
+      (if (workspace-empty-p first)
           first
-          (let ((workspace (output-add-workspace output :index 0)))
-            (setf (workspace-persistent-declared-p workspace) t
-                  (workspace-persistent workspace) t)
-            workspace)))))
+          (output-add-workspace output :index 0)))))
 
 (defun output-ensure-empty-ahead (output)
   "In a :DYNAMIC output, make sure there is an empty workspace after the selected one.
@@ -346,7 +388,7 @@ was needed."
            (selection (output-selection output))
            (index (or (position selection workspaces :test #'eq) 0))
            (after (nthcdr (1+ index) workspaces)))
-      (or (find-if (lambda (workspace) (null (workspace-windows workspace))) after)
+      (or (find-if #'workspace-empty-p after)
           (when (and selection (workspace-windows selection))
             (output-add-workspace output))))))
 
@@ -372,22 +414,6 @@ Only the scene nodes change here.  Returns WORKSPACE."
             (setf (scene:node-visible-p node)
                   (and shown (member client shown :test #'eq) t)))))))
   workspace)
-
-(defun output-apply-order (output)
-  "Reorder OUTPUT's workspaces by their declared WORKSPACE-ORDER, stably.
-
-Workspaces with an order sort before unordered ones in ascending order; workspaces
-without an order keep their relative order.  Returns OUTPUT."
-  (let ((workspaces (coerce (output-workspaces output) 'list)))
-    (when (some #'workspace-order workspaces)
-      (setf (output-workspaces output)
-            (coerce (stable-sort (copy-list workspaces)
-                                 #'<
-                                 :key (lambda (workspace)
-                                        (or (workspace-order workspace)
-                                            most-positive-fixnum)))
-                    'vector))))
-  output)
 
 (defun workspace-layout-setting (workspace key &optional default)
   "WORKSPACE's own setting called KEY, or DEFAULT.
@@ -483,6 +509,11 @@ caller may walk it while removing clients."
   (append (container-clients (workspace-frames workspace))
           (loop for frame in (workspace-floating-frames workspace)
                 append (frame-stack frame))))
+
+(defun workspace-empty-p (workspace)
+  "True when WORKSPACE holds no client, tiled, floating or minimized."
+  (and (null (workspace-windows workspace))
+       (null (workspace-minimized workspace))))
 
 (defun workspace-shown-windows (workspace)
   "The displayed client of each frame of WORKSPACE, in layout order.
