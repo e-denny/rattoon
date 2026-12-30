@@ -39,6 +39,9 @@ scene graph, seat and focus policy, and the shell protocol state machines."
                ;; The shared compositor core, then the headless adapter that gives it a
                ;; memory target.
                (:file "src/compositor")
+               ;; Device coordinate mapping: output/window confinement for touch and
+               ;; tablets, shared by the libinput translation and the touch seam (D334).
+               (:file "src/device-map")
                (:file "src/headless")
                ;; Readable state snapshots for crash reports and debugging.
                (:file "src/diagnostics")

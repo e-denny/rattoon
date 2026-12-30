@@ -254,8 +254,9 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | the idle policy | `(set-idle-policy &rest OPTIONS)` |
 | managed Xwayland | `(set-xwayland &rest OPTIONS)` |
 | the keyboard | `(set-keyboard &rest OPTIONS)` |
-| the pointer | `(set-pointer &rest OPTIONS)` |
+| the pointer and its devices | `(set-pointer &rest OPTIONS)` |
 | the pointer's picture | `(set-cursor &rest OPTIONS)` |
+| the output hot corners | `(set-hot-corners &rest OPTIONS)` |
 | the drag modifier | `(set-drag-modifier :super)` |
 | the environment of started programs | `(set-environment-variables NAME VALUE ...)` |
 | a window rule | `(add-window-rule &rest OPTIONS)` |
@@ -465,7 +466,7 @@ its setters and the layout protocol.  A plugin's package uses `CL`, `RATTOON.CON
 
 | To | Call | Package |
 |---|---|---|
-| set the session | `set-default-layout`, `set-workspace-layout`, `define-region`, `define-workspace`, `split`, `define-split`, `set-group-layout`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
+| set the session | `set-default-layout`, `set-workspace-layout`, `define-region`, `define-workspace`, `split`, `define-split`, `set-group-layout`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-hot-corners`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
 | react to an event | `add-hook`, `remove-hook`, `run-hooks`, and the six `*...-hook*` variables | `rattoon.init` |
 | change a function you do not own | `advise`, `unadvise`, `advised-p` | `rattoon.init` |
 | load another file | `load-plugin`, `plugin-unload`, `*plugin-path*` | `rattoon.init` |
@@ -882,9 +883,9 @@ own: `:accel-speed` is a number from -1 to 1 with 0 the device's speed, `:accel-
 `:flat` or `:adaptive`, and `:natural-scroll` decides the scrolling direction for every
 pointer that can scroll -- without that key a touchpad scrolls with the content and a wheel
 keeps libinput's direction, so a mouse is not inverted just because the laptop has a
-touchpad.  The settings reach the mice open now and the ones plugged in later, and a key a
-    a call leaves out is each device's own answer, which is why `:natural-scroll NIL` means
-"the other way" rather than "whatever the device does".
+touchpad.  The settings reach the mice open now and the ones plugged in later.  A fresh
+configuration that omits a key leaves each device's own answer, which is why
+`:natural-scroll NIL` means "the other way" rather than "whatever the device does".
 
 ```lisp
 (set-pointer :accel-speed 0.2 :accel-profile :adaptive :natural-scroll t
@@ -896,6 +897,79 @@ is how long the pointer must rest before it does, so a pointer crossing the scre
 collect every window on the way.  Following the mouse never raises a window: a press still
 decides the stacking, so the window with the keys and the window on top can be different,
 which is what a hand that stays on the mouse expects.
+
+The same call owns device-type sections and per-device overrides (D334).  `:touchpad`
+accepts `:enabled`, `:tap`, `:tap-and-drag`, `:drag-lock` (`:off`, `:timeout` or
+`:sticky`), `:natural-scroll`, `:left-handed`, `:accel-profile` (`:flat`, `:adaptive` or
+a custom curve written `(:custom STEP P0 P1 ...)` or the string `"custom STEP P0 ..."`),
+`:sensitivity` (an alias of `:accel-speed`, -1 to 1), `:scroll-factor` (0.1 to 10, or a
+`:horizontal`/`:vertical` plist), `:disable-while-typing`, `:disable-on-external-mouse`,
+`:scroll-method` (`:two-finger`, `:edge` or `:none`), `:click-method` (`:button-areas`,
+`:clickfinger` or `:none`), `:tap-button-map` (`:left-right-middle` or
+`:left-middle-right`) and `:gestures`.  `:mouse` takes the pointer keys plus
+`:scroll-button` (`:mouse-left`, `:mouse-right`, `:mouse-middle`, `:mouse-back` or
+`:mouse-forward`, or Umbriel's `"MouseBack"` spelling) and `:scroll-button-lock`; naming
+a scroll button selects libinput's on-button-down scrolling.  `:tablet` takes `:enabled`,
+`:map-to-output`, `:map-to-focused-output`, `:map-to-focused-window`, `:left-handed` and
+`:calibration-matrix` (six numbers); `:touch` takes `:enabled` and `:map-to-output`.
+Tablet mapping precedence is focused window, then focused output, then a named output;
+touch and tablet coordinates are projected from the driver's primary-output space into
+the target rectangle, and a tablet's point is converted to the focused surface's own
+coordinates.  `:devices` is a list of flat override plists, each with a non-empty
+`:name` string matching libinput's exact device name, layered over the shared keys and
+the device's type section; two entries for one name are refused.  A device's scroll
+factor scales application scroll events for that device, and a disabled device drops its
+touch, tablet and pad events.  A key that is absent keeps the previous value, a reload
+resets every pointer setting, and unknown keys and invalid values are refused by name.
+
+```lisp
+(set-pointer
+ :touchpad '(:tap t :drag-lock :timeout :scroll-factor (:horizontal 2.0 :vertical 1.5)
+             :disable-while-typing t :scroll-method :two-finger :click-method :clickfinger)
+ :mouse '(:accel-profile :flat :sensitivity 0.0 :scroll-button :mouse-back)
+ :tablet '(:map-to-focused-window t :calibration-matrix (1 0 0 0 1 0))
+ :touch '(:map-to-output "eDP-1")
+ :devices '((:name "Acme Precision Touchpad" :tap t :natural-scroll nil)
+            (:name "Acme Gaming Mouse" :accel-profile :flat :sensitivity 0.0)))
+```
+
+**Touchpad swipes and hot corners are configured actions.**  A touchpad section's
+`:gestures` plist names `:three-finger` and `:four-finger` swipe tables, each mapping
+`:up`, `:down`, `:left` and `:right` to `:workspaces`, `:overview` or `:none` (D335).
+Omitted directions are `:none`.  A finger count with at least one non-`none` direction is
+claimed from the gesture's begin and consumed through its end; its direction is chosen
+from the accumulated travel once it passes a short threshold, and a cancelled swipe runs
+nothing.  `:workspaces` steps the focused region's group with the same wrapping as
+`SWITCH-WORKSPACE` -- down/right next, up/left previous -- and `:overview` toggles the
+overview.  A finger count whose four directions are all `:none` leaves every swipe to
+the focused application, which is rattoon's default unlike Umbriel's preset gestures;
+pinch and hold are never claimed, and `:overview-spread` is refused by name because
+rattoon has no spread overview yet.
+
+```lisp
+(set-pointer :touchpad '(:gestures (:three-finger (:up :workspaces :down :workspaces
+                                                   :left :workspaces :right :workspaces)
+                                    :four-finger (:up :overview :down :none
+                                                  :left :none :right :none))))
+```
+
+`SET-HOT-CORNERS` configures `:top-left`, `:top-right`, `:bottom-left` and `:bottom-right`.
+Each takes `:enabled` (default NIL), `:delay-ms` (integer 0 to 10000, default 500) and
+`:action`, a function, a symbol naming one, or a quoted Lisp form evaluated when the
+corner fires.  The call owns the whole section: an omitted corner is disabled, and
+`BEGIN-CONFIGURATION` turns every corner off on a reload.  The pointer must rest within
+eight logical pixels of an output corner for the delay; leaving cancels the timer, and a
+corner runs once per dwell until the pointer leaves it.  A locked session, an active
+grab, a mapped exclusive-keyboard layer surface (unless the overview is open) and a real
+fullscreen focused window on the corner's own output all suppress the corner; a
+fullscreen window on another output or a retained fullscreen window that is no longer
+the shown group's focused window does not.
+
+```lisp
+(set-hot-corners
+ :top-left '(:enabled t :delay-ms 500 :action (overview-toggle))
+ :top-right '(:enabled t :delay-ms 0 :action (launch "kitty")))
+```
 
 ```lisp
 ;; Two arrangements on one screen: dwindle left with desktops, floating right with tags.

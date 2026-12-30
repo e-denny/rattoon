@@ -2019,3 +2019,132 @@
              (rattoon:workspace-layout (rattoon:region-group
                                         (rattoon:region-named "main" compositor) "2"))))
         "a per-workspace declaration beats the region layout")))
+
+;;; ---------------------------------------------------------------------------
+;;; Pointer device sections, per-device overrides and swipe gestures (D334, D335)
+;;; ---------------------------------------------------------------------------
+
+(deftest set-pointer-accepts-device-sections-and-normalises-them
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-pointer
+  :touchpad '(:enabled t :tap t :tap-and-drag nil :drag-lock :sticky
+              :sensitivity 0.25 :scroll-factor (:vertical 1.5 :horizontal 2.0)
+              :disable-while-typing t :scroll-method :two-finger
+              :click-method :clickfinger :tap-button-map :left-middle-right
+              :gestures (:three-finger (:up :workspaces :down :workspaces)))
+  :mouse '(:natural-scroll t :scroll-button \"MouseBack\" :scroll-button-lock t)
+  :tablet '(:enabled t :map-to-output \"DP-1\" :map-to-focused-output nil
+            :calibration-matrix (1 0 0 0 1 0))
+  :touch '(:enabled nil :map-to-output \"eDP-1\")
+  :devices '((:name \"Acme Gaming Mouse\" :accel-profile :flat :sensitivity 0.0)
+             (:name \"Acme Touchpad\" :tap nil :left-handed t)))")
+    (let* ((settings (cf:compositor-pointer-settings compositor))
+           (touchpad (getf settings :touchpad))
+           (mouse (getf settings :mouse))
+           (tablet (getf settings :tablet))
+           (touch (getf settings :touch))
+           (devices (getf settings :devices))
+           (gestures (getf touchpad :gestures)))
+      (ok (eq t (getf touchpad :enabled)))
+      (ok (eq t (getf touchpad :tap)))
+      (ok (eq nil (getf touchpad :tap-and-drag))
+          "an explicit NIL is kept in the plist")
+      (ok (eq :sticky (getf touchpad :drag-lock)))
+      (ok (= 0.25d0 (getf touchpad :accel-speed))
+          ":sensitivity is normalised to the framework's :accel-speed")
+      (ok (equal '(:vertical 1.5d0 :horizontal 2.0d0)
+                 (getf touchpad :scroll-factor)))
+      (ok (eq :two-finger (getf touchpad :scroll-method)))
+      (ok (eq :clickfinger (getf touchpad :click-method)))
+      (ok (eq :left-middle-right (getf touchpad :tap-button-map)))
+      (ok (equal '(:three-finger (:up :workspaces :down :workspaces
+                                   :left :none :right :none)
+                   :four-finger (:up :none :down :none :left :none :right :none))
+                 gestures)
+          "omitted directions default to :none and the other finger count stays unclaimed")
+      (ok (eq :mouse-back (getf mouse :scroll-button)))
+      (ok (eq t (getf mouse :scroll-button-lock)))
+      (ok (equal "DP-1" (getf tablet :map-to-output)))
+      (ok (equal '(1.0d0 0.0d0 0.0d0 0.0d0 1.0d0 0.0d0)
+                 (getf tablet :calibration-matrix)))
+      (ok (eq nil (getf touch :enabled)))
+      (ok (equal "eDP-1" (getf touch :map-to-output)))
+      (ok (= 2 (length devices)))
+      (ok (equal "Acme Gaming Mouse" (getf (first devices) :name)))
+      (ok (= 0.0d0 (getf (first devices) :accel-speed)))
+      (ok (eq nil (getf (second devices) :tap))))))
+
+(deftest set-pointer-keeps-absent-keys-on-a-later-call
+  (with-compositor (compositor)
+    (let ((rattoon:*compositor* compositor))
+      (rattoon:set-pointer :touchpad '(:tap t :natural-scroll nil))
+      (rattoon:set-pointer :mouse '(:left-handed t))
+      (let ((settings (cf:compositor-pointer-settings compositor)))
+        (ok (eq t (getf (getf settings :touchpad) :tap))
+            "a later set-pointer that names only the mouse leaves the touchpad section alone")
+        (ok (eq nil (getf (getf settings :touchpad) :natural-scroll)))
+        (ok (eq t (getf (getf settings :mouse) :left-handed)))))))
+
+(deftest set-pointer-refuses-unknown-and-invalid-device-options
+  (with-compositor (compositor)
+    (dolist (entry '(("(set-pointer :bogus t)" "BOGUS")
+                     ("(set-pointer :touchpad '(:bogus t))" "BOGUS")
+                     ("(set-pointer :touchpad '(:sensitivity 2.0))" "sensitivity")
+                     ("(set-pointer :mouse '(:scroll-factor 20.0))" "scroll-factor")
+                     ("(set-pointer :mouse '(:scroll-factor '(:sideways 2.0)))" "sideways")
+                     ("(set-pointer :touchpad '(:drag-lock :forever))" "drag-lock")
+                     ("(set-pointer :touchpad '(:scroll-method :thumb))" "scroll-method")
+                     ("(set-pointer :mouse '(:scroll-button :toe))" "scroll-button")
+                     ("(set-pointer :tablet '(:calibration-matrix (1 0 0)))"
+                      "calibration-matrix")
+                     ("(set-pointer :devices '((:name \"A\" :tap t) (:name \"A\" :left-handed t)))"
+                      "A")
+                     ("(set-pointer :devices '((:tap t)))" "name")
+                     ("(set-pointer :devices '((:name \"A\" :gestures (:three-finger (:up :none)))))"
+                      "GESTURES")
+                     ("(set-pointer :touchpad '(:gestures (:three-finger (:up :overview-spread))))"
+                      "overview-spread")))
+      (let ((condition (load-fails compositor (first entry))))
+        (ok (search (second entry) (rattoon:config-error-detail condition) :test #'char-equal)
+            (format nil "~A names ~A" (first entry) (second entry)))))))
+
+(deftest set-hot-corners-validates-and-normalises
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-hot-corners
+  :top-left '(:enabled t :delay-ms 250 :action (overview-toggle))
+  :bottom-right '(:enabled nil :action (lambda () nil)))")
+    (let ((corners (rattoon:compositor-hot-corners compositor)))
+      (ok (eq t (getf (getf corners :top-left) :enabled)))
+      (ok (= 250 (getf (getf corners :top-left) :delay-ms)))
+      (ok (functionp (getf (getf corners :top-left) :action)))
+      (ok (eq nil (getf (getf corners :top-right) :enabled))
+          "an omitted corner is disabled with the defaults")
+      (ok (= 500 (getf (getf corners :top-right) :delay-ms)))
+      (ok (functionp (getf (getf corners :bottom-right) :action))
+          "a disabled corner keeps its compiled action")
+      (ok (null (getf (getf corners :bottom-left) :action))))
+    (dolist (entry '(("(set-hot-corners :top-corner '(:enabled t :action (launch \"x\")))"
+                      "top-corner")
+                     ("(set-hot-corners :top-left '(:enabled t :delay-ms -1 :action (launch \"x\")))"
+                      "delay-ms")
+                     ("(set-hot-corners :top-left '(:enabled t :bogus t))" "BOGUS")
+                     ("(set-hot-corners :top-left '(:enabled t))" "action")))
+      (let ((condition (load-fails compositor (first entry))))
+        (ok (search (second entry) (rattoon:config-error-detail condition) :test #'char-equal)
+            (format nil "~A names ~A" (first entry) (second entry)))))))
+
+(deftest reload-clears-hot-corners-and-pointer-gestures
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-pointer :touchpad '(:gestures (:three-finger (:up :workspaces))))
+(set-hot-corners :top-left '(:enabled t :delay-ms 0 :action (overview-toggle)))")
+    (ok (rattoon:compositor-hot-corners compositor))
+    (ok (getf (getf (cf:compositor-pointer-settings compositor) :touchpad) :gestures))
+    (load-text compositor ";; empty reload")
+    (ok (null (rattoon:compositor-hot-corners compositor))
+        "a reload that drops SET-HOT-CORNERS disables every corner")
+    (ok (null (cf:compositor-pointer-settings compositor))
+        "a reload that drops SET-POINTER returns the pointer settings to nil")
+    (ok (null (rattoon:compositor-gesture-swipe compositor)))))

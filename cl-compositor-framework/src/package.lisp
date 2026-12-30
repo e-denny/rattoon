@@ -1643,6 +1643,13 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    #:accumulate-pointer
    #:natural-scroll-p
    #:accel-profile-mask
+   #:effective-device-settings
+   #:scroll-factor-factors
+   #:scroll-factor-for-axis
+   #:device-disabled-p
+   #:scroll-button-code
+   #:custom-accel-profile-p
+   #:custom-accel-points
    #:driver-pointer-settings
    #:device-pointer-caps
    #:apply-device-pointer-settings
@@ -1687,7 +1694,16 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    #:+cap-tablet-pad+
    #:+cap-gesture+
    #:+accel-profile-flat+
-   #:+accel-profile-adaptive+)
+   #:+accel-profile-adaptive+
+   #:+accel-profile-custom+
+   #:+send-events-enabled+
+   #:+send-events-disabled+
+   #:+send-events-disabled-on-external-mouse+
+   #:+mouse-left-button+
+   #:+mouse-right-button+
+   #:+mouse-middle-button+
+   #:+mouse-back-button+
+   #:+mouse-forward-button+)
   (:local-nicknames
    (:ffi :wayland.ffi)
    (:input :cf.input)
@@ -2039,6 +2055,7 @@ have reported.")
    #:on-pointer-button
    #:on-pointer-axis
    #:on-pointer-motion
+   #:on-pointer-gesture
    #:window-node-p
    #:surface-scene-node
    #:surface-ever-mapped-p
@@ -2598,6 +2615,7 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:on-pointer-button
                 #:on-pointer-axis
                 #:on-pointer-motion
+                #:on-pointer-gesture
                 #:window-node-p
                 #:surface-scene-node
                 #:surface-ever-mapped-p
@@ -2749,6 +2767,10 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:resume-input
                 #:refresh-pointer-settings
                 #:set-pointer-settings
+                #:effective-device-settings
+                #:scroll-factor-factors
+                #:scroll-factor-for-axis
+                #:device-disabled-p
                 #:input-driver-open-fds)
   (:import-from #:cf.backend.vt
                 #:vt-output
@@ -2974,6 +2996,7 @@ defines it.")
    #:on-pointer-button
    #:on-pointer-axis
    #:on-pointer-motion
+   #:on-pointer-gesture
    ;; The modal-overlay seam, asked before a grab or a binding: a compositor's own
    ;; overlay answers it, as the framework's switcher does.
    #:switcher-key
@@ -3042,6 +3065,10 @@ defines it.")
    #:suspend-input
    #:resume-input
    #:set-pointer-settings
+   #:effective-device-settings
+   #:scroll-factor-factors
+   #:scroll-factor-for-axis
+   #:device-disabled-p
    #:input-driver-open-fds
    #:compositor-frame-count
    #:compositor-output-power

@@ -70,6 +70,60 @@
 ;; (set-pointer :accel-speed 0.2 :accel-profile :adaptive :natural-scroll t
 ;;          :focus-follows-mouse t :focus-delay 0.15)
 
+;; The pointer's devices can also be configured by type or by exact libinput device name.
+;; The touchpad section takes :enabled, :tap, :tap-and-drag, :drag-lock (:off, :timeout
+;; or :sticky), :natural-scroll, :left-handed, :accel-profile (:flat, :adaptive or a
+;; custom curve such as (:custom 0.2 0.0 0.5 1.0)), :sensitivity (-1 to 1),
+;; :scroll-factor (0.1 to 10, or '(:horizontal 2.0 :vertical 1.5)),
+;; :disable-while-typing, :disable-on-external-mouse, :scroll-method (:two-finger,
+;; :edge or :none), :click-method (:button-areas, :clickfinger or :none),
+;; :tap-button-map (:left-right-middle or :left-middle-right) and :gestures.
+;; The mouse section takes the pointer keys plus :scroll-button (:mouse-left,
+;; :mouse-right, :mouse-middle, :mouse-back or :mouse-forward) and :scroll-button-lock.
+;; The tablet section takes :enabled, :map-to-output, :map-to-focused-output,
+;; :map-to-focused-window, :left-handed and :calibration-matrix (six numbers); the touch
+;; section takes :enabled and :map-to-output.
+;;
+;; (set-pointer
+;;  :touchpad '(:enabled t :tap t :tap-and-drag t :drag-lock :timeout
+;;              :natural-scroll t :left-handed nil :accel-profile :adaptive
+;;              :sensitivity 0.2 :scroll-factor '(:horizontal 2.0 :vertical 1.5)
+;;              :disable-while-typing t :disable-on-external-mouse nil
+;;              :scroll-method :two-finger :click-method :clickfinger
+;;              :tap-button-map :left-right-middle)
+;;  :mouse '(:natural-scroll nil :left-handed nil :accel-profile :flat
+;;           :sensitivity 0.0 :scroll-factor 1.5 :scroll-button :mouse-back
+;;           :scroll-button-lock t)
+;;  :tablet '(:enabled t :map-to-output "DP-1" :map-to-focused-output nil
+;;            :map-to-focused-window nil :left-handed nil
+;;            :calibration-matrix (1.0 0.0 0.0 0.0 1.0 0.0))
+;;  :touch '(:enabled t :map-to-output "eDP-1"))
+;;
+;; A :devices override matches libinput's exact device name and layers its flat keys
+;; over the type section; two rules for the same name are refused.
+;; (set-pointer :devices '((:name "Acme Precision Touchpad" :tap t :natural-scroll nil)
+;;                         (:name "Acme Gaming Mouse" :accel-profile :flat :sensitivity 0.0)))
+;;
+;; A three- or four-finger swipe runs :workspaces, :overview or :none. :none is the
+;; default and forwards the gesture to the focused application; :overview-spread is not
+;; supported yet because rattoon has no spread overview.
+;; (set-pointer
+;;  :touchpad '(:gestures (:three-finger (:up :workspaces :down :workspaces
+;;                                        :left :workspaces :right :workspaces)
+;;                          :four-finger (:up :overview :down :none
+;;                                        :left :none :right :none))))
+;;
+;; Hot corners run their action after the pointer rests within eight logical pixels of
+;; an output corner for :delay-ms (0 to 10000, default 500). Each corner takes :enabled,
+;; :delay-ms and :action (a function or a Lisp form evaluated when the corner fires);
+;; an omitted corner is disabled. Fullscreen focused windows, exclusive-keyboard layers
+;; (unless the overview is open), grabs and a locked session suppress them.
+;; (set-hot-corners
+;;  :top-left '(:enabled t :delay-ms 500 :action (overview-toggle))
+;;  :top-right '(:enabled t :delay-ms 0 :action (launch "kitty"))
+;;  :bottom-left '(:enabled nil)
+;;  :bottom-right '(:enabled t :delay-ms 500 :action (switch-workspace :previous)))
+
 ;;; What to start.  Each entry is a program and its arguments; change them to what the
 ;;; machine has.  SPAWN looks the program up on PATH and logs, without failing the rest
 ;;; of the hook, when it is not installed.

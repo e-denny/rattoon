@@ -3275,6 +3275,21 @@ the pointer's picture says so itself.")
     (declare (ignore compositor))
     nil))
 
+(defgeneric on-pointer-gesture (compositor gesture phase
+                                         &key fingers time dx dy scale rotation cancelled)
+  (:documentation
+   "Handle one touchpad GESTURE in PHASE before it is forwarded to a client.
+
+GESTURE is :SWIPE, :PINCH or :HOLD and PHASE is :BEGIN, :UPDATE or :END; the
+remaining keywords are the decoded fields libinput sent (see INJECT-POINTER-GESTURE).
+A true answer means the compositor consumed the event: no client receives this phase
+or any later phase of the same gesture.  The default answers NIL, so a compositor with
+no gesture actions keeps forwarding every gesture to the focused client's gesture
+objects exactly as before (D335).")
+  (:method (compositor gesture phase &key fingers time dx dy scale rotation cancelled)
+    (declare (ignore compositor gesture phase fingers time dx dy scale rotation cancelled))
+    nil))
+
 (defgeneric on-pointer-axis (compositor axis value)
   (:documentation
    "The pointer scrolled over COMPOSITOR while no grab is active.
@@ -3476,31 +3491,35 @@ that is still in a gesture sends a cancelled end first, and a focus change cance
 every gesture in flight."
   (note-input-activity compositor)
   (note-cursor-pointer-use compositor)
-  (let ((seat (compositor-seat compositor)))
-    (ecase gesture
-      (:swipe
-       (ecase phase
-         (:begin (srv:send-pointer-gesture-begin seat :swipe
-                                                :fingers fingers :time time))
-         (:update (srv:send-pointer-gesture-update seat :swipe
-                                                   :time time :dx dx :dy dy))
-         (:end (srv:send-pointer-gesture-end seat :swipe
-                                             :time time :cancelled cancelled))))
-      (:pinch
-       (ecase phase
-         (:begin (srv:send-pointer-gesture-begin seat :pinch
-                                                :fingers fingers :time time))
-         (:update (srv:send-pointer-gesture-update seat :pinch
-                                                   :time time :dx dx :dy dy
-                                                   :scale scale :rotation rotation))
-         (:end (srv:send-pointer-gesture-end seat :pinch
-                                             :time time :cancelled cancelled))))
-      (:hold
-       (ecase phase
-         (:begin (srv:send-pointer-gesture-begin seat :hold
-                                                :fingers fingers :time time))
-         (:end (srv:send-pointer-gesture-end seat :hold
-                                             :time time :cancelled cancelled)))))))
+  (if (on-pointer-gesture compositor gesture phase
+                          :fingers fingers :time time :dx dx :dy dy
+                          :scale scale :rotation rotation :cancelled cancelled)
+      0
+      (let ((seat (compositor-seat compositor)))
+        (ecase gesture
+          (:swipe
+           (ecase phase
+             (:begin (srv:send-pointer-gesture-begin seat :swipe
+                                                    :fingers fingers :time time))
+             (:update (srv:send-pointer-gesture-update seat :swipe
+                                                       :time time :dx dx :dy dy))
+             (:end (srv:send-pointer-gesture-end seat :swipe
+                                                 :time time :cancelled cancelled))))
+          (:pinch
+           (ecase phase
+             (:begin (srv:send-pointer-gesture-begin seat :pinch
+                                                    :fingers fingers :time time))
+             (:update (srv:send-pointer-gesture-update seat :pinch
+                                                       :time time :dx dx :dy dy
+                                                       :scale scale :rotation rotation))
+             (:end (srv:send-pointer-gesture-end seat :pinch
+                                                 :time time :cancelled cancelled))))
+          (:hold
+           (ecase phase
+             (:begin (srv:send-pointer-gesture-begin seat :hold
+                                                    :fingers fingers :time time))
+             (:end (srv:send-pointer-gesture-end seat :hold
+                                                 :time time :cancelled cancelled))))))))
 
 (defun inject-pointer-axis (compositor axis value &key (source :continuous))
   "Inject a scroll of AXIS by VALUE, as a device would report it.

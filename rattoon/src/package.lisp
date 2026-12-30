@@ -217,6 +217,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-xwayland
    #:set-keyboard
    #:set-pointer
+   #:set-hot-corners
    #:set-cursor
    #:set-drag-modifier
    #:set-environment-variables
@@ -407,6 +408,12 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:focus-under-pointer
    #:focus-follow-fired
    #:compositor-focus-follows-mouse
+   #:hot-corner-fired
+   #:compositor-hot-corners
+   #:compositor-hot-corner-timer
+   #:compositor-hot-corner-pending
+   #:compositor-hot-corner-fired
+   #:compositor-gesture-swipe
    #:compositor-focus-follow-delay
    #:compositor-focus-follow-timer
    #:compositor-scroll-binding-until
@@ -735,6 +742,7 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:set-xwayland
                 #:set-keyboard
                 #:set-pointer
+                #:set-hot-corners
                 #:set-cursor
                 #:set-drag-modifier
                 #:set-environment-variables
@@ -765,6 +773,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-xwayland
    #:set-keyboard
    #:set-pointer
+   #:set-hot-corners
    #:set-cursor
    #:set-drag-modifier
    #:set-environment-variables

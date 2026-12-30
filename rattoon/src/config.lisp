@@ -171,6 +171,10 @@ and the session keeps running."
   (clrhash *defined-regions*)
   (cf:set-idle-policy compositor :timeout nil :blank nil)
   (cf:set-pointer-settings compositor nil)
+  ;; The pointer sections include gestures and hot corners, so their runtime state
+  ;; goes with the settings before the new file runs (D334, D335).
+  (reset-touchpad-gestures compositor)
+  (reset-hot-corners compositor)
   ;; The cursor policy belongs to the file too: a reload that drops :HARDWARE-CURSOR
   ;; or one of the hide keys returns the pointer to its defaults before the new file
   ;; runs, just as the size and theme above do (D324).

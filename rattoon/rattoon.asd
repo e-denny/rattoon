@@ -44,6 +44,9 @@ and a control surface that is just the running Lisp image."
                ;; What the pointer asks of the keyboard: follow-the-mouse, with a delay.
                (:file "src/pointer")
                (:file "src/overview")
+               ;; Touchpad swipe actions and output hot corners, reusing the commands
+               ;; overview and window-commands define (D335).
+               (:file "src/gestures")
                (:file "src/maximize")
                (:file "src/window-commands")
                ;; Filing a window into another group, making and deleting a group, and

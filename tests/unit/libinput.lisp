@@ -483,3 +483,149 @@ the log is at :WARN, and the runtime directory is removed afterwards."
             "stopping the driver takes its enable hook off the seat")
         (ok (null (session:session-on-disabled seat))
             "and its disable hook, so a later enable cannot resume a freed context")))))
+
+;;; ---------------------------------------------------------------------------
+;;; Device settings: type sections, per-device overrides and scroll factors (D334)
+;;; ---------------------------------------------------------------------------
+
+(deftest effective-settings-layer-shared-type-and-device-overrides
+  (let* ((settings
+           '(:accel-speed 0.2d0 :accel-profile :adaptive :natural-scroll t
+             :touchpad (:tap t :drag-lock :sticky :natural-scroll nil
+                             :scroll-factor (:vertical 1.5 :horizontal 2.0))
+             :mouse (:left-handed t)
+             :tablet (:map-to-output "DP-1" :calibration-matrix (1 0 0 0 1 0))
+             :touch (:map-to-output "eDP-1")
+             :devices ((:name "Acme Touchpad" :tap nil :left-handed t)
+                       (:name "Acme Mouse" :sensitivity 0.4d0 :scroll-button :mouse-back))))
+         (touchpad (li:effective-device-settings
+                    '(:name "Acme Touchpad" :sysname "event1" :caps (:pointer :gesture))
+                    settings))
+         (other-touchpad (li:effective-device-settings
+                          '(:name "Other Touchpad" :sysname "event2" :caps (:pointer :gesture))
+                          settings))
+         (mouse (li:effective-device-settings
+                 '(:name "Acme Mouse" :sysname "event3" :caps (:pointer)) settings))
+         (tablet (li:effective-device-settings
+                  '(:name "Pen" :sysname "event4" :caps (:tablet-tool)) settings))
+         (touch (li:effective-device-settings
+                 '(:name "Touch" :sysname "event5" :caps (:touch)) settings)))
+    (ok (= 0.2d0 (getf touchpad :accel-speed))
+        "the shared pointer speed reaches a touchpad")
+    (ok (eq :adaptive (getf touchpad :accel-profile)))
+    (ok (eq nil (getf touchpad :natural-scroll))
+        "the touchpad section overrides the shared direction with an explicit NIL")
+    (ok (eq nil (getf touchpad :tap))
+        "the per-device override turns tap off over the touchpad section")
+    (ok (eq t (getf touchpad :left-handed))
+        "the override adds a key the touchpad section did not name")
+    (ok (eq :sticky (getf touchpad :drag-lock)))
+    (ok (eql t (getf other-touchpad :tap))
+        "another touchpad keeps the type section's tap setting")
+    (ok (eq t (getf mouse :left-handed)))
+    (ok (= 0.4d0 (getf mouse :accel-speed))
+        ":sensitivity is the same setting as :accel-speed")
+    (ok (eq :mouse-back (getf mouse :scroll-button)))
+    (ok (= li:+mouse-back-button+ (li:scroll-button-code (getf mouse :scroll-button)))
+        "a scroll button keyword names an evdev button")
+    (ok (equal '(1 0 0 0 1 0) (getf tablet :calibration-matrix)))
+    (ok (null (getf tablet :accel-speed))
+        "shared pointer keys do not reach a tablet")
+    (ok (equal "eDP-1" (getf touch :map-to-output)))
+    (multiple-value-bind (horizontal vertical)
+        (li:scroll-factor-factors (getf touchpad :scroll-factor))
+      (ok (= 2.0d0 horizontal))
+      (ok (= 1.5d0 vertical)))
+    (ok (= 2.0d0 (li:scroll-factor-for-axis touchpad :horizontal))
+        "the axis factor is selected from the per-axis plist")
+    (ok (= 1.5d0 (li:scroll-factor-for-axis touchpad :vertical)))
+    (ok (= 1d0 (li:scroll-factor-for-axis mouse :vertical))
+        "a device with no scroll-factor passes axes through unscaled")))
+
+(deftest scroll-button-and-custom-profile-spellings-normalise
+  (ok (= li:+mouse-left-button+ (li:scroll-button-code :mouse-left)))
+  (ok (= li:+mouse-right-button+ (li:scroll-button-code "MouseRight")))
+  (ok (= li:+mouse-middle-button+ (li:scroll-button-code :middle)))
+  (ok (= li:+mouse-back-button+ (li:scroll-button-code :mouse-back)))
+  (ok (= li:+mouse-forward-button+ (li:scroll-button-code "MouseForward")))
+  (ok (null (li:scroll-button-code nil)))
+  (multiple-value-bind (step points) (li:custom-accel-points '(:custom 0.2d0 0.0d0 0.5d0 1.0d0))
+    (ok (= 0.2d0 step))
+    (ok (equal '(0.0d0 0.5d0 1.0d0) points))
+    (ok (= li:+accel-profile-custom+ (li:accel-profile-mask '(:custom 0.2 0 1 2)))))
+  (multiple-value-bind (step points)
+      (li:custom-accel-points "custom 0.25 0.0 0.5 1.0 2.0")
+    (ok (= 0.25d0 step))
+    (ok (equal '(0.0d0 0.5d0 1.0d0 2.0d0) points)))
+  (ok (null (li:custom-accel-points '(:custom 0.0 0 1)))
+      "a zero step and fewer than two points are refused")
+  (ok (null (li:custom-accel-points "flat"))
+      "a non-custom string is not a curve"))
+
+(deftest new-device-settings-calls-resolve-in-the-library
+  (dolist (name '("libinput_device_config_send_events_set_mode"
+                  "libinput_device_config_tap_set_drag_enabled"
+                  "libinput_device_config_tap_set_drag_lock_enabled"
+                  "libinput_device_config_tap_set_button_map"
+                  "libinput_device_config_click_get_methods"
+                  "libinput_device_config_click_set_method"
+                  "libinput_device_config_click_set_clickfinger_button_map"
+                  "libinput_device_config_scroll_get_methods"
+                  "libinput_device_config_scroll_set_method"
+                  "libinput_device_config_scroll_set_button"
+                  "libinput_device_config_scroll_set_button_lock"
+                  "libinput_device_config_left_handed_is_available"
+                  "libinput_device_config_left_handed_set"
+                  "libinput_device_config_dwt_is_available"
+                  "libinput_device_config_dwt_set_enabled"
+                  "libinput_device_config_calibration_has_matrix"
+                  "libinput_device_config_calibration_set_matrix"
+                  "libinput_config_accel_create"
+                  "libinput_config_accel_destroy"
+                  "libinput_config_accel_set_points"
+                  "libinput_device_config_accel_apply"))
+    (ok (cffi:foreign-symbol-pointer name) name)))
+
+(deftest a-devices-scroll-factor-scales-its-axis-events
+  ;; The factor lives on the compositor's pointer settings so a per-device override
+  ;; follows the device that produced the event, not the window it happens to be over.
+  (with-input-compositor (compositor)
+    (cf:set-pointer-settings
+     compositor '(:mouse (:scroll-factor (:vertical 2.0 :horizontal 0.5))
+                   :touchpad (:scroll-factor 1.5)))
+    (let* ((events '())
+           (driver (li:make-input-driver
+                    :compositor compositor
+                    :width 64 :height 64
+                    :sink (lambda (kind payload) (push (cons kind payload) events))))
+           (mouse '(:name "Mouse" :sysname "event1" :caps (:pointer)))
+           (touchpad '(:name "Touchpad" :sysname "event2" :caps (:pointer :gesture))))
+      (unwind-protect
+           (progn
+             (li:apply-raw-event
+              driver
+              (li:make-raw-event :kind :scroll-wheel :axis :vertical :value 10d0
+                                 :device mouse))
+             (li:apply-raw-event
+              driver
+              (li:make-raw-event :kind :scroll-wheel :axis :horizontal :value 10d0
+                                 :device mouse))
+             (li:apply-raw-event
+              driver
+              (li:make-raw-event :kind :scroll-finger :axis :vertical :value 4d0
+                                 :device touchpad))
+             (let ((values (mapcar (lambda (event) (getf (cdr event) :value))
+                                   (reverse events))))
+               (ok (equal '(20.0d0 5.0d0 6.0d0) values)
+                   "the mouse axes scale separately and the touchpad uses its own factor"))
+             (ok (eq mouse (getf (cdr (first (reverse events))) :device))
+                 "the device description travels with the axis event")
+             (ok (= 3 (li:input-driver-axis-count driver))))
+        (li:close-input driver)))))
+
+(deftest a-disabled-device-setting-is-recognised
+  (ok (li:device-disabled-p '(:enabled nil))
+      "an explicit :enabled nil disables a device")
+  (ok (not (li:device-disabled-p '(:enabled t))))
+  (ok (not (li:device-disabled-p '(:tap t)))
+      "an absent :enabled leaves the device enabled"))

@@ -353,49 +353,78 @@ rotation are degrees, slider is -1..1 and wheel carries degrees and clicks."
                                 (or (getf payload :wheel-clicks) 0)))
   nil)
 
+(defun tablet-mapped-payload (compositor device-info surface payload)
+  "PAYLOAD with its driver-space coordinates mapped for SURFACE, or PAYLOAD itself.
+
+Only an event with an X and Y has coordinates to map.  When the tablet's effective
+settings select a target rectangle the layout point is projected into SURFACE's own
+coordinates; otherwise the payload passes through unchanged (D334)."
+  (if (and (getf payload :x) (getf payload :y))
+      (multiple-value-bind (x y)
+          (tablet-device-layout-point compositor device-info surface
+                                      (getf payload :x) (getf payload :y))
+        (let ((copy (copy-list payload)))
+          (setf (getf copy :x) x
+                (getf copy :y) y)
+          copy))
+      payload))
+
 (defun handle-tablet-tool-event (compositor seat payload)
   "Translate one libinput tablet-tool PAYLOAD into tablet-v2 events.
 
 A new device or tool is announced first, so a client that was listening gets
 its tablet_added or tool_added sequence before the event naming it.  Proximity
 goes to the current focus surface; axis, tip and button events follow the
-protocol's grouping with a frame after each libinput event."
+protocol's grouping with a frame after each libinput event.  A device whose
+effective settings disable input drops every tool event; a mapped device has its
+coordinates projected into the configured output or focused window before the
+surface-local motion reaches the client (D334)."
   (let* ((device-info (getf payload :device))
-         (sysname (getf device-info :sysname))
-         (tablet (ensure-tablet-device compositor seat device-info))
-         (tool (ensure-tablet-tool compositor seat
-                                   (getf payload :tool) sysname))
-         (time (getf payload :time))
-         (event (getf payload :event)))
-    (when tool
-      (case event
-        (:proximity
-         (if (eq (getf payload :proximity) :in)
-             (let ((surface (tablet-focus-surface compositor)))
-               (when (and surface tablet)
-                 (srv:send-tablet-tool-proximity-in seat tool surface tablet
-                                                    :time time)
-                 (send-tablet-tool-payload-axes seat tool payload)
-                 (srv:send-tablet-tool-frame seat tool :time time)))
-             (progn
-               (srv:send-tablet-tool-proximity-out seat tool :time time)
-               (srv:send-tablet-tool-frame seat tool :time time))))
-        (:axis
-         (send-tablet-tool-payload-axes seat tool payload)
-         (srv:send-tablet-tool-frame seat tool :time time))
-        (:tip
-         (ecase (getf payload :tip)
-           (:down (srv:send-tablet-tool-down seat tool :time time))
-           (:up (srv:send-tablet-tool-up seat tool :time time)))
-         (send-tablet-tool-payload-axes seat tool payload)
-         (srv:send-tablet-tool-frame seat tool :time time))
-        (:button
-         (srv:send-tablet-tool-button seat tool
-                                      (getf payload :button)
-                                      (getf payload :button-state)
-                                      :time time)
-         (srv:send-tablet-tool-frame seat tool :time time)))))
-  nil)
+         (settings (device-effective-settings compositor device-info)))
+    (unless (cf:device-disabled-p settings)
+      (let* ((sysname (getf device-info :sysname))
+             (tablet (ensure-tablet-device compositor seat device-info))
+             (tool (ensure-tablet-tool compositor seat
+                                       (getf payload :tool) sysname))
+             (time (getf payload :time))
+             (event (getf payload :event)))
+        (when tool
+          (case event
+            (:proximity
+             (if (eq (getf payload :proximity) :in)
+                 (let ((surface (tablet-focus-surface compositor)))
+                   (when (and surface tablet)
+                     (let ((mapped (tablet-mapped-payload compositor device-info
+                                                          surface payload)))
+                       (srv:send-tablet-tool-proximity-in seat tool surface tablet
+                                                          :time time)
+                       (send-tablet-tool-payload-axes seat tool mapped)
+                       (srv:send-tablet-tool-frame seat tool :time time))))
+                 (progn
+                   (srv:send-tablet-tool-proximity-out seat tool :time time)
+                   (srv:send-tablet-tool-frame seat tool :time time))))
+            (:axis
+             (let* ((surface (tablet-focus-surface compositor))
+                    (mapped (tablet-mapped-payload compositor device-info
+                                                   surface payload)))
+               (send-tablet-tool-payload-axes seat tool mapped)
+               (srv:send-tablet-tool-frame seat tool :time time)))
+            (:tip
+             (ecase (getf payload :tip)
+               (:down (srv:send-tablet-tool-down seat tool :time time))
+               (:up (srv:send-tablet-tool-up seat tool :time time)))
+             (let* ((surface (tablet-focus-surface compositor))
+                    (mapped (tablet-mapped-payload compositor device-info
+                                                   surface payload)))
+               (send-tablet-tool-payload-axes seat tool mapped))
+             (srv:send-tablet-tool-frame seat tool :time time))
+            (:button
+             (srv:send-tablet-tool-button seat tool
+                                          (getf payload :button)
+                                          (getf payload :button-state)
+                                          :time time)
+             (srv:send-tablet-tool-frame seat tool :time time)))))))
+    nil)
 
 (defun pad-focused-on-p (pad surface)
   "True when one of PAD's live resources is focused on SURFACE."
@@ -410,52 +439,55 @@ protocol's grouping with a frame after each libinput event."
 The pad is focused lazily on the current tablet focus surface when it is not
 focused there already, which gives real hardware a focus without a separate
 tablet-pad focus policy.  Mode changes are sent once per change, and a pad key
-(which tablet-v2 has no event for) is ignored."
+(which tablet-v2 has no event for) is ignored.  A device whose effective
+settings disable input drops every pad event, matching the tablet half (D334)."
   (let* ((device-info (getf payload :device))
-         (pad (ensure-tablet-pad compositor seat device-info))
-         (time (getf payload :time))
-         (surface (tablet-focus-surface compositor))
-         (event (getf payload :event)))
-    (when pad
-      (when (and surface (not (pad-focused-on-p pad surface)))
-        (let ((tablet (or (srv:tablet-pad-device-tablet pad)
-                          (first (srv:seat-tablets seat)))))
-          (srv:send-tablet-pad-enter seat pad surface tablet :time time)))
-      (let ((mode (getf payload :mode))
-            (group-index (getf payload :mode-group)))
-        (when (and mode (integerp group-index))
-          (let ((key (cons pad group-index))
-                (modes (compositor-tablet-pad-modes compositor)))
-            (unless (eql mode (gethash key modes))
-              (setf (gethash key modes) mode)
-              (srv:send-tablet-pad-mode-switch seat pad group-index mode
-                                                 :time time)))))
-      (case event
-        (:button
-         (srv:send-tablet-pad-button seat pad
-                                     (getf payload :button)
-                                     (getf payload :button-state)
-                                     :time time))
-        (:ring
-         (srv:send-tablet-pad-ring
-          seat pad (getf payload :ring-number)
-          (tablet-unit-axis (getf payload :ring-position))
-          :source (getf payload :ring-source) :time time))
-        (:strip
-         (srv:send-tablet-pad-strip
-          seat pad (getf payload :strip-number)
-          (tablet-unit-axis (getf payload :strip-position))
-          :source (getf payload :strip-source) :time time))
-        (:dial
-         (srv:send-tablet-pad-dial
-          seat pad (getf payload :dial-number)
-          (round (getf payload :dial-delta))
-          :time time))
-        (:key
-         ;; tablet-v2 v2 has no pad-key event; libinput's semantic keys are
-         ;; compositor shortcuts, not something this protocol can transmit.
-         nil))))
-  nil)
+         (settings (device-effective-settings compositor device-info)))
+    (unless (cf:device-disabled-p settings)
+      (let* ((pad (ensure-tablet-pad compositor seat device-info))
+             (time (getf payload :time))
+             (surface (tablet-focus-surface compositor))
+             (event (getf payload :event)))
+        (when pad
+          (when (and surface (not (pad-focused-on-p pad surface)))
+            (let ((tablet (or (srv:tablet-pad-device-tablet pad)
+                              (first (srv:seat-tablets seat)))))
+              (srv:send-tablet-pad-enter seat pad surface tablet :time time)))
+          (let ((mode (getf payload :mode))
+                (group-index (getf payload :mode-group)))
+            (when (and mode (integerp group-index))
+              (let ((key (cons pad group-index))
+                    (modes (compositor-tablet-pad-modes compositor)))
+                (unless (eql mode (gethash key modes))
+                  (setf (gethash key modes) mode)
+                  (srv:send-tablet-pad-mode-switch seat pad group-index mode
+                                                     :time time)))))
+          (case event
+            (:button
+             (srv:send-tablet-pad-button seat pad
+                                         (getf payload :button)
+                                         (getf payload :button-state)
+                                         :time time))
+            (:ring
+             (srv:send-tablet-pad-ring
+              seat pad (getf payload :ring-number)
+              (tablet-unit-axis (getf payload :ring-position))
+              :source (getf payload :ring-source) :time time))
+            (:strip
+             (srv:send-tablet-pad-strip
+              seat pad (getf payload :strip-number)
+              (tablet-unit-axis (getf payload :strip-position))
+              :source (getf payload :strip-source) :time time))
+            (:dial
+             (srv:send-tablet-pad-dial
+              seat pad (getf payload :dial-number)
+              (round (getf payload :dial-delta))
+              :time time))
+            (:key
+             ;; tablet-v2 v2 has no pad-key event; libinput's semantic keys are
+             ;; compositor shortcuts, not something this protocol can transmit.
+             nil))))))
+    nil)
 
 (defun handle-tablet-device-added (compositor seat device-info)
   "Announce a libinput device's tablet and pad halves, if it has them."

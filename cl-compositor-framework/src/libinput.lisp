@@ -146,6 +146,41 @@
 ;; configurable at all".
 (defconstant +accel-profile-flat+ 1)
 (defconstant +accel-profile-adaptive+ 2)
+(defconstant +accel-profile-custom+ 4)
+
+;; The rest of libinput's configuration enums.  They are plain numbers in the
+;; library's ABI and the setters take them directly; naming them here keeps the
+;; mapping from rattoon keywords to libinput values in one place instead of
+;; hidden in a call site (D334).
+(defconstant +drag-disabled+ 0)
+(defconstant +drag-enabled+ 1)
+(defconstant +drag-lock-off+ 0)
+(defconstant +drag-lock-timeout+ 1)
+(defconstant +drag-lock-sticky+ 2)
+(defconstant +tap-map-lrm+ 0)
+(defconstant +tap-map-lmr+ 1)
+(defconstant +click-method-none+ 0)
+(defconstant +click-method-button-areas+ 1)
+(defconstant +click-method-clickfinger+ 2)
+(defconstant +clickfinger-map-lrm+ 0)
+(defconstant +clickfinger-map-lmr+ 1)
+(defconstant +scroll-method-none+ 0)
+(defconstant +scroll-method-two-finger+ 1)
+(defconstant +scroll-method-edge+ 2)
+(defconstant +scroll-method-on-button-down+ 4)
+(defconstant +scroll-button-lock-off+ 0)
+(defconstant +scroll-button-lock-on+ 1)
+(defconstant +send-events-enabled+ 0)
+(defconstant +send-events-disabled+ 1)
+(defconstant +send-events-disabled-on-external-mouse+ 2)
+(defconstant +accel-type-fallback+ 0)
+(defconstant +accel-type-motion+ 1)
+(defconstant +accel-type-scroll+ 2)
+(defconstant +mouse-left-button+ #x110)
+(defconstant +mouse-right-button+ #x111)
+(defconstant +mouse-middle-button+ #x112)
+(defconstant +mouse-back-button+ #x113)
+(defconstant +mouse-forward-button+ #x114)
 
 ;;; ---------------------------------------------------------------------------
 ;;; The calls
@@ -238,6 +273,87 @@
 
 (cffi:defcfun ("libinput_device_config_accel_set_profile" %device-accel-set-profile) :int
   (device :pointer) (profile :int))
+
+(cffi:defcfun ("libinput_config_accel_create" %accel-create) :pointer
+  (profile :int))
+
+(cffi:defcfun ("libinput_config_accel_destroy" %accel-destroy) :void
+  (config :pointer))
+
+(cffi:defcfun ("libinput_config_accel_set_points" %accel-set-points) :int
+  (config :pointer) (accel-type :int) (step :double)
+  (npoints :size) (points :pointer))
+
+(cffi:defcfun ("libinput_device_config_accel_apply" %device-accel-apply) :int
+  (device :pointer) (config :pointer))
+
+(cffi:defcfun ("libinput_device_config_tap_set_drag_enabled"
+               %device-tap-set-drag-enabled) :int
+  (device :pointer) (state :int))
+
+(cffi:defcfun ("libinput_device_config_tap_set_drag_lock_enabled"
+               %device-tap-set-drag-lock-enabled) :int
+  (device :pointer) (state :int))
+
+(cffi:defcfun ("libinput_device_config_tap_set_button_map"
+               %device-tap-set-button-map) :int
+  (device :pointer) (map :int))
+
+(cffi:defcfun ("libinput_device_config_click_get_methods"
+               %device-click-get-methods) :uint
+  (device :pointer))
+
+(cffi:defcfun ("libinput_device_config_click_set_method"
+               %device-click-set-method) :int
+  (device :pointer) (method :int))
+
+(cffi:defcfun ("libinput_device_config_click_set_clickfinger_button_map"
+               %device-click-set-clickfinger-map) :int
+  (device :pointer) (map :int))
+
+(cffi:defcfun ("libinput_device_config_scroll_get_methods"
+               %device-scroll-get-methods) :uint
+  (device :pointer))
+
+(cffi:defcfun ("libinput_device_config_scroll_set_method"
+               %device-scroll-set-method) :int
+  (device :pointer) (method :int))
+
+(cffi:defcfun ("libinput_device_config_scroll_set_button"
+               %device-scroll-set-button) :int
+  (device :pointer) (button :uint32))
+
+(cffi:defcfun ("libinput_device_config_scroll_set_button_lock"
+               %device-scroll-set-button-lock) :int
+  (device :pointer) (state :int))
+
+(cffi:defcfun ("libinput_device_config_left_handed_is_available"
+               %device-left-handed-is-available) :int
+  (device :pointer))
+
+(cffi:defcfun ("libinput_device_config_left_handed_set"
+               %device-left-handed-set) :int
+  (device :pointer) (left-handed :int))
+
+(cffi:defcfun ("libinput_device_config_dwt_is_available"
+               %device-dwt-is-available) :int
+  (device :pointer))
+
+(cffi:defcfun ("libinput_device_config_dwt_set_enabled"
+               %device-dwt-set-enabled) :int
+  (device :pointer) (enabled :int))
+
+(cffi:defcfun ("libinput_device_config_send_events_set_mode"
+               %device-send-events-set-mode) :int
+  (device :pointer) (mode :uint32))
+
+(cffi:defcfun ("libinput_device_config_calibration_has_matrix"
+               %device-calibration-has-matrix) :int
+  (device :pointer))
+
+(cffi:defcfun ("libinput_device_config_calibration_set_matrix"
+               %device-calibration-set-matrix) :int
+  (device :pointer) (matrix :pointer))
 
 ;; A device pointer from an event is only valid until the event is destroyed, so a device
 ;; whose settings may be written again later is kept by taking a reference of our own.
@@ -1089,57 +1205,393 @@ without a compositor -- a test's, or a gate's -- has no session to ask."
 (defun natural-scroll-p (settings gesture-p)
   "Whether a device should scroll naturally: SETTINGS' answer, else the device's own.
 
-SETTINGS is DRIVER-POINTER-SETTINGS and GESTURE-P says whether the device is a touchpad.
-A configured :NATURAL-SCROLL wins for every device that can do it, a wheel included,
-because a person who asks for it has asked for every pointer they use.  An absent key
-keeps the per-device default: on for a touchpad, where the content moves with the finger,
-and off for a wheel, where the same inversion would scroll against every other
-compositor on the machine."
+SETTINGS is the device's effective settings plist and GESTURE-P says whether the device
+is a touchpad.  A configured :NATURAL-SCROLL wins for every device that can do it, a
+wheel included, because a person who asks for it has asked for every pointer they use.
+An absent key keeps the per-device default: on for a touchpad, where the content moves
+with the finger, and off for a wheel, where the same inversion would scroll against every
+other compositor on the machine."
   (if (member :natural-scroll settings)
       (not (null (getf settings :natural-scroll)))
       gesture-p))
 
+(defun merge-setting-plists (&rest plists)
+  "Merge PLISTS left to right into one plist and return it.
+
+A later plist replaces only the keys it carries, which is how a device override layers
+over a type section and a type section over the session's shared pointer keys.  Keys
+whose value is NIL stay present: :natural-scroll nil means the opposite direction rather
+than silence (D334)."
+  (let ((result '()))
+    (dolist (plist plists result)
+      (loop for (key value) on plist by #'cddr
+            do (setf (getf result key) value)))))
+
+(defun device-type-keywords (device-info)
+  "The settings sections DEVICE-INFO belongs to, as keywords.
+
+A gesture-capable pointer is a touchpad; a pointer without gestures is a mouse; a
+device with tablet-tool capabilities is a tablet and one with touch capabilities is a
+touchscreen.  A device with more than one capability takes every matching section in
+order touchpad, mouse, tablet, touch."
+  (let ((caps (getf device-info :caps))
+        (types '()))
+    (when (member :pointer caps)
+      (push (if (member :gesture caps) :touchpad :mouse) types))
+    (when (and (member :gesture caps) (not (member :pointer caps)))
+      (push :touchpad types))
+    (when (member :tablet-tool caps) (push :tablet types))
+    (when (member :touch caps) (push :touch types))
+    (nreverse types)))
+
+(defun device-rule-for (device-info settings)
+  "The per-device override in SETTINGS matching DEVICE-INFO's exact device name, or NIL.
+
+Umbriel matches DEVICE-INFO's name exactly, case included, because two devices on one
+machine may differ only by an upper-case suffix; no rule matches an empty name."
+  (let ((name (getf device-info :name)))
+    (when (and (stringp name) (plusp (length name)))
+      (find name (getf settings :devices)
+            :key (lambda (rule) (getf rule :name))
+            :test #'equal))))
+
+(defun canonical-device-settings (settings)
+  "SETTINGS with the :SENSITIVITY alias folded into :ACCEL-SPEED, and return it.
+
+The setter stores the accelerator vocabulary under :ACCEL-SPEED; libinput's own name is
+sensitivity.  Accepting either here keeps a hand-written plist or an old test working
+without two keys that can disagree at apply time."
+  (let ((copy (copy-list settings)))
+    (when (member :sensitivity copy)
+      (setf (getf copy :accel-speed) (getf copy :sensitivity))
+      (remf copy :sensitivity))
+    copy))
+
+(defun effective-device-settings (device-info settings)
+  "The effective pointer settings for DEVICE-INFO under SETTINGS, as a plist.
+
+SETTINGS is COMPOSITOR-POINTER-SETTINGS: the session's shared legacy pointer keys
+(:ACCEL-SPEED, :ACCEL-PROFILE, :NATURAL-SCROLL), one section per device type
+(:TOUCHPAD, :MOUSE, :TABLET, :TOUCH) and the flat :DEVICES override list.  Shared keys
+apply only to pointer devices, then the matching type sections override them, then the
+device override for this exact name overrides those; an absent key leaves whatever the
+next layer says.  Always returns a fresh plist; NIL SETTINGS is the empty answer."
+  (let* ((types (device-type-keywords device-info))
+         (pointer-p (or (member :touchpad types) (member :mouse types)))
+         (shared (when pointer-p
+                   (loop for key in '(:accel-speed :accel-profile :natural-scroll
+                                      :sensitivity)
+                         when (member key settings)
+                           append (list key (getf settings key)))))
+         (sections (loop for type in types
+                         for section = (getf settings type)
+                         when section collect (copy-list section)))
+         (override (device-rule-for device-info settings)))
+    (canonical-device-settings
+     (apply #'merge-setting-plists (append (list shared) sections (list override))))))
+
+(defun scroll-factor-factors (factor)
+  "The horizontal and vertical multipliers of a SCROLL-FACTOR setting, two values.
+
+FACTOR is a number, a plist with :HORIZONTAL and/or :VERTICAL, or NIL.  A missing axis
+or a missing setting is 1.0, so a device rule that names only one axis does not change
+the other one."
+  (cond
+    ((realp factor) (values (coerce factor 'double-float)
+                            (coerce factor 'double-float)))
+    ((and (listp factor) factor)
+     (values (coerce (or (getf factor :horizontal) 1) 'double-float)
+             (coerce (or (getf factor :vertical) 1) 'double-float)))
+    (t (values 1d0 1d0))))
+
+(defun scroll-factor-for-axis (settings axis)
+  "The scroll multiplier SETTINGS asks for on AXIS, a double-float.
+
+AXIS is :VERTICAL or :HORIZONTAL; anything else is unscaled.  This is the device's own
+application-scroll factor, applied where libinput delivers the axis value rather than in
+the compositor, so a per-device override follows the mouse or touchpad it names (D334)."
+  (multiple-value-bind (horizontal vertical)
+      (scroll-factor-factors (getf settings :scroll-factor))
+    (case axis
+      (:horizontal horizontal)
+      (:vertical vertical)
+      (t 1d0))))
+
+(defun parse-custom-accel-numbers (text)
+  "The numbers in TEXT, a whitespace-separated \"custom ...\" curve, or NIL on error."
+  (handler-case
+      (let ((parts (uiop:split-string (string-trim '(#\Space #\Tab #\Newline) text)
+                                     :separator " ")))
+        (when (and parts (string-equal (first parts) "custom"))
+          (let ((numbers (loop for part in (rest parts)
+                               unless (zerop (length part))
+                                 collect (let ((*read-eval* nil)
+                                               (*read-default-float-format* 'double-float))
+                                           (multiple-value-bind (value position)
+                                               (read-from-string part)
+                                             (when (or (not (realp value))
+                                                       (/= position (length part)))
+                                               (return-from parse-custom-accel-numbers nil))
+                                             (coerce value 'double-float))))))
+            (when (>= (length numbers) 3) numbers))))
+    (error () nil)))
+
+(defun custom-accel-profile-p (profile)
+  "Whether PROFILE names a custom acceleration curve."
+  (or (and (consp profile) (eq (first profile) :custom))
+      (and (stringp profile) (plusp (length profile))
+           (string-equal (subseq profile 0 (min 6 (length profile))) "custom"))))
+
+(defun custom-accel-points (profile)
+  "Return PROFILE's custom step and point list as two values, or NIL when invalid.
+
+Valid input is (:CUSTOM STEP P0 P1 ...) with at least two points and a positive step,
+or the string syntax \"custom STEP P0 ...\".  The step is libinput's distance between
+uniformly spaced points and the returned points are doubles in the same order."
+  (let* ((values (cond
+                   ((consp profile)
+                    (when (eq (first profile) :custom)
+                      (loop for value in (rest profile)
+                            when (realp value) collect (coerce value 'double-float)
+                            else do (return-from custom-accel-points nil))))
+                   ((stringp profile) (parse-custom-accel-numbers profile))
+                   (t nil)))
+         (step (first values))
+         (points (rest values)))
+    (when (and (realp step) (plusp step) (>= (length points) 2)
+               (every #'realp points))
+      (values (coerce step 'double-float)
+              (mapcar (lambda (point) (coerce point 'double-float)) points)))))
+
 (defun accel-profile-mask (profile)
-  "The libinput bit for PROFILE, a keyword: :FLAT, :ADAPTIVE, or NIL for neither."
-  (case profile
-    (:flat +accel-profile-flat+)
-    (:adaptive +accel-profile-adaptive+)
+  "The libinput bit for PROFILE, a keyword or custom curve, or NIL for neither.
+
+:FLAT and :ADAPTIVE are the two fixed profiles.  A custom curve is either
+(:custom STEP P0 P1 ...) or the string \"custom STEP P0 P1 ...\"; both name
+LIBINPUT_CONFIG_ACCEL_PROFILE_CUSTOM and are applied through libinput's accel config
+object because that profile needs the points as well as the bit."
+  (cond
+    ((eq profile :flat) +accel-profile-flat+)
+    ((eq profile :adaptive) +accel-profile-adaptive+)
+    ((custom-accel-profile-p profile) +accel-profile-custom+)
     (t nil)))
+
+(defun scroll-button-code (value)
+  "The evdev button code for scroll-button VALUE, or NIL when VALUE is empty.
+
+Accepts the rattoon keywords :MOUSE-LEFT, :MOUSE-RIGHT, :MOUSE-MIDDLE, :MOUSE-BACK and
+:MOUSE-FORWARD, their short forms (:LEFT ...) and Umbriel's strings (\"MouseLeft\" ...),
+so a configuration copied from either spelling reaches the same libinput button."
+  (cond
+    ((null value) nil)
+    ((integerp value) value)
+    (t
+     (let ((name (string-downcase
+                  (remove-if (lambda (character)
+                               (member character '(#\- #\_)))
+                             (cond ((stringp value) value)
+                                   ((symbolp value) (symbol-name value))
+                                   (t ""))))))
+       (cond ((member name '("mouseleft" "left") :test #'string=) +mouse-left-button+)
+             ((member name '("mouseright" "right") :test #'string=) +mouse-right-button+)
+             ((member name '("mousemiddle" "middle") :test #'string=) +mouse-middle-button+)
+             ((member name '("mouseback" "back" "side") :test #'string=) +mouse-back-button+)
+             ((member name '("mouseforward" "forward" "extra") :test #'string=)
+              +mouse-forward-button+)
+             (t nil))))))
 
 (defun device-pointer-caps (device)
   "What DEVICE can be configured with, as a plist.
 
-The keys are :GESTURE-P, :NATURAL-SCROLL-P, :ACCEL-AVAILABLE-P and :ACCEL-PROFILES, which
-is the bit mask of the profiles the device offers.  Reading them here rather than at each
-setter keeps APPLY-DEVICE-POINTER-SETTINGS a decision about values and not about
-capabilities.  DEVICE is only valid while the event that carried it is alive."
+The keys are the questions APPLY-DEVICE-POINTER-SETTINGS asks before it writes a
+setting: which capabilities libinput reports, what the device can take, and the bit
+masks of scroll methods, click methods and acceleration profiles it offers.  Reading
+them here rather than at each setter keeps APPLY-DEVICE-POINTER-SETTINGS a decision
+about values and not about capabilities.  DEVICE is only valid while the event that
+carried it is alive."
   (list :gesture-p (plusp (%device-has-capability device +cap-gesture+))
         :natural-scroll-p (plusp (%device-has-natural-scroll device))
         :accel-available-p (plusp (%device-accel-is-available device))
-        :accel-profiles (%device-accel-get-profiles device)))
+        :accel-profiles (%device-accel-get-profiles device)
+        :tap-fingers (max 0 (%device-tap-get-finger-count device))
+        :left-handed-p (plusp (%device-left-handed-is-available device))
+        :scroll-methods (%device-scroll-get-methods device)
+        :click-methods (%device-click-get-methods device)
+        :dwt-p (plusp (%device-dwt-is-available device))
+        :calibration-p (plusp (%device-calibration-has-matrix device))))
+
+(defun drag-lock-value (value)
+  "The libinput drag-lock state for VALUE (:off, :timeout or :sticky)."
+  (case value
+    (:off +drag-lock-off+)
+    (:timeout +drag-lock-timeout+)
+    (:sticky +drag-lock-sticky+)
+    (t +drag-lock-off+)))
+
+(defun scroll-method-value (value)
+  "The libinput scroll-method bit for VALUE (:two-finger, :edge or :none)."
+  (case value
+    (:two-finger +scroll-method-two-finger+)
+    (:edge +scroll-method-edge+)
+    (:none +scroll-method-none+)
+    (t nil)))
+
+(defun click-method-value (value)
+  "The libinput click-method bit for VALUE (:button-areas, :clickfinger or :none)."
+  (case value
+    (:button-areas +click-method-button-areas+)
+    (:clickfinger +click-method-clickfinger+)
+    (:none +click-method-none+)
+    (t nil)))
+
+(defun apply-custom-accel-profile (device profile)
+  "Apply PROFILE's custom acceleration curve to DEVICE; return true when applied.
+
+libinput's custom profile is a configuration object rather than a single setter: the
+points are a double array owned by the caller and the object is applied once and then
+destroyed.  The fallback movement type carries the same curve for any movement libinput
+does not classify more specifically, which is what a single user curve means (D334)."
+  (multiple-value-bind (step points) (custom-accel-points profile)
+    (when (and step points)
+      (let ((config (%accel-create +accel-profile-custom+)))
+        (when (and config (not (cffi:null-pointer-p config)))
+          (let ((array (cffi:foreign-alloc :double :count (length points))))
+            (unwind-protect
+                 (progn
+                   (loop for point in points
+                         for index from 0
+                         do (setf (cffi:mem-aref array :double index) point))
+                   (let ((status (%accel-set-points config +accel-type-fallback+
+                                                    step (length points) array)))
+                     (when (zerop status)
+                       (zerop (%device-accel-apply device config)))))
+              (cffi:foreign-free array)
+              (%accel-destroy config))))))))
+
+(defun apply-calibration-matrix (device matrix)
+  "Write the six-element calibration MATRIX to DEVICE; return true when written.
+
+The C setter takes a pointer to six floats that must live for the call, so the array is
+allocated here and freed on every exit.  The matrix is validated by the setter before
+it reaches this function."
+  (when (and (listp matrix) (= 6 (length matrix)) (every #'realp matrix))
+    (let ((array (cffi:foreign-alloc :float :count 6)))
+      (unwind-protect
+           (progn
+             (loop for value in matrix
+                   for index from 0
+                   do (setf (cffi:mem-aref array :float index)
+                            (coerce value 'single-float)))
+             (zerop (%device-calibration-set-matrix device array)))
+        (cffi:foreign-free array)))))
+
+(defun device-disabled-p (settings)
+  "Whether SETTINGS explicitly asks for a device to be off with :ENABLED NIL."
+  (and (member :enabled settings) (null (getf settings :enabled))))
 
 (defun apply-device-pointer-settings (device caps settings)
   "Write SETTINGS to DEVICE, as far as CAPS says the device can take them.
 
-A setting the device does not have is skipped rather than reported: a keyboard has no
-acceleration, and a touchpad libinput cannot configure is still a working touchpad.  A
-profile is written only when the device lists its bit, because asking for a profile a
-device does not offer is a request libinput refuses.  SETTINGS with no keys writes the
-natural-scrolling default and nothing else.  Returns true when a setting was written."
+SETTINGS is the effective plist for this device: the shared pointer keys, its type
+section and any per-device override already merged by EFFECTIVE-DEVICE-SETTINGS.  A
+setting the device does not have is skipped rather than reported -- a keyboard has no
+acceleration, a mouse has no tap toggle -- and a profile is written only when the
+device lists the bit, because asking for a profile a device does not offer is a request
+libinput refuses.  SETTINGS with no keys writes the natural-scrolling default and
+nothing else.  Returns true when a setting was written."
   (let ((written nil))
+    ;; Send-events mode is both the enabled switch and libinput's own "ignore while an
+    ;; external mouse is attached" bit, so the two keys combine into one mode.
+    (when (or (member :enabled settings)
+              (member :disable-on-external-mouse settings))
+      (let* ((enabled (if (member :enabled settings)
+                          (and (getf settings :enabled) t)
+                          t))
+             (on-external (and (member :disable-on-external-mouse settings)
+                               (getf settings :disable-on-external-mouse)))
+             (mode (cond ((not enabled) +send-events-disabled+)
+                         (on-external +send-events-disabled-on-external-mouse+)
+                         (t +send-events-enabled+))))
+        (%device-send-events-set-mode device mode)
+        (setf written t)))
     (when (getf caps :natural-scroll-p)
       (%device-set-natural-scroll
        device (if (natural-scroll-p settings (getf caps :gesture-p)) 1 0))
       (setf written t))
+    (let ((tap-fingers (getf caps :tap-fingers)))
+      (when (and (plusp tap-fingers) (member :tap settings))
+        (%device-tap-set-enabled
+         device (if (getf settings :tap) +tap-enabled+ +tap-disabled+))
+        (setf written t))
+      (when (and (plusp tap-fingers) (member :tap-and-drag settings))
+        (%device-tap-set-drag-enabled
+         device (if (getf settings :tap-and-drag) +drag-enabled+ +drag-disabled+))
+        (setf written t))
+      (when (and (plusp tap-fingers) (member :drag-lock settings))
+        (%device-tap-set-drag-lock-enabled device
+                                          (drag-lock-value (getf settings :drag-lock)))
+        (setf written t))
+      (when (and (plusp tap-fingers) (member :tap-button-map settings))
+        (%device-tap-set-button-map
+         device (case (getf settings :tap-button-map)
+                  (:left-middle-right +tap-map-lmr+)
+                  (t +tap-map-lrm+)))
+        (setf written t)))
+    (when (and (member :left-handed settings) (getf caps :left-handed-p))
+      (%device-left-handed-set device (if (getf settings :left-handed) 1 0))
+      (setf written t))
     (when (getf caps :accel-available-p)
       (let ((speed (getf settings :accel-speed))
-            (profile (accel-profile-mask (getf settings :accel-profile))))
-        (when speed
+            (profile (getf settings :accel-profile)))
+        (when (numberp speed)
           (%device-accel-set-speed device (coerce speed 'double-float))
           (setf written t))
-        (when (and profile (plusp (logand profile (getf caps :accel-profiles))))
-          (%device-accel-set-profile device profile)
+        (when profile
+          (let ((mask (accel-profile-mask profile)))
+            (cond
+              ((and mask (plusp (logand mask (getf caps :accel-profiles))))
+               (if (eq mask +accel-profile-custom+)
+                   (when (apply-custom-accel-profile device profile)
+                     (setf written t))
+                   (progn
+                     (%device-accel-set-profile device mask)
+                     (setf written t)))))))))
+    (let ((methods (or (getf caps :scroll-methods) 0)))
+      (let ((method (and (member :scroll-method settings)
+                         (scroll-method-value (getf settings :scroll-method)))))
+        (when (and method (plusp (logand method methods)))
+          (%device-scroll-set-method device method)
+          (setf written t)))
+      ;; A mouse names a scroll button rather than a scroll method; libinput only
+      ;; scrolls by a held button when the method is ON_BUTTON_DOWN.  Naming a button
+      ;; therefore selects that method unless the file named one itself (D334).
+      (when (and (member :scroll-button settings)
+                 (null (member :scroll-method settings))
+                 (plusp (logand +scroll-method-on-button-down+ methods)))
+        (%device-scroll-set-method device +scroll-method-on-button-down+)
+        (setf written t))
+      (when (member :scroll-button settings)
+        (let ((code (scroll-button-code (getf settings :scroll-button))))
+          (%device-scroll-set-button device (or code 0))
+          (setf written t)))
+      (when (and (member :scroll-button-lock settings)
+                 (plusp (logand +scroll-method-on-button-down+ methods)))
+        (%device-scroll-set-button-lock
+         device (if (getf settings :scroll-button-lock)
+                    +scroll-button-lock-on+ +scroll-button-lock-off+))
+        (setf written t)))
+    (when (and (member :click-method settings) (getf caps :click-methods))
+      (let ((method (click-method-value (getf settings :click-method))))
+        (when (and method (plusp (logand method (getf caps :click-methods))))
+          (%device-click-set-method device method)
           (setf written t))))
+    (when (and (member :disable-while-typing settings) (getf caps :dwt-p))
+      (%device-dwt-set-enabled
+       device (if (getf settings :disable-while-typing) 1 0))
+      (setf written t))
+    (when (and (member :calibration-matrix settings) (getf caps :calibration-p))
+      (when (apply-calibration-matrix device (getf settings :calibration-matrix))
+        (setf written t)))
     written))
 
 (defun note-device-pointer (driver sysname device)
@@ -1181,14 +1633,19 @@ the context as the only owner."
   "Write DRIVER's compositor's pointer settings to every device it holds, and return how many.
 
 This is the reload path: a device is configured when it arrives, and this is what reaches
-the devices already open when a configuration names a different speed, profile or
-scrolling direction."
+the devices already open when a configuration names a different speed, profile, scroll
+factor or per-device override.  Each device's effective settings are resolved from the
+plist the compositor holds, so the override that names it reaches the device in the
+person's hand rather than only the next one plugged in (D334)."
   (let ((settings (driver-pointer-settings driver))
         (applied 0))
     (maphash (lambda (sysname device)
-               (declare (ignore sysname))
-               (apply-device-pointer-settings device (device-pointer-caps device) settings)
-               (incf applied))
+               (let ((info (or (gethash sysname (input-driver-devices driver))
+                               (list :sysname sysname :name "" :caps '()))))
+                 (apply-device-pointer-settings
+                  device (device-pointer-caps device)
+                  (effective-device-settings info settings))
+                 (incf applied)))
              (input-driver-device-pointers driver))
     applied))
 
@@ -1222,22 +1679,25 @@ own answer again."
   (refresh-pointer-settings compositor)
   compositor)
 
-(defun configure-device (driver device)
+(defun configure-device (driver device &optional info)
   "Apply the framework's defaults and the session's pointer settings to DEVICE.
 
-Taps are enabled whenever the device supports them, which is libinput's own default
-for touchpads.  Natural scrolling is the opposite call: libinput defaults it off, and
-this turns it on only for devices that have gestures -- a touchpad, where the finger
-is on the surface and the content moving with the finger is what people expect.
+INFO is the device description from the DEVICE_ADDED event, or NIL to read DEVICE's
+description now.  Taps are enabled whenever the device supports them, which is
+libinput's own default for touchpads; a configuration's :TAP NIL then turns them off
+through APPLY-DEVICE-POINTER-SETTINGS.  Natural scrolling is the opposite call:
+libinput defaults it off, and this turns it on only for devices that have gestures -- a
+touchpad, where the finger is on the surface and the content moving with the finger is
+what people expect.
 
 A mouse wheel keeps libinput's default, because natural scrolling inverts a wheel's
 direction too: with this enabled on a mouse, rolling the wheel away from you scrolls
 the wrong way against every other compositor on the machine.  The default is therefore
 a per-device question, answered by what the device can do, rather than one opinion
 flipped for everybody.  A configuration may overrule both, which is what
-APPLY-DEVICE-POINTER-SETTINGS adds here: a session that names a speed, a profile or a
-scrolling direction gets it on the next device plugged in as well as on the ones
-plugged in before the configuration was read.
+APPLY-DEVICE-POINTER-SETTINGS adds here: a session that names a speed, a profile, a
+scroll method or a per-device override gets it on the next device plugged in as well as
+on the ones plugged in before the configuration was read.
 
 libinput documents the finger count as the only honest way to know whether a device
 supports tapping at all, and calling the setter on a device that does not is a call
@@ -1245,10 +1705,11 @@ with no effect rather than an error.  DEVICE is only valid while the DEVICE_ADDE
 event that carried it is alive, which is why this runs from the event loop and not
 later."
   (incf (input-driver-config-applied-count driver))
-  (when (plusp (%device-tap-get-finger-count device))
-    (%device-tap-set-enabled device +tap-enabled+))
-  (apply-device-pointer-settings device (device-pointer-caps device)
-                                 (driver-pointer-settings driver)))
+  (let* ((info (or info (device-info device)))
+         (settings (effective-device-settings info (driver-pointer-settings driver))))
+    (when (plusp (%device-tap-get-finger-count device))
+      (%device-tap-set-enabled device +tap-enabled+))
+    (apply-device-pointer-settings device (device-pointer-caps device) settings)))
 
 (defun note-device (driver plist)
   "Record a device's identity and return it."
@@ -1391,9 +1852,18 @@ kind only counts as ignored."
                                      :state (raw-event-button-state raw))))
       ((:scroll-wheel :scroll-finger :scroll-continuous)
        (incf (input-driver-axis-count driver))
-       (deliver driver :axis (list :axis (raw-event-axis raw)
-                                   :value (raw-event-value raw)
-                                   :source kind)))
+       (let* ((info (raw-event-device raw))
+              (settings (and info
+                             (effective-device-settings
+                              info (driver-pointer-settings driver))))
+              (factor (if settings
+                          (scroll-factor-for-axis settings (raw-event-axis raw))
+                          1d0))
+              (payload (list :axis (raw-event-axis raw)
+                             :value (* (raw-event-value raw) factor)
+                             :source kind)))
+         (when info (setf (getf payload :device) info))
+         (deliver driver :axis payload)))
       ((:gesture-swipe-begin :gesture-pinch-begin :gesture-hold-begin)
        (incf (input-driver-gesture-count driver))
        (deliver driver :gesture
@@ -1408,6 +1878,7 @@ kind only counts as ignored."
                   (append (list :gesture gesture
                                 :phase :update
                                 :time (raw-event-time raw)
+                                :fingers (raw-event-fingers raw)
                                 :dx (raw-event-dx raw)
                                 :dy (raw-event-dy raw))
                           (when (eq gesture :pinch)
@@ -1419,29 +1890,39 @@ kind only counts as ignored."
                 (list :gesture (gesture-of-event-kind kind)
                       :phase :end
                       :time (raw-event-time raw)
+                      :fingers (raw-event-fingers raw)
                       :cancelled (raw-event-cancelled raw))))
       (:touch-down
        (incf (input-driver-touch-count driver))
        (deliver driver :touch-down
-                (list :time (raw-event-time raw)
-                      :id (raw-event-touch-id raw)
-                      :x (raw-event-absolute-x raw)
-                      :y (raw-event-absolute-y raw))))
+                (append (list :time (raw-event-time raw)
+                              :id (raw-event-touch-id raw)
+                              :x (raw-event-absolute-x raw)
+                              :y (raw-event-absolute-y raw))
+                        (let ((device (raw-event-device raw)))
+                          (when device (list :device device))))))
       (:touch-motion
        (incf (input-driver-touch-count driver))
        (deliver driver :touch-motion
-                (list :time (raw-event-time raw)
-                      :id (raw-event-touch-id raw)
-                      :x (raw-event-absolute-x raw)
-                      :y (raw-event-absolute-y raw))))
+                (append (list :time (raw-event-time raw)
+                              :id (raw-event-touch-id raw)
+                              :x (raw-event-absolute-x raw)
+                              :y (raw-event-absolute-y raw))
+                        (let ((device (raw-event-device raw)))
+                          (when device (list :device device))))))
       ((:touch-up :touch-cancel)
        (incf (input-driver-touch-count driver))
        (deliver driver kind
-                (list :time (raw-event-time raw)
-                      :id (raw-event-touch-id raw))))
+                (append (list :time (raw-event-time raw)
+                              :id (raw-event-touch-id raw))
+                        (let ((device (raw-event-device raw)))
+                          (when device (list :device device))))))
       (:touch-frame
        (incf (input-driver-touch-count driver))
-       (deliver driver :touch-frame (list :time (raw-event-time raw))))
+       (deliver driver :touch-frame
+                (append (list :time (raw-event-time raw))
+                        (let ((device (raw-event-device raw)))
+                          (when device (list :device device))))))
       ((:tablet-tool-axis :tablet-tool-proximity :tablet-tool-tip
         :tablet-tool-button)
        (incf (input-driver-tablet-tool-count driver))
@@ -1531,6 +2012,23 @@ protocol's 0..65535.  Sets RAW-EVENT-CHANGED and returns RAW."
     (setf (raw-event-changed raw) (nreverse changed))
     raw))
 
+(defun read-event-device-info (driver event)
+  "The device description for EVENT's device, or NIL when the event has none.
+
+The device pointer on an event is only valid until the event dies, so the cached
+description from DEVICE_ADDED is preferred; a cached entry is what lets a pointer axis
+or touch event remember which device produced it without querying libinput for every
+event.  Falls back to reading the device when no DEVICE_ADDED was seen (a synthetic
+event pointer in a test, or a device that was already present at context start)."
+  (let ((device (%event-get-device event)))
+    (when (and device (not (cffi:null-pointer-p device)))
+      (let ((sysname (%device-get-sysname device)))
+        (if (or (null sysname) (cffi:null-pointer-p sysname))
+            (device-info device)
+            (let ((name (cffi:foreign-string-to-lisp sysname)))
+              (or (gethash name (input-driver-devices driver))
+                  (device-info device))))))))
+
 (defun read-event (driver event type)
   "Translate the libinput event pointer EVENT of TYPE into a RAW-EVENT, or NIL.
 
@@ -1539,6 +2037,10 @@ not later: libinput owns the event until it is destroyed."
   (let ((kind (event-kind type)))
     (when kind
       (let ((raw (make-raw-event :type type :kind kind)))
+        ;; A scroll or touch event needs its device for an effective scroll factor or
+        ;; map-to-output policy; the description is read once here while the event's
+        ;; device pointer is alive (D334).
+        (setf (raw-event-device raw) (read-event-device-info driver event))
         (case kind
           (:keyboard-key
            (setf (raw-event-key raw) (%keyboard-get-key event)
@@ -1696,7 +2198,7 @@ configured afresh.  An undecoded type is counted as ignored."
        (let* ((device (%event-get-device event))
               (info (device-info device)))
          (note-device-pointer driver (getf info :sysname) device)
-         (configure-device driver device)
+         (configure-device driver device info)
          (apply-raw-event driver (make-raw-event
                                   :type type :kind :device-added
                                   :device info))))

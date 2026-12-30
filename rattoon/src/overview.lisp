@@ -1174,5 +1174,9 @@ so the shape stays the arrow."
         (progn (overview-motion compositor view
                                 (cf:compositor-cursor-x compositor)
                                 (cf:compositor-cursor-y compositor))
+               ;; Hot corners may still fire while the overview is open; an exclusive
+               ;; keyboard layer does not suppress them in that state (D335).
+               (when (fboundp 'update-hot-corners)
+                 (funcall 'update-hot-corners compositor))
                t)
         (call-next-method))))

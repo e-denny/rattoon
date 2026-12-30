@@ -404,6 +404,17 @@ WORKSPACE-COUNT must be positive.  Returns the output."
    (focus-follows-mouse :initform nil :accessor compositor-focus-follows-mouse)
    (focus-follow-delay :initform nil :accessor compositor-focus-follow-delay)
    (focus-follow-timer :initform nil :accessor compositor-focus-follow-timer)
+   ;; A claimed touchpad swipe in flight: (:fingers N :dx DX :dy DY) while a
+   ;; three- or four-finger swipe with a configured action is being accumulated, or
+   ;; NIL when the next gesture belongs to the client (GESTURES.lisp, D335).
+   (gesture-swipe :initform nil :accessor compositor-gesture-swipe)
+   ;; Hot corners: the normalised corner plist from SET-HOT-CORNERS, the pending
+   ;; dwell timer, the corner it is for and the corner that already fired during the
+   ;; current dwell, so staying in one corner runs its action once (D335).
+   (hot-corners :initform nil :accessor compositor-hot-corners)
+   (hot-corner-timer :initform nil :accessor compositor-hot-corner-timer)
+   (hot-corner-pending :initform nil :accessor compositor-hot-corner-pending)
+   (hot-corner-fired :initform nil :accessor compositor-hot-corner-fired)
    ;; When the last scroll command ran and how long one gesture lasts.  A scroll binding
    ;; is fired once per gesture rather than once per axis event, because a touchpad sends
    ;; a stream of them for one flick (POINTER.lisp).

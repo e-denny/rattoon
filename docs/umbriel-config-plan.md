@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-29; D333).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-29; D335).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -139,9 +139,24 @@ session can leave the cursor plane hidden so the scene paints the pointer. Phase
 `set-keyboard` accepts `:numlock-toggle` (default NIL, seeding the shared initial lock
 state once for the first keyboard) and `:track-layout` (`:global`, the default, or
 `:window`, remembering each window's layout across focus changes while panels and popups
-keep the current one and a reload clears the remembered layouts). The remaining
-Phase 0 decisions (`Mod` alias and the scope of later phases) are still open; each slice
-needs explicit selection and design confirmation before implementation.
+keep the current one and a reload clears the remembered layouts). Phase 5.2 (device
+settings) landed in D334
+(`docs/adr/0334-pointer-device-settings-mapping-and-per-device-overrides.md`):
+`set-pointer` owns nested `:touchpad`, `:mouse`, `:tablet` and `:touch` sections plus a
+flat `:devices` override list keyed by libinput's exact device name; the libinput backend
+applies the expanded property set (tap/drag/scroll/click/left-handed/send-events/
+disable-while-typing/calibration/custom acceleration), scales each device's
+`:scroll-factor`, and maps touch and tablet coordinates into a named output or the
+focused window. Phase 5.3 (gestures and hot corners) landed in D335
+(`docs/adr/0335-touchpad-swipe-actions-and-output-hot-corners.md`): a touchpad's
+`:gestures` table maps three- and four-finger swipe directions to `:workspaces`,
+`:overview` or `:none` (all `:none` remains the default and forwards to clients;
+`:overview-spread` is refused by name until rattoon has a spread overview), and
+`set-hot-corners` configures the four output corners with `:enabled`, `:delay-ms` and an
+`:action` function or form, suppressed by fullscreen focused windows, exclusive-keyboard
+layers (unless the overview is open), grabs and lock. The remaining Phase 0 decisions
+(`Mod` alias and the scope of later phases) are still open; each slice needs explicit
+selection and design confirmation before implementation.
 
 Sources read:
 
@@ -293,12 +308,12 @@ rattoon does not have yet.
 | `input.keyboard.layout/variant/options/model/repeat_rate/repeat_delay` | `set-keyboard` | yes (`:repeat-rate`, `:repeat-delay`) |
 | `input.keyboard.numlock_toggle` | `set-keyboard :numlock-toggle` | yes (D333; default NIL unlike Umbriel's true, lock keys survive reloads/hotplug) |
 | `input.keyboard.track_layout` (`global`/`window`) | `set-keyboard :track-layout` | yes (D333; `:global`/`:window`, reload clears remembered layouts; no layout-next/set commands yet) |
-| `input.touchpad.*` (`enabled`, `tap`, `tap_and_drag`, `drag_lock`, `natural_scroll`, `left_handed`, `accel_profile`, `sensitivity`, `scroll_factor`, `disable_while_typing`, `disable_on_external_mouse`, `scroll_method`, `click_method`, `tap_button_map`) | `set-pointer` has `:natural-scroll`, `:accel-profile`, `:accel-speed` | mostly **no**; framework libinput only applies natural-scroll/accel today |
-| `input.touchpad.gestures.three_finger/four_finger` (up/down/left/right -> workspaces/overview/overview_spread/none) | framework forwards gesture events to clients; no compositor gesture actions | feature |
-| `input.mouse` (`natural_scroll`, `left_handed`, `accel_profile`, `sensitivity`, `scroll_factor`, `scroll_button`, `scroll_button_lock`, custom accel curve) | `set-pointer` | partial: natural-scroll/accel only; no mouse/touchpad split, no left-handed/scroll factor/scroll button |
-| `input.tablet` (`enabled`, `map_to_output`, `map_to_focused_output`, `map_to_focused_window`, `left_handed`, `calibration_matrix`) | framework tablet support (D271); no config | no |
-| `input.touch` (`enabled`, `map_to_output`) | framework touch support (D281); no config | no |
-| `[[input.device]]` per-device overrides | — | no |
+| `input.touchpad.*` (`enabled`, `tap`, `tap_and_drag`, `drag_lock`, `natural_scroll`, `left_handed`, `accel_profile`, `sensitivity`, `scroll_factor`, `disable_while_typing`, `disable_on_external_mouse`, `scroll_method`, `click_method`, `tap_button_map`) | `set-pointer :touchpad '(...)` (D334) | yes; `:sensitivity` aliases `:accel-speed`, `:drag-lock` is `:off`/`:timeout`/`:sticky`, `:scroll-factor` takes a number or `:horizontal`/`:vertical` plist, and an omitted `:tap` keeps libinput's default (taps enabled when supported) |
+| `input.touchpad.gestures.three_finger/four_finger` (up/down/left/right -> workspaces/overview/overview_spread/none) | `set-pointer :touchpad '(:gestures ...)` (D335) | yes for `:workspaces`, `:overview` and `:none`; `:overview-spread` is refused by name until a spread overview exists, all-`:none` is the default and forwards to clients (unlike Umbriel's presets), and a swipe runs once on release rather than continuously following the fingers |
+| `input.mouse` (`natural_scroll`, `left_handed`, `accel_profile`, `sensitivity`, `scroll_factor`, `scroll_button`, `scroll_button_lock`, custom accel curve) | `set-pointer :mouse '(...)` (D334) | yes; custom curves are `(:custom STEP P0 ...)` or `"custom STEP P0 ..."`, `:scroll-button` accepts `:mouse-left`/`:mouse-right`/`:mouse-middle`/`:mouse-back`/`:mouse-forward` or `"MouseLeft"` spellings, and naming a scroll button selects on-button-down scrolling |
+| `input.tablet` (`enabled`, `map_to_output`, `map_to_focused_output`, `map_to_focused_window`, `left_handed`, `calibration_matrix`) | `set-pointer :tablet '(...)` (D334) | yes; focused-window > focused-output > named-output precedence, tablet coordinates converted to the focused surface's coordinates |
+| `input.touch` (`enabled`, `map_to_output`) | `set-pointer :touch '(...)` (D334) | yes; touch coordinates project into the named output's rectangle before the scene hit test |
+| `[[input.device]]` per-device overrides | `set-pointer :devices '((:name "..." ...))` (D334) | yes for pointer, tablet and touch keys plus `:enabled`, keyed by exact libinput device name with duplicate names refused; per-device keyboard layouts are not implemented because the seat has one keymap |
 | `input.middle_click_paste` | — | no |
 | `input.x11_input_allow` | — | no; EIS permission policy feature |
 | `input.client_window_drag` | — | no |
@@ -316,7 +331,7 @@ rattoon does not have yet.
 | `input.cursor.hide_timeout_ms` | `set-cursor :hide-timeout` (D324; seconds on the idle clock's one-second tick) | yes; naming/unit differs |
 | `input.cursor.hide_on_touch` | `set-cursor :hide-on-touch` (D324; hides until pointer use) | yes |
 | `input.drag_edge_scroll` (`enabled`, `trigger_zone`, `delay_ms`, `max_speed`) | drag supports edge? no config | no |
-| `[hot_corners.<corner>]` (`enabled`, `delay_ms`, `action`) | — | no; feature |
+| `[hot_corners.<corner>]` (`enabled`, `delay_ms`, `action`) | `set-hot-corners` (D335) | yes for `:top-left`, `:top-right`, `:bottom-left`, `:bottom-right` with `:enabled`, `:delay-ms` and an `:action` function or quoted Lisp form; eight-pixel corner zones, delay 0 fires immediately, and the fullscreen/exclusive-layer/overview suppression rules follow Umbriel |
 
 ### 1.4 Appearance, chrome and colours
 
@@ -859,29 +874,28 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      and popups keep the current layout, a new window starts on layout 0, and a reload
      clears the remembered layouts. Localed fallback stays a framework/keymap concern
      if added.
-2. [ ] **Device settings**
-   - [ ] First extend framework `set-pointer-settings`/libinput bindings for the properties
-     rattoon needs; then extend `set-pointer` (or add `set-touchpad`, `set-mouse`,
-     `set-tablet`, `set-touch`) with:
-     - [ ] touchpad: enabled, tap, tap-and-drag, drag-lock, natural-scroll, left-handed,
-       accel-profile (including custom), sensitivity, scroll-factor (incl per-axis),
-       disable-while-typing, disable-on-external-mouse, scroll-method, click-method,
-       tap-button-map;
-     - [ ] mouse: natural-scroll, left-handed, accel-profile, sensitivity, scroll-factor,
-       scroll-button, scroll-button-lock;
-     - [ ] tablet: enabled, map-to-output/focused-output/focused-window, left-handed,
-       calibration-matrix;
-     - [ ] touch: enabled, map-to-output;
-     - [ ] per-device overrides keyed by libinput device name, merging over device-type
-       defaults.
-   - [ ] Split into: (a) libinput property setters and global mouse/touchpad settings,
-     (b) tablet/touch mapping, (c) per-device rules.
-3. [ ] **Gestures and hot corners**
-   - [ ] Touchpad 3/4-finger swipe direction -> action (`:workspaces`, `:overview`,
-     `:overview-spread`, `:none`); needs compositor gesture handling (today framework
-     forwards gestures to clients).
-   - [ ] Hot corners: per-corner enabled, delay-ms, action; reuses key action dispatch and
-     fullscreen/layer suppression rules.
+2. [x] **Device settings — DONE (D334, verified; ADR 0334).**
+   - [x] libinput property setters and `set-pointer` device sections: touchpad (enabled,
+     tap, tap-and-drag, drag-lock, natural-scroll, left-handed, accel-profile including
+     custom curves, sensitivity/accel-speed, scroll-factor scalar/per-axis,
+     disable-while-typing, disable-on-external-mouse, scroll-method, click-method,
+     tap-button-map), mouse (natural-scroll, left-handed, accel-profile, sensitivity,
+     scroll-factor, scroll-button, scroll-button-lock), tablet (enabled, map-to-output,
+     map-to-focused-output, map-to-focused-window, left-handed, calibration-matrix),
+     touch (enabled, map-to-output).
+   - [x] Tablet/touch coordinate mapping in `src/device-map.lisp`; effective `:enabled nil`
+     drops touch and tablet events.
+   - [x] Per-device `:devices` overrides keyed by exact libinput device name, layered over
+     shared keys and the device-type section; duplicate names refused. Per-device keyboard
+     layouts are not implemented (single seat keymap).
+3. [x] **Gestures and hot corners — DONE (D335, verified; ADR 0335).**
+   - [x] Touchpad three- and four-finger swipe direction -> `:workspaces`, `:overview` or
+     `:none`, through the framework `cf:on-pointer-gesture` seam; all-`:none` forwards to
+     clients, and `:overview-spread` is refused by name until a spread overview exists.
+   - [x] Hot corners: per-corner `:enabled`, `:delay-ms` and `:action` on
+     `set-hot-corners`, eight-pixel corner zones, dwell timer through `on-pointer-motion`,
+     and fullscreen-focused-window/exclusive-keyboard-layer/grab/lock suppression
+     (exclusive layers do not block while the overview is open).
 4. [ ] **Focus and cursor**
    - [ ] Focus modes `:off/:sloppy/:always` replacing/extending the boolean while keeping
      `:focus-follows-mouse` compatible; `:follows-mouse-max-scroll`,
@@ -985,7 +999,11 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 ### How to resume in a later session
 
-1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0333-keyboard-numlock-toggle-and-per-window-layout-tracking.md`
+1. Read `AGENTS.md` and the latest completed ADR (`docs/adr/0335-touchpad-swipe-actions-and-output-hot-corners.md`
+   for the Phase 5.3 `:gestures` and `set-hot-corners` keys;
+   `docs/adr/0334-pointer-device-settings-mapping-and-per-device-overrides.md`
+   for the Phase 5.2 device sections, overrides and coordinate mapping;
+   `docs/adr/0333-keyboard-numlock-toggle-and-per-window-layout-tracking.md`
    for the Phase 5.1 `:numlock-toggle` and `:track-layout` keys;
    `docs/adr/0332-window-rule-background-render-and-xdg-shell-v6-suspended-state.md`
    for the Phase 4.4 window `:background-render` key and the xdg-shell v6 suspended
@@ -1025,14 +1043,15 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D333 and this plan document are
-   committed; D333 is the working tree change after the committed D330–D332 (`f02bd2f`).
+2. Check `git status`/`git log` for whether D296–D333 are committed (D333 is `a7a1247`
+   on top of D330–D332 at `f02bd2f`) and whether D334–D335 and this plan document are in
+   the working tree or committed.
 3. Pick the next slice with the user; settle any affected Phase 0 decision first
    (`Mod` alias for Phase 6, or the scope of later phases).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D333 is the latest existing number; the next is
-   D334), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D335 is the latest existing number; the next is
+   D336), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -1041,11 +1060,11 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 Suggested next slices (small, testable, high value):
 
 1. Phase 4.4's remaining `:hdr` waits on the Phase 9 HDR/colour subsystem (it is
-   refused by name); Phase 5 input/pointer/
-   focus/cursor config-only keys remain the next config-shaped slices: focus modes and
-   raises (`:follows-mouse-max-scroll`, `:hover-raises`, `:hover-raise-delay-ms`,
-   `:refocus-raises`), cursor warping (`:follows-focus`, `:warp-on-open`), and the
-   pointer-device settings; Phase 6 key binding
+   refused by name); Phase 5 input/pointer/focus/cursor config-only keys remain the next
+   config-shaped slices: focus modes and raises (`:follows-mouse-max-scroll`,
+   `:hover-raises`, `:hover-raise-delay-ms`, `:refocus-raises`), cursor warping
+   (`:follows-focus`, `:warp-on-open`), Phase 5.5 pointer behaviours
+   (`:middle-click-paste`, `:client-window-drag`, ...); Phase 6 key binding
    model (`:unbind`, `:repeat`, `:cooldown-ms`, `:allow-when-locked`/`inhibited` and the
    table form) is ready to design once the Phase 0 `Mod` alias question is settled.
    Layer-rule effect keys and `:corner-radius` wait on an effects subsystem; Phase 3.1's

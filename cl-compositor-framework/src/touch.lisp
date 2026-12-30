@@ -23,20 +23,6 @@
 ;;; Hit testing and surface-local conversion
 ;;; ---------------------------------------------------------------------------
 
-(defun surface-point-for-output (surface x y)
-  "Convert output-space (X, Y) into SURFACE's own coordinates; two values.
-
-SURFACE's scene node carries the transform; a surface with no node yet answers
-the output coordinates unchanged, which lets a caller fail quietly on a surface
-that has already gone away."
-  (let ((node (and surface (surface-scene-node surface))))
-    (if (null node)
-        (values x y)
-        (multiple-value-bind (origin-x origin-y scale-x scale-y)
-            (node-scene-transform node)
-          (values (if (plusp scale-x) (/ (- x origin-x) scale-x) (- x origin-x))
-                  (if (plusp scale-y) (/ (- y origin-y) scale-y) (- y origin-y)))))))
-
 (defun touch-target-at (compositor x y)
   "The surface a touch at output-space (X, Y) grabs, and its local coordinates.
 
@@ -120,16 +106,30 @@ to that surface's space even when the finger has moved outside its bounds."
 
 KIND is :TOUCH-DOWN, :TOUCH-MOTION, :TOUCH-UP, :TOUCH-FRAME or :TOUCH-CANCEL,
 the sink kinds CF.BACKEND.LIBINPUT's decoder uses.  PAYLOAD carries :TIME and,
-for the point events, :ID and (for down/motion) :X and :Y in output pixels."
-  (let ((id (getf payload :id))
-        (x (getf payload :x))
-        (y (getf payload :y))
-        (time (getf payload :time)))
-    (case kind
-      (:touch-down (inject-touch-down compositor id x y :time time))
-      (:touch-motion (inject-touch-motion compositor id x y :time time))
-      (:touch-up (inject-touch-up compositor id :time time))
-      (:touch-frame (inject-touch-frame compositor))
-      (:touch-cancel (inject-touch-cancel compositor))
-      (t nil)))
-  nil)
+for the point events, :ID and (for down/motion) :X and :Y in output pixels.
+
+PAYLOAD may carry :DEVICE, the libinput device description.  When its effective
+settings disable touch input every event for that device is dropped, and a
+:MAP-TO-OUTPUT name projects the driver coordinates into that output's layout
+rectangle before the seat hit-tests them (D334)."
+  (let* ((device (getf payload :device))
+         (settings (device-effective-settings compositor device))
+         (id (getf payload :id))
+         (x (getf payload :x))
+         (y (getf payload :y))
+         (time (getf payload :time)))
+    (unless (cf:device-disabled-p settings)
+      (case kind
+        (:touch-down
+         (multiple-value-bind (mx my)
+             (touch-device-layout-point compositor device x y)
+           (inject-touch-down compositor id mx my :time time)))
+        (:touch-motion
+         (multiple-value-bind (mx my)
+             (touch-device-layout-point compositor device x y)
+           (inject-touch-motion compositor id mx my :time time)))
+        (:touch-up (inject-touch-up compositor id :time time))
+        (:touch-frame (inject-touch-frame compositor))
+        (:touch-cancel (inject-touch-cancel compositor))
+        (t nil)))
+    nil))

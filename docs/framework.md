@@ -431,11 +431,22 @@ and `compositor-sink` routes the four tablet sink kinds to `cf:handle-tablet-inp
 
 Per-device settings are the compositor's, not the module's: `cf:set-pointer-settings` keeps
 them on the compositor and writes them to every device open now and to every device that
-arrives later. A device pointer from a `DEVICE_ADDED` event belongs to that event, so the
-driver keeps a reference of its own per sysname and gives it back when the device is removed
-or the context closes; without the reference a reload could only configure the next mouse
-plugged in. A setting a device cannot take -- acceleration on a keyboard, a profile it does
-not list -- is skipped rather than reported.
+arrives later. The plist may carry the shared legacy keys (`:accel-speed`, `:accel-profile`,
+`:natural-scroll`), one section per device type (`:touchpad`, `:mouse`, `:tablet`, `:touch`)
+and a `:devices` override list keyed by libinput's exact device name; `effective-device-settings`
+layers shared keys, the device's type section and its override in that order, and the
+libinput backend applies the result to tap, drag, scroll, click, left-handed, send-events,
+disable-while-typing, calibration and acceleration settings (D334). A device pointer from a
+`DEVICE_ADDED` event belongs to that event, so the driver keeps a reference of its own per
+sysname and gives it back when the device is removed or the context closes; without the
+reference a reload could only configure the next mouse plugged in. A setting a device cannot
+take -- acceleration on a keyboard, a profile it does not list -- is skipped rather than
+reported. Each decoded axis carries its device description, and the device's `:scroll-factor`
+scales that axis value in `apply-raw-event` before the framework sees it; a window's
+`:touchpad-scroll-factor` rule can still multiply touchpad axes above that in
+`inject-pointer-axis` (D331, D334). `device-disabled-p` is the answer the touch and
+tablet sinks share: a device whose effective settings say `:enabled nil` drops its touch
+and tablet events.
 
 Access is the decision the plan said not to assume. `/dev/input/event*` is `root:input 0660`
 with no ACL here, so this project's answer (D56) is the `input` group, which is a permission
@@ -865,14 +876,19 @@ and framework seam landed with D281.*
 - **Injection** moves the pointer and marks the output dirty, because the frame changed even if
   no client did. That is why `cf:inject-pointer-motion` produces a new frame with no commit
   behind it.
-- **Touchpad gestures** (D269): libinput's swipe, pinch and hold events are decoded in
-  `src/libinput.lisp` (finger count, timestamp, swipe/pinch deltas, absolute pinch scale
+- **Touchpad gestures** (D269, D335): libinput's swipe, pinch and hold events are decoded
+  in `src/libinput.lisp` (finger count, timestamp, swipe/pinch deltas, absolute pinch scale
   and clockwise angle delta, end cancellation) and injected through
-  `cf:inject-pointer-gesture`. The seat delivers begin/update/end to the gesture objects
-  of the client whose wl_pointer has focus; a hold has only begin and end, an end shares
-  its begin's serial, and a focus change cancels any gesture in flight with end's
-  `cancelled` set. The gesture manager and objects live in
-  `cl-wayland-server/src/pointer-gestures.lisp` and are advertised at version 3.
+  `cf:inject-pointer-gesture`. Before the seat delivers a phase to the focused client's
+  gesture objects, the framework asks the policy seam `cf:on-pointer-gesture`
+  (default NIL). A true answer consumes the event: no client hears that phase or the
+  rest of the gesture, which is how rattoon claims a configured three- or four-finger
+  swipe and runs its action on a non-cancelled end (D335). Otherwise the seat delivers
+  begin/update/end to the gesture objects of the client whose wl_pointer has focus; a
+  hold has only begin and end, an end shares its begin's serial, and a focus change
+  cancels any gesture in flight with end's `cancelled` set. The gesture manager and
+  objects live in `cl-wayland-server/src/pointer-gestures.lisp` and are advertised at
+  version 3.
 - **Text input** (D270): `srv:set-keyboard-focus` also moves text-input focus in
   `cl-wayland-server/src/text-input.lisp`: every text-input object of the client
   that gains focus hears `enter`, the old client's objects hear `leave`, and
@@ -888,7 +904,11 @@ and framework seam landed with D281.*
   `cf:inject-tablet-*` in `src/tablet.lisp` creates virtual tablets/tools/pads and
   sends protocol events, `cf:handle-tablet-input` translates libinput device and
   tool/pad payloads into the same calls, and `set_cursor` / the cursor-shape tool
-  half are gated on the tool's proximity serial.
+  half are gated on the tool's proximity serial.  `src/device-map.lisp` projects a
+  tablet's driver-space coordinates into the configured target rectangle -- focused
+  window first, then focused output, then a named output -- and converts them into the
+  proximity surface's own coordinates; effective `:enabled nil` drops the device's
+  tool and pad events (D334).
 - **Touch** (D281): `cl-wayland-server/src/seat.lisp` owns one active point record
   per touch id, held on both the seat and the surface it went down on.  A point
   implicitly grabs that surface's client until `up`, `cancel` or surface destruction;
@@ -902,9 +922,11 @@ and framework seam landed with D281.*
   grabbed surface's scene transform keeps adding coordinates to the same surface even
   when the finger leaves its bounds.  libinput touch types 500–504 decode in
   `src/libinput.lisp` using the seat slot as the point id and transformed output
-  coordinates.  Known limits: no real touch device has been exercised, the nested
-  backend does not forward a parent's touch stream, and there is no touch-to-output
-  policy beyond the scene hit test.
+  coordinates.  A touch device's effective `:map-to-output` name projects its driver
+  coordinates into that output's rectangle in `src/device-map.lisp` before the scene
+  hit test, and `:enabled nil` drops its events (D334).  Known limits: no real touch
+  device has been exercised, and the nested backend does not forward a parent's touch
+  stream.
 - **Pointer constraints and relative motion** (D266, D267): the constraint state machine
   lives in `cl-wayland-server/src/pointer-constraints.lisp`, and the seat evaluates a
   surface's constraint at the three moments its answer can change -- pointer focus, motion,

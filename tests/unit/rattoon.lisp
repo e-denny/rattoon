@@ -11305,3 +11305,157 @@ the point of the fake is that nobody has to remember to pass anything."
                 "and its window with it")
             (ok (null (rattoon:region-group first-region "chat"))
                 "the temporary copy on the other output is removed")))))))
+
+;;; ---------------------------------------------------------------------------
+;;; Swipe gestures, hot corners and device coordinate mapping (D334, D335)
+;;; ---------------------------------------------------------------------------
+
+(deftest swipe-gestures-claim-only-configured-finger-counts
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
+    (ok (equal "1" (current-group-name compositor)))
+    (ok (null (cf:on-pointer-gesture compositor :swipe :begin :fingers 3))
+        "with no gesture configuration, a three-finger swipe stays the client's")
+    (apply-rule-config
+     compositor
+     "(set-pointer :touchpad '(:gestures (:three-finger (:up :workspaces :down :workspaces
+                                                          :left :workspaces :right :workspaces)
+                                           :four-finger (:up :overview))))")
+    (ok (eq t (cf:on-pointer-gesture compositor :swipe :begin :fingers 3))
+        "a configured finger count is claimed from BEGIN")
+    (ok (eq t (cf:on-pointer-gesture compositor :swipe :update
+                                       :fingers 3 :dx 0d0 :dy 40d0)))
+    (ok (eq t (cf:on-pointer-gesture compositor :swipe :end :fingers 3)))
+    (ok (equal "2" (current-group-name compositor))
+        "a downward swipe steps to the next group")
+    (cf:inject-pointer-gesture compositor :swipe :begin :fingers 3)
+    (cf:inject-pointer-gesture compositor :swipe :update :fingers 3
+                              :dx 0d0 :dy -40d0)
+    (cf:inject-pointer-gesture compositor :swipe :end :fingers 3)
+    (ok (equal "1" (current-group-name compositor))
+        "an upward swipe steps back")
+    (cf:inject-pointer-gesture compositor :swipe :begin :fingers 3)
+    (cf:inject-pointer-gesture compositor :swipe :update :fingers 3
+                              :dx 4d0 :dy 0d0)
+    (cf:inject-pointer-gesture compositor :swipe :end :fingers 3)
+    (ok (equal "1" (current-group-name compositor))
+        "a swipe shorter than the threshold is consumed but runs nothing")
+    (cf:inject-pointer-gesture compositor :swipe :begin :fingers 3)
+    (cf:inject-pointer-gesture compositor :swipe :update :fingers 3
+                              :dx 0d0 :dy 40d0)
+    (cf:inject-pointer-gesture compositor :swipe :end :fingers 3 :cancelled t)
+    (ok (equal "1" (current-group-name compositor))
+        "a cancelled swipe runs nothing")
+    (ok (eq t (cf:on-pointer-gesture compositor :swipe :begin :fingers 4)))
+    (ok (eq t (cf:on-pointer-gesture compositor :swipe :update
+                                       :fingers 4 :dx 0d0 :dy -40d0)))
+    (ok (eq t (cf:on-pointer-gesture compositor :swipe :end :fingers 4)))
+    (ok (rattoon:compositor-overview compositor)
+        "a four-finger upward swipe opens the overview")
+    (cf:inject-pointer-gesture compositor :swipe :begin :fingers 4)
+    (cf:inject-pointer-gesture compositor :swipe :update :fingers 4
+                              :dx 0d0 :dy -40d0)
+    (cf:inject-pointer-gesture compositor :swipe :end :fingers 4)
+    (ok (null (rattoon:compositor-overview compositor))
+        "the same swipe toggles it closed")))
+
+(deftest a-none-direction-is-consumed-without-an-action
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
+    (apply-rule-config
+     compositor
+     "(set-pointer :touchpad '(:gestures (:three-finger (:up :workspaces :down :none))))")
+    (ok (eq t (cf:on-pointer-gesture compositor :swipe :begin :fingers 3)))
+    (ok (eq t (cf:on-pointer-gesture compositor :swipe :update
+                                       :fingers 3 :dx 0d0 :dy 40d0)))
+    (ok (eq t (cf:on-pointer-gesture compositor :swipe :end :fingers 3)))
+    (ok (equal "1" (current-group-name compositor))
+        "the configured :none direction is consumed but does not switch")
+    (ok (null (cf:on-pointer-gesture compositor :pinch :begin :fingers 2))
+        "a pinch is not a swipe and stays the client's")
+    (ok (null (cf:on-pointer-gesture compositor :swipe :begin :fingers 2))
+        "a two-finger swipe stays the client's")))
+
+(deftest hot-corners-run-after-a-dwell-and-once-per-visit
+  (with-rattoon (compositor :width 800 :height 600)
+    (let ((fired 0))
+      (rattoon:set-hot-corners
+       :top-left (list :enabled t :delay-ms 500 :action (lambda () (incf fired))))
+      (cf:inject-pointer-motion compositor 0 0)
+      (ok (eq :top-left (rattoon:compositor-hot-corner-pending compositor)))
+      (ok (rattoon:compositor-hot-corner-timer compositor)
+          "the pointer resting in an enabled corner arms its delay")
+      (ok (= 0 fired) "and the action waits for the delay")
+      (cf:inject-pointer-motion compositor 100 100)
+      (ok (null (rattoon:compositor-hot-corner-pending compositor)))
+      (ok (null (rattoon:compositor-hot-corner-timer compositor)))
+      (ok (= 0 fired) "leaving the corner cancels the pending action")
+      (cf:inject-pointer-motion compositor 0 0)
+      (rattoon:hot-corner-fired compositor)
+      (ok (= 1 fired) "the dwell runs the action")
+      (ok (eq :top-left (rattoon:compositor-hot-corner-fired compositor)))
+      (ok (null (rattoon:compositor-hot-corner-pending compositor)))
+      (cf:inject-pointer-motion compositor 3 3)
+      (ok (null (rattoon:compositor-hot-corner-timer compositor))
+          "staying in the corner does not arm the action again")
+      (rattoon:hot-corner-fired compositor)
+      (ok (= 1 fired) "and it runs once per dwell")
+      (cf:inject-pointer-motion compositor 100 100)
+      (cf:inject-pointer-motion compositor 0 0)
+      (rattoon:hot-corner-fired compositor)
+      (ok (= 2 fired) "leaving and returning re-arms the corner")
+      (rattoon:set-hot-corners
+       :bottom-right (list :enabled t :delay-ms 0 :action (lambda () (incf fired))))
+      (cf:inject-pointer-motion compositor 799 599)
+      (ok (= 3 fired) "a zero delay fires immediately on entering the corner")
+      (ok (eq :bottom-right (rattoon:compositor-hot-corner-fired compositor))))))
+
+(deftest a-fullscreen-focused-window-suppresses-hot-corners
+  (with-rattoon (compositor :width 800 :height 600)
+    (let ((fired 0))
+      (rattoon:set-hot-corners
+       :top-left (list :enabled t :delay-ms 0 :action (lambda () (incf fired))))
+      (multiple-value-bind (surface node toplevel shell)
+          (fake-window compositor :width 300 :height 200)
+        (declare (ignore node shell))
+        (ok (srv:toplevel-fullscreen-requested surface toplevel nil))
+        (ok (cf:focus-surface compositor surface))
+        (ok (rattoon::output-focused-window-fullscreen-p
+             compositor (cf:compositor-primary-output compositor))
+            "the corner output's focused window is fullscreen")
+        (cf:inject-pointer-motion compositor 0 0)
+        (ok (null (rattoon:compositor-hot-corner-timer compositor))
+            "a fullscreen window suppresses the corner before its timer arms")
+        (ok (= 0 fired))
+        (srv:unset-toplevel-fullscreen toplevel)
+        (srv:toplevel-fullscreen-ended surface toplevel)
+        (cf:inject-pointer-motion compositor 100 100)
+        (cf:inject-pointer-motion compositor 0 0)
+        (ok (= 1 fired)
+            "leaving fullscreen makes the corner active again")))))
+
+(deftest device-mapping-projects-touch-and-tablet-coordinates
+  (with-rattoon (compositor :width 800 :height 600)
+    (rattoon:add-output :compositor compositor :name "SECOND-1"
+                       :x 800 :y 0 :width 800 :height 600 :target t)
+    (apply-rule-config
+     compositor
+     "(set-pointer :touch '(:map-to-output \"SECOND-1\")
+                   :tablet '(:map-to-focused-window t))")
+    (let ((touch-device '(:name "Touch" :sysname "event5" :caps (:touch)))
+          (tablet-device '(:name "Pen" :sysname "event6" :caps (:tablet-tool))))
+      (multiple-value-bind (x y)
+          (cf.compositor::touch-device-layout-point compositor touch-device 400d0 300d0)
+        (ok (= 1200d0 x)
+            "touch mapped to the second output lands in its rectangle")
+        (ok (= 300d0 y)))
+      (multiple-value-bind (surface node toplevel shell)
+          (fake-window compositor :width 300 :height 200)
+        (declare (ignore node toplevel shell))
+        (cf:focus-surface compositor surface)
+        (let ((node (cf:surface-scene-node surface)))
+          (multiple-value-bind (x y)
+              (cf.compositor::tablet-device-layout-point
+               compositor tablet-device surface 400d0 300d0)
+            (ok (< (abs (- x (/ (scene:node-width node) 2))) 0.01d0))
+            (ok (< (abs (- y (/ (scene:node-height node) 2))) 0.01d0))
+            (ok (< x (scene:node-width node))
+                "focused-window mapping converts the layout point to surface-local")))))))

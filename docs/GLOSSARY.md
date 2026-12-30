@@ -341,6 +341,14 @@ _Avoid_: hover target
 The `:confine-pointer t` window rule (default `nil`): while its window has **Keyboard focus** and the pointer is already inside its **Frame**, motion is clamped to the frame's outer rectangle instead of leaving it. A client's own pointer lock or confine region still decides motion, a compositor move/resize **Grab**, the overview and a locked session suspend the policy, and the rule resolves live (D326).
 _Avoid_: pointer trap, cursor capture (for a compositor-owned confine)
 
+**Device settings**:
+The layered pointer configuration `SET-POINTER` owns: shared legacy keys, a type section (`:touchpad`, `:mouse`, `:tablet` or `:touch`) and a flat per-device override whose `:name` matches libinput's exact device name. A device's **Effective device settings** are those three layers merged in that order, applied through libinput's config calls when the device arrives and on a reload; the touch and tablet sinks use the same settings for `:enabled` and `:map-to-output` (D334).
+_Avoid_: device schema, per-device config object
+
+**Device mapping**:
+Confinement of a tablet or touchscreen to an **Output** or (for a tablet) to the focused window. Driver coordinates are projected from the primary output's space into the target rectangle; tablet mapping prefers the focused window, then the focused output, then a named output, and converts the resulting layout point into the proximity surface's own coordinates (D334).
+_Avoid_: tablet transform, touch transform
+
 **Focus stack**:
 Windows in most-recently-focused order, separate from **Stacking order**; when the focused window goes, the keys return to the next one in this list.
 _Avoid_: tab order, history
@@ -348,6 +356,14 @@ _Avoid_: tab order, history
 **Keybinding**:
 A key and modifier combination, matched exactly, that runs a **Command** before the focused client sees the press; a consumed press also swallows its release.
 _Avoid_: shortcut, hotkey
+
+**Swipe gesture action**:
+The `:gestures` table on `SET-POINTER`'s `:touchpad` section: for three and four fingers, each direction (`:up`, `:down`, `:left`, `:right`) maps to `:workspaces`, `:overview` or `:none`. A finger count with a non-`none` direction is claimed by `cf:on-pointer-gesture` and consumed through its release; all-`none` leaves swipes to the focused application, and `:overview-spread` is refused until rattoon has a spread overview (D335).
+_Avoid_: swipe binding, touchpad shortcut
+
+**Hot corner**:
+An output corner configured by `SET-HOT-CORNERS` with `:enabled`, `:delay-ms` and an `:action` (a function or quoted Lisp form). Pointer motion within eight logical pixels of the corner arms a dwell timer; leaving cancels it, the action runs once per dwell, and a locked session, **Grab**, exclusive-keyboard **Layer surface** (unless the overview is open) or a real fullscreen focused window on that output suppresses it (D335).
+_Avoid_: corner trigger, screen corner shortcut
 
 **Reserved binding**:
 A **Keybinding** that still runs while the focused client holds a keyboard-shortcuts inhibitor, such as the VT console chord.
