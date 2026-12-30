@@ -2245,6 +2245,12 @@ the keyboard.  Returns CLIENT."
                   (eq (workspace-type held) :desktop)
                   (not (eq (workspace-output held) output)))
           (workspace-remove-window held client))))
+    ;; A move empties the workspace it left as surely as a close does, so a dynamic
+    ;; output prunes the emptied workspaces before the destination joins the client.
+    ;; The destination is selected and therefore protected, and the ahead workspace
+    ;; WORKSPACE-ADD-WINDOW creates afterwards is not pruned away before use.
+    (dolist (candidate (compositor-outputs compositor))
+      (output-prune-workspaces candidate compositor))
     (when frame
       ;; A frame holds a client once: a move between frames of the same workspace takes
       ;; the client out of the frame it was in, and a frame that empties goes as it would
@@ -2267,11 +2273,9 @@ the keyboard.  Returns CLIENT."
     ;; The arriving window is in its frame now, which is what tells a tiled arrival from
     ;; a floating one and whether a scrolling strip is the place for it (D313).
     (maybe-exit-fullscreen-for-arrival workspace client compositor)
-    ;; A move empties the workspace it left as surely as a close does, so a dynamic
-    ;; output prunes first and only then keeps an empty workspace ahead -- the other
-    ;; order would prune away the workspace that was just created for the next launch.
-    (dolist (candidate (compositor-outputs compositor))
-      (output-prune-workspaces candidate compositor))
+    ;; WORKSPACE-ADD-WINDOW already created the ahead workspace for a normal arrival;
+    ;; a frame-targeted addition bypasses it, so this keeps the same invariant there and
+    ;; is a no-op when the ahead workspace is already there.
     (output-ensure-empty-ahead output)
     (if focus
         (focus-change workspace client compositor :reason reason)
@@ -3349,7 +3353,12 @@ Returns WORKSPACE."
       ;; outgoing workspace is hidden and its nodes are at full opacity before the new
       ;; transition starts.
       (cancel-animation compositor :workspace)
-      (let ((animate-p (and old (plusp (compositor-workspace-duration compositor)))))
+      (let ((animate-p (and old
+                            (plusp (compositor-workspace-duration compositor))
+                            ;; An empty destination has no picture to transition to; keeping
+                            ;; the outgoing workspace visible for a slide would only flash it
+                            ;; over the blank workspace, so hide it at once.
+                            (not (null (workspace-visible-clients workspace))))))
         ;; A crossfade keeps the outgoing workspace's nodes visible until the transition
         ;; ends; an instant switch hides them first, as it always did.
         (when (and old (not animate-p)) (show-workspace old nil))

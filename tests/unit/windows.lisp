@@ -621,8 +621,42 @@ insertion path, so their frames are whatever LAYOUT makes of three clients."
           "a workspace with nothing in it is waiting after the selected one")
       (ok (= 2 (rattoon:output-workspace-count output))
           "and the output grew by one")
+      (ok (string= "2" (rattoon:workspace-name ahead))
+          "numbered directly after the workspace that gained the client")
       (ok (eq one (rattoon:output-selection output))
-          "without taking the screen from the user"))))
+          "without taking the screen from the user")
+      (rattoon:output-prune-workspaces output)
+      (ok (rattoon:output-workspace output "2")
+          "a prune keeps the ahead workspace while the selected one holds a client"))))
+
+(deftest a-dynamic-output-numbers-the-ahead-workspace-after-the-current-one
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 2))
+         (one (rattoon:output-workspace output "1"))
+         (two (rattoon:output-workspace output "2")))
+    (dolist (workspace (list one two))
+      (setf (rattoon:workspace-persistent workspace) nil))
+    (rattoon:output-select output two)
+    (rattoon:output-remove-workspace output one)
+    (rattoon:workspace-add-window two 'a)
+    (ok (equal '("2" "3") (rattoon:output-workspace-names output))
+        "a missing lower number is not reused for the ahead workspace")))
+
+(deftest emptying-a-dynamic-workspace-removes-the-empty-workspace-after-it
+  (let* ((output (rattoon:make-rattoon-output :workspace-count 2))
+         (one (rattoon:output-workspace output "1"))
+         (two (rattoon:output-workspace output "2")))
+    (setf (rattoon:workspace-persistent one) nil
+          (rattoon:workspace-persistent two) nil)
+    (rattoon:output-select output one)
+    (rattoon:workspace-add-window one 'a)
+    (rattoon:workspace-add-window two 'b)
+    (let ((three (rattoon:output-add-workspace output :number 3)))
+      (setf (rattoon:workspace-persistent three) nil))
+    (rattoon:workspace-remove-window two 'b)
+    (ok (null (rattoon:output-workspace output "3"))
+        "the empty workspace 3 after the emptied workspace 2 is removed")
+    (ok (rattoon:output-workspace output "2")
+        "while workspace 2 itself stays")))
 
 (deftest a-new-workspace-is-named-with-the-first-free-number
   (let* ((output (rattoon:make-rattoon-output :workspace-count 2))

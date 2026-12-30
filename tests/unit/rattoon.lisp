@@ -1666,23 +1666,50 @@ to go out."
       (setf (rattoon:workspace-persistent (rattoon:output-selection region)) nil)
       (multiple-value-bind (surface) (fake-window compositor)
         ;; The client moves to the group created ahead; the group it leaves is empty and
-        ;; is not on screen, so a dynamic region drops it.
+        ;; is not on screen, so a dynamic region drops it, while the selected group 2 gets
+        ;; the next-numbered workspace 3 ahead rather than reusing the freed number 1.
         (rattoon:move-client surface (rattoon:output-workspace region "2")
                              :compositor compositor)
-        (ok (equal '("1" "2") (rattoon:output-workspace-names region))
-            "the emptied group is gone and a fresh empty one is ahead")
+        (ok (equal '("2" "3") (rattoon:output-workspace-names region))
+            "the emptied group 1 is gone and workspace 3 is ahead of workspace 2")
         (ok (member surface
                     (rattoon:workspace-windows (rattoon:output-workspace region "2"))
                     :test #'eq)
             "the client is in the group it moved to")
-        (rattoon:switch-workspace (rattoon:output-workspace region "1") :compositor compositor)
         (setf (srv:surface-mapped-p surface) nil)
         (ok (rattoon:prune-workspaces compositor)
             "the closed window is noticed")
         (ok (= 1 (rattoon:output-workspace-count region))
             "and a dynamic region is back to its minimum")
-        (ok (null (rattoon:output-workspace region "2"))
-            "the group that lost its last client is gone")))))
+        (ok (null (rattoon:output-workspace region "3"))
+            "the empty workspace 3 after the emptied workspace 2 is gone")
+        (ok (rattoon:output-workspace region "2")
+            "while the selected workspace 2 stays")))))
+
+(deftest adding-a-client-creates-the-next-dynamic-workspace-ahead
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (let* ((region (rattoon:focused-output compositor))
+           (one (rattoon:output-selection region)))
+      (setf (rattoon:workspace-persistent one) nil)
+      (multiple-value-bind (first-surface) (fake-window compositor)
+        (declare (ignore first-surface))
+        (ok (equal '("1" "2") (rattoon:output-workspace-names region))
+            "a client on workspace 1 adds empty workspace 2 ahead")
+        (rattoon:prune-workspaces compositor)
+        (ok (equal '("1" "2") (rattoon:output-workspace-names region))
+            "a cycle's prune keeps the open ahead workspace while workspace 1 has a client")
+        (rattoon:switch-workspace "2" :compositor compositor)
+        (multiple-value-bind (second-surface) (fake-window compositor)
+          (ok (equal '("1" "2" "3") (rattoon:output-workspace-names region))
+              "a client on workspace 2 adds empty workspace 3 ahead")
+          (rattoon:prune-workspaces compositor)
+          (ok (equal '("1" "2" "3") (rattoon:output-workspace-names region))
+              "and a cycle's prune keeps it while workspace 2 has a client")
+          (setf (srv:surface-mapped-p second-surface) nil)
+          (ok (rattoon:prune-workspaces compositor)
+              "closing the last client of workspace 2 is noticed")
+          (ok (equal '("1" "2") (rattoon:output-workspace-names region))
+              "workspace 3 is removed when workspace 2 becomes empty"))))))
 
 (deftest a-fixed-region-keeps-a-group-that-lost-its-last-client
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
@@ -7995,6 +8022,26 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
                   "at full opacity")
               (ok (null (rattoon::compositor-transition-groups compositor))
                   "and no outgoing group is left in the transition list"))))))))
+
+(deftest a-switch-to-an-empty-workspace-skips-the-outgoing-transition
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (let ((now 0d0))
+      (let ((rattoon::*animation-clock* (lambda () now)))
+        (multiple-value-bind (surface node) (fake-window compositor :title "one")
+          (declare (ignore surface))
+          (apply-rule-config compositor
+                             "(set-animations :workspace-duration 0.2 :easing :linear)")
+          (setf now 0.3d0)
+          (rattoon::tick-animations compositor :now now)
+          (ok (scene:node-visible-p node) "the first workspace shows its client")
+          (rattoon:switch-workspace "2" :compositor compositor)
+          (ok (not (scene:node-visible-p node))
+              "moving to an empty workspace hides the outgoing one at once")
+          (ok (null (find :workspace (rattoon::compositor-animations compositor)
+                          :key #'rattoon::animation-key))
+              "and starts no transition that could flash it over the blank workspace")
+          (ok (null (rattoon::compositor-transition-groups compositor))
+              "with no outgoing group left in the transition list"))))))
 
 (deftest a-workspace-reveal-wipes-the-new-group-over-the-old
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)

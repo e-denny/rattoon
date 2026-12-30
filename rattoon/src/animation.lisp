@@ -1057,6 +1057,14 @@ whose timing is not active does nothing."
                           (setf (scene:node-opacity node)
                                 (max 0d0 (min 1d0 progress)))))))
            :finish (lambda ()
+                     ;; Hide the outgoing workspace before restoring its node state so
+                     ;; it cannot be seen at its rest geometry after the motion ends.
+                     (setf (compositor-transition-groups compositor)
+                           (remove old (compositor-transition-groups compositor)
+                                   :test #'eq))
+                     (when old
+                       (show-workspace old nil)
+                       (hide-group-chrome old))
                      (dolist (state old-positions)
                        (destructuring-bind (node x y) state
                          (scene:set-node-position node x y)))
@@ -1070,10 +1078,6 @@ whose timing is not active does nothing."
                              (scene:node-clip-rect node) nil))
                      (restore-node-effects old-effects)
                      (restore-node-effects new-effects)
-                     (setf (compositor-transition-groups compositor)
-                           (remove old (compositor-transition-groups compositor)
-                                   :test #'eq))
-                     (when old (show-workspace old nil))
                      (refresh-chrome compositor))))))))
 
 ;;; ---------------------------------------------------------------------------

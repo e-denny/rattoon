@@ -43,11 +43,14 @@ handling, tests and docs.
      output, preserving the invariant.
 6. **Default workspace set.** With no workspace declarations the session starts with
    one empty dynamic workspace (number 1, type `:desktop`) that grows on demand and
-   prunes empty workspaces while keeping at least one. Declaring workspaces with
-   `define-workspace` in `init.lisp` replaces that default with the declared set;
-   declared workspaces persist when empty unless declared with `:persistent nil`.
-   Undeclared workspaces created by stepping or launching remain dynamic and prune
-   when empty. Each output always keeps at least one workspace.
+   prunes empty workspaces while keeping at least one. Adding a client to the selected
+   dynamic workspace leaves an empty workspace after it, numbered after the current
+   workspace (workspace 2 gets workspace 3 even if a lower number was freed); emptying a
+   dynamic workspace removes the empty dynamic workspace immediately after it (D340).
+   Declaring workspaces with `define-workspace` in `init.lisp` replaces that default with
+   the declared set; declared workspaces persist when empty unless declared with
+   `:persistent nil`. Undeclared workspaces created by stepping or launching remain
+   dynamic and prune when empty. Each output always keeps at least one workspace.
 7. **Assumptions not asked about** (adjust before implementation if wrong):
    - A workspace declared without `:output` belongs to the focused output at load
      time, or the first output if none is focused.

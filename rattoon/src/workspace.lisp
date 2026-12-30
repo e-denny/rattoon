@@ -342,13 +342,21 @@ longer shown.  OUTPUT is accepted for symmetry with the other output workspace h
 
 A workspace is removed when it is dynamic and empty, is not the selected one -- a user
 sitting in an empty workspace is not surprised by it disappearing -- and OUTPUT would
-still have at least one workspace without it.  :EMPTY-ABOVE protects the leading empty
-workspace.  Returns how many workspaces were removed."
-  (let ((removed 0)
-        (empty-above (and compositor (compositor-empty-above compositor))))
+still have at least one workspace without it.  When the selected workspace holds a
+client, the empty dynamic workspace immediately after it is the ahead workspace the
+next launch or step expects, so it is kept; emptying the selected workspace lets that
+ahead workspace go.  :EMPTY-ABOVE protects the leading empty workspace.  Returns how
+many workspaces were removed."
+  (let* ((removed 0)
+         (empty-above (and compositor (compositor-empty-above compositor)))
+         (selection (output-selection output))
+         (ahead (and selection
+                     (not (workspace-empty-p selection))
+                     (output-next-workspace-after output selection))))
     (dolist (workspace (coerce (output-workspaces output) 'list))
       (when (and (> (output-workspace-count output) 1)
-                 (not (eq workspace (output-selection output)))
+                 (not (eq workspace selection))
+                 (not (eq workspace ahead))
                  (workspace-empty-p workspace)
                  (workspace-prunable-p workspace output)
                  (not (and empty-above
@@ -375,13 +383,28 @@ none was needed."
           first
           (output-add-workspace output :index 0)))))
 
-(defun output-ensure-empty-ahead (output)
-  "In a :DYNAMIC output, make sure there is an empty workspace after the selected one.
+(defun output-next-workspace-number-after (output workspace)
+  "The lowest free positive workspace number greater than WORKSPACE's number.
 
-This is the create-on-demand half: a launch into the output fills the workspace the user
-is in, and the output puts an empty workspace after it.  :FIXED outputs do nothing here.
-Returns the empty workspace, whether it was created or already there, or NIL when nothing
-was needed."
+Used when a dynamic output creates the empty workspace that follows the workspace the
+user is in.  A freed lower number is not reused for this ahead workspace: adding a
+client to workspace 2 creates workspace 3 even when workspace 1 is no longer present."
+  (let ((numbers (map 'list #'workspace-number (output-workspaces output)))
+        (names (map 'list #'workspace-name (output-workspaces output))))
+    (loop for candidate from (1+ (workspace-number workspace))
+          unless (or (member candidate numbers :test #'=)
+                     (member (format nil "~D" candidate) names :test #'string=))
+            return candidate)))
+
+(defun output-ensure-empty-ahead (output)
+  "In a dynamic output, make sure there is an empty workspace after the selected one.
+
+This is the create-on-demand half: a client added to the workspace the user is in
+leaves an empty workspace after it.  A new ahead workspace takes the next free number
+after the selected workspace rather than a hole earlier in the output, so workspace 2
+gets workspace 3 even when workspace 1 has been pruned.  A fixed output does nothing
+here.  Returns the empty workspace, whether it was created or already there, or NIL when
+nothing was needed."
   (when (output-dynamic-p output)
     (output-ensure-leading-empty-workspace output)
     (let* ((workspaces (coerce (output-workspaces output) 'list))
@@ -390,7 +413,35 @@ was needed."
            (after (nthcdr (1+ index) workspaces)))
       (or (find-if #'workspace-empty-p after)
           (when (and selection (workspace-windows selection))
-            (output-add-workspace output))))))
+            (output-add-workspace
+             output
+             :number (output-next-workspace-number-after output selection)))))))
+
+(defun output-next-workspace-after (output workspace)
+  "The workspace immediately after WORKSPACE in OUTPUT's ordered set, or NIL."
+  (let ((index (output-workspace-index output workspace)))
+    (when index
+      (let ((workspaces (output-workspaces output)))
+        (and (< (1+ index) (length workspaces))
+             (aref workspaces (1+ index)))))))
+
+(defun output-remove-empty-workspace-after (output workspace &optional compositor)
+  "Remove the empty dynamic workspace immediately after WORKSPACE on OUTPUT.
+
+This is what keeps a dynamic output from leaving an automatically created workspace
+behind when WORKSPACE loses its last client.  The workspace being shown is never
+removed, a persistent workspace stays, and :EMPTY-ABOVE protects a leading empty
+workspace.  Returns the removed workspace, or NIL when nothing was removed."
+  (let ((following (output-next-workspace-after output workspace)))
+    (when (and following
+               (> (output-workspace-count output) 1)
+               (not (eq following (output-selection output)))
+               (workspace-empty-p following)
+               (workspace-prunable-p following output)
+               (not (and compositor
+                         (compositor-empty-above compositor)
+                         (eq following (aref (output-workspaces output) 0)))))
+      (output-remove-workspace output following))))
 
 (defun output-live-workspaces (output)
   "The workspaces of OUTPUT that hold at least one client, in order."
@@ -793,6 +844,11 @@ taking the keyboard."
               (frame-add-client new-frame window)))))))
     (when focus
       (workspace-note-focus workspace window))
+    ;; A client added to the current workspace makes the next workspace ready, so the
+    ;; user can move on without first creating one by hand.
+    (let ((output (workspace-output workspace)))
+      (when (and output (eq workspace (output-selection output)))
+        (output-ensure-empty-ahead output)))
     window))
 
 (defun workspace-remove-window (workspace window)
@@ -805,25 +861,33 @@ the group's only frame, so closing a window gives its space back but a group alw
 a frame to put the next one in; a floating frame left empty is removed altogether,
 because it was made for that client and has no slot to keep.  This is the answer to the
 keyboard question a closing window raises, made where the layout order is known."
-  (setf (workspace-minimized workspace)
-        (remove window (workspace-minimized workspace) :test #'eq))
-  (let* ((frame (workspace-frame-of workspace window)))
-    (when frame
-      (let ((before (workspace-windows workspace))
-            (was-focused (eq window (workspace-focused workspace))))
-        (frame-remove-client frame window)
-        (workspace-forget-empty-frame workspace frame)
-        (when was-focused
-          (let* ((index (or (position window before :test #'eq) 0))
-                 (after (remove window before :test #'eq)))
-            (setf (workspace-focused workspace)
-                  (if (< index (length after))
-                      (nth index after)
-                      (car (last after)))
-                  (workspace-target-frame workspace)
-                  (let ((focus (workspace-focused workspace)))
-                    (and focus (workspace-frame-of workspace focus)))))))
-      window)))
+  (let ((was-minimized (member window (workspace-minimized workspace) :test #'eq)))
+    (setf (workspace-minimized workspace)
+          (remove window (workspace-minimized workspace) :test #'eq))
+    (let* ((frame (workspace-frame-of workspace window)))
+      (when frame
+        (let ((before (workspace-windows workspace))
+              (was-focused (eq window (workspace-focused workspace))))
+          (frame-remove-client frame window)
+          (workspace-forget-empty-frame workspace frame)
+          (when was-focused
+            (let* ((index (or (position window before :test #'eq) 0))
+                   (after (remove window before :test #'eq)))
+              (setf (workspace-focused workspace)
+                    (if (< index (length after))
+                        (nth index after)
+                        (car (last after)))
+                    (workspace-target-frame workspace)
+                    (let ((focus (workspace-focused workspace)))
+                      (and focus (workspace-frame-of workspace focus))))))))
+      (when (and (or frame was-minimized)
+                 (workspace-output workspace)
+                 (workspace-empty-p workspace))
+        (output-remove-empty-workspace-after
+         (workspace-output workspace)
+         workspace
+         (and (boundp '*compositor*) *compositor*)))
+      (and (or frame was-minimized) window))))
 
 (defun workspace-focus-window (workspace window)
   "Make WINDOW the focused window of WORKSPACE and return it.
