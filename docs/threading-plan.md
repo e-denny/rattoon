@@ -1,6 +1,6 @@
 # Multi-threaded input and KMS — plan
 
-**Status:** slice 0 landed (D346); slices 1–4 remain unchecked.
+**Status:** slices 0 (D346) and 1 (D347) landed; slices 2–4 remain unchecked.
 **Scope:** the framework's input and DRM/KMS paths, the reactor seams they need, and
 rattoon's session wiring and configuration.  The model is mutter's split: the main
 thread keeps the Wayland protocol, policy, scene and renderer; a dedicated input
@@ -117,47 +117,47 @@ touches; this file stays the checklist until the last box is ticked.
 
 ## 1. Input thread
 
-- [ ] Introduce the immutable input snapshot types in the framework: decoded device
+- [x] Introduce the immutable input snapshot types in the framework: decoded device
       info, key/button/axis/gesture/touch/tablet events, device add/remove, timestamps
       and sequence, plus a batch envelope.  Copy every field out of the libinput event
       before `libinput_event_destroy`; no libinput pointer escapes the input thread.
-- [ ] Move libinput context ownership to the input thread (`cf.backend.libinput`):
+- [x] Move libinput context ownership to the input thread (`cf.backend.libinput`):
       open the context on the worker, poll its fd and a wake pipe/eventfd, dispatch and
       decode there, and post batches.  `SUSPEND`/`RESUME` stop polling without freeing
       the context; `CLOSE` frees it on its owner thread after the seat broker has
       released the descriptors.
-- [ ] Keep main's application path unchanged: drain batches before timers and idles,
+- [x] Keep main's application path unchanged: drain batches before timers and idles,
       then call the existing `apply-raw-event`/`deliver`/sink seam exactly once per
       event in order.  Add an assertion that these functions are called on the main
       thread, and a differential test comparing the single-thread and threaded event
       traces for the same scripted input.
-- [ ] Route device configuration from main to the input thread as immutable settings
+- [x] Route device configuration from main to the input thread as immutable settings
       commands: pointer settings, acceleration profile, calibration, scroll method,
       drag lock, keymap/repeat/LED updates and config reloads.  Main no longer writes
       libinput device state directly; reloaders get a completion/error result and the
       existing config tests keep passing.
-- [ ] Implement the libseat broker in `cf.backend.libinput`/`cf.session`: input
+- [x] Implement the libseat broker in `cf.backend.libinput`/`cf.session`: input
       thread's `open_restricted`/`close_restricted` post a request that wakes main and
       waits for a reply; main services the request queue every cycle (including while
       a drain or shutdown is pending), opens/closes through `libseat` on the main
       thread and returns the fd or `-errno`.  Add request timeouts, refusal on session
       disable, and a test that main stalled in a long frame delays device open but
       never deadlocks it.
-- [ ] Implement the VT park/resume handshake: on seat disable, main tells the input
+- [x] Implement the VT park/resume handshake: on seat disable, main tells the input
       thread to suspend, waits for its ack while continuing to answer broker requests,
       then lets libseat take the devices away; on enable, devices reopen through the
       broker and the input thread resumes.  Closing a session is the same handshake
       with a final close, never a join while an open request is outstanding.
-- [ ] Move pointer-delta accumulation and clamping against an immutable
+- [x] Move pointer-delta accumulation and clamping against an immutable
       output-geometry snapshot into the input thread, while main still owns the
       authoritative pointer and all policy.  Event snapshots carry the accumulated
       position, the raw deltas and the sequence; main's `update-pointer`,
       constraints, grabs and confinement remain the final word.
-- [ ] Make the 1000 Hz motion path allocation-free after measuring it: a preallocated
+- [x] Make the 1000 Hz motion path allocation-free after measuring it: a preallocated
       event ring or fixed slots in the input thread, with a measurement test showing
       no consing per motion event once warm.  Keep one batch coalescer for duplicate
       motion within the queue and never coalesce across a button/key/touch event.
-- [ ] Verify: run `./scripts/run-tests.sh libinput input session touch tablet react`
+- [x] Verify: run `./scripts/run-tests.sh libinput input session touch tablet react`
       plus the new threaded suite; run the nested session gate (stays single-thread);
       on a VT machine, open a real session with `--threads` and confirm device
       hotplug, reload, VT switch away/back and input after resume.  Record skip 77

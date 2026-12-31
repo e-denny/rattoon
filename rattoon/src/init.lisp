@@ -474,6 +474,7 @@ ACTIVATE says whether this load becomes the configuration in force for hook and 
 bookkeeping.  A check passes NIL and removes the hooks it installed when it returns."
   (let ((rattoon:*compositor* compositor)
         (initial-load (null (rattoon:compositor-config-file compositor)))
+        (rattoon::*in-config-load* t)
         (rattoon::*declaration-replaced-default* nil)
         (*extension-context* (list :config (gensym "CONFIG-")))
         (*config-file* path)
@@ -526,6 +527,10 @@ bookkeeping.  A check passes NIL and removes the hooks it installed when it retu
           ;; A reload may have added or dropped a :BACKGROUND-RENDER rule; ask for a
           ;; frame so the suspended state is reconciled (D332).
           (cf:request-frame compositor)
+          ;; SET-THREADS changed during the load: swap the live input driver once, after
+          ;; every pointer/keymap setting in the file has been applied (D347).
+          (when (fboundp 'rattoon::sync-session-input-threading-for)
+            (funcall 'rattoon::sync-session-input-threading-for compositor))
           compositor)
       (config-error (condition)
         (ignore-errors (clear-extension *extension-context*))

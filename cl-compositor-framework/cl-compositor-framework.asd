@@ -68,5 +68,6 @@ scene graph, seat and focus policy, and the shell protocol state machines."
                (:file "src/idle-inhibit")
                (:file "src/presentation-time")
                (:file "src/libinput")
+               (:file "src/input-thread")
                (:file "src/switcher")
                (:file "src/nested")))

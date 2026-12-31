@@ -1531,12 +1531,15 @@ a test can stand a recording session in their place.")
    #:session-callback-errors
    #:session-on-enabled
    #:session-on-disabled
+   #:session-on-pre-disable
    ;; What a compositor does with it
    #:open-session
    #:add-session-enable-hook
    #:add-session-disable-hook
    #:remove-session-enable-hook
    #:remove-session-disable-hook
+   #:add-session-pre-disable-hook
+   #:remove-session-pre-disable-hook
    #:close-session
    #:dispatch-session
    #:open-session-device
@@ -1582,6 +1585,10 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    #:input-driver
    #:input-driver-id
    #:input-driver-session
+   #:input-driver-threaded-p
+   #:input-driver-main-thread
+   #:input-driver-last-command-result
+   #:input-driver-threaded-settings
    #:input-driver-width
    #:input-driver-height
    #:input-driver-pointer-x
@@ -1619,6 +1626,10 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    #:suspend-input
    #:resume-input
    #:poll-input
+   #:drain-input
+   #:set-input-geometry
+   #:submit-input-script
+   #:flush-threaded-input
    #:add-input-device
    #:input-fd
    #:compositor-sink
@@ -1627,9 +1638,39 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    #:read-event
    #:handle-event
    #:raw-event
+   #:input-event-snapshot
+   #:input-event-snapshot-p
+   #:input-device-snapshot
+   #:input-device-snapshot-p
+   #:input-device-snapshot-name
+   #:input-device-snapshot-sysname
+   #:input-device-snapshot-vendor
+   #:input-device-snapshot-product
+   #:input-device-snapshot-bustype
+   #:input-device-snapshot-caps
+   #:input-device-snapshot-tablet-pad
+   #:input-device-snapshot-from-plist
+   #:input-device-snapshot-to-plist
+   #:input-event-batch
+   #:input-event-batch-p
+   #:input-event-batch-sequence
+   #:input-event-batch-monotonic-time
+   #:input-event-batch-events
+   #:input-event-batch-count
+   #:input-event-batch-capacity
+   #:input-event-batch-ignored
+   #:input-event-batch-coalesced
    #:make-raw-event
    #:raw-event-type
    #:raw-event-kind
+   #:raw-event-sequence
+   #:raw-event-stream
+   #:raw-event-monotonic-time
+   #:raw-event-coalesced
+   #:raw-event-position-x
+   #:raw-event-position-y
+   #:raw-event-position-resolved-p
+   #:raw-event-device-configured-p
    #:raw-event-key
    #:raw-event-key-state
    #:raw-event-dx
@@ -1751,6 +1792,7 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    (:ffi :wayland.ffi)
    (:input :cf.input)
    (:session :cf.session)
+   (:thread :wayland.thread)
    (:reactor :wayland.reactor)
    (:srv :wayland.server)))
 
@@ -2818,6 +2860,8 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:stop-input
                 #:suspend-input
                 #:resume-input
+                #:drain-input
+                #:set-input-geometry
                 #:refresh-pointer-settings
                 #:set-pointer-settings
                 #:effective-device-settings
@@ -3122,6 +3166,8 @@ defines it.")
    #:stop-input
    #:suspend-input
    #:resume-input
+   #:drain-input
+   #:set-input-geometry
    #:set-pointer-settings
    #:effective-device-settings
    #:scroll-factor-factors

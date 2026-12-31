@@ -32,7 +32,7 @@
    ;; does not move often enough to be worth an inventory per cycle.
    (connector-poll-at :initform nil :accessor session-connector-poll-at)
    (seat :initarg :seat :initform nil :reader session-seat)
-   (input :initarg :input :initform nil :reader session-input)
+   (input :initarg :input :initform nil :accessor session-input)
    ;; The wp_drm_lease_device_v1 records a VT session advertises, one per card it
    ;; drives, or NIL in a headless or nested session (which has no DRM node to
    ;; lease).  DRM-LEASE-DEVICE is the first record, kept because a single-card
@@ -226,6 +226,33 @@ in a cycle is not mistaken for a hang, and short enough that nobody stands press
 at a dead screen.  It is a limit on being trapped, not on being slow, so it is measured
 from the end of one cycle to the end of the next: a cycle that starts and never returns
 is exactly what it is waiting to see.")
+
+(defun sync-session-input-threading (session)
+  "Make SESSION's input driver match COMPOSITOR's threads-enabled request.
+
+Called after a configuration load and when SET-THREADS runs outside a load.  A
+threaded driver is replaced by the single-thread one (or the reverse) only when
+the request actually changed, so an ordinary reload leaves a live input worker
+running.  Headless and nested sessions never had a libinput driver and are left
+alone."
+  (when (and session (eq (session-mode session) :drm) (session-seat session))
+    (let* ((compositor (session-compositor session))
+           (want (and (compositor-threads-enabled-p compositor) t))
+           (current (session-input session))
+           (have (and current
+                      (cf.backend.libinput:input-driver-threaded-p current))))
+      (unless (eq want have)
+        (when current (ignore-errors (cf:stop-input current)))
+        (setf (session-input session)
+              (cf:start-input compositor :session (session-seat session)
+                              :threads want)))))
+  session)
+
+(defun sync-session-input-threading-for (compositor)
+  "Sync the running session's input driver when it is COMPOSITOR's session."
+  (when (and *session* (eq (session-compositor *session*) compositor))
+    (sync-session-input-threading *session*))
+  compositor)
 
 (defun note-cycle (session)
   "Record that SESSION has made progress, and return the timestamp.
@@ -1013,12 +1040,19 @@ is missing, the seat is refused, or the screen cannot be programmed."
                         :display-name (or display-name "rattoon-1")
                         :runtime-dir runtime-dir
                         :renderer (or renderer (cf.render:reference-renderer))))
+                 ;; The command-line --threads/--no-threads value has to reach the
+                 ;; input driver at start; the configuration file may change it
+                 ;; later and SYNC-SESSION-INPUT-THREADING replaces the driver if so.
+                 (when threads-supplied-p
+                   (setf (compositor-threads-enabled-p compositor) (and threads t)))
                  (vt:install-vt-frame-hooks compositor output)
                  (seat:add-session-enable-hook
                   seat (lambda (session)
                          (declare (ignore session))
                          (cf:request-frame compositor)))
-                 (setf input (cf:start-input compositor :session seat))
+                 (setf input (cf:start-input compositor :session seat
+                                          :threads (and (compositor-threads-enabled-p compositor)
+                                                        t)))
                  ;; Input's own suspend and resume hooks came with START-INPUT: the
                  ;; driver is the only thing that can reopen what the seat took away, and
                  ;; a compositor that has to remember the pair is a compositor with no
@@ -1130,6 +1164,10 @@ is missing, the seat is refused, or the screen cannot be programmed."
       (when threads-supplied-p
         (setf (compositor-threads-enabled-p (session-compositor session))
               (and threads t)))
+      ;; A configuration file's SET-THREADS (or a --threads/--no-threads flag)
+      ;; decides which input path this VT session runs; the driver started before
+      ;; the file loaded may need to be replaced now.
+      (sync-session-input-threading session)
       ;; A file's :FOCUS-AT-STARTUP is a startup act, not a reload act: a reload edits
       ;; bindings and windows without jumping the pointer to another monitor.
       (apply-startup-focus (session-compositor session))
@@ -1178,6 +1216,11 @@ its parent gets a new layout."
   (let ((compositor (session-compositor session))
         (nested (session-nested session))
         (seat (session-seat session)))
+    ;; Threaded input batches are applied on main before seat dispatch and before
+    ;; the cycle's timers and idles; the reactor's input-mailbox source drains
+    ;; anything that arrives during the wait as well.
+    (when (session-input session)
+      (cf:drain-input (session-input session)))
     (cond
       (nested (nested:nested-dispatch nested :timeout timeout))
       (t

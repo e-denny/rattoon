@@ -5,8 +5,10 @@ slice checklist in [`threading-plan.md`](threading-plan.md)).  This document is
 the ownership table, the message contract and the substrate decisions.  The
 main thread keeps the Wayland protocol, policy, scene state and rendering; a
 dedicated input thread owns libinput; and one KMS thread per card owns that
-card's DRM descriptor.  Headless and nested sessions stay on the single-thread
-path, which remains the fallback after the threaded VT path becomes the default.
+card's DRM descriptor.  Slice 0 (D346) landed the substrate, slice 1 (D347)
+moved libinput onto `rattoon-input`, and the KMS thread remains slice 2.
+Headless and nested sessions stay on the single-thread path, which remains the
+fallback after the threaded VT path becomes the default.
 
 All threads and locks here are created through `bordeaux-threads`, not SBCL's
 native threading package.  The only implementation-specific pieces are signals
@@ -20,13 +22,14 @@ the live backtrace captured when a worker fails.
 | Wayland display, clients, resources and protocol objects | main | unchanged from D9; no protocol object crosses a thread |
 | Scene, layouts, focus, grabs, pointer constraints, workspaces, rules and configuration | main | policy stays here |
 | Renderers (pixman and EGL/GLES2), scene nodes, textures and buffer memory | main | there is no render thread |
-| `libseat` session handle and VT enable/disable hooks | main | callbacks stay on the main reactor |
-| Input raw-event application (`apply-raw-event`, delivery, sinks) and Wayland serials | main | input thread only decodes and posts immutable snapshots |
-| libinput context, device discovery, its fd, raw event decoding and pointer-delta accumulation | input thread | suspends on VT disable without freeing the context |
+| `libseat` session handle and VT enable/disable hooks | main | callbacks stay on the main reactor; threaded open/close requests are brokered here |
+| Input raw-event application (`apply-raw-event`, delivery, sinks) and Wayland serials | main | input thread only decodes and posts immutable snapshots; both functions assert the main thread |
+| libinput context, device discovery, its fd, raw event decoding, pointer-delta accumulation and device configuration | input thread | named `rattoon-input`; suspends on VT pre-disable without freeing the context; owns device pointers |
 | Pointer/cursor authority flag and cursor snapshots | main | main publishes immutable snapshots; flips authority to `:main` for grabs, constraints, locks, warps and image changes |
 | DRM/KMS descriptor, ioctls, atomic commits, page flips, modesets, DPMS, hotplug inventory and hardware cursor plane | one KMS thread per card | named `rattoon-kms-<card>`; one card cannot stall another card's flip |
 | Framebuffer creation/import/destroy bookkeeping | KMS thread | main keeps buffer memory and holds a reference until the reply or cancel returns it |
 | Worker logs and liveness timestamps | workers write, main drains | `wayland.thread` ring and registry |
+| Immutable input snapshots, batches and the preallocated batch pool | input thread produces, main consumes | `input-event-snapshot`/`input-event-batch`; main returns consumed batches to the shared fixed pool |
 
 Workers never hold a global compositor lock and never call `wayland.server:log-message`
 or touch protocol/scene objects.  The only waits in normal operation are the
@@ -91,22 +94,46 @@ The substrate lives in `cl-wayland-core/src/thread.lisp`, package
   binds a fake clock, provides a scripted worker with named pause/resume points
   and `stall-main` for parking the main thread while a worker progresses.  No
   shipped code calls the stall hook.
+- **Threaded input worker (D347).** `cf.backend.libinput` starts
+  `rattoon-input` with `wayland.thread:start-thread`; the worker owns libinput
+  (context, udev, interface, device pointers), polls its descriptor and the
+  inbox eventfd (`poll(2)`), decodes into preallocated `input-event-snapshot`
+  slots, accumulates and clamps pointer motion against an immutable geometry
+  snapshot, and publishes `input-event-batch` values to the bounded outbox.
+  The shared batch pool is a fixed lock-protected stack; the main-thread
+  `input-mailbox` reactor source drains batches before timers and idles and
+  returns each consumed batch to the pool.  `rattoon:advance` calls
+  `cf:drain-input` before seat/display work so batches stashed during a control
+  wait are applied first.  `--threads`/`set-threads` select the worker for VT
+  sessions; the default and headless/nested paths remain single-threaded.
 
 ## 3. Message catalog
 
-The substrate in slice 0 carries opaque inbox values; slices 1 and 2 introduce
-the immutable message structures below.  Every message is fixed before
-publication and carries no pointer or CLOS graph owned by another thread.
+Slice 1 implements the main ↔ input rows below with concrete structures;
+slice 2 introduces the KMS rows.  Every message is fixed before publication
+and carries no pointer or CLOS graph owned by another thread.  Input events
+are carried in an `input-event-batch` envelope (fixed vector of preallocated
+slots, batch sequence, monotonic time, ignored delta and coalesced count); each
+`input-event-snapshot` carries its kind and decoded fields, stream key,
+per-stream sequence, monotonic time, coalesced count and, for pointer events,
+the resolved position plus raw deltas.
 
 | From → to | Message | Queue and ordering |
 |---|---|---|
-| main → input | start, suspend, resume, close; device settings (pointer config, acceleration, calibration, scroll, drag lock, keymap/repeat/LED, reloads) | bounded inbox FIFO, never coalesced; settings carry a completion or error result back to main |
-| input → main | decoded key/button/axis/gesture/touch/tablet events, device add/remove, timestamps and sequence | bounded FIFO with one coalescing slot per pointer device for motion between barriers; keys/buttons/touch/add/remove/errors are never dropped or reordered |
-| input → main (broker) | libseat `open_restricted`/`close_restricted` request | request wakes main; reply carries the descriptor or `-errno`; main services the broker every cycle, refuses on session disable, and times requests out |
+| main → input | `input-command`: start, suspend, resume, close, geometry, add-device, settings (pointer config, acceleration including custom curves, calibration, scroll method/button/lock, tap/drag-lock/click/left-handed/send-events/dwt and config reloads) and script/flush test seams | bounded inbox FIFO, never coalesced; each command with a result gets an `input-result` completion/error back on main |
+| input → main | `input-event-batch` of key/button/axis/gesture/touch/tablet events and device add/remove, timestamps and per-stream sequence | bounded outbox FIFO; one coalescing slot per stream inside the current batch epoch for motion between non-motion barriers; keys/buttons/touch/tablet/add/remove/errors are never dropped or reordered; main wakes on the outbox eventfd |
+| input → main (broker) | `input-broker-request` for libseat `open_restricted`/`close_restricted` (path/flags or fd, fixed deadline) | posted on the outbox and wakes main; main answers on the reply mailbox with `input-broker-reply` carrying the descriptor or `-errno`, services every cycle and control wait, refuses opens on a disabled session, and checks the deadline before opening |
+| main → input (broker reply) | `input-broker-reply` | bounded reply mailbox; the worker waits with the request deadline and returns `-ETIMEDOUT` (`-110`) when main cannot answer in time |
 | input → KMS (cursor bypass) | clamped pointer position keyed by output/device | only while main publishes `:input` cursor authority; latest-wins coalescing, serialised with flips inside the KMS worker |
 | main → KMS (per card) | framebuffer create/import/destroy, present frame (buffer handle, damage/frame-change record, async/tearing flag, tag), modeset/DPMS/connector inventory, adaptive-sync, lease and syncobj operations, cursor snapshot/position/authority, pause/resume/close | bounded FIFO; present requests may be limited to the in-flight flip window; no KMS request blocks waiting on main |
 | KMS → main (per card) | flip completion/cancel (status, vblank timestamp, retired buffer), framebuffer reply handle, connector hotplug/inventory snapshot, cursor status, condition snapshot on death | bounded completion queue with wake source; main maps completions to frame callbacks, presentation feedback, buffer rotation, screen recovery and fallback |
 | any worker → main | condition snapshot and log record | failure mailbox / log ring; drained before timers and idles in the main cycle |
+
+Keymap, repeat-rate and LED updates are not libinput device state in this
+framework: the keymap and repeat rate are xkb/`wl_seat` state on main and no LED
+API is used.  The settings command therefore routes every libinput device
+setting the framework has; any future LED control must use the same path
+(D347).
 
 The hardware cursor is the one bypass: main publishes an immutable pointer and
 cursor snapshot plus an authority flag.  With `:input` authority the input
@@ -117,51 +144,70 @@ path.  A `:scene` refusal keeps the existing fallback (main paints the pointer).
 
 ## 4. Lifecycle, failure and scheduling
 
-- **VT disable.** Main parks input first, then each KMS worker: stop accepting
-  frames, cancel queued requests, wait for an in-flight commit to finish or
-  cancel, acknowledge while the broker keeps answering open/close requests;
-  then libseat drops master.  Resume reopens and revalidates the card,
-  re-modesets, repaints full frames and restores the cursor plane before
-  acknowledging while responding to enable hooks.
-- **Shutdown.** Stop accepting work, drain pending queues, restore modes on the
-  KMS owner thread, release framebuffers on the owner thread, close mailboxes
-  and join with bounded timeouts after the broker is idle.
-- **Worker failure.** Main logs the captured condition and backtrace, marks
-  queued frames cancelled, takes DRM ownership back on the main thread, hides
-  the hardware cursor so the scene paints it, and continues on the existing
-  single-thread presenter.  A worker error never opens the debugger.
+- **VT disable.** `cf.session` runs pre-disable hooks after the state becomes
+  `:disabled` and before closing/acknowledging its devices.  A threaded input
+  driver parks its worker there: `libinput_suspend` closes its descriptors
+  through the broker while main keeps servicing open/close requests; the seat
+  then closes any remainder and acknowledges; the old on-disabled hooks still
+  run after.  On enable the input hook resumes the worker, whose open requests
+  main answers through the enabled seat.  Then each KMS worker parks (slice 2).
+- **Shutdown.** Stop seat hooks and the reactor source, send `CLOSE`, keep
+  answering broker requests while joining the worker with a bounded timeout,
+  drain pending batches without applying after stop, close the mailboxes and
+  release any descriptor the broker still held.  The KMS side restores modes and
+  releases framebuffers on its owner thread (slice 2).
+- **Worker failure.** A condition escaping `rattoon-input` is captured by
+  `wayland.thread` with a live backtrace and delivered on the outbox without
+  entering the debugger.  Main logs it, records it in callback-errors and asks a
+  live session loop to stop cleanly rather than run without input.  Per-event
+  decode errors are logged and dropped without stopping the worker.  The KMS
+  fallback (take DRM ownership back on main, hide the hardware cursor, continue
+  on the single-thread presenter) is slice 2; the input single-thread path
+  remains the explicit fallback via `--no-threads`/omitted `set-threads`.
 - **Scheduling.** Ordinary scheduling with explicit thread names.  No
   `SCHED_FIFO`/`SCHED_RR` by default; any tuning is a separate measured change.
 - **GC and foreign memory.** SBCL's GC stops all Lisp threads; hot paths
   allocate as little as possible, `with-pointer-to-vector-data` stays inside
   one call, and every foreign allocation keeps one owner thread and an explicit
-  release (D311 and `docs/memory-and-rendering.md` §11).
+  release (D311 and `docs/memory-and-rendering.md` §11).  The input thread's
+  preallocated batch slots and typed local motion arithmetic make warm motion
+  publication zero-cons (measured in `wayland.test.input-thread`).
 
 ## 5. Command line and configuration
 
 - `rattoon --threads` requests the threaded path; `rattoon --no-threads` spells
   out the single-threaded path.  The default is single-threaded, and both flags
-  are accepted now while slices 1–3 land.  An explicit flag is present in the
-  parsed plist only when given; `start` applies it after the configuration load
-  so `--no-threads` is an escape hatch.
+  are accepted while slices 1–3 land.  An explicit flag is present in the
+  parsed plist only when given; it reaches the input driver at start and is
+  applied after the configuration load so `--no-threads` is an escape hatch.
 - `(set-threads :enabled t)` (or `(set-threads t)`) records the same request on
   the compositor; `(set-threads :enabled nil)` is the default.  A reload whose
   file omits `set-threads` resets to the single-threaded path.  The property is
-  exposed as `compositor-threads-enabled-p`; it is stored and validated now and
-  becomes behavioural with the input and KMS workers.  Headless and nested
-  sessions remain single-threaded regardless.
+  exposed as `compositor-threads-enabled-p`.  With slice 1 it is behavioural for
+  input on VT sessions: `sync-session-input-threading` replaces the live input
+  driver once at startup and after a configuration load (or direct setter) when
+  the request changes between threaded and single-threaded.  Headless and nested
+  sessions remain single-threaded regardless, and the KMS worker is still slice 2.
 
 ## 6. Tests
 
-`wayland.test.thread` (`tests/unit/thread.lisp`) covers FIFO ordering, bounded
-backpressure, coalescing and barriers, reactor wakeup with no other work, drain
-during shutdown, the worker signal mask, condition capture and delivery, no
-debugger entry, bounded join timeout, registry names/liveness on the fake clock,
-the log ring's capacity and rate limit, and the deterministic harness.  The
-reactor's posted-command test now uses bordeaux-threads; `wayland.test.config`
-covers `set-threads` validation and reload reset; `wayland.test.rattoon` covers
-the CLI flags and session main-thread registration.
+`wayland.test.thread` (`tests/unit/thread.lisp`) covers the substrate: FIFO
+ordering, bounded backpressure, coalescing and barriers, reactor wakeup with no
+other work, drain during shutdown, the worker signal mask, condition capture
+and delivery, no debugger entry, bounded join timeout, registry names/liveness
+on the fake clock, the log ring's capacity and rate limit, and the deterministic
+harness.  `wayland.test.input-thread` (`tests/unit/input-thread.lisp`) covers
+immutable device/event/batch snapshots, the named worker lifecycle, the
+single-thread/threaded differential trace, motion coalescing and barriers,
+sequence/stream/timestamp tagging, geometry re-clamping, main-thread
+assertions, settings-command completion, broker open/close/disabled refusal,
+main-stall delay and request timeout without descriptor leak, close with an
+outstanding open, VT park/resume ordering, drain before timers/idles, and the
+zero-consing motion measurement.  The reactor's posted-command test now uses
+bordeaux-threads; `wayland.test.config` covers `set-threads` validation and
+reload reset; `wayland.test.rattoon` covers the CLI flags and session
+main-thread registration.
 
-`docs/architecture.md` §5 still describes the pre-D346 single-thread rule; the
-slice that moves the backends onto workers updates it.  D346 records the
-narrowing now.
+`docs/architecture.md` §5 records the D346/D347 narrowing: main owns policy,
+protocol and the renderer; the input worker owns libinput, and the KMS worker
+will own DRM in slice 2.  Single-thread remains the default and fallback.

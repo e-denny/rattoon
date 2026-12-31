@@ -252,7 +252,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | the session's workspace behaviour | `(set-workspaces &rest OPTIONS)` |
 | the idle policy | `(set-idle-policy &rest OPTIONS)` |
 | managed Xwayland | `(set-xwayland &rest OPTIONS)` |
-| the threaded input/KMS path | `(set-threads :enabled t)` |
+| the threaded input/KMS path | `(set-threads :enabled t)` (input worker now; KMS in slice 2) |
 | the keyboard | `(set-keyboard &rest OPTIONS)` |
 | the pointer and its devices | `(set-pointer &rest OPTIONS)` |
 | the session's pointer behaviours | `(set-input &rest OPTIONS)` |
@@ -263,6 +263,12 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | a window rule | `(add-window-rule &rest OPTIONS)` |
 | a layer rule | `(add-layer-rule &rest OPTIONS)` |
 | a key | `(define-key KEY &body BODY)` or the table-form plist below |
+
+`SET-THREADS` (or `--threads` / `--no-threads`) selects the threaded input worker for a
+VT session now (D347): a reload that changes it replaces the live input driver once after
+the file has run, and a reload that omits it returns to the single-threaded path.  The
+default is still single-threaded, headless and nested sessions stay single-threaded, and
+the KMS worker is slice 2 of `docs/threading-plan.md`.
 
 `SET-DEFAULT-LAYOUT` also takes the session-wide layout keys `:new-exits-fullscreen`,
 `:client-maximize` and `:struts`, which apply to every layout and every workspace rather than
@@ -406,7 +412,7 @@ Nothing evaluates a value at a different time from ordinary Lisp: `(set-default-
 (set-idle-policy :timeout 300 :blank 600
                  :lock-command '("swaylock" "-c" "101010"))
 (set-xwayland :enabled t)
-;; (set-threads :enabled t)  ; opt in to worker input/KMS; the default is single-threaded
+;; (set-threads :enabled t)  ; opt in to the input worker (VT sessions); single-thread is the default
 (set-keyboard :layout "us" :variant "colemak" :repeat-rate 25 :repeat-delay 600)
 (set-pointer :accel-speed 0.2 :accel-profile :adaptive :natural-scroll t
              :focus-mode :sloppy :focus-delay 0.15)

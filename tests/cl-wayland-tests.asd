@@ -68,6 +68,7 @@
                              (:file "drm-frame")
                              (:file "session")
                              (:file "libinput")
+                             (:file "input-thread")
                              (:file "switcher")
                              (:file "text")
                              (:file "data-device")

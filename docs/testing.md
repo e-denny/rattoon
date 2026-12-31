@@ -67,14 +67,16 @@ ASDF. Assertions are Rove's own: `(ok FORM "description")` for a predicate, and
 `(ok (signals FORM 'condition-type))` for an expected error; a failure prints the test name,
 the assertion, its source location and the arguments' values.
 
-The scripts go through `wayland.test.runner`, which names the fifty-seven suites instead of
+The scripts go through `wayland.test.runner`, which names the sixty-one suites instead of
 letting Rove find them from the system. Rove's lookup maps each fasl back to its source, which
 only holds when the fasl is in ASDF's user cache; a build with a different output translation
 (a cold-cache check, a packager) would otherwise run zero suites and report success. The runner
 also fails when a named suite is missing or empty, so "green" always means the whole suite --
-1,634 tests at the time of writing -- ran.
+1,933 tests at the time of writing -- ran.
 
-`wayland.test.data-device` is the newest suite and the reason it exists is worth a sentence:
+`wayland.test.input-thread` (`tests/unit/input-thread.lisp`, D347) covers the threaded input worker: immutable device/event/batch snapshots, the named worker lifecycle, the single-thread vs threaded differential trace, motion coalescing and barriers, sequence/stream/timestamp tags, geometry re-clamping, main-thread assertions, settings-command completion, the libseat broker's open/close/disable refusal/stall/timeout paths, VT park/resume ordering, drain before timers/idles, and the zero-consing motion measurement.  It is part of the slice-1 gate alongside `libinput`, `input`, `session`, `touch`, `tablet` and `react`; the nested gate stays single-threaded.
+
+`wayland.test.data-device` is the suite whose reason is worth a sentence:
 GDK binds `wl_seat` only after it has seen `wl_compositor` **and** `wl_data_device_manager`
 (`gdk/wayland/gdkdisplay-wayland.c` postpones the seat bind on that pair), so a compositor
 without the data device manager gives every GTK client a window it cannot type into. The suite

@@ -296,27 +296,45 @@ protocol error, not a Lisp error.
 
 ## 5. Threading
 
+The three-role model is D346/D347 (`docs/threading.md`,
+`docs/threading-plan.md`): main owns Wayland protocol, policy, the scene,
+renderers and `libseat`; the `rattoon-input` worker owns the libinput context,
+its descriptor, decoding and pointer-delta accumulation; one KMS worker per
+card will own that card's DRM descriptor in slice 2.
+
 ```
-┌──────────────────────── main thread ────────────────────────┐
-│ reactor: epoll_wait → dispatch → flush → idle → timers      │
-│ owns: display, clients, resources, scene, renderer, backends│
-└───────────────────────────────▲─────────────────────────────┘
-                                │ command queue (mutex) + eventfd wakeup
-        ┌───────────────────────┴───────────────────┐
-        │ control channel    │ child reaper        │  (any number)
-        │ eval socket        │ waitpid loop        │
-        └─────────────────────┴─────────────────────┘
+┌──────────────────────────── main thread ────────────────────────────┐
+│ reactor: commands → epoll/dispatch sources → flush → timers → idles │
+│ owns: display, clients, resources, scene, renderers, policy, libseat│
+└───────▲───────────────────────────────▲────────────────────▲────────┘
+        │ input batches / broker request │ KMS completions     │ reactor commands
+        │ (eventfd wake, drained before  │ (slice 2)           │ (wayland.reactor:post)
+        │ timers and idles)              │                     │
+┌───────┴───────────────────────┐ ┌─────┴────────────────┐ ┌──┴──────────────────┐
+│ rattoon-input worker          │ │ KMS worker per card  │ │ control channel,    │
+│ libinput fd, udev, decoding,  │ │ DRM ioctls, flips,   │ │ eval socket, child  │
+│ pointer accumulation, batches │ │ modeset, cursor      │ │ reaper (signalfd)   │
+└───────────────────────────────┘ └──────────────────────┘ └─────────────────────┘
 ```
 
 Rules:
 
-- Only the main thread touches protocol objects, the scene, or backends.
-- Other threads submit closures with `(cf:enqueue (lambda () …))`; they run at the top of
-  the next dispatch cycle, i.e. between messages, never inside one.
-- `SIGCHLD` is handled via `signalfd` in the reactor; `waitpid(-1, WNOHANG)` in a loop.
-- No thread is ever joined from the main loop; shutdown posts a stop command and drains.
-- Rendering is synchronous with the main loop in phases 2-6. A dedicated render thread is
-  explicitly *out of scope* until there is a measured reason (deferred decision).
+- Main owns the Wayland protocol, scene, renderer, policy and `libseat`; workers own only
+  their backends.  No mutable Lisp graph, foreign pointer or protocol object crosses a
+  thread boundary: workers publish immutable snapshots/batches and plain messages through
+  bounded `wayland.thread` mailboxes with eventfd wake sources.
+- Input batches are drained on main before timers and idles and applied through the
+  existing `apply-raw-event`/`deliver`/sink seam; both assert they are on the main
+  thread.  The input worker brokers libseat `open_restricted`/`close_restricted` to main
+  and parks on the session's pre-disable hook before libseat closes devices.
+- Other threads submit closures with `(wayland.reactor:post reactor (lambda () …))`; they
+  run at the top of the next dispatch cycle, i.e. between messages, never inside one.
+- `SIGCHLD` is handled via `signalfd` in the reactor; every worker blocks the worker
+  signal set before running its body.  No thread is ever destroyed on a join timeout;
+  shutdown is a bounded close/join handshake while the broker keeps answering requests.
+- The single-thread path remains the default and fallback; headless and nested sessions
+  stay single-threaded.  Rendering is synchronous with the main loop: a dedicated render
+  thread remains explicitly out of scope until there is a measured reason.
 
 ## 6. Conditions and the debugger
 

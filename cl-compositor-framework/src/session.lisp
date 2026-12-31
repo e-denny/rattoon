@@ -145,6 +145,11 @@ they will stay open.")
    (device-fds :initform (make-hash-table) :reader session-device-fds)
    (on-enabled :initarg :on-enabled :initform '() :accessor session-on-enabled)
    (on-disabled :initarg :on-disabled :initform '() :accessor session-on-disabled)
+   ;; Hooks that run after the state becomes :disabled but before the seat's devices
+   ;; are closed.  A threaded input driver parks its worker here so libinput closes
+   ;; its descriptors through the broker while the seat still holds them; the old
+   ;; on-disabled hooks run after the close and acknowledgement, as before (D347).
+   (on-pre-disable :initarg :on-pre-disable :initform '() :accessor session-on-pre-disable)
    (enables :initform 0 :accessor session-enable-count)
    (disables :initform 0 :accessor session-disable-count)
    (dispatches :initform 0 :accessor session-dispatch-count)
@@ -321,6 +326,26 @@ Returns NIL when FUNCTION was not among them."
     (setf (session-on-disabled session) (remove function hooks))
     (not (eq hooks (session-on-disabled session)))))
 
+(defun add-session-pre-disable-hook (session function)
+  "Add FUNCTION as a pre-disable hook of SESSION, after the existing ones.
+
+Pre-disable hooks run after the state becomes :disabled and before the seat's
+held devices are closed and the disable is acknowledged.  A threaded input
+worker uses this to stop polling and release its descriptors through the
+broker while libseat still owns them.  Returns SESSION."
+  (check-type function function)
+  (setf (session-on-pre-disable session)
+        (append (session-on-pre-disable session) (list function)))
+  session)
+
+(defun remove-session-pre-disable-hook (session function)
+  "Remove FUNCTION from SESSION's pre-disable hooks; T when it was there.
+
+Returns NIL when FUNCTION was not among them."
+  (let ((hooks (session-on-pre-disable session)))
+    (setf (session-on-pre-disable session) (remove function hooks))
+    (not (eq hooks (session-on-pre-disable session)))))
+
 (defun note-seat-enabled (session)
   "Record that the seat became usable and run SESSION's on-enabled hooks.
 
@@ -350,6 +375,10 @@ already closed."
     (return-from note-seat-disabled nil))
   (incf (session-disable-count session))
   (setf (session-state session) :disabled)
+  ;; A threaded input worker parks here, before libseat closes the descriptors:
+  ;; it suspends libinput and gives each descriptor back through the broker while
+  ;; the seat still knows the device ids (D347).
+  (%call-hooks (session-on-pre-disable session) session)
   (close-all-session-devices session)
   (handler-case (%acknowledge-disable session)
     (error (condition) (push condition (session-callback-errors session))))

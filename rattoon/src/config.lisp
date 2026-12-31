@@ -263,6 +263,9 @@ and the session keeps running."
 ;;; Threading
 ;;; ---------------------------------------------------------------------------
 
+(defvar *in-config-load* nil
+  "True while LOAD-CONFIG is evaluating a file, so SET-THREADS defers driver swap.")
+
 (defun set-threads (&rest options)
   "Ask for the threaded input/KMS path, or the single-threaded one; return the setting.
 
@@ -293,6 +296,11 @@ compositor and reset by a reload whose file omits SET-THREADS; the command line
                      (error "unknown set-threads option ~S; SET-THREADS takes :enabled"
                             key)))))))
     (setf (compositor-threads-enabled-p compositor) enabled)
+    ;; Outside a running file, a direct SET-THREADS on a live VT session should take
+    ;; effect now; a load waits until the whole file has run and then syncs once.
+    (unless *in-config-load*
+      (when (fboundp 'rattoon::sync-session-input-threading-for)
+        (funcall 'rattoon::sync-session-input-threading-for compositor)))
     (list :enabled enabled)))
 
 ;;; ---------------------------------------------------------------------------

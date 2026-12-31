@@ -463,6 +463,28 @@ them in its event loop, nothing reopens them, and the pointer and the keyboard a
 the rest of the session. With the pair wired, a switch back is one disable and one enable, and
 the devices libinput loses through `close_restricted` come back through `open_restricted`.
 
+The opt-in threaded path (`--threads` or `set-threads` on a VT session, D347) moves the
+libinput context, descriptor polling, raw decoding, device configuration and pointer-delta
+accumulation onto a named `rattoon-input` worker (`src/input-thread.lisp`).  The worker
+copies every event field into immutable `input-event-snapshot` slots inside preallocated
+`input-event-batch` envelopes and posts them through a bounded outbox with an eventfd
+wake; main drains that outbox as a reactor source before timers and idles and passes each
+event through the same `apply-raw-event`/`deliver`/sink seam (now asserted to be on main).
+Motion is accumulated and clamped against an immutable geometry snapshot on the worker;
+main remains the authority for the pointer, grabs, constraints and confinement, and a
+batch coalesces duplicate motion per stream within its epoch without ever crossing a key,
+button, touch, tablet or device barrier.  Device settings travel from main as an immutable
+`settings` command and return an applied-count or error result; main never writes libinput
+device pointers in threaded mode.  `libseat` stays on main: libinput's open/close callbacks
+become broker requests that main services every cycle and every bounded wait, returning the
+descriptor or `-errno` with a fixed deadline and refusing opens on a disabled session.
+The session's pre-disable hook parks the worker (libinput_suspend closes its descriptors
+through the broker while the seat still holds them) before libseat closes and acknowledges;
+enable resumes it and main answers the reopen requests while waiting.  The single-thread
+path remains the default and fallback for headless and nested sessions and for VT sessions
+without the opt-in; the warm motion publication path allocates nothing per event (measured
+in `wayland.test.input-thread`).
+
 Contracts:
 
 - A backend only ever *reports*; it never calls into the scene, seat or shell. A compositor

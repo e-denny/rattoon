@@ -864,14 +864,90 @@ flat set."
           :dials dials
           :groups (nreverse groups))))
 
-(defstruct (raw-event (:constructor make-raw-event))
-  "One libinput event, read out of C and translated into Lisp terms.
+(defstruct (input-device-snapshot
+            (:constructor %make-input-device-snapshot)
+            (:conc-name input-device-snapshot-)
+            (:copier nil))
+  "An immutable description of one input device, copied out of libinput.
 
-This is the boundary the unit tests stand on: everything downstream of it (pointer
-accumulation, clamping, key naming, what the sink is told) is ordinary Lisp, and a
-test can build these without a device, a descriptor or a library."
+The worker builds it while the libinput device pointer is alive; every field is a
+Lisp string, number, keyword list or copied plist, so no foreign pointer outlives
+the event and no libinput object crosses a thread boundary (D347).  The main
+thread converts it to the established plist at application time."
+  (name "" :type string)
+  (sysname "" :type string)
+  (vendor 0 :type integer)
+  (product 0 :type integer)
+  (bustype 0 :type integer)
+  (caps nil)
+  (tablet-pad nil))
+
+(defun input-device-snapshot-from-plist (plist)
+  "Copy the device PLIST built by DEVICE-INFO into an immutable snapshot."
+  (let ((caps (getf plist :caps))
+        (pad (getf plist :tablet-pad)))
+    (%make-input-device-snapshot
+     :name (let ((name (getf plist :name))) (if (stringp name) (copy-seq name) ""))
+     :sysname (let ((sysname (getf plist :sysname)))
+                (if (stringp sysname) (copy-seq sysname) ""))
+     :vendor (or (getf plist :vendor) 0)
+     :product (or (getf plist :product) 0)
+     :bustype (or (getf plist :bustype) 0)
+     :caps (if (listp caps) (copy-list caps) '())
+     :tablet-pad (if pad (copy-tree pad) nil))))
+
+(defun input-device-snapshot-to-plist (snapshot)
+  "A fresh plist describing SNAPSHOT, in the shape DEVICE-INFO returns.
+
+Fresh conses mean a policy function that happens to mutate the list cannot damage
+the snapshot held by another event or by the worker."
+  (list :name (input-device-snapshot-name snapshot)
+        :sysname (input-device-snapshot-sysname snapshot)
+        :vendor (input-device-snapshot-vendor snapshot)
+        :product (input-device-snapshot-product snapshot)
+        :bustype (input-device-snapshot-bustype snapshot)
+        :caps (copy-list (input-device-snapshot-caps snapshot))
+        :tablet-pad (let ((pad (input-device-snapshot-tablet-pad snapshot)))
+                      (and pad (copy-tree pad)))))
+
+(defun event-device-plist (device)
+  "DEVICE as the plist the policy code expects, or NIL.
+
+Single-thread decode already supplies a plist; a worker snapshot is converted
+here on the main thread, which is the only place policy sees it."
+  (cond ((null device) nil)
+        ((input-device-snapshot-p device)
+         (input-device-snapshot-to-plist device))
+        (t device)))
+
+(defstruct (input-event-snapshot
+            (:constructor make-raw-event)
+            (:conc-name raw-event-)
+            (:copier nil)
+            (:predicate input-event-snapshot-p))
+  "One immutable input event or decode slot, translated out of C into Lisp terms.
+
+This is the boundary the unit tests stand on and the value the input thread
+publishes in a batch: everything downstream of it (pointer accumulation, key
+naming, what the sink is told) is ordinary Lisp, and a test can build these
+without a device, a descriptor or a library.  The slots are filled before an
+event is published and not touched again until its batch is recycled; no
+libinput event pointer or device pointer is retained (D347)."
   (type 0 :type integer)
   (kind nil)
+  (sequence 0 :type integer)
+  (stream nil)
+  (monotonic-time 0d0 :type double-float)
+  (coalesced 1 :type integer)
+  ;; The pointer position computed on the input thread from the immutable output
+  ;; geometry snapshot.  RESOLVED-P distinguishes it from a synthetic raw event that
+  ;; still needs the single-thread accumulation on main.
+  (position-x 0 :type integer)
+  (position-y 0 :type integer)
+  (position-resolved-p nil)
+  ;; A device-added event already had its defaults applied on the worker; main
+  ;; increments the applied count when it sees this flag.
+  (device-configured-p nil)
   (key 0 :type integer)
   (key-state nil)
   ;; Touch point id (libinput's seat slot) for touch events other than frame.
@@ -930,10 +1006,85 @@ test can build these without a device, a descriptor or a library."
   (pad-mode 0 :type integer)
   (pad-mode-group 0 :type integer))
 
+(defmethod print-object ((snapshot input-event-snapshot) stream)
+  (print-unreadable-object (snapshot stream :type t)
+    (format stream "~A~@[ ~A~]"
+            (raw-event-kind snapshot)
+            (raw-event-sequence snapshot))))
+
+;; Keep the historical type name as an alias: tests and callers say RAW-EVENT for
+;; the decoded event value even though it is now the immutable snapshot structure.
+(deftype raw-event () 'input-event-snapshot)
+
+(defun reset-raw-event (raw type kind)
+  "Reset RAW to the defaults and give it TYPE and KIND, returning RAW.
+
+The input thread reuses preallocated event slots from its batch ring; every slot
+is overwritten completely so a field from the previous event cannot leak into the
+next one (a zero pressure is a value, and stale tool axes are not)."
+  (setf (raw-event-type raw) type
+        (raw-event-kind raw) kind
+        (raw-event-sequence raw) 0
+        (raw-event-stream raw) nil
+        (raw-event-monotonic-time raw) 0d0
+        (raw-event-coalesced raw) 1
+        (raw-event-position-x raw) 0
+        (raw-event-position-y raw) 0
+        (raw-event-position-resolved-p raw) nil
+        (raw-event-device-configured-p raw) nil
+        (raw-event-key raw) 0
+        (raw-event-key-state raw) nil
+        (raw-event-touch-id raw) 0
+        (raw-event-fingers raw) 0
+        (raw-event-time raw) 0
+        (raw-event-cancelled raw) nil
+        (raw-event-scale raw) 1d0
+        (raw-event-rotation raw) 0d0
+        (raw-event-dx raw) 0d0
+        (raw-event-dy raw) 0d0
+        (raw-event-dx-unaccel raw) 0d0
+        (raw-event-dy-unaccel raw) 0d0
+        (raw-event-absolute-x raw) 0d0
+        (raw-event-absolute-y raw) 0d0
+        (raw-event-button raw) 0
+        (raw-event-button-state raw) nil
+        (raw-event-axis raw) nil
+        (raw-event-value raw) 0d0
+        (raw-event-device raw) nil
+        (raw-event-tool raw) nil
+        (raw-event-changed raw) nil
+        (raw-event-proximity raw) nil
+        (raw-event-tip raw) nil
+        (raw-event-tool-button raw) 0
+        (raw-event-tool-button-state raw) nil
+        (raw-event-pressure raw) 0d0
+        (raw-event-distance raw) 0d0
+        (raw-event-tilt-x raw) 0d0
+        (raw-event-tilt-y raw) 0d0
+        (raw-event-slider raw) 0d0
+        (raw-event-wheel-degrees raw) 0d0
+        (raw-event-wheel-clicks raw) 0
+        (raw-event-pad-button raw) 0
+        (raw-event-pad-button-state raw) nil
+        (raw-event-ring-number raw) 0
+        (raw-event-ring-position raw) 0d0
+        (raw-event-ring-source raw) nil
+        (raw-event-strip-number raw) 0
+        (raw-event-strip-position raw) 0d0
+        (raw-event-strip-source raw) nil
+        (raw-event-pad-key raw) 0
+        (raw-event-pad-key-state raw) nil
+        (raw-event-dial-number raw) 0
+        (raw-event-dial-delta raw) 0d0
+        (raw-event-pad-mode raw) 0
+        (raw-event-pad-mode-group raw) 0)
+  raw)
+
 ;;; ---------------------------------------------------------------------------
 ;;; Where the pointer is
 ;;; ---------------------------------------------------------------------------
 
+(declaim (inline clamp-coordinate))
 (defun clamp-coordinate (value limit)
   "Clamp VALUE into [0, LIMIT-1] as an integer, or return 0 with no output yet.
 
@@ -1011,7 +1162,28 @@ teleports."
    (added :initform 0 :accessor input-driver-device-added-count)
    (removed :initform 0 :accessor input-driver-device-removed-count)
    (config-applied :initform 0 :accessor input-driver-config-applied-count)
-   (callback-errors :initform '() :accessor input-driver-callback-errors))
+   (callback-errors :initform '() :accessor input-driver-callback-errors)
+   ;; Threaded input state (D347).  The main thread keeps the driver object and its
+   ;; policy/counters; a worker owns the libinput context and device pointers.  NIL
+   ;; THREADED-P is the unchanged single-thread path.
+   (threaded-p :initarg :threads :initform nil :reader input-driver-threaded-p)
+   (main-thread :initform nil :reader input-driver-main-thread)
+   (worker :initform nil :accessor input-driver-worker)
+   (inbox :initform nil :accessor input-driver-inbox)
+   (outbox :initform nil :accessor input-driver-outbox)
+   (reply-mailbox :initform nil :accessor input-driver-reply-mailbox)
+   (worker-thread :initform nil :accessor input-driver-worker-thread)
+   (worker-fd :initform -1 :accessor input-driver-worker-fd)
+   (broker-timeout :initarg :broker-timeout :initform 5.0
+                   :accessor input-driver-broker-timeout)
+   (next-request-id :initform 0 :accessor input-driver-next-request-id)
+   (results :initform (make-hash-table) :accessor input-driver-results)
+   (pending-batches :initform nil :accessor input-driver-pending-batches)
+   (pending-tail :initform nil :accessor input-driver-pending-tail)
+   (last-command-result :initform nil :accessor input-driver-last-command-result)
+   (threaded-settings :initform nil :accessor input-driver-threaded-settings)
+   (batch-pool :initform nil :accessor input-driver-batch-pool)
+   (seat-pre-disable-hook :initform nil :accessor input-driver-seat-pre-disable-hook))
   (:documentation
    "A libinput context and the state that turns its event stream into seat traffic.
 
@@ -1043,10 +1215,25 @@ propagated."))
   "Driver id -> driver, for the two interface callbacks.  Same trick as
 cf.session's *SESSIONS*: an integer travels through C as user_data.")
 
+;; A threaded worker's open/close callbacks read *DRIVERS* while the main thread may
+;; add or remove another driver, so every access goes through a lock (D347).
+(defvar *drivers-lock* (bordeaux-threads:make-lock "cf.backend.libinput drivers"))
+
 (defvar *next-driver-id* 0)
 
 (defun driver-for-pointer (pointer)
-  (gethash (cffi:pointer-address pointer) *drivers*))
+  (bordeaux-threads:with-lock-held (*drivers-lock*)
+    (gethash (cffi:pointer-address pointer) *drivers*)))
+
+(defun register-driver (driver)
+  (bordeaux-threads:with-lock-held (*drivers-lock*)
+    (setf (gethash (input-driver-id driver) *drivers*) driver))
+  driver)
+
+(defun unregister-driver (driver)
+  (bordeaux-threads:with-lock-held (*drivers-lock*)
+    (remhash (input-driver-id driver) *drivers*))
+  driver)
 
 (defun %driver-userdata (driver)
   (cffi:make-pointer (input-driver-id driver)))
@@ -1118,24 +1305,57 @@ would be freed by whichever driver closed first."
     (if (null driver)
         (- ffi:+eacces+)
         (handler-case
-            (%open-restricted driver (cffi:foreign-string-to-lisp path) flags)
+            (let ((lisp-path (cffi:foreign-string-to-lisp path)))
+              (if (input-driver-threaded-p driver)
+                  ;; The broker posts to main and waits for the fd or -errno; no
+                  ;; libseat call or descriptor ownership is on the input thread.
+                  (funcall 'threaded-open-restricted driver lisp-path flags)
+                  (%open-restricted driver lisp-path flags)))
           (error (condition)
-            (push condition (input-driver-callback-errors driver))
+            (%record-callback-error driver condition)
             (- ffi:+eacces+))))))
+
+(defun %record-callback-error (driver condition)
+  "Record CONDITION on DRIVER's callback-errors list, from any thread.
+
+The input thread and the main thread can both record a drop; a tiny lock keeps
+the list intact without making the error path wait on the main loop."
+  (bordeaux-threads:with-lock-held (*drivers-lock*)
+    (push condition (input-driver-callback-errors driver))))
 
 (cffi:defcallback close-restricted-callback :void ((fd :int) (userdata :pointer))
   (let ((driver (driver-for-pointer userdata)))
     (when driver
-      (handler-case (%close-restricted driver fd)
-        (error (condition) (push condition (input-driver-callback-errors driver)))))))
+      (handler-case
+          (if (input-driver-threaded-p driver)
+              (funcall 'threaded-close-restricted driver fd)
+              (%close-restricted driver fd))
+        (error (condition) (%record-callback-error driver condition))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; What an event becomes
 ;;; ---------------------------------------------------------------------------
 
+(defun assert-input-main-thread (driver operation)
+  "Signal INPUT-ERROR when OPERATION is called off DRIVER's main thread.
+
+The threaded input worker must only decode and post snapshots; the sink, policy
+counters and pointer state are main-owned.  Single-thread tests create and drive a
+driver on one thread, so this holds for both paths."
+  (let ((main (input-driver-main-thread driver)))
+    (when (and main (not (eq main (bordeaux-threads:current-thread))))
+      (error 'input-error
+             :operation (string-downcase (string operation))
+             :detail (format nil "called from thread ~A, not main thread ~A"
+                             (bordeaux-threads:thread-name
+                              (bordeaux-threads:current-thread))
+                             (bordeaux-threads:thread-name main))))))
+
 (defun deliver (driver kind payload)
   "Hand KIND and PAYLOAD to DRIVER's sink and return KIND.
 
+The sink is the policy seam and runs only on the main thread; a worker that
+called it would touch protocol and scene state from the wrong thread (D347).
 The sink is a function rather than a generic function because it is a *policy*
 seam -- a compositor's seat, a test's recording list -- and not an implementation
 seam like the kernel calls.  A sink that signals is recorded in the driver's
@@ -1144,12 +1364,30 @@ a policy objected to one event, and a policy that fails where nobody can see it
 is not a policy that failed quietly -- it is one that failed invisibly, which is
 exactly how a dma-buf the overview could not draw went unnoticed for a whole
 session."
+  (assert-input-main-thread driver 'deliver)
   (handler-case (funcall (input-driver-sink driver) kind payload)
     (error (condition)
       (srv:log-message :warn "a ~(~A~) callback signalled and was dropped: ~A"
                        kind condition)
-      (push condition (input-driver-callback-errors driver))))
+      (%record-callback-error driver condition)))
   kind)
+
+;; The input thread and the single-thread driver are both event sources for the
+;; decoder below: they both have an output geometry and a device-description table.
+(defgeneric event-source-width (source))
+(defgeneric event-source-height (source))
+(defgeneric event-source-devices (source))
+(defgeneric event-source-device-snapshot-p (source))
+
+(defmethod event-source-width ((driver input-driver))
+  (input-driver-width driver))
+(defmethod event-source-height ((driver input-driver))
+  (input-driver-height driver))
+(defmethod event-source-devices ((driver input-driver))
+  (input-driver-devices driver))
+(defmethod event-source-device-snapshot-p ((driver input-driver))
+  (declare (ignore driver))
+  nil)
 
 (defun device-info (device)
   "A plist describing DEVICE, copied out while the event carrying it is alive.
@@ -1636,7 +1874,14 @@ This is the reload path: a device is configured when it arrives, and this is wha
 the devices already open when a configuration names a different speed, profile, scroll
 factor or per-device override.  Each device's effective settings are resolved from the
 plist the compositor holds, so the override that names it reaches the device in the
-person's hand rather than only the next one plugged in (D334)."
+person's hand rather than only the next one plugged in (D334).
+
+In threaded mode the device pointers live on the input thread: the settings are sent as
+one immutable command and the reload waits for its completion or error result instead of
+writing libinput device state on main (D347)."
+  (when (input-driver-threaded-p driver)
+    (return-from apply-pointer-settings
+      (funcall 'apply-threaded-pointer-settings driver)))
   (let ((settings (driver-pointer-settings driver))
         (applied 0))
     (maphash (lambda (sysname device)
@@ -1679,6 +1924,18 @@ own answer again."
   (refresh-pointer-settings compositor)
   compositor)
 
+(defun configure-device-with-settings (device info settings)
+  "Apply the framework defaults and SETTINGS to DEVICE while its pointer is alive.
+
+This is the worker-side half of CONFIGURE-DEVICE: it takes the settings plist as a
+plain immutable snapshot instead of reading the compositor, so it can run on the
+rattoon-input thread without touching main-owned policy state (D347)."
+  (let ((effective (effective-device-settings info settings)))
+    (when (plusp (%device-tap-get-finger-count device))
+      (%device-tap-set-enabled device +tap-enabled+))
+    (apply-device-pointer-settings device (device-pointer-caps device) effective)
+    t))
+
 (defun configure-device (driver device &optional info)
   "Apply the framework's defaults and the session's pointer settings to DEVICE.
 
@@ -1705,11 +1962,9 @@ with no effect rather than an error.  DEVICE is only valid while the DEVICE_ADDE
 event that carried it is alive, which is why this runs from the event loop and not
 later."
   (incf (input-driver-config-applied-count driver))
-  (let* ((info (or info (device-info device)))
-         (settings (effective-device-settings info (driver-pointer-settings driver))))
-    (when (plusp (%device-tap-get-finger-count device))
-      (%device-tap-set-enabled device +tap-enabled+))
-    (apply-device-pointer-settings device (device-pointer-caps device) settings)))
+  (configure-device-with-settings device
+                                   (or info (device-info device))
+                                   (driver-pointer-settings driver)))
 
 (defun note-device (driver plist)
   "Record a device's identity and return it."
@@ -1749,7 +2004,7 @@ omitted rather than sent as zero, because a zero pressure is a real value."
 (defun tablet-tool-event-payload (raw)
   "The sink payload for a decoded tablet tool RAW event."
   (let ((base (list :time (raw-event-time raw)
-                    :device (raw-event-device raw)
+                    :device (event-device-plist (raw-event-device raw))
                     :tool (raw-event-tool raw))))
     (case (raw-event-kind raw)
       (:tablet-tool-proximity
@@ -1769,7 +2024,7 @@ omitted rather than sent as zero, because a zero pressure is a real value."
 (defun tablet-pad-event-payload (raw)
   "The sink payload for a decoded tablet pad RAW event."
   (let ((base (list :time (raw-event-time raw)
-                    :device (raw-event-device raw)
+                    :device (event-device-plist (raw-event-device raw))
                     :mode (raw-event-pad-mode raw)
                     :mode-group (raw-event-pad-mode-group raw))))
     (case (raw-event-kind raw)
@@ -1805,11 +2060,13 @@ position, a button becomes a name, a scroll value becomes an axis.  Everything i
 calls is either arithmetic or DELIVER, which is why the unit tests can drive it with
 a list and no hardware.  Each branch also counts into the driver, and an unlisted
 kind only counts as ignored."
-  (incf (input-driver-event-count driver))
-  (let ((kind (raw-event-kind raw)))
+  (assert-input-main-thread driver 'apply-raw-event)
+  (let ((kind (raw-event-kind raw))
+        (coalesced (max 1 (raw-event-coalesced raw))))
+    (incf (input-driver-event-count driver) coalesced)
     (case kind
       (:keyboard-key
-       (incf (input-driver-key-count driver))
+       (incf (input-driver-key-count driver) coalesced)
        (let ((name (input:key-name-for-code
                     (raw-event-key raw)
                     (cf:compositor-effective-keymap
@@ -1825,10 +2082,14 @@ kind only counts as ignored."
                (incf (input-driver-unknown-key-count driver))
                (deliver driver :unknown-key (list :code (raw-event-key raw)))))))
       (:motion
-       (incf (input-driver-motion-count driver))
-       (multiple-value-bind (x y) (accumulate-pointer driver
-                                                      (raw-event-dx raw)
-                                                      (raw-event-dy raw))
+       (incf (input-driver-motion-count driver) coalesced)
+       (multiple-value-bind (x y)
+           (if (raw-event-position-resolved-p raw)
+               (progn
+                 (setf (input-driver-pointer-x driver) (raw-event-position-x raw)
+                       (input-driver-pointer-y driver) (raw-event-position-y raw))
+                 (values (raw-event-position-x raw) (raw-event-position-y raw)))
+               (accumulate-pointer driver (raw-event-dx raw) (raw-event-dy raw)))
          ;; The deltas travel beside the position so a compositor can pass the
          ;; unclipped motion to wp_relative_pointer_v1 and the constrained path
          ;; (D266, D267).
@@ -1838,21 +2099,27 @@ kind only counts as ignored."
                                        :dx-unaccel (raw-event-dx-unaccel raw)
                                        :dy-unaccel (raw-event-dy-unaccel raw)))))
       (:motion-absolute
-       (incf (input-driver-motion-count driver))
-       (let ((x (clamp-coordinate (raw-event-absolute-x raw) (input-driver-width driver)))
-             (y (clamp-coordinate (raw-event-absolute-y raw) (input-driver-height driver))))
+       (incf (input-driver-motion-count driver) coalesced)
+       (let ((x (if (raw-event-position-resolved-p raw)
+                    (raw-event-position-x raw)
+                    (clamp-coordinate (raw-event-absolute-x raw)
+                                      (input-driver-width driver))))
+             (y (if (raw-event-position-resolved-p raw)
+                    (raw-event-position-y raw)
+                    (clamp-coordinate (raw-event-absolute-y raw)
+                                      (input-driver-height driver)))))
          (setf (input-driver-pointer-x driver) x
                (input-driver-pointer-y driver) y)
          (deliver driver :motion (list :x x :y y :dx 0d0 :dy 0d0
                                        :dx-unaccel 0d0 :dy-unaccel 0d0))))
       (:button
-       (incf (input-driver-button-count driver))
+       (incf (input-driver-button-count driver) coalesced)
        (deliver driver :button (list :button (button-name (raw-event-button raw))
                                      :code (raw-event-button raw)
                                      :state (raw-event-button-state raw))))
       ((:scroll-wheel :scroll-finger :scroll-continuous)
-       (incf (input-driver-axis-count driver))
-       (let* ((info (raw-event-device raw))
+       (incf (input-driver-axis-count driver) coalesced)
+       (let* ((info (event-device-plist (raw-event-device raw)))
               (settings (and info
                              (effective-device-settings
                               info (driver-pointer-settings driver))))
@@ -1865,14 +2132,14 @@ kind only counts as ignored."
          (when info (setf (getf payload :device) info))
          (deliver driver :axis payload)))
       ((:gesture-swipe-begin :gesture-pinch-begin :gesture-hold-begin)
-       (incf (input-driver-gesture-count driver))
+       (incf (input-driver-gesture-count driver) coalesced)
        (deliver driver :gesture
                 (list :gesture (gesture-of-event-kind kind)
                       :phase :begin
                       :time (raw-event-time raw)
                       :fingers (raw-event-fingers raw))))
       ((:gesture-swipe-update :gesture-pinch-update)
-       (incf (input-driver-gesture-count driver))
+       (incf (input-driver-gesture-count driver) coalesced)
        (let ((gesture (gesture-of-event-kind kind)))
          (deliver driver :gesture
                   (append (list :gesture gesture
@@ -1885,7 +2152,7 @@ kind only counts as ignored."
                             (list :scale (raw-event-scale raw)
                                   :rotation (raw-event-rotation raw)))))))
       ((:gesture-swipe-end :gesture-pinch-end :gesture-hold-end)
-       (incf (input-driver-gesture-count driver))
+       (incf (input-driver-gesture-count driver) coalesced)
        (deliver driver :gesture
                 (list :gesture (gesture-of-event-kind kind)
                       :phase :end
@@ -1893,50 +2160,53 @@ kind only counts as ignored."
                       :fingers (raw-event-fingers raw)
                       :cancelled (raw-event-cancelled raw))))
       (:touch-down
-       (incf (input-driver-touch-count driver))
+       (incf (input-driver-touch-count driver) coalesced)
        (deliver driver :touch-down
                 (append (list :time (raw-event-time raw)
                               :id (raw-event-touch-id raw)
                               :x (raw-event-absolute-x raw)
                               :y (raw-event-absolute-y raw))
-                        (let ((device (raw-event-device raw)))
+                        (let ((device (event-device-plist (raw-event-device raw))))
                           (when device (list :device device))))))
       (:touch-motion
-       (incf (input-driver-touch-count driver))
+       (incf (input-driver-touch-count driver) coalesced)
        (deliver driver :touch-motion
                 (append (list :time (raw-event-time raw)
                               :id (raw-event-touch-id raw)
                               :x (raw-event-absolute-x raw)
                               :y (raw-event-absolute-y raw))
-                        (let ((device (raw-event-device raw)))
+                        (let ((device (event-device-plist (raw-event-device raw))))
                           (when device (list :device device))))))
       ((:touch-up :touch-cancel)
-       (incf (input-driver-touch-count driver))
+       (incf (input-driver-touch-count driver) coalesced)
        (deliver driver kind
                 (append (list :time (raw-event-time raw)
                               :id (raw-event-touch-id raw))
-                        (let ((device (raw-event-device raw)))
+                        (let ((device (event-device-plist (raw-event-device raw))))
                           (when device (list :device device))))))
       (:touch-frame
-       (incf (input-driver-touch-count driver))
+       (incf (input-driver-touch-count driver) coalesced)
        (deliver driver :touch-frame
                 (append (list :time (raw-event-time raw))
-                        (let ((device (raw-event-device raw)))
+                        (let ((device (event-device-plist (raw-event-device raw))))
                           (when device (list :device device))))))
       ((:tablet-tool-axis :tablet-tool-proximity :tablet-tool-tip
         :tablet-tool-button)
-       (incf (input-driver-tablet-tool-count driver))
+       (incf (input-driver-tablet-tool-count driver) coalesced)
        (deliver driver :tablet-tool (tablet-tool-event-payload raw)))
       ((:tablet-pad-button :tablet-pad-ring :tablet-pad-strip
         :tablet-pad-key :tablet-pad-dial)
-       (incf (input-driver-tablet-pad-count driver))
+       (incf (input-driver-tablet-pad-count driver) coalesced)
        (deliver driver :tablet-pad (tablet-pad-event-payload raw)))
       (:device-added
-       (incf (input-driver-device-added-count driver))
-       (deliver driver :device-added (note-device driver (raw-event-device raw))))
+       (incf (input-driver-device-added-count driver) coalesced)
+       (when (raw-event-device-configured-p raw)
+         (incf (input-driver-config-applied-count driver) coalesced))
+       (deliver driver :device-added
+                (note-device driver (event-device-plist (raw-event-device raw)))))
       (:device-removed
-       (incf (input-driver-device-removed-count driver))
-       (let ((plist (raw-event-device raw)))
+       (incf (input-driver-device-removed-count driver) coalesced)
+       (let ((plist (event-device-plist (raw-event-device raw))))
          (remhash (getf plist :sysname) (input-driver-devices driver))
          (deliver driver :device-removed plist)))
       (t
@@ -1951,7 +2221,7 @@ kind only counts as ignored."
 ;; libinput_event_destroy, so every field this module keeps is copied out here and
 ;; the pointer is gone by the time policy sees the event.
 
-(defun read-tablet-tool-axes (driver raw tool-event tool-info proximity-p)
+(defun read-tablet-tool-axes (source raw tool-event tool-info proximity-p)
   "Read the tablet tool axes present on TOOL-EVENT into RAW.
 
 PROXIMITY-P says the event is a proximity event, whose documentation says every
@@ -1968,10 +2238,10 @@ protocol's 0..65535.  Sets RAW-EVENT-CHANGED and returns RAW."
                        (plusp (%tablet-tool-y-has-changed tool-event)))
                (setf (raw-event-absolute-x raw)
                      (%tablet-tool-get-x tool-event
-                                         (max 1 (input-driver-width driver)))
+                                         (max 1 (event-source-width source)))
                      (raw-event-absolute-y raw)
                      (%tablet-tool-get-y tool-event
-                                         (max 1 (input-driver-height driver))))
+                                         (max 1 (event-source-height source))))
                (push :x changed))))
       (read-x-y)
       (when (and (member :pressure caps)
@@ -2023,24 +2293,38 @@ event pointer in a test, or a device that was already present at context start).
   (let ((device (%event-get-device event)))
     (when (and device (not (cffi:null-pointer-p device)))
       (let ((sysname (%device-get-sysname device)))
-        (if (or (null sysname) (cffi:null-pointer-p sysname))
-            (device-info device)
-            (let ((name (cffi:foreign-string-to-lisp sysname)))
-              (or (gethash name (input-driver-devices driver))
-                  (device-info device))))))))
+        (labels ((fresh ()
+                   (let ((info (device-info device)))
+                     (if (event-source-device-snapshot-p driver)
+                         (input-device-snapshot-from-plist info)
+                         info))))
+          (if (or (null sysname) (cffi:null-pointer-p sysname))
+              (fresh)
+              (let ((name (cffi:foreign-string-to-lisp sysname)))
+                (or (gethash name (event-source-devices driver))
+                    (fresh)))))))))
 
-(defun read-event (driver event type)
-  "Translate the libinput event pointer EVENT of TYPE into a RAW-EVENT, or NIL.
+(defun source-device-description (source event)
+  "EVENT's device description as SOURCE's representation (plist or snapshot)."
+  (let ((info (device-info (%event-get-device event))))
+    (if (event-source-device-snapshot-p source)
+        (input-device-snapshot-from-plist info)
+        info)))
 
-NIL means TYPE is not one this module decodes.  The pointer's fields are read here,
-not later: libinput owns the event until it is destroyed."
+(defun read-event-into (raw source event type)
+  "Fill RAW with the libinput event pointer EVENT of TYPE and return RAW, or NIL.
+
+The fields are read into RAW while EVENT is alive; no libinput pointer is kept.
+The input thread reuses preallocated RAW slots from its batch ring, so this is the
+allocation-free decode seam it calls (D347)."
   (let ((kind (event-kind type)))
     (when kind
-      (let ((raw (make-raw-event :type type :kind kind)))
+      (reset-raw-event raw type kind)
+      (let ((raw (identity raw)))
         ;; A scroll or touch event needs its device for an effective scroll factor or
         ;; map-to-output policy; the description is read once here while the event's
         ;; device pointer is alive (D334).
-        (setf (raw-event-device raw) (read-event-device-info driver event))
+        (setf (raw-event-device raw) (read-event-device-info source event))
         (case kind
           (:keyboard-key
            (setf (raw-event-key raw) (%keyboard-get-key event)
@@ -2052,9 +2336,9 @@ not later: libinput owns the event until it is destroyed."
                  (raw-event-dy-unaccel raw) (%pointer-get-dy-unaccelerated event)))
           (:motion-absolute
            (setf (raw-event-absolute-x raw)
-                 (%pointer-get-absolute-x event (max 1 (input-driver-width driver)))
+                 (%pointer-get-absolute-x event (max 1 (event-source-width source)))
                  (raw-event-absolute-y raw)
-                 (%pointer-get-absolute-y event (max 1 (input-driver-height driver)))))
+                 (%pointer-get-absolute-y event (max 1 (event-source-height source)))))
           (:button
            (setf (raw-event-button raw) (%pointer-get-button event)
                  (raw-event-button-state raw)
@@ -2098,8 +2382,7 @@ not later: libinput owns the event until it is destroyed."
            (let* ((tool-event (%get-tablet-tool-event event))
                   (tool-info (tablet-tool-info (%tablet-tool-get-tool tool-event))))
              (setf (raw-event-time raw) (%tablet-tool-get-time tool-event)
-                   (raw-event-device raw)
-                   (device-info (%event-get-device event))
+                   (raw-event-device raw) (source-device-description source event)
                    (raw-event-tool raw) tool-info)
              (case kind
                (:tablet-tool-proximity
@@ -2107,14 +2390,14 @@ not later: libinput owns the event until it is destroyed."
                       (if (plusp (%tablet-tool-get-proximity tool-event))
                           :in :out))
                 (when (eq (raw-event-proximity raw) :in)
-                  (read-tablet-tool-axes driver raw tool-event tool-info t)))
+                  (read-tablet-tool-axes source raw tool-event tool-info t)))
                (:tablet-tool-axis
-                (read-tablet-tool-axes driver raw tool-event tool-info nil))
+                (read-tablet-tool-axes source raw tool-event tool-info nil))
                (:tablet-tool-tip
                 (setf (raw-event-tip raw)
                       (if (plusp (%tablet-tool-get-tip tool-event))
                           :down :up))
-                (read-tablet-tool-axes driver raw tool-event tool-info nil))
+                (read-tablet-tool-axes source raw tool-event tool-info nil))
                (:tablet-tool-button
                 (setf (raw-event-tool-button raw)
                       (%tablet-tool-get-button tool-event)
@@ -2133,17 +2416,16 @@ not later: libinput owns the event until it is destroyed."
                (when (member kind '(:touch-down :touch-motion))
                  (setf (raw-event-absolute-x raw)
                        (%touch-get-x touch-event
-                                     (max 1 (input-driver-width driver)))
+                                     (max 1 (event-source-width source)))
                        (raw-event-absolute-y raw)
                        (%touch-get-y touch-event
-                                     (max 1 (input-driver-height driver))))))))
+                                     (max 1 (event-source-height source))))))))
           ((:tablet-pad-button :tablet-pad-ring :tablet-pad-strip
             :tablet-pad-key :tablet-pad-dial)
            (let* ((pad-event (%get-tablet-pad-event event))
                   (group (%pad-get-mode-group pad-event)))
              (setf (raw-event-time raw) (%pad-get-time pad-event)
-                   (raw-event-device raw)
-                   (device-info (%event-get-device event))
+                   (raw-event-device raw) (source-device-description source event)
                    (raw-event-pad-mode raw) (%pad-get-mode pad-event)
                    (raw-event-pad-mode-group raw)
                    (if (or (null group) (cffi:null-pointer-p group))
@@ -2181,8 +2463,18 @@ not later: libinput owns the event until it is destroyed."
                       (raw-event-dial-delta raw)
                       (%pad-get-dial-delta pad-event))))))
           ((:device-added :device-removed)
-           (setf (raw-event-device raw) (device-info (%event-get-device event)))))
+           (setf (raw-event-device raw)
+                 (source-device-description source event))))
         raw))))
+
+(defun read-event (driver event type)
+  "Translate the libinput event pointer EVENT of TYPE into a RAW-EVENT, or NIL.
+
+NIL means TYPE is not one this module decodes.  The pointer's fields are read here,
+not later: libinput owns the event until it is destroyed."
+  (let ((kind (event-kind type)))
+    (when kind
+      (read-event-into (make-raw-event :type type :kind kind) driver event type))))
 
 (defun handle-event (driver event)
   "Decode and act on one libinput event pointer, destroying nothing.
@@ -2219,9 +2511,14 @@ configured afresh.  An undecoded type is counted as ignored."
 Returns 0 without dispatching while the driver is suspended.  Signals INPUT-ERROR
 when libinput_dispatch reports a failure.
 
+In threaded mode main cannot dispatch the worker's context: this drains and applies
+whatever batches the worker has already posted and returns that count.
+
 Every event libinput_get_event returns has to be destroyed, including the ones this
 module ignores, so the destroy sits in an UNWIND-PROTECT around the handler and not
 after it."
+  (when (input-driver-threaded-p driver)
+    (return-from poll-input (funcall 'drain-threaded-input driver)))
   (when (input-driver-suspended-p driver)
     (return-from poll-input 0))
   (let ((context (input-driver-context driver)))
@@ -2250,23 +2547,30 @@ Signals INPUT-ERROR when libudev is absent or udev_new fails."
       (error 'input-error :operation "udev-new"))
     udev))
 
-(defun make-input-driver (&key compositor sink (width 0) (height 0) session)
+(defun make-input-driver (&key compositor sink (width 0) (height 0) session
+                                   threads broker-timeout)
   "An unopened driver; OPEN-INPUT is what gives it a libinput context.
 
 COMPOSITOR is kept for the reactor lookup in CLOSE-INPUT, SINK defaults to a function
 that ignores every event, WIDTH and HEIGHT are the output the pointer is clamped to
 in device pixels, and SESSION is the cf.session:session to open devices through, or
-NIL to open them directly.  Returns the driver, already registered for the interface
-callbacks."
+NIL to open them directly.  THREADS true asks for the rattoon-input worker (D347);
+the default is the unchanged single-thread path.  BROKER-TIMEOUT bounds the worker's
+wait for a libseat open/close reply from main.  Returns the driver, already registered
+for the interface callbacks."
   (let ((driver (make-instance 'input-driver
                                :id (incf *next-driver-id*)
                                :compositor compositor
                                :sink (or sink (constantly nil))
                                :width width
                                :height height
-                               :session session)))
-    (setf (input-driver-interface driver) (%interface))
-    (setf (gethash (input-driver-id driver) *drivers*) driver)
+                               :session session
+                               :threads (and threads t)
+                               :broker-timeout (or broker-timeout 5.0))))
+    (setf (slot-value driver 'main-thread) (bordeaux-threads:current-thread))
+    (unless (input-driver-threaded-p driver)
+      (setf (input-driver-interface driver) (%interface)))
+    (register-driver driver)
     driver))
 
 (defun open-input (driver &key (seat-name "seat0") (udev t))
@@ -2275,8 +2579,13 @@ callbacks."
 SEAT-NAME defaults to the string seat0 and is used only when UDEV is true, which is
 its default.  UDEV NIL asks for a path context instead: no hotplug and no seat, with
 devices added by name using ADD-INPUT-DEVICE, which is what a compositor on a machine
-without udev can still run on.  Returns DRIVER; signals INPUT-ERROR when the context
-cannot be created or the seat cannot be assigned."
+without udev can still run on.  In threaded mode the context is created and owned by
+the rattoon-input worker; main only receives its descriptor and acknowledgement.
+Returns DRIVER; signals INPUT-ERROR when the context cannot be created or the seat
+cannot be assigned."
+  (when (input-driver-threaded-p driver)
+    (return-from open-input
+      (funcall 'open-threaded-input driver :seat-name seat-name :udev udev)))
   (let ((context (if udev
                      (progn
                        (setf (input-driver-udev driver) (make-udev))
@@ -2306,30 +2615,46 @@ more thing that can disagree with it after a failed close."
 Path contexts only.  A device that cannot be opened is NIL rather than an error:
 libinput logs the errno, and a caller enumerating /dev/input must be able to skip a
 node that somebody else holds."
-  (%path-add-device (input-driver-context driver) path))
+  (if (input-driver-threaded-p driver)
+      (funcall 'add-threaded-input-device driver path)
+      (%path-add-device (input-driver-context driver) path)))
 
 ;; The descriptor to poll for events.  Only valid after OPEN-INPUT, which is when
-;; the context exists.
-(defun input-fd (driver) (%get-fd (input-driver-context driver)))
+;; the context exists.  In threaded mode main reads the descriptor the worker
+;; reported; it is not polled by main.
+(defun input-fd (driver)
+  (if (input-driver-threaded-p driver)
+      (input-driver-worker-fd driver)
+      (%get-fd (input-driver-context driver))))
 
 (defun suspend-input (driver)
   "Stop reading, as a VT switch away does; RESUME-INPUT is what starts it again.
 
 The flag in the driver is what makes the call idempotent, and POLL-INPUT returns 0
-without dispatching while it is set.  Returns true."
-  (unless (input-driver-suspended-p driver)
-    (%suspend (input-driver-context driver))
-    (setf (input-driver-suspended-p driver) t))
-  t)
+without dispatching while it is set.  In threaded mode the worker parks its polling
+and libinput_suspend closes the devices through the broker before main acknowledges
+the VT disable (D347).  Returns true."
+  (if (input-driver-threaded-p driver)
+      (funcall 'suspend-threaded-input driver)
+      (progn
+        (unless (input-driver-suspended-p driver)
+          (%suspend (input-driver-context driver))
+          (setf (input-driver-suspended-p driver) t))
+        t)))
 
 (defun resume-input (driver)
   "Start reading again after SUSPEND-INPUT, reopening the devices through the seat.
 
-The flag in the driver is what makes the call idempotent.  Returns true."
-  (when (input-driver-suspended-p driver)
-    (%resume (input-driver-context driver))
-    (setf (input-driver-suspended-p driver) nil))
-  t)
+The flag in the driver is what makes the call idempotent.  In threaded mode the
+worker resumes libinput and opens its devices through the broker while main services
+the requests.  Returns true."
+  (if (input-driver-threaded-p driver)
+      (funcall 'resume-threaded-input driver)
+      (progn
+        (when (input-driver-suspended-p driver)
+          (%resume (input-driver-context driver))
+          (setf (input-driver-suspended-p driver) nil))
+        t)))
 
 (defun watch-seat-availability (driver)
   "Park DRIVER across every disable of the seat its devices come from; return DRIVER.
@@ -2352,15 +2677,27 @@ by hand (RESUME-HARDWARE around a sleep) is unaffected.  A driver opened without
 seat has no availability to watch and is left alone.  Returns DRIVER."
   (let ((seat (input-driver-session driver)))
     (when seat
-      (setf (input-driver-seat-disable-hook driver)
-            (lambda (session)
-              (declare (ignore session))
-              (suspend-input driver))
-            (input-driver-seat-enable-hook driver)
+      (setf (input-driver-seat-enable-hook driver)
             (lambda (session)
               (declare (ignore session))
               (resume-input driver)))
-      (session:add-session-disable-hook seat (input-driver-seat-disable-hook driver))
+      (if (input-driver-threaded-p driver)
+          ;; Threaded input must stop polling and close libinput's devices through
+          ;; the broker while the seat still holds them, before libseat revokes the
+          ;; descriptors, so it parks on the pre-disable hook (D347).
+          (setf (input-driver-seat-pre-disable-hook driver)
+                (lambda (session)
+                  (declare (ignore session))
+                  (suspend-input driver)))
+          (setf (input-driver-seat-disable-hook driver)
+                (lambda (session)
+                  (declare (ignore session))
+                  (suspend-input driver))))
+      (if (input-driver-threaded-p driver)
+          (session:add-session-pre-disable-hook
+           seat (input-driver-seat-pre-disable-hook driver))
+          (session:add-session-disable-hook
+           seat (input-driver-seat-disable-hook driver)))
       (session:add-session-enable-hook seat (input-driver-seat-enable-hook driver)))
     driver))
 
@@ -2370,7 +2707,10 @@ seat has no availability to watch and is left alone.  Returns DRIVER."
 libinput_unref hands back every device it still holds through close_restricted, so
 most entries leave the descriptor map there.  The loop below covers what a seat left
 behind when it was disabled mid-close; close_session_device is idempotent, and the
-map is emptied at the end either way.  Returns true."
+map is emptied at the end either way.  In threaded mode the worker frees the context
+on its own thread while main keeps servicing the broker replies.  Returns true."
+  (when (input-driver-threaded-p driver)
+    (return-from close-input (funcall 'close-threaded-input driver)))
   (when (input-driver-source driver)
     (handler-case (reactor:remove-source
                    (srv:display-reactor (cf:compositor-display (input-driver-compositor driver)))
@@ -2396,9 +2736,13 @@ map is emptied at the end either way.  Returns true."
         (session:remove-session-enable-hook seat (input-driver-seat-enable-hook driver)))
       (when (input-driver-seat-disable-hook driver)
         (session:remove-session-disable-hook seat
-                                            (input-driver-seat-disable-hook driver))))
+                                            (input-driver-seat-disable-hook driver)))
+      (when (input-driver-seat-pre-disable-hook driver)
+        (session:remove-session-pre-disable-hook
+         seat (input-driver-seat-pre-disable-hook driver))))
     (setf (input-driver-seat-enable-hook driver) nil
-          (input-driver-seat-disable-hook driver) nil))
+          (input-driver-seat-disable-hook driver) nil
+          (input-driver-seat-pre-disable-hook driver) nil))
   ;; libinput handed back the descriptors it opened; anything left belongs to a seat
   ;; that was disabled mid-close, and close_session_device is idempotent.
   (when (input-driver-session driver)
@@ -2410,7 +2754,7 @@ map is emptied at the end either way.  Returns true."
   (unless (cffi:null-pointer-p (input-driver-udev driver))
     (%udev-unref (input-driver-udev driver))
     (setf (input-driver-udev driver) (cffi:null-pointer)))
-  (remhash (input-driver-id driver) *drivers*)
+  (unregister-driver driver)
   (clrhash (input-driver-devices driver))
   t)
 
@@ -2460,7 +2804,7 @@ focused client, and a tablet event takes the path a tablet from a test does."
          (cf:handle-touch-input compositor kind payload))
         (t nil)))))
 
-(defun start-input (compositor &key (seat-name "seat0") (udev t) session sink)
+(defun start-input (compositor &key (seat-name "seat0") (udev t) session sink threads)
   "Create a driver for COMPOSITOR, open it, and watch its descriptor in the reactor.
 
 SEAT-NAME defaults to the string seat0 and UDEV to true, and both are passed to
@@ -2477,15 +2821,21 @@ COMPOSITOR's own, in device pixels.  Returns the driver; STOP-INPUT is its undo.
                                     :session session
                                     :sink (or sink (compositor-sink compositor))
                                     :width (cf:compositor-width compositor)
-                                    :height (cf:compositor-height compositor))))
+                                    :height (cf:compositor-height compositor)
+                                    :threads (and threads t))))
     (open-input driver :seat-name seat-name :udev udev)
-    (setf (input-driver-source driver)
-          (reactor:add-source
-           reactor (input-fd driver)
-           :on-readable (lambda (source events)
-                          (declare (ignore source events))
-                          (poll-input driver))
-           :name "libinput"))
+    (if (and threads (input-driver-threaded-p driver))
+        ;; The worker polls libinput's descriptor; main only watches the outbox
+        ;; wake eventfd and drains immutable batches before timers and idles.
+        (setf (input-driver-source driver)
+              (funcall 'add-threaded-input-source driver reactor))
+        (setf (input-driver-source driver)
+              (reactor:add-source
+               reactor (input-fd driver)
+               :on-readable (lambda (source events)
+                              (declare (ignore source events))
+                              (poll-input driver))
+               :name "libinput")))
     (watch-seat-availability driver)
     driver))
 
