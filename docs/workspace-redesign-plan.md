@@ -1,6 +1,6 @@
 # Workspace and layout redesign — plan
 
-**Status:** slices 1–6 implemented; slice 7 remains.
+**Status:** slices 1–7 implemented and verified.
 **Scope:** rattoon's workspace/layout model, configuration surface, commands, state
 handling, tests and docs.
 
@@ -218,11 +218,11 @@ handling, tests and docs.
 
 ### 7. Verification
 
-- [ ] Run targeted suites for config, rattoon model, init, eval-channel, session and
+- [x] Run targeted suites for config, rattoon model, init, eval-channel, session and
       any other suite touching workspaces/regions; fix regressions.
-- [ ] Run `./scripts/rattoon.sh --check-config rattoon/config/init.lisp` and the
+- [x] Run `./scripts/rattoon.sh --check-config rattoon/config/init.lisp` and the
       migrated user config.
-- [ ] Run `./scripts/check-loads.sh` and `./scripts/purity-check.sh`.
-- [ ] Run the full `./scripts/run-tests.sh` and record the exact summary counts.
-- [ ] Check `git diff --check`, keep the tree clean of scratch files, and commit the
+- [x] Run `./scripts/check-loads.sh` and `./scripts/purity-check.sh`.
+- [x] Run the full `./scripts/run-tests.sh` and record the exact summary counts.
+- [x] Check `git diff --check`, keep the tree clean of scratch files, and commit the
       change (one decision per commit where it can be split cleanly).
