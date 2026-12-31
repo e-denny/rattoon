@@ -36,6 +36,12 @@ lowest-numbered workspace once the file has been read.")
    (number :initarg :number :initform nil :accessor workspace-number)
    (type :initarg :type :initform :desktop :accessor workspace-type)
    (layout :initarg :layout :initform nil :accessor workspace-layout)
+   ;; True when LAYOUT was chosen for this workspace itself -- DEFINE-WORKSPACE
+   ;; :layout, SET-WORKSPACE-LAYOUT, SET-LAYOUT or a window rule -- rather than applied
+   ;; by an output or session default.  Defaults skip a workspace that carries its own
+   ;; layout, so precedence is workspace > output > session regardless of call order
+   ;; (D343).
+   (layout-explicit-p :initform nil :accessor workspace-layout-explicit-p)
    (frames :initform (make-frame) :accessor workspace-frames)
    (floating :initform nil :accessor workspace-floating-frames)
    (focused :initform nil :accessor workspace-focused)
@@ -74,7 +80,9 @@ plist a layout may keep per-workspace settings in -- a scrolling workspace's col
 width, for instance.  OUTPUT is the output this workspace belongs to, or NIL for one
 that has not been given an output.  TAB-OPTIONS is the per-workspace SET-TABS override
 plist a declaration installed; PERSISTENT, PERSISTENT-DECLARED-P, DECLARED-OUTPUT
-and BUILT-IN-DEFAULT are the declaration metadata from DEFINE-WORKSPACE."))
+and BUILT-IN-DEFAULT are the declaration metadata from DEFINE-WORKSPACE.
+LAYOUT-EXPLICIT-P marks a layout chosen for this workspace itself, which output and
+session layout defaults leave alone."))
 
 (defun make-workspace (&key name number type layout output)
   "A workspace named NAME, numbered NUMBER, of TYPE, using LAYOUT on OUTPUT.
@@ -203,28 +211,71 @@ selected, which is the single-display rule seen from the output's side."
                 return index)
         (length workspaces))))
 
-(defun output-add-workspace (output &key name number type layout select index persistent)
+(defun output-effective-default-layout-spec (output compositor)
+  "The default layout spec for OUTPUT's workspaces in COMPOSITOR.
+
+OUTPUT's own CONFIGURE-OUTPUT :DEFAULT-LAYOUT comes first, then the session's
+SET-DEFAULT-LAYOUT, then the built-in master-and-stack (D343).  OUTPUT may be NIL.
+Returns a spec plist."
+  (or (and output (output-default-layout-spec output))
+      (and compositor (compositor-default-layout-spec compositor))
+      (list :type :master)))
+
+(defun apply-default-layout-to-workspace (workspace compositor)
+  "Give WORKSPACE its output's effective default layout, unless it has its own.
+
+WORKSPACE keeps an explicit layout -- one set by DEFINE-WORKSPACE :layout,
+SET-WORKSPACE-LAYOUT, SET-LAYOUT or a window rule.  A workspace without one takes
+OUTPUT's CONFIGURE-OUTPUT :DEFAULT-LAYOUT, then the session's SET-DEFAULT-LAYOUT (D343).
+Returns WORKSPACE."
+  (when (and workspace (not (workspace-layout-explicit-p workspace)))
+    (let* ((output (workspace-output workspace))
+           (spec (output-effective-default-layout-spec output compositor)))
+      (set-workspace-layout-object workspace spec compositor :explicit nil)))
+  workspace)
+
+(defun apply-default-layout-to-output (output compositor)
+  "Give every non-explicit workspace of OUTPUT its effective default layout.
+
+Used when CONFIGURE-OUTPUT sets or clears :DEFAULT-LAYOUT, so the output's existing
+workspaces follow the new default while a workspace's own layout stays put (D343).
+Returns OUTPUT."
+  (dolist (workspace (coerce (output-workspaces output) 'list))
+    (apply-default-layout-to-workspace workspace compositor))
+  output)
+
+(defun output-add-workspace (output &key name number type layout select index persistent
+                                    layout-explicit)
   "Add a workspace to OUTPUT and return it.
 
 NAME and NUMBER identify it: a missing number comes from a numeric name or the smallest
 free number, and a missing name is the number written as a string.  NAME and NUMBER must
-each be unique on OUTPUT.  TYPE defaults to :DESKTOP, and LAYOUT to the session default
-layout or master-and-stack.  SELECT says whether the new workspace becomes the shown one
--- false by default.  The workspace is placed by number unless INDEX gives a zero-based
-position instead.  PERSISTENT true keeps the workspace when empty and false (the default)
-makes it a dynamic workspace that the output may prune.  Returns the new WORKSPACE."
+each be unique on OUTPUT.  TYPE defaults to :DESKTOP.  A workspace without LAYOUT takes
+the spec SET-WORKSPACE-LAYOUT remembered for its name, then OUTPUT's CONFIGURE-OUTPUT
+:DEFAULT-LAYOUT, then the session's SET-DEFAULT-LAYOUT, then master-and-stack; a
+remembered setter spec is treated as the workspace's own.  LAYOUT-EXPLICIT true marks an
+explicit LAYOUT supplied by DEFINE-WORKSPACE as the workspace's own too.  SELECT says
+whether the new workspace becomes the shown one -- false by default.  The workspace is
+placed by number unless INDEX gives a zero-based position instead.  PERSISTENT true
+keeps the workspace when empty and false (the default) makes it a dynamic workspace that
+the output may prune.  Returns the new WORKSPACE."
   (let* ((name (and name (if (stringp name) name (string name))))
          (number (cond
                    (number number)
                    ((and name (workspace-name-number name)))
                    (t (output-next-workspace-number output))))
          (name (or name (format nil "~D" number)))
+         (compositor (and (boundp '*compositor*) *compositor*))
+         (remembered
+           (and compositor
+                (cdr (assoc name (compositor-workspace-layout-specs compositor)
+                            :test #'string=))))
          (layout (or layout
-                     (let ((compositor (and (boundp '*compositor*) *compositor*)))
-                       (if (and compositor (compositor-default-layout-spec compositor))
-                           (layout-from-spec (compositor-default-layout-spec compositor)
-                                             :compositor compositor)
-                           (make-master-stack-layout)))))
+                     (let ((spec (or remembered
+                                     (output-effective-default-layout-spec
+                                      output compositor))))
+                       (layout-from-spec spec :compositor compositor))))
+         (explicit (or layout-explicit (and remembered t)))
          (slot (if index
                    (max 0 (min index (length (output-workspaces output))))
                    (output-workspace-slot output number))))
@@ -242,6 +293,7 @@ makes it a dynamic workspace that the output may prune.  Returns the new WORKSPA
                                     :layout layout :output output)))
       (when persistent
         (setf (workspace-persistent workspace) t))
+      (setf (workspace-layout-explicit-p workspace) (and explicit t))
       (setf (output-workspaces output)
             (concatenate 'vector
                          (subseq (output-workspaces output) 0 slot)

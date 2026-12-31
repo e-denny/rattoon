@@ -1,10 +1,12 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-30; D339).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-31; D343).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
-(`docs/adr/0297-display-features-are-output-policy.md`); Phase 2.1 (window chrome) is
+(`docs/adr/0297-display-features-are-output-policy.md`); Phase 1.3 (per-output layout
+defaults and workspace > output > session precedence) is implemented and verified in
+D343 (`docs/adr/0343-per-output-layout-defaults-and-workspace-layout-precedence.md`); Phase 2.1 (window chrome) is
 complete: D298
 (`docs/adr/0298-window-drag-opacity-and-server-side-decoration-preference.md`) for
 `:drag-opacity` and `:prefer-no-csd`, D302
@@ -336,8 +338,8 @@ rattoon does not have yet.
 | `min_workspaces` | removed in D342 in favour of declared workspaces; dynamic outputs keep at least one workspace and the ahead workspace | no |
 | `cyclic_workspaces` | `configure-output :cyclic-workspaces` (explicit clamp or wrap; legacy default wraps fixed and grows dynamic) | yes (D315) |
 | `workspace_axis` (vertical/horizontal) | `configure-output :workspace-axis` orders overview tiles | yes (D315) |
-| `layout.mode` (output-wide default) | `set-default-layout` session-wide; `set-workspace-layout` and `define-workspace :layout` by workspace (D342) | no per-output default |
-| `layout.scrolling.default_extent_fraction` | scrolling `:default-extent`, per layout spec | no per-output override |
+| `layout.mode` (output-wide default) | `configure-output :default-layout` names the output's default layout; `set-default-layout` is session-wide; `set-workspace-layout` and `define-workspace :layout` win per workspace (D342, D343) | yes (D343) |
+| `layout.scrolling.default_extent_fraction` | scrolling `:default-extent`/`:default-extent-fraction` in a workspace layout spec or an output `:default-layout` list (D312, D343) | yes for per-layout and per-output defaults; extent range reaches four viewports (D321) |
 | `screen_effect`, `screen_cast_effect` | no screen effects | feature |
 
 ### 1.3 Input devices, pointer, focus, cursor
@@ -400,13 +402,13 @@ rattoon does not have yet.
 
 | Umbriel option | rattoon | Gap |
 |---|---|---|
-| `layout.mode` | `set-default-layout` | yes (session-wide) |
+| `layout.mode` | `configure-output :default-layout` per output, `set-default-layout` session-wide | yes (D343) |
 | `layout.gap` | `set-gaps :width` (+ `:margin` extra) | yes, naming differs |
 | `layout.extent_presets` | scrolling `:extent-presets` | yes |
 | `layout.new_exits_fullscreen` | `set-default-layout :new-exits-fullscreen` (`:tiled`/`:floating`/`:all`) | yes; `:pinned` arrival policy refused |
 | `layout.client_maximize` (`column`/`edges`) | `:client-maximize` on `set-default-layout` (`:column`/`:edges`) | yes; edges fills usable area without struts/gaps/borders |
 | `layout.struts.left/right/top/bottom` | `:struts` plist on `set-default-layout`, applied inside layer-exclusive zones | yes |
-| `layout.scrolling.default_extent_fraction` | `:default-extent`/`:default-extent-fraction` (fraction) | partial: option exists; range above 1 (up to 4.0) not supported |
+| `layout.scrolling.default_extent_fraction` | `:default-extent`/`:default-extent-fraction` (fraction) on a layout spec or in `configure-output :default-layout` | yes (D343; range through four viewports in D321) |
 | `layout.scrolling.center_underfull_strip` | scrolling `:center-underfull-strip` | yes (D312) |
 | `layout.scrolling.center_focused` (`never`/`always`/`on_overflow`) | scrolling `:center-focused` | yes (D312) |
 | `layout.scrolling.center_on_overview_select` | scrolling `:center-on-overview-select` | yes (D313) |
@@ -573,11 +575,26 @@ Decisions:
      docs updated in `docs/config-and-control.md`, `docs/framework.md`,
      `docs/memory-and-rendering.md`, `docs/GLOSSARY.md`, `docs/rattoon-architecture.html`,
      `rattoon/config/init.lisp`.
-3. [ ] **Per-output layout defaults — NOT STARTED; depends on the open Phase 0 workspace
-   decision.**
-   - [ ] Output-wide default layout mode and scrolling default extent; rattoon workspaces
-     currently own layout specs.
-   - [ ] Tests for precedence: workspace declaration/setter > output > session default.
+3. [x] **Per-output layout defaults — DONE (D343, verified; ADR 0343).**
+   - [x] `CONFIGURE-OUTPUT :default-layout` names the layout spec workspaces on that
+     output start with, as a layout name or a list `(TYPE :option value ...)`; the list
+     form carries the layout's options, including scrolling's `:default-extent-fraction`.
+     `:default-layout NIL` clears it and a reload that omits it resets the output.  A
+     workspace's own declaration layout, `SET-WORKSPACE-LAYOUT` or `SET-LAYOUT` is
+     recorded as explicit and beats the output default, which beats the session's
+     `SET-DEFAULT-LAYOUT`; call order among the defaults does not matter.  Remembered
+     `SET-WORKSPACE-LAYOUT` specs also apply to a workspace of that name created later.
+     Output defaults are remembered for hotplugged and returning outputs.
+   - [x] Tests for precedence: workspace declaration/setter > output > session default,
+     call-order independence, reload clearing, clearing by `:default-layout NIL`, output
+     default application to existing/new workspaces and a hotplugged output with declared
+     and undeclared layouts.  Targeted suites `config windows`: 2 suites, 144 tests,
+     0 failed, 0 skipped; full-suite and check evidence are in ADR 0343.
+   - [x] Implementation files: `rattoon/src/compositor.lisp`, `rattoon/src/layout.lisp`,
+     `rattoon/src/workspace.lisp`, `rattoon/src/groups.lisp`, `rattoon/src/config.lisp`,
+     `rattoon/src/package.lisp`; docs updated in `docs/config-and-control.md`,
+     `docs/GLOSSARY.md`, `docs/rattoon-architecture.html`, `rattoon/config/init.lisp`,
+     `docs/umbriel-config-plan.md`.
 
 Deferred to Phase 8/9: HDR/colour keys, screen effects.
 
@@ -1066,7 +1083,11 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 ### How to resume in a later session
 
 1. Read `AGENTS.md` and the latest completed ADR
-   (`docs/adr/0339-binding-table-form-unbind-release-repeat-cooldown-and-policy-flags.md`
+   (`docs/adr/0343-per-output-layout-defaults-and-workspace-layout-precedence.md` for
+   Phase 1.3 per-output layout defaults and workspace > output > session precedence,
+   `docs/adr/0342-workspaces-own-identity-layouts-and-membership-directly-on-outputs.md`
+   for the workspace redesign,
+   `docs/adr/0339-binding-table-form-unbind-release-repeat-cooldown-and-policy-flags.md`
    for the Phase 6.1 binding table form, `:unbind`, release arming, repeat, cooldowns and
    lock/inhibit flags;
    `docs/adr/0338-window-rule-effect-keys-backdrop-border-and-window.md`
@@ -1119,16 +1140,17 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D339 are committed (D338 is
-   `eb649e3`; D336–D337 are `2c42203`, D334–D335 `b3cac70`, D333 `a7a1247`) and whether
-   D339 and this plan document are in the working tree or committed.
+2. Check `git status`/`git log` for whether D296–D343 are committed (D343 is the
+   Phase 1.3 per-output layout default; D338 is `eb649e3`; D336–D337 are `2c42203`,
+   D334–D335 `b3cac70`, D333 `a7a1247`) and whether the latest ADR and this plan
+   document are in the working tree or committed.
 3. Pick the next slice with the user; the Phase 0 `Mod` alias decision is settled (no
    alias, explicit chords), while the scope of later phases and any needed Phase 0
    decision are still confirmed before starting a slice.
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D339 is the latest existing number; the next is
-   D340), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D343 is the latest existing number; the next is
+   D344), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -1136,7 +1158,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 
 Suggested next slices (small, testable, high value):
 
-1. Phase 4.4's remaining `:hdr` waits on the Phase 9 HDR/colour subsystem (it is
+1. Phase 1 is complete through D343 (1.1 D296, 1.2 D297, 1.3 D343).  Phase 4.4's
+   remaining `:hdr` waits on the Phase 9 HDR/colour subsystem (it is
    refused by name); Phase 4.3 is complete through D338, Phase 5
    input/pointer/focus/cursor config keys are complete through D337, and Phase 6's
    binding table form and policy integration are complete through D339 (`Mod` remains

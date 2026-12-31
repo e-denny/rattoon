@@ -337,8 +337,8 @@ A spec that names one of them keeps it, because a workspace that says :gaps 2 me
 pixels even when the session says eight; a spec that names neither inherits the session's
 spacing, which is what SET-GAPS is for.  COMPOSITOR may be NIL -- a layout
 built outside a session, in a test or on the REPL -- and then silence is zero."
-  (list* :gaps (getf spec :gaps (and compositor (compositor-gaps compositor)))
-         :margin (getf spec :margin (and compositor (compositor-margin compositor)))
+  (list* :gaps (or (getf spec :gaps) (and compositor (compositor-gaps compositor)) 0)
+         :margin (or (getf spec :margin) (and compositor (compositor-margin compositor)) 0)
          (plist-without spec '(:gaps :margin))))
 
 (defun layout-from-spec (spec &key compositor)
@@ -384,10 +384,40 @@ are no trees here."))
   (loop for output in (compositor-outputs compositor)
         append (coerce (output-workspaces output) 'list)))
 
-(defun set-workspace-layout-object (group spec compositor)
-  "Give GROUP the layout SPEC describes in COMPOSITOR, and return the layout."
+(defun parse-output-default-layout-value (value compositor)
+  "VALUE as a layout spec for CONFIGURE-OUTPUT :DEFAULT-LAYOUT, or an error naming it.
+
+VALUE is a layout name (keyword, symbol or string) or a list `(TYPE :OPTION VALUE ...)`,
+the same spec LAYOUT-FROM-SPEC reads, or NIL to clear the output's own default.  Building
+the layout once here makes an unknown policy or option fail the configuration load with a
+message naming :default-layout rather than waiting for a workspace to appear (D343)."
+  (unless (or (null value)
+              (symbolp value)
+              (stringp value)
+              (and (consp value) (symbolp (first value))))
+    (error ":default-layout must be a layout name or a list (TYPE :option value ...), not ~S"
+           value))
+  (when value
+    (let ((spec (handler-case (config-layout-spec value nil)
+                  (error (condition)
+                    (error ":default-layout ~S is not a layout spec: ~A"
+                           value (princ-to-string condition))))))
+      (handler-case (layout-from-spec spec :compositor compositor)
+        (error (condition)
+          (error ":default-layout ~S is not a usable layout: ~A"
+                 value (princ-to-string condition))))
+      spec)))
+
+(defun set-workspace-layout-object (group spec compositor &key explicit)
+  "Give GROUP the layout SPEC describes in COMPOSITOR, and return the layout.
+
+EXPLICIT true records that this was a choice for GROUP itself -- a declaration layout,
+SET-WORKSPACE-LAYOUT or SET-LAYOUT -- so a session or output default applied later does
+not replace it.  A default applied by SET-DEFAULT-LAYOUT or CONFIGURE-OUTPUT leaves the
+flag NIL."
   (setf (workspace-layout group)
-        (layout-from-spec (or spec (list :type :master)) :compositor compositor)))
+        (layout-from-spec (or spec (list :type :master)) :compositor compositor)
+        (workspace-layout-explicit-p group) (and explicit t)))
 
 (defun apply-global-layout-options (compositor options)
   "Apply the session-wide layout keys in OPTIONS to COMPOSITOR and return the rest.
@@ -435,21 +465,28 @@ configured for.  Returns four values X, Y, WIDTH and HEIGHT."
             (max 1 (- height top bottom)))))
 
 (defun set-default-layout (type &rest options)
-  "Make TYPE, with OPTIONS, the layout every workspace has now and every new one starts with.
+  "Make TYPE, with OPTIONS, the layout every workspace without its own starts with.
 
     (set-default-layout :master :master-count 1 :master-ratio 0.6)
 
 OPTIONS are TYPE's own layout options plus the session-wide layout keys
 :new-exits-fullscreen, :client-maximize and :struts, which apply to every layout and
-every workspace rather than to this policy object.  A later `SET-WORKSPACE-LAYOUT`
-overrides the policy for the workspace it names or numbers; the session-wide keys stay
-session-wide."
+every workspace rather than to this policy object.  A workspace with its own layout --
+from DEFINE-WORKSPACE :layout, SET-WORKSPACE-LAYOUT or SET-LAYOUT -- keeps it.  On an
+output whose CONFIGURE-OUTPUT named :default-layout, the output's default wins over this
+session default; the session default applies to outputs without one.  Call order among
+the defaults does not matter: the most specific setting is in force (D343).  The
+session-wide keys stay session-wide."
   (let* ((compositor (config-compositor))
          (options (apply-global-layout-options compositor options))
          (spec (config-layout-spec type options)))
     (setf (compositor-default-layout-spec compositor) spec)
     (dolist (group (compositor-groups compositor))
-      (set-workspace-layout-object group spec compositor))
+      (unless (workspace-layout-explicit-p group)
+        (let* ((output (workspace-output group))
+               (effective (or (and output (output-default-layout-spec output))
+                              spec)))
+          (set-workspace-layout-object group effective compositor :explicit nil))))
     (sync-usable-area compositor)
     (apply-layout compositor)
     spec))
@@ -497,7 +534,7 @@ refused."
                      (remove name (compositor-workspace-layout-specs compositor)
                              :key #'car :test #'string=)))))
     (dolist (group targets)
-      (set-workspace-layout-object group spec compositor))
+      (set-workspace-layout-object group spec compositor :explicit t))
     (apply-layout compositor)
     spec))
 

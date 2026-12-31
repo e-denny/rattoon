@@ -2158,6 +2158,126 @@
       (ok (search ":workspace-axis" (rattoon:config-error-detail condition))
           "an unknown workspace axis is refused by name"))))
 
+(deftest configure-output-names-a-default-layout-and-scrolling-extent
+  (with-compositor (compositor)
+    (load-text compositor
+               "(configure-output \"output-1\"
+                 :default-layout '(:scrolling :default-extent-fraction 1/3))")
+    (let ((output (rattoon:focused-output compositor)))
+      (ok (equal '(:type :scrolling :default-extent-fraction 1/3)
+                 (rattoon:output-default-layout-spec output))
+          ":default-layout is stored on the output as a layout spec")
+      (dolist (name '("1" "2" "3"))
+        (let ((layout (rattoon:workspace-layout
+                       (rattoon:workspace-named name compositor))))
+          (ok (eq :scrolling (rattoon:layout-name layout))
+              (format nil "workspace ~A on the output takes the output default" name))
+          (ok (= 1/3 (rattoon:scrolling-default-extent layout))
+              (format nil "workspace ~A carries the scrolling default extent" name))))
+      (let ((created (rattoon:create-workspace :name "later" :select nil
+                                               :compositor compositor)))
+        (ok (eq :scrolling (rattoon:layout-name (rattoon:workspace-layout created)))
+            "a workspace created later starts with the output default")
+        (ok (= 1/3 (rattoon:scrolling-default-extent
+                    (rattoon:workspace-layout created)))
+            "including the scrolling default extent")))
+    (let ((condition (load-fails compositor
+                                 "(configure-output \"output-1\" :default-layout :bogus)")))
+      (ok (search ":default-layout" (rattoon:config-error-detail condition))
+          "an unknown default layout is refused naming :default-layout"))
+    (let ((condition (load-fails compositor
+                                 "(configure-output \"output-1\"
+                    :default-layout '(:scrolling :default-extent-fraction 2))")))
+      (ok (search ":default-layout" (rattoon:config-error-detail condition))
+          "a bad layout option is refused naming :default-layout"))))
+
+(deftest output-layout-default-precedence-is-workspace-then-output-then-session
+  (with-compositor (compositor)
+    (rattoon:add-output :compositor compositor :name "SECOND-1"
+                        :width 400 :height 300 :workspace-count 1)
+    (load-text compositor
+               "(set-default-layout :master :master-count 4)
+                (configure-output \"output-1\"
+                  :default-layout '(:scrolling :default-extent-fraction 1/2))
+                (configure-output \"SECOND-1\" :default-layout :dwindle)
+                (set-workspace-layout \"2\" :monocle)
+                (define-workspace \"3\" :number 3 :output \"output-1\"
+                                  :layout :floating)")
+    (let ((first (rattoon:output-named "output-1" compositor)))
+      (let ((one (rattoon:workspace-layout (rattoon:output-workspace first "1")))
+            (two (rattoon:workspace-layout (rattoon:output-workspace first "2")))
+            (three (rattoon:workspace-layout (rattoon:output-workspace first "3"))))
+        (ok (eq :scrolling (rattoon:layout-name one))
+            "the output default beats the session default")
+        (ok (= 1/2 (rattoon:scrolling-default-extent one))
+            "with its scrolling extent")
+        (ok (eq :monocle (rattoon:layout-name two))
+            "a workspace setter beats the output default")
+        (ok (eq :floating (rattoon:layout-name three))
+            "a declaration layout beats the output default"))
+      (ok (eq :dwindle
+              (rattoon:layout-name
+               (rattoon:workspace-layout
+                (rattoon:output-workspace (rattoon:output-named "SECOND-1" compositor)
+                                         "1"))))
+          "each output has its own default layout"))
+    ;; The most specific default does not depend on call order.
+    (load-text compositor
+               "(configure-output \"output-1\" :default-layout :dwindle)
+                (set-default-layout :monocle)")
+    (let ((first (rattoon:output-named "output-1" compositor))
+          (second (rattoon:output-named "SECOND-1" compositor)))
+      (ok (eq :dwindle
+              (rattoon:layout-name
+               (rattoon:workspace-layout (rattoon:output-workspace first "1"))))
+          "a later session default still leaves the output's own default in force")
+      (ok (eq :monocle
+              (rattoon:layout-name
+               (rattoon:workspace-layout (rattoon:output-workspace second "1"))))
+          "an output with no default follows the session default"))
+    ;; :default-layout NIL hands the output back to the session default.
+    (load-text compositor
+               "(configure-output \"output-1\" :default-layout :scrolling)
+                (set-default-layout :monocle)
+                (configure-output \"output-1\" :default-layout nil)")
+    (let ((first (rattoon:output-named "output-1" compositor)))
+      (ok (null (rattoon:output-default-layout-spec first))
+          ":default-layout nil clears the output default")
+      (ok (eq :monocle
+              (rattoon:layout-name
+               (rattoon:workspace-layout (rattoon:output-workspace first "1"))))
+          "and hands its workspaces back to the session default"))
+    ;; A reload that omits :default-layout returns the output to the session default.
+    (load-text compositor "(configure-output \"output-1\" :default-layout :dwindle)")
+    (load-text compositor "(set-default-layout :scrolling)")
+    (let ((first (rattoon:output-named "output-1" compositor)))
+      (ok (null (rattoon:output-default-layout-spec first))
+          "a reload clears the output's default layout")
+      (ok (eq :scrolling
+              (rattoon:layout-name
+               (rattoon:workspace-layout (rattoon:output-workspace first "1"))))
+          "and its workspaces follow the session default again"))))
+
+(deftest configured-output-layout-default-applies-to-a-hotplugged-output
+  (with-default-compositor (compositor)
+    (load-text compositor
+               "(configure-output \"HDMI-1\"
+                  :default-layout '(:scrolling :default-extent-fraction 1/2))
+                (define-workspace \"media\" :number 1 :output \"HDMI-1\"
+                                  :layout :floating)
+                (define-workspace \"work\" :number 2 :output \"HDMI-1\")")
+    (let* ((hdmi (rattoon:add-output :compositor compositor :name "HDMI-1"
+                                     :width 320 :height 240))
+           (media (rattoon:output-workspace hdmi "media"))
+           (work (rattoon:output-workspace hdmi "work")))
+      (ok (eq :floating (rattoon:layout-name (rattoon:workspace-layout media)))
+          "a declared workspace keeps its explicit layout")
+      (ok (eq :scrolling (rattoon:layout-name (rattoon:workspace-layout work)))
+          "an undeclared layout takes the hotplugged output's default")
+      (ok (= 1/2 (rattoon:scrolling-default-extent
+                  (rattoon:workspace-layout work)))
+          "with the configured scrolling extent"))))
+
 (deftest declared-workspaces-rebuild-on-hotplug
   (with-default-compositor (compositor)
     (load-text compositor

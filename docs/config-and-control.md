@@ -240,7 +240,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | the default layout, and the session-wide layout policy | `(set-default-layout TYPE &rest OPTIONS)` |
 | a workspace's layout | `(set-workspace-layout WORKSPACE TYPE &rest OPTIONS)` |
 | a workspace declaration | `(define-workspace NAME-OR-:number &rest OPTIONS)` |
-| an output's enabled state, position, mode and refresh, scale, startup focus, VRR policy, tearing and direct-scanout gates (scale may be fractional) | `(configure-output NAME &rest OPTIONS)` |
+| an output's default layout, enabled state, position, mode and refresh, scale, startup focus, VRR policy, tearing and direct-scanout gates (scale may be fractional) | `(configure-output NAME &rest OPTIONS)` |
 | a virtual output | `(add-virtual-output &rest OPTIONS)`, `(remove-virtual-output NAME)` |
 | the session's chrome | `(set-decoration &rest OPTIONS)` |
 | the shared colour palette | `(set-colors &rest OPTIONS)` |
@@ -271,7 +271,9 @@ five session-wide tab choices `:default-display`, `:new-tab-position`, `:wrap-fo
 (D314).  `SET-WORKSPACES` takes the four session-wide workspace choices
 `:back-and-forth`, `:empty-above`, `:skip-empty` and `:cross-output-switch`
 (`:focus`, the default, or `:pull`), reset before a reload; `CONFIGURE-OUTPUT` takes the
-per-output workspace keys `:cyclic-workspaces` and `:workspace-axis` (D315, D342).
+per-output workspace keys `:cyclic-workspaces` and `:workspace-axis`, and the output-wide
+`:default-layout` (a layout name or a list `(TYPE :option value ...)` carrying its options,
+such as scrolling's `:default-extent-fraction`) (D315, D342, D343).
 `DEFINE-WORKSPACE` declares a workspace's name, optional number, output, type
 (`:desktop` or `:group`), persistence, layout and per-workspace `:tabs` overrides;
 declarations replace the built-in empty dynamic workspace and are remembered for
@@ -727,7 +729,19 @@ keeps its screen and logs why.  `:tearing` (default true) gates clients' `wp_tea
 request for this output, and `:direct-scanout` (default true) allows the VT backend to scan a
 fullscreen client's buffer straight to the plane; `:direct-scanout NIL` makes it composite
 and logs the scanout refusal as `:disabled`.  A reload that omits these options restores
-the defaults.
+the defaults.  `:default-layout` is the layout workspaces on this output start with, either
+a name such as `:dwindle` or a spec list carrying options:
+
+```lisp
+(configure-output "HDMI-A-1"
+  :default-layout '(:scrolling :default-extent-fraction 1/2))
+```
+
+A workspace's own `DEFINE-WORKSPACE :layout`, `SET-WORKSPACE-LAYOUT` or `SET-LAYOUT` wins
+over the output default, which wins over the session's `SET-DEFAULT-LAYOUT`; the precedence
+does not depend on which default was called first.  `:default-layout NIL` clears the
+output's default, and a reload that omits the key does the same, returning its workspaces to
+the session default (D343).
 A call with settings and no workspace declarations names only that, which is how one file can
 set a laptop panel's mode without also declaring its workspaces.  The mode is programmed when the file is
 applied, which for a panel means one more modeset after the session's first; a mode the
@@ -1088,10 +1102,13 @@ rattoon has an EIS/X11 desktop input backend; `nil` is the default.
   on demand and pruned when empty, while the selected workspace, the last workspace on an
   output and the ahead workspace are kept (D340, D342).
 - A workspace's layout is `:layout` -- a type with its options written beside it.  Layout
-  options without a `:layout` are refused rather than guessed at.  `SET-DEFAULT-LAYOUT`
-  gives every current workspace that layout and makes it the starting layout for new ones;
-  a later `DEFINE-WORKSPACE :layout` or `SET-WORKSPACE-LAYOUT` overrides it, so call order
-  decides which setting is in force on an existing workspace.
+  options without a `:layout` are refused rather than guessed at.  `CONFIGURE-OUTPUT
+  :default-layout` gives one output's workspaces their starting spec, and
+  `SET-DEFAULT-LAYOUT` is the session-wide fallback for any workspace that names neither.
+  A workspace's `DEFINE-WORKSPACE :layout` or `SET-WORKSPACE-LAYOUT` beats both defaults,
+  and the output default beats the session default; the most specific choice is in force
+  regardless of call order (D343).  Call order still decides between `DEFINE-WORKSPACE
+  :layout` and `SET-WORKSPACE-LAYOUT` for the same workspace.
 - `SET-GAPS` is the session's spacing: `:width` is the space between neighbouring frames
   and `:margin` the space between the outer frames and the workspace area's edge, and
   every layout that names neither takes them.  A layout that names one --

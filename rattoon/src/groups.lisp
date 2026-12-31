@@ -242,7 +242,8 @@ policies when TYPE is not one of them."
                                          :margin (or (and current (layout-margin current))
                                                      0))))))
     (when layout
-      (setf (workspace-layout group) layout)
+      (setf (workspace-layout group) layout
+            (workspace-layout-explicit-p group) t)
       (apply-layout compositor))
     layout))
 
@@ -342,6 +343,7 @@ so the declared set replaces it.  Returns the workspace or NIL."
                  :number number
                  :type (or (getf rule :type) :desktop)
                  :layout layout
+                 :layout-explicit (and layout t)
                  :persistent (and (getf rule :persistent) t)))))
       (when workspace
         (setf (workspace-persistent-declared-p workspace) t
@@ -352,7 +354,8 @@ so the declared set replaces it.  Returns the workspace or NIL."
         (when (getf rule :layout-spec)
           (setf (workspace-layout workspace)
                 (layout-from-spec (getf rule :layout-spec)
-                                  :compositor compositor)))
+                                  :compositor compositor)
+                (workspace-layout-explicit-p workspace) t))
         (when (member :tabs rule)
           (setf (workspace-tab-options workspace)
                 (copy-list (getf rule :tabs))))

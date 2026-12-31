@@ -60,7 +60,9 @@ indirections and the saved session state.
    shims and fail with a message pointing at `DEFINE-WORKSPACE` or `:workspace`.
    `:workspace` selectors accept an exact name or positive number.  `SET-DEFAULT-LAYOUT`
    gives current and new workspaces their starting layout; a later declaration layout
-   or `SET-WORKSPACE-LAYOUT` overrides it, so call order decides what is in force.
+   or `SET-WORKSPACE-LAYOUT` overrides it, so call order decides what is in force
+   (amended by D343: an output's `:default-layout` comes between a workspace's own layout
+   and the session default, independent of default call order).
    `SET-WORKSPACES` keeps `:back-and-forth`, `:empty-above`, `:skip-empty` and
    `:cross-output-switch`; `:cyclic-workspaces` and `:workspace-axis` remain per-output;
    `:min-workspaces` was removed.
@@ -85,7 +87,7 @@ and prunes it when emptied; and there is no hidden workspace state between sessi
 A `MOVE-WINDOW-TO-WORKSPACE` fix included here makes positive workspace numbers resolve
 without being coerced to strings.  Known limits: declarations are unique globally among
 rules and numbers per output; there is no `order` field apart from the stable number and
-no positional `index` rule; a per-output default layout is still not implemented.
+no positional `index` rule; a per-output default layout was added later in D343.
 
 **Evidence.**  Targeted suites `windows config rattoon init session eval-channel`:
 `7 suites, 673 tests, 0 failed, 0 skipped` (`PASSED`), including new tests for workspace

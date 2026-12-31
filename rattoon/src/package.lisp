@@ -254,6 +254,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:output-cyclic-workspaces
    #:output-cyclic-workspaces-explicit-p
    #:output-workspace-axis
+   #:output-default-layout-spec
    #:workspace-number
    #:workspace-type
    #:workspace-output
@@ -352,6 +353,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:make-workspace
    #:workspace-name
    #:workspace-layout
+   #:workspace-layout-explicit-p
    #:workspace-tab-options
    #:workspace-persistent
    #:workspace-persistent-declared-p

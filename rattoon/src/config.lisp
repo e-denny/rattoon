@@ -224,6 +224,7 @@ and the session keeps running."
             (workspace-type group) :desktop))
     (setf (workspace-layout group)
           (layout-from-spec (list :type :master) :compositor compositor)
+          (workspace-layout-explicit-p group) nil
           (workspace-tab-options group) nil
           (workspace-persistent-declared-p group) nil
           (workspace-declared-output group) nil))
@@ -231,6 +232,7 @@ and the session keeps running."
     (setf (output-cyclic-workspaces output) nil
           (output-cyclic-workspaces-explicit-p output) nil
           (output-workspace-axis output) :unset
+          (output-default-layout-spec output) nil
           (output-previous-selection output) nil))
   (answer-decoration-modes compositor)
   (refresh-cursor compositor)

@@ -55,6 +55,10 @@ that is running rather than naming it on every call.")
                                  :accessor output-cyclic-workspaces-explicit-p)
    (workspace-axis :initarg :workspace-axis :initform :unset
                    :accessor output-workspace-axis)
+   ;; The output-wide default layout spec from CONFIGURE-OUTPUT :DEFAULT-LAYOUT, or NIL
+   ;; to follow the session's SET-DEFAULT-LAYOUT.  A workspace's own layout still wins
+   ;; over it (D343).
+   (default-layout-spec :initform nil :accessor output-default-layout-spec)
    ;; The usable rectangle the layout fills, as (X Y WIDTH HEIGHT), kept up to date by
    ;; SYNC-USABLE-AREA from the layer-shell area and the session's struts.
    (layout-area :initarg :layout-area :initform nil :accessor output-layout-area)
@@ -80,8 +84,9 @@ NAME is the output's name in queries.  WIDTH and HEIGHT are its size in layout
 coordinates, and the layout area is positioned at the output's own place in the
 compositor's layout space, so a second output's windows are not at the first one's
 coordinates.  WORKSPACES is the output's ordered workspace vector and SELECTION is the
-workspace being shown.  FRAMEWORK is the framework output behind it, or NIL for one only
-this model knows."))
+workspace being shown.  DEFAULT-LAYOUT-SPEC is the output's own layout default from
+CONFIGURE-OUTPUT, ahead of the session's SET-DEFAULT-LAYOUT.  FRAMEWORK is the framework
+output behind it, or NIL for one only this model knows."))
 
 ;;; The owned geometry (D292).  A framework output owns the scalars whenever there is
 ;;; one; the slots above are only the fallback a model-only output uses.  Every reader
@@ -230,13 +235,13 @@ dynamic by clearing its persistence.  Returns the output."
                                        ;; Each workspace owns its layout object; a shared
                                        ;; object would make changing one workspace's
                                        ;; policy change every workspace.
-                                       :layout (or layout (make-master-stack-layout))
+                                       :layout layout
                                        :select (zerop index)))
         (let ((workspace (output-add-workspace
                           output
                           :name "1" :number 1 :type :desktop
                           :persistent nil
-                          :layout (or layout (make-master-stack-layout))
+                          :layout layout
                           :select t)))
           ;; The built-in default stays marked until a declaration set replaces it;
           ;; an explicit workspace-count is a fixed inventory, not the default.
@@ -1593,7 +1598,8 @@ sends there is arranged the same way.  Returns SURFACE."
     (let ((workspace (rule-destination compositor rule :surface surface)))
       (when (and workspace spec)
         (setf (workspace-layout workspace)
-              (layout-from-spec spec :compositor compositor)))
+              (layout-from-spec spec :compositor compositor)
+              (workspace-layout-explicit-p workspace) t))
       (when workspace
         (let ((focus (if (and rule (option-present-p rule :focused))
                          (and (getf rule :focused) t)
@@ -1819,6 +1825,7 @@ membership of TARGET too.  SOURCE's frames and chrome are discarded."
     (pushnew client (workspace-minimized target) :test #'eq))
   (setf (workspace-type target) (workspace-type source)
         (workspace-layout target) (workspace-layout source)
+        (workspace-layout-explicit-p target) (workspace-layout-explicit-p source)
         (workspace-layout-state target) (workspace-layout-state source)
         (workspace-tab-options target) (workspace-tab-options source)
         (workspace-persistent-declared-p target)
@@ -3966,7 +3973,9 @@ and windows; `:focus-at-startup` is read once when the session starts.  `:vrr` c
 output's variable refresh policy and programs adaptive sync through the framework
 output's backend hook; `:tearing` and `:direct-scanout` set the framework output's
 per-frame gates, defaulting to true so a configuration that does not mention them keeps
-rattoon's behaviour.  Mode, scale and position go through SET-OUTPUT-GEOMETRY, so a
+rattoon's behaviour.  :default-layout sets the output's own layout default (the spec
+OUTPUT-EFFECTIVE-DEFAULT-LAYOUT-SPEC reads) and re-gives it to workspaces without an
+explicit layout (D343).  Mode, scale and position go through SET-OUTPUT-GEOMETRY, so a
 configured output and a screen that just came back from a cable share the one geometry
 path (D292)."
   (let ((changed nil)
@@ -4042,6 +4051,15 @@ path (D292)."
         (unless (eq wanted (output-workspace-axis output))
           (setf (output-workspace-axis output) wanted)
           (setf changed t))))
+    ;; Per-output default layout (D343).  A later session default keeps the output's own
+    ;; default in force, and a workspace's explicit layout is left alone by both.
+    (when (member :default-layout options)
+      (let ((wanted (getf options :default-layout)))
+        (unless (equal wanted (output-default-layout-spec output))
+          (setf (output-default-layout-spec output)
+                (and wanted (copy-list wanted)))
+          (setf changed t)
+          (apply-default-layout-to-output output compositor))))
     (when changed
       (relayout-outputs compositor))
     changed))
@@ -4072,7 +4090,13 @@ accepted yet: the framework records a transform but does not rotate rendered pix
 Workspace declarations for this output pass :output NAME to DEFINE-WORKSPACE;
 there is no output-level workspace floor.  :CYCLIC-WORKSPACES wraps or clamps workspace
 stepping and :WORKSPACE-AXIS is :vertical or :horizontal for the overview.  The
-settings are remembered for a screen with that name that appears later."
+settings are remembered for a screen with that name that appears later.
+:DEFAULT-LAYOUT names the layout workspaces on this output start with, ahead of the
+session's SET-DEFAULT-LAYOUT: a layout name such as :dwindle, or a list
+`(:scrolling :default-extent-fraction 1/2)` carrying its options (D343).  A workspace's
+own :layout declaration, SET-WORKSPACE-LAYOUT or SET-LAYOUT always wins over both
+defaults; NIL clears the output's default and returns its workspaces to the session
+default."
   (let* ((compositor (config-compositor))
          (name (config-name-string name :downcase t))
          (options (copy-list options))
@@ -4135,6 +4159,10 @@ settings are remembered for a screen with that name that appears later."
           (error ":workspace-axis must be :vertical or :horizontal, not ~S"
                  (getf options :workspace-axis)))
         (setf (getf options :workspace-axis) axis)))
+    (when (member :default-layout options)
+      (setf (getf options :default-layout)
+            (parse-output-default-layout-value (getf options :default-layout)
+                                               compositor)))
     (when (member :transform options)
       (error ":transform is not supported yet: the framework records a transform but does not rotate rendered pixels"))
     (let ((previous (cdr (assoc name (compositor-configured-outputs compositor)
@@ -4504,7 +4532,8 @@ windows were moved."
                                   (getf rule :column-display))))
                 (when spec
                   (setf (workspace-layout workspace)
-                        (layout-from-spec spec :compositor compositor)))
+                        (layout-from-spec spec :compositor compositor)
+                        (workspace-layout-explicit-p workspace) t))
                 (assign-client :client window :workspace workspace
                                :float (or (getf rule :float)
                                           (and (option-present-p rule :pinned)

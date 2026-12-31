@@ -1187,9 +1187,11 @@ details.slot-more[open] summary { margin-bottom: 4px; }
     <code>layout-floats-p</code>. The six built-ins are one file each under
     <code>rattoon/src/layouts/</code>; each calls <code>register-layout</code> at load
     time. Each workspace owns one layout (D342): <code>define-workspace :layout</code>
-    or <code>set-workspace-layout</code> sets it, <code>set-default-layout</code> supplies
-    the starting layout for current and new workspaces and call order decides which
-    setting is in force. Per-workspace state (master ratio, column width, per-column
+    or <code>set-workspace-layout</code> sets it and wins over any default,
+    <code>configure-output :default-layout</code> gives one output's workspaces their
+    starting layout, and <code>set-default-layout</code> is the session fallback; the
+    precedence is workspace > output > session regardless of call order (D343).
+    Per-workspace state (master ratio, column width, per-column
     extent) lives on the <code>workspace</code>, not a shared layout instance, so
     dragging a divider in one workspace does not alter the others.
   </p>

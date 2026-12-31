@@ -507,6 +507,10 @@ _Avoid_: single-window rule
 A policy object that answers where a **Workspace**'s **Frame**s go, where new frames are inserted, which windows are shown and which **Layout boundary** lines can be dragged. A workspace has one layout (D342).
 _Avoid_: tiler, tiling manager, window manager
 
+**Output default layout**:
+The layout spec `CONFIGURE-OUTPUT :default-layout` names for the workspaces on one output, ahead of the session-wide `SET-DEFAULT-LAYOUT`; a **Declared workspace**'s `:layout` or `SET-WORKSPACE-LAYOUT` still wins, so precedence is workspace > output > session and a reload that omits the key returns the output to the session default (D343).
+_Avoid_: per-output mode, output layout mode
+
 **Layout boundary**:
 A line inside a **Workspace**'s arrangement that a pointer drag can move to change a frame's share; a **Layout** reports only the lines it will honour.
 _Avoid_: divider (when the draggable line is meant)

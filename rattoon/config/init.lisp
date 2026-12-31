@@ -458,7 +458,11 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (set-workspaces :back-and-forth t :skip-empty t :cross-output-switch :focus)
 ;;; Per output: :cyclic-workspaces wraps or clamps stepping, :workspace-axis orders the
 ;;; overview; the workspace set itself comes from DEFINE-WORKSPACE declarations.
-;; (configure-output "eDP-1" :cyclic-workspaces t :workspace-axis :vertical)
+;;; :default-layout names the layout workspaces on that output start with, ahead of
+;;; SET-DEFAULT-LAYOUT; a workspace's own :layout still wins.  A list carries the layout's
+;;; options, for example scrolling's default extent.
+;; (configure-output "eDP-1" :cyclic-workspaces t :workspace-axis :vertical
+;;                   :default-layout '(:scrolling :default-extent-fraction 1/2))
 
 ;;; Chrome: two-pixel rounded borders, a title bar that asks the client whether it draws
 ;;; its own, and the colours the active and inactive frames use.  :prefer-no-csd t asks
