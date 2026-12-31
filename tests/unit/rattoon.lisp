@@ -12231,3 +12231,44 @@ the point of the fake is that nobody has to remember to pass anything."
           "and cancels its timer")
       (cf:inject-pointer-button compositor :left :released)
       (cf:inject-key compositor "Super_L" :released))))
+
+(deftest the-command-line-takes-the-threads-switch
+  (ok (null (getf (rattoon::parse-arguments '()) :threads)))
+  (ok (not (member :threads (rattoon::parse-arguments '()) :test #'eq))
+      "a bare command line leaves the setting to the configuration")
+  (ok (eq t (getf (rattoon::parse-arguments '("--threads")) :threads)))
+  (ok (and (member :threads (rattoon::parse-arguments '("--no-threads")) :test #'eq)
+           (null (getf (rattoon::parse-arguments '("--no-threads")) :threads)))
+      "--no-threads is explicit even though its value is NIL")
+  (ok (null (getf (rattoon::parse-arguments '("--threads" "--no-threads")) :threads))
+      "the last of the two wins, as every option here works")
+  (ok (eq t (getf (rattoon::parse-arguments '("--no-threads" "--threads")) :threads)))
+  (ok (search "--threads" rattoon::+usage+))
+  (ok (search "--no-threads" rattoon::+usage+)))
+
+(deftest a-session-registers-the-main-thread-and-honours-threads
+  (let* ((directory (make-test-directory))
+         (session nil))
+    (unwind-protect
+         (progn
+           (setf session (rattoon:start :mode :headless :width 320 :height 200
+                                        :display-name "rattoon-threads-test"
+                                        :runtime-dir directory
+                                        :config-path nil
+                                        :threads t))
+           (let ((compositor (rattoon:session-compositor session)))
+             (ok (eq t (rattoon:compositor-threads-enabled-p compositor)))
+             (let ((entry (rattoon:session-main-thread session)))
+               (ok entry)
+               (ok (string= "rattoon-main" (wayland.thread:thread-entry-name entry)))
+               (ok (eq :main (wayland.thread:thread-entry-kind entry)))
+               (ok (wayland.thread:thread-entry-alive-p entry))
+               (ok (eq entry (wayland.thread:find-thread-entry "rattoon-main")))
+               (rattoon:note-cycle session)
+               (ok (numberp (wayland.thread:thread-liveness entry)))))
+           (rattoon:stop session)
+           (setf session nil)
+           (ok (null (wayland.thread:find-thread-entry "rattoon-main"))
+               "STOP unregisters the session's main thread"))
+      (when session (ignore-errors (rattoon:stop session)))
+      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))

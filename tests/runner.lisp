@@ -36,6 +36,7 @@
     wayland.test.io
     wayland.test.object
     wayland.test.reactor
+    wayland.test.thread
     wayland.test.schema
     wayland.test.codegen
     wayland.test.input

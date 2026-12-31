@@ -44,12 +44,16 @@
                "cl-wayland-server" "cl-compositor-framework" "cl-tinywl" "rattoon")
   :serial t
   :components ((:file "runner")
+               (:module "support"
+                :serial t
+                :components ((:file "thread-harness")))
                (:module "unit"
                 :serial t
                 :components ((:file "wire")
                              (:file "io")
                              (:file "object")
                              (:file "reactor")
+                             (:file "thread")
                              (:file "schema")
                              (:file "codegen")
                              (:file "input")

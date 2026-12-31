@@ -45,6 +45,9 @@
    (beat :initform nil :accessor session-beat)
    (stall-guard :initform nil :accessor session-stall-guard)
    (guard-stop :initform nil :accessor session-guard-stop)
+   ;; The main thread's registry entry ("rattoon-main"), created by START and
+   ;; removed by STOP; NOTE-CYCLE touches its liveness timestamp.
+   (main-thread :initform nil :accessor session-main-thread)
    ;; The opt-in eval socket (docs/config-and-control.md §2.2), or NIL.  It belongs to
    ;; the session rather than the compositor because it is a thing the session opened and
    ;; must give back, like a seat or a parent connection.
@@ -233,7 +236,11 @@ between taking the keyboard and running the loop (the configuration file is the
 unbounded one), because a session whose startup is still working has not stalled.  The
 time is the monotonic clock, so a clock step can neither make a healthy loop look
 stalled nor a stalled one look alive."
-  (setf (session-beat session) (ffi:monotonic-seconds)))
+  (let ((beat (ffi:monotonic-seconds)))
+    (setf (session-beat session) beat)
+    (when (session-main-thread session)
+      (thread:touch-thread (session-main-thread session) beat))
+    beat))
 
 (defun report-stall (seconds)
   "Say that the loop has been in one cycle for SECONDS, and what happens next.
@@ -259,21 +266,20 @@ world that has not moved in SECONDS is not going to start moving again under thi
 timestamp.
 
 The beat is set to now rather than trusted, so a session whose loop has not started yet
-is not guilty of not running.  Returns NIL without threads: the guard is the one thing
-that cannot be emulated in-process, and a build without them has no escape hatch."
-  #-sb-thread
-  (declare (ignore session seconds on-stall))
-  #+sb-thread
-  (let ((guard-stop (sb-thread:make-semaphore :name "rattoon stall guard")))
+is not guilty of not running.  The guard is a named worker joined with a bounded wait at
+shutdown; it is the one thing that cannot be emulated in-process."
+  (let ((guard-stop (bordeaux-threads:make-semaphore :name "rattoon stall guard")))
     (setf (session-guard-stop session) guard-stop
           (session-beat session) (ffi:monotonic-seconds)
           (session-stall-guard session)
-          (sb-thread:make-thread
-           (lambda ()
+          (thread:start-thread
+           "rattoon-stall-guard"
+           (lambda (entry)
+             (declare (ignore entry))
              (loop
                ;; A clean stop signals the semaphore: the loop is not stalled and the
                ;; guard must not outlive the session it was watching.
-               (when (sb-thread:wait-on-semaphore guard-stop :timeout 0.25)
+               (when (bordeaux-threads:wait-on-semaphore guard-stop :timeout 0.25)
                  (return))
                (let* ((beat (session-beat session))
                       (age (and beat (- (ffi:monotonic-seconds) beat))))
@@ -288,9 +294,7 @@ that cannot be emulated in-process, and a build without them has no escape hatch
                           :reason "session loop stalled")
                          (sb-ext:exit :code 70 :abort t)))
                    (return)))))
-           :name "rattoon stall guard")))
-  #-sb-thread
-  nil)
+           :kind :guard))))
 
 (defun stop-stall-guard (session)
   "Stop SESSION's stall guard and return SESSION.
@@ -298,13 +302,11 @@ that cannot be emulated in-process, and a build without them has no escape hatch
 Called first in STOP.  A teardown is allowed to take a while -- a card that has to be
 given back, a lock client that has to be waited for -- and none of it is a hang, so the
 watch has to end before it starts."
-  #-sb-thread
-  (declare (ignore session))
-  #+sb-thread
   (let ((guard (session-stall-guard session)))
     (when guard
-      (sb-thread:signal-semaphore (session-guard-stop session))
-      (ignore-errors (sb-thread:join-thread guard :timeout 2))
+      (bordeaux-threads:signal-semaphore (session-guard-stop session))
+      (when (thread:join-thread guard :timeout 2)
+        (thread:unregister-thread guard))
       (setf (session-stall-guard session) nil
             (session-guard-stop session) nil)))
   session)
@@ -824,7 +826,8 @@ how a person asks for the fallback on purpose."
                    (config-path :default)
                    (eval-socket nil)
                    (eval-read-only nil)
-                   (eval-deadline 5.0))
+                   (eval-deadline 5.0)
+                   (threads nil threads-supplied-p))
   "Start rattoon and return its SESSION.
 
 MODE is :HEADLESS (the default), :NESTED or :DRM.  WIDTH and HEIGHT are the output's
@@ -874,6 +877,11 @@ EVAL-SOCKET turns on the eval channel: T takes the default path beside the Wayla
 socket, a string names one, and NIL leaves the channel closed.  EVAL-READ-ONLY refuses
 forms that name a command or a definition, and EVAL-DEADLINE is the wall-clock bound on
 one form in seconds.
+
+THREADS requests the threaded input/KMS path when true and the single-threaded path
+when NIL; its default is the single-threaded path, and an explicit value here overrides
+the loaded configuration while a bare command line leaves SET-THREADS in charge.  The
+threaded workers themselves are not wired yet (docs/threading-plan.md).
 
 Signals an error, after tearing down anything it had already opened, when the parent
 is missing, the seat is refused, or the screen cannot be programmed."
@@ -1112,12 +1120,16 @@ is missing, the seat is refused, or the screen cannot be programmed."
              (when seat (ignore-errors (seat:close-session seat)))
              (error condition))))))))
       (setf *session* session)
+      (setf (session-main-thread session) (thread:register-main-thread "rattoon-main"))
       (handler-case
           (when config-file
             (rattoon.init:load-config (session-compositor session) config-file))
         (error (condition)
           (ignore-errors (stop session))
           (error condition)))
+      (when threads-supplied-p
+        (setf (compositor-threads-enabled-p (session-compositor session))
+              (and threads t)))
       ;; A file's :FOCUS-AT-STARTUP is a startup act, not a reload act: a reload edits
       ;; bindings and windows without jumping the pointer to another monitor.
       (apply-startup-focus (session-compositor session))
@@ -1139,6 +1151,20 @@ is missing, the seat is refused, or the screen cannot be programmed."
                                   :deadline eval-deadline)))
       (note-cycle session)
       session)))
+
+(defun drain-worker-logs ()
+  "Write log lines queued by worker threads to the main log; return NIL.
+
+Workers cannot call SRV:LOG-MESSAGE (it formats and flushes the shared stream
+from the wrong thread), so they format into wayland.thread's bounded ring and
+this runs once per cycle on the main thread, now that the cycle is a safe point."
+  (thread:drain-worker-log-ring
+   :emit (lambda (record)
+           (srv:log-message (thread:log-record-level record)
+                            "worker ~A: ~A"
+                            (thread:log-record-source record)
+                            (thread:log-record-text record))))
+  nil)
 
 (defun advance (session &key (timeout 0.05))
   "Run one cycle of SESSION and return it.
@@ -1175,6 +1201,8 @@ its parent gets a new layout."
     ;; And logind's signals are read here, for the same reason: a sleep or a lock request
     ;; that arrived while the compositor was drawing is acted on at the end of the cycle.
     (poll-logind-monitor compositor))
+  ;; Worker lines are written from the main thread, at the end of the cycle.
+  (drain-worker-logs)
   ;; The cycle is over, whatever it did, and that is what the stall guard listens for.
   (note-cycle session)
   session)
@@ -1244,6 +1272,9 @@ undone, and stopping twice finds the work already done."
         (unless (srv:display-closed-p display)
           (ignore-errors (cf:stop-compositor compositor))
           (ignore-errors (srv:close-display display))))
+      (when (session-main-thread session)
+        (thread:unregister-thread (session-main-thread session))
+        (setf (session-main-thread session) nil))
       (when (eq session *session*) (setf *session* nil))
       (when (eq compositor *compositor*) (setf *compositor* nil))
       ;; The shaped-text cache is per process and the session that filled it is

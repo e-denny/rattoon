@@ -380,6 +380,7 @@ cl-wayland-core
 7. [`docs/roadmap.md`](docs/roadmap.md) — task-level checklists per phase.
 8. [`docs/testing.md`](docs/testing.md) — how each claim in the plan gets verified.
 9. [`docs/prior-art.md`](docs/prior-art.md) — what is borrowed from wayflan, ulubis, StumpWM, wlroots, tinywl, river, niri, Umbriel.
+10. [`docs/threading.md`](docs/threading.md) — the three-role threading model, ownership table and worker message catalog (D346).
 
 ## Workspace
 

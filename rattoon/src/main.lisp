@@ -21,6 +21,8 @@
   --gl                  draw with the GPU (EGL/GLES2); this is the default, and the flag
                         is accepted so an older command line keeps working
   --no-gl               draw with the reference renderer (pixman) instead of the GPU
+  --threads             opt in to the threaded input and KMS workers (VT sessions)
+  --no-threads          use the single-threaded backend (the default for now)
   --card PATH           take only this card with --drm (default: every card with a
                         connector plugged into it, which is not card0 on every machine)
   --connector NAME      which output of the first card to program; with none, every
@@ -85,11 +87,16 @@ WIDTH and HEIGHT."
 ARGUMENTS is the command-line tail as a list of strings.  Signals an error naming the
 offending argument when an option is unknown or a value is missing.  GL is ON unless
 --no-gl says otherwise: a compositor draws with the GPU, and --gl stays accepted because
-a command line that names the default it already has is not a mistake (D229).  Returns
-:HELP when --help was given."
+a command line that names the default it already has is not a mistake (D229).  Threads
+are single-threaded unless --threads is given, and --no-threads spells the default out;
+:THREADS is present in the plist only when one of those two flags was given, so a bare
+command line lets a configuration's SET-THREADS decide.  Returns :HELP when --help was
+given."
   (let ((options '())
         (mode nil)
         (gl t)
+        (threads nil)
+        (threads-given nil)
         (help nil)
         (check nil)
         (check-path nil))
@@ -105,6 +112,10 @@ a command line that names the default it already has is not a mistake (D229).  R
                  ((string= argument "--drm") (setf mode :drm))
                  ((string= argument "--gl") (setf gl t))
                  ((string= argument "--no-gl") (setf gl nil))
+                 ((string= argument "--threads")
+                  (setf threads t threads-given t))
+                 ((string= argument "--no-threads")
+                  (setf threads nil threads-given t))
                  ((string= argument "--card")
                   (setf options (list* :card (value) options))
                   (skip))
@@ -189,7 +200,8 @@ a command line that names the default it already has is not a mistake (D229).  R
     (cond
       (help :help)
       (check (list :check-config check-path))
-      (t (list* :mode (or mode (default-mode)) :gl gl options)))))
+      (t (append (when threads-given (list :threads threads))
+                 (list* :mode (or mode (default-mode)) :gl gl options))))))
 
 (defun install-stop-signals (session)
   "Stop SESSION cleanly on SIGINT and SIGTERM, and return SESSION.

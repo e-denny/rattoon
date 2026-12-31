@@ -55,6 +55,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:session-seat
    #:session-eval-channel
    #:session-input
+   #:session-main-thread
+   #:compositor-threads-enabled-p
    #:start
    #:run
    ;; crash reports: what a failed session leaves on disk for a bug report
@@ -200,6 +202,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:define-workspace
    #:set-idle-policy
    #:set-xwayland
+   #:set-threads
    #:set-keyboard
    #:set-pointer
    #:set-input
@@ -702,6 +705,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    (:gles2 :cf.render.gles2)
    (:config :rattoon.config)
    (:render :cf.render)
+   (:thread :wayland.thread)
    (:ffi :wayland.ffi)))
 
 ;;;; The configuration setters, re-exported for a configuration file.
@@ -730,6 +734,7 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:define-workspace
                 #:set-idle-policy
                 #:set-xwayland
+                #:set-threads
                 #:set-keyboard
                 #:set-pointer
                 #:set-input
@@ -760,6 +765,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:define-workspace
    #:set-idle-policy
    #:set-xwayland
+   #:set-threads
    #:set-keyboard
    #:set-pointer
    #:set-input

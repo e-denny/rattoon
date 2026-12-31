@@ -3,9 +3,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Shared environment for the scripts here: where the checkout is, and where
-# CFFI comes from.  CFFI is the one external dependency of cl-wayland-core
-# (sockets, sendmsg/recvmsg, memfd); it is pulled from Quicklisp, or qlot once
-# the qlfile pins it.
+# CFFI and bordeaux-threads come from.  CFFI is for the syscall edge (sockets,
+# sendmsg/recvmsg, memfd); bordeaux-threads is the portable lock and thread
+# layer (D346).  Both are pulled from Quicklisp, or qlot once the qlfile pins
+# them.
 #
 #   QUICKLISP_SETUP   override the Quicklisp setup.lisp path
 
@@ -38,8 +39,9 @@ quicklisp_setup="$(find_quicklisp || true)"
 if [ -z "$quicklisp_setup" ]; then
   cat >&2 <<'MESSAGE'
 error: Quicklisp not found.  cl-wayland-core needs CFFI for sockets and file
-       descriptor passing.  Install Quicklisp, or point QUICKLISP_SETUP at its
-       setup.lisp, or run `qlot install` to vendor the dependencies.
+       descriptor passing, and bordeaux-threads for its worker threads.
+       Install Quicklisp, or point QUICKLISP_SETUP at its setup.lisp, or run
+       `qlot install` to vendor the dependencies.
 MESSAGE
   exit 1
 fi

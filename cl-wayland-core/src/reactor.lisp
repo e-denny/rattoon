@@ -258,16 +258,14 @@ queued many times in one cycle still runs once.  Returns FUNCTION."
     (length idles)))
 
 ;; The command queue is written from other threads and read by the reactor
-;; thread, so it needs a lock.  On an implementation without threads the lock is
-;; NIL and the macro expands to the bare body, which keeps POST and RUN-COMMANDS
-;; written the same way at both ends.
+;; thread, so it needs a lock.  bordeaux-threads is the portable lock and thread
+;; layer (D346), not SBCL's native mutexes; an implementation without threads
+;; still provides a lock object whose operations do nothing.
 (defun make-command-lock ()
-  #+sb-thread (sb-thread:make-mutex :name "wayland.reactor commands")
-  #-sb-thread nil)
+  (bordeaux-threads:make-lock "wayland.reactor commands"))
 
 (defmacro with-command-lock ((reactor) &body body)
-  #+sb-thread `(sb-thread:with-mutex ((reactor-command-lock ,reactor)) ,@body)
-  #-sb-thread `(progn ,@body))
+  `(bordeaux-threads:with-lock-held ((reactor-command-lock ,reactor)) ,@body))
 
 (defun post (reactor function)
   "Queue FUNCTION to run on the reactor thread, and wake the loop.

@@ -188,6 +188,8 @@ mis-sized msghdr leaks descriptors without any call reporting it.")
    #:set-timer-absolute
    #:read-timer-fd
    #:make-signal-fd
+   #:block-signals
+   #:blocked-signal-p
    #:unblock-signals
    #:read-signal
    #:raise-signal
@@ -336,6 +338,97 @@ docs/protocol-layer.md §7.  Nothing here knows what a Wayland client is.")
    #:reactor-reentry
    #:epoll-error
    #:duplicate-source))
+
+(uiop:define-package #:wayland.thread
+  (:use #:cl)
+  (:documentation
+   "Worker threads, bounded mailboxes, the thread registry and the worker log
+ring (D346).
+
+Everything here is built on bordeaux-threads.  A worker thread blocks the
+termination and child signals before any of its own code runs, so the reactor's
+signalfd or interrupt handler stays the single delivery path.  State crosses a
+thread boundary only as plain structures fixed before publication: mailboxes are
+locked bounded FIFOs with optional latest-wins coalescing slots keyed by device
+or stream, and condition snapshots carry strings and numbers rather than live
+condition objects.
+
+The registry names the threads a session owns (``rattoon-main``,
+``rattoon-input``, ``rattoon-kms-<card>``) and records per-thread liveness
+timestamps; the log ring is drained on the main thread and rate-limited so a
+failing worker cannot flood the terminal.")
+  (:export
+   ;; signal mask
+   #:+worker-signals+
+   ;; conditions
+   #:thread-error
+   #:thread-error-detail
+   ;; condition snapshots
+   #:condition-snapshot
+   #:condition-snapshot-p
+   #:condition-snapshot-thread
+   #:condition-snapshot-type
+   #:condition-snapshot-message
+   #:condition-snapshot-backtrace
+   #:condition-snapshot-time
+   #:capture-condition-snapshot
+   #:capture-backtrace
+   ;; mailboxes
+   #:mailbox
+   #:mailbox-p
+   #:make-mailbox
+   #:close-mailbox
+   #:mailbox-closed-p
+   #:mailbox-wake-fd
+   #:mailbox-name
+   #:mailbox-capacity
+   #:mailbox-depth
+   #:mailbox-high-water
+   #:mailbox-enqueued-count
+   #:mailbox-dequeued-count
+   #:mailbox-coalesced-count
+   #:mailbox-dropped-count
+   #:mailbox-enqueue
+   #:mailbox-enqueue-wait
+   #:mailbox-drain
+   #:mailbox-receive
+   ;; threads and the registry
+   #:thread-entry
+   #:thread-entry-p
+   #:thread-entry-name
+   #:thread-entry-kind
+   #:thread-entry-thread
+   #:thread-entry-started-at
+   #:thread-entry-beat
+   #:thread-entry-stopped-at
+   #:thread-entry-exited-p
+   #:thread-entry-alive-p
+   #:thread-entry-failure
+   #:start-thread
+   #:join-thread
+   #:register-main-thread
+   #:touch-thread
+   #:thread-liveness
+   #:find-thread-entry
+   #:list-thread-entries
+   #:unregister-thread
+   #:current-thread-entry
+   #:dump-thread-registry
+   ;; worker log ring
+   #:log-record
+   #:log-record-p
+   #:log-record-level
+   #:log-record-source
+   #:log-record-text
+   #:log-record-time
+   #:*worker-log-capacity*
+   #:*worker-log-rate-limit*
+   #:*worker-log-rate-window*
+   #:log-worker-message
+   #:drain-worker-log-ring
+   #:clear-worker-log-ring
+   #:worker-log-dropped-count
+   #:worker-log-depth))
 
 (uiop:define-package #:wayland.protocol
   (:use #:cl)

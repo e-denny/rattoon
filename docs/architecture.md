@@ -388,7 +388,7 @@ The point of writing this in Lisp. Constraints:
 | `closer-mop` | metaclass work in the codegen | |
 | `plump` | XML parsing of protocol files | build time only |
 | `static-vectors` | pinned, GC-safe byte vectors | optional; `sb-posix:mmap` covers most needs |
-| `bordeaux-threads` | not used initially | revisit if threads spread |
+| `bordeaux-threads` | worker threads, locks and the reactor command lock (D346) | the portable thread layer (`wayland.thread`); `docs/threading.md` holds the model |
 
 `cl-compositor-framework` depends on `cl-wayland-client` since phase 3e: the nested backend is
 a client of another compositor, and using the same client library our tests use is the point

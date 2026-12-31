@@ -3,9 +3,11 @@
 #
 # qlot/qlfile for the cl-wayland-project systems.
 #
-# The runtime systems need CFFI, for libc only (sockets, sendmsg/recvmsg, memfd).
-# CFFI never touches libwayland or wlroots (D1).  Tests use Rove (D17); nothing
-# a shipped system loads depends on it.  pixman/CFFI arrives in phase 2.
+# The runtime systems need CFFI, for libc only (sockets, sendmsg/recvmsg, memfd),
+# and bordeaux-threads for the worker and lock layer (D346).  Neither touches
+# libwayland or wlroots (D1).  Tests use Rove (D17); nothing a shipped system
+# loads depends on it.
 
 ql cffi
+ql bordeaux-threads
 ql rove

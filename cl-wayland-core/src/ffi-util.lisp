@@ -1185,6 +1185,8 @@ deadline has not passed."
 (cffi:defcfun ("sigaddset" %sigaddset) :int (set :pointer) (signal :int))
 (cffi:defcfun ("pthread_sigmask" %pthread-sigmask) :int
   (how :int) (set :pointer) (old-set :pointer))
+(cffi:defcfun ("sigismember" %sigismember) :int
+  (set :pointer) (signal :int))
 (cffi:defcfun ("raise" %raise) :int (signal :int))
 (cffi:defcfun ("signal" %signal) :pointer (signal :int) (handler :pointer))
 
@@ -1246,6 +1248,19 @@ Returns zero on EAGAIN."
     (multiple-value-bind (count) (read-into-pointer fd value 8)
       (if (plusp count) (cffi:mem-ref value :uint64) 0))))
 
+(defun %pthread-sigmask-or-fail (how mask old-set)
+  ;; pthread_sigmask returns an error number, not -1, so a failure has to be
+  ;; checked against zero and reported with that number rather than errno.
+  (let ((error-number (%pthread-sigmask how mask old-set)))
+    (when (plusp error-number)
+      (syscall-failed 'pthread-sigmask error-number))))
+
+(defun fill-signal-mask (mask signal-numbers)
+  (%sigemptyset mask)
+  (dolist (signal signal-numbers)
+    (%sigaddset mask signal))
+  nil)
+
 (defun make-signal-fd (&rest signal-numbers)
   "Block SIGNAL-NUMBERS in the calling thread and return a signalfd for them.
 
@@ -1253,21 +1268,36 @@ Blocking is the point: a blocked signal stays pending, so the thread can read
 it from the descriptor instead of letting a handler preempt a dispatch.  SIGCHLD
 for children and SIGTERM/SIGUSR1 for shutdown go here, not into handlers."
   (cffi:with-foreign-object (mask :char +sigmask-size+)
-    (%sigemptyset mask)
-    (dolist (signal signal-numbers)
-      (%sigaddset mask signal))
-    (when (minusp (%pthread-sigmask +sig-block+ mask (cffi:null-pointer)))
-      (syscall-failed 'pthread-sigmask (errno)))
+    (fill-signal-mask mask signal-numbers)
+    (%pthread-sigmask-or-fail +sig-block+ mask (cffi:null-pointer))
     (check-fd (%signalfd -1 mask (logior +sfd-nonblock+ +sfd-cloexec+))
               'signalfd)))
 
-(defun unblock-signals (&rest signal-numbers)
+(defun block-signals (&rest signal-numbers)
+  "Block SIGNAL-NUMBERS in the calling thread and return NIL.
+
+A worker thread calls this before any work so a process-directed termination
+or child signal cannot land on it and miss the main thread's signalfd.  The
+mask is inherited by threads created afterwards, but a worker sets it itself
+rather than relying on the creator's order."
+  (when signal-numbers
+    (cffi:with-foreign-object (mask :char +sigmask-size+)
+      (fill-signal-mask mask signal-numbers)
+      (%pthread-sigmask-or-fail +sig-block+ mask (cffi:null-pointer))))
+  nil)
+
+(defun blocked-signal-p (signal-number)
+  "True when SIGNAL-NUMBER is blocked in the calling thread."
   (cffi:with-foreign-object (mask :char +sigmask-size+)
-    (%sigemptyset mask)
-    (dolist (signal signal-numbers)
-      (%sigaddset mask signal))
-    (when (minusp (%pthread-sigmask +sig-unblock+ mask (cffi:null-pointer)))
-      (syscall-failed 'pthread-sigmask (errno)))))
+    (%pthread-sigmask-or-fail +sig-block+ (cffi:null-pointer) mask)
+    (= 1 (%sigismember mask signal-number))))
+
+(defun unblock-signals (&rest signal-numbers)
+  (when signal-numbers
+    (cffi:with-foreign-object (mask :char +sigmask-size+)
+      (fill-signal-mask mask signal-numbers)
+      (%pthread-sigmask-or-fail +sig-unblock+ mask (cffi:null-pointer))))
+  nil)
 
 (defun read-signal (fd)
   "Return the next pending signal number from the signal fd FD, or NIL.

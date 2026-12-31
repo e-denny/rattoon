@@ -262,12 +262,11 @@
 ;; order the contract promises: commands first, then descriptors, timers and
 ;; idles.
 
-#+sb-thread
 (deftest posted-commands-wake-the-loop
   (with-reactor (reactor)
     (let ((ran nil)
           (start (rt:monotonic-now)))
-      (sb-thread:make-thread
+      (bordeaux-threads:make-thread
        (lambda ()
          (sleep 0.03)
          (rt:post reactor (lambda ()

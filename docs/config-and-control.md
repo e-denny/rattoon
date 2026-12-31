@@ -252,6 +252,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | the session's workspace behaviour | `(set-workspaces &rest OPTIONS)` |
 | the idle policy | `(set-idle-policy &rest OPTIONS)` |
 | managed Xwayland | `(set-xwayland &rest OPTIONS)` |
+| the threaded input/KMS path | `(set-threads :enabled t)` |
 | the keyboard | `(set-keyboard &rest OPTIONS)` |
 | the pointer and its devices | `(set-pointer &rest OPTIONS)` |
 | the session's pointer behaviours | `(set-input &rest OPTIONS)` |
@@ -405,6 +406,7 @@ Nothing evaluates a value at a different time from ordinary Lisp: `(set-default-
 (set-idle-policy :timeout 300 :blank 600
                  :lock-command '("swaylock" "-c" "101010"))
 (set-xwayland :enabled t)
+;; (set-threads :enabled t)  ; opt in to worker input/KMS; the default is single-threaded
 (set-keyboard :layout "us" :variant "colemak" :repeat-rate 25 :repeat-delay 600)
 (set-pointer :accel-speed 0.2 :accel-profile :adaptive :natural-scroll t
              :focus-mode :sloppy :focus-delay 0.15)

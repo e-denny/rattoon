@@ -170,7 +170,8 @@ and the session keeps running."
           (compositor-configured-outputs compositor) nil
           (compositor-default-layout-spec compositor) nil
           (compositor-workspace-layout-specs compositor) nil
-          (compositor-workspace-rules compositor) nil)
+          (compositor-workspace-rules compositor) nil
+          (compositor-threads-enabled-p compositor) nil)
     ;; Display-feature policy is configuration state like enabled: a reload that drops
     ;; :VRR or names an output without :TEARING/:DIRECT-SCANOUT starts from the
     ;; framework defaults before the new file's CONFIGURE-OUTPUT forms run (D297).
@@ -257,6 +258,42 @@ and the session keeps running."
   (sync-usable-area compositor)
   (apply-layout compositor)
   compositor)
+
+;;; ---------------------------------------------------------------------------
+;;; Threading
+;;; ---------------------------------------------------------------------------
+
+(defun set-threads (&rest options)
+  "Ask for the threaded input/KMS path, or the single-threaded one; return the setting.
+
+OPTIONS take :ENABLED with true to opt in or NIL to keep the single-threaded
+path, and may also be a single boolean as a shorthand.  The default is NIL:
+headless and nested sessions stay single-threaded, and a VT session keeps the
+existing path until the threaded input and KMS workers in
+docs/threading-plan.md are enabled by default.  The setting is recorded on the
+compositor and reset by a reload whose file omits SET-THREADS; the command line
+--threads/--no-threads sets the same initial value."
+  (let ((compositor (config-compositor))
+        (enabled nil))
+    (cond
+      ((and (= 1 (length options))
+            (member (first options) '(t nil)))
+       (setf enabled (first options)))
+      (t
+       (let ((plist (copy-list options)))
+         (loop for cell on plist by #'cddr
+               for key = (first cell)
+               for value = (second cell)
+               do (cond
+                    ((null (cdr cell))
+                     (error "set-threads: ~S needs a value" key))
+                    ((eq key :enabled)
+                     (setf enabled (and value t)))
+                    (t
+                     (error "unknown set-threads option ~S; SET-THREADS takes :enabled"
+                            key)))))))
+    (setf (compositor-threads-enabled-p compositor) enabled)
+    (list :enabled enabled)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Keys
