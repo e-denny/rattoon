@@ -132,6 +132,7 @@ and the session keeps running."
     (restore-config-unbound-bindings compositor)
     (cf.keybindings:clear-submaps (cf:compositor-keybindings compositor))
     (cf:cancel-modifier-taps compositor)
+    (reset-scratchpad-configuration compositor)
     (setf (compositor-config-bindings compositor) nil
           (compositor-rules compositor) nil
           (compositor-layer-rules compositor) nil

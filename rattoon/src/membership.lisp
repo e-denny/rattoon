@@ -275,15 +275,33 @@ workspace while walking the snapshot."
     (nreverse entries)))
 
 (defun scratchpad-window-p (window &optional (compositor *compositor*))
-  "True when WINDOW is on COMPOSITOR's scratchpad list."
-  (and window compositor
-       (member window (compositor-scratchpad compositor) :test #'eq)
-       t))
+  "True when WINDOW is a member of any scratchpad of COMPOSITOR."
+  (and window compositor (scratchpad-pad-of-window window compositor) t))
 
 (defun prune-dead-scratchpad-windows (&optional (compositor *compositor*))
-  "Drop dead surfaces from COMPOSITOR's scratchpad list; return true when any went."
+  "Drop dead surfaces from every scratchpad of COMPOSITOR; return true when any went.
+
+A pad whose last member died hides itself when HIDE-WHEN-EMPTY is set, so the next
+toggle opens the empty pad and runs SPAWN-WHEN-EMPTY again (D345).  A pad without that
+option stays open empty, as it was opened, until toggled shut."
   (when compositor
-    (let ((alive (remove-if-not #'live-window-p (compositor-scratchpad compositor))))
-      (unless (= (length alive) (length (compositor-scratchpad compositor)))
-        (setf (compositor-scratchpad compositor) alive)
-        t))))
+    (let ((changed nil)
+          (emptied '()))
+      (maphash (lambda (name pad)
+                 (declare (ignore name))
+                 (let* ((members (scratchpad-members pad))
+                        (alive (remove-if-not
+                                (lambda (member)
+                                  (live-window-p (scratchpad-member-window member)))
+                                members)))
+                   (unless (= (length alive) (length members))
+                     (setf (scratchpad-members pad) alive
+                           changed t)
+                     (when (null alive)
+                       (push pad emptied)))))
+               (compositor-scratchpad compositor))
+      (dolist (pad emptied)
+        (when (and (scratchpad-visible-output pad)
+                   (scratchpad-hide-when-empty pad))
+          (hide-scratchpad-pad pad :compositor compositor :focus nil)))
+      changed)))

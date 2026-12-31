@@ -29,6 +29,57 @@
 The control functions default to it, so a REPL or a script asks about the session
 that is running rather than naming it on every call.")
 
+;;; ---------------------------------------------------------------------------
+;;; Scratchpad model
+;;; ---------------------------------------------------------------------------
+;;
+;; A scratchpad is a named collection of windows kept out of every arrangement until a
+;; key asks for them (D187, D345).  The collection on the compositor is keyed by pad
+;; name and always holds the implicit "default" pad, so the commands written before
+;; named pads existed keep working.  Each member remembers the output, workspace and
+;; floating state it came from, which is what restoring it to the desktop uses.
+
+(defparameter +default-scratchpad-name+ "default"
+  "The name of the implicit scratchpad that exists without a declaration.")
+
+(defstruct (scratchpad-member
+             (:constructor make-scratchpad-member
+                 (window &key source-output source-workspace floating-p
+                               frame-rect rect rect-area)))
+  window source-output source-workspace floating-p frame-rect rect rect-area)
+
+(defstruct (scratchpad
+             (:constructor make-scratchpad (name))
+             (:copier nil))
+  name
+  (members nil)
+  (spawn-when-empty nil)
+  (hide-when-empty nil)
+  (proportional-size nil)
+  (modal t)
+  (sticky nil)
+  (declared-p nil)
+  (visible-output nil)
+  (focused-window nil))
+
+(defun make-scratchpad-collection ()
+  "Make the scratchpad table with the implicit default pad already in it."
+  (let ((table (make-hash-table :test #'equalp)))
+    (setf (gethash +default-scratchpad-name+ table)
+          (make-scratchpad +default-scratchpad-name+))
+    table))
+
+(defun scratchpad-name-key (name)
+  "NAME as the string key of a scratchpad collection; NIL means the default pad.
+
+Strings keep their spelling, symbols are downcased, and NIL is the implicit default.
+A value that is neither names no pad and is refused by the caller."
+  (cond
+    ((null name) +default-scratchpad-name+)
+    ((stringp name) name)
+    ((symbolp name) (string-downcase (symbol-name name)))
+    (t nil)))
+
 (defclass rattoon-output ()
   ((name :initarg :name :initform "output-1" :accessor %output-name)
    (x :initarg :x :initform 0 :accessor %output-x)
@@ -423,10 +474,15 @@ dynamic by clearing its persistence.  Returns the output."
    ;; lie in the log; this is the difference between that and a client that failed.
    (lock-process-locked-p :initform nil
                           :accessor compositor-lock-process-locked-p)
-   ;; The scratchpad: windows kept out of every arrangement until a key asks for them.
-   ;; The list is the source of truth; whether a window is showing is whether it has a
-   ;; frame, so there is no second state to forget.
-   (scratchpad :initform nil :accessor compositor-scratchpad)
+   ;; The scratchpads, keyed by name: the implicit default pad plus any named pads
+   ;; DEFINE-SCRATCHPAD declared (D345).  Each pad holds its members and remembers the
+   ;; output it is visible on; whether one member is drawing is still whether it has a
+   ;; frame in that output's selected workspace.
+   (scratchpad :initform (make-scratchpad-collection)
+               :accessor compositor-scratchpad)
+   ;; Pads waiting for the next window an empty-pad launch spawns on an output, as
+   ;; (OUTPUT . PAD) entries; PLACE-NEW-WINDOW consumes one when the window arrives.
+   (scratchpad-launches :initform nil :accessor compositor-scratchpad-launches)
    ;; Who the keyboard follows: :OFF (clicks only), :SLOPPY (moving onto a window focuses
    ;; it) or :ALWAYS (every motion and a settled layout refocus the window under the
    ;; pointer).  FOCUS-FOLLOWS-MOUSE is kept in step as the old boolean answer so a
@@ -512,6 +568,56 @@ dynamic by clearing its persistence.  Returns the output."
 OUTPUTS is the list of RATTOON-OUTPUT objects, and FOCUSED-OUTPUT is the one that has
 the keyboard.  The framework's compositor core is one output; the model here separates
 output, workspace and frame so that a second output is another object, not a rewrite."))
+
+;;; Scratchpad collection queries and the docstrings the exported structure accessors
+;;; carry (a DEFSTRUCT has no per-slot documentation).
+
+(defun scratchpad-named (name &optional (compositor *compositor*) (errorp t))
+  "The scratchpad called NAME in COMPOSITOR, or NIL when there is none.
+
+NAME is a string or symbol; NIL means the implicit \"default\" pad.  When ERRORP is
+true an unknown name is refused with the configured names."
+  (let* ((key (scratchpad-name-key name))
+         (table (and compositor (compositor-scratchpad compositor)))
+         (pad (and key table (gethash key table))))
+    (or pad
+        (if errorp
+            (error "no scratchpad named ~S; configured scratchpads are ~{~A~^, ~}"
+                   (or key name)
+                   (sort (loop for candidate being the hash-keys of table collect candidate)
+                         #'string<))
+            nil))))
+
+(defun scratchpad-windows (pad)
+  "The member windows of scratchpad PAD, newest first."
+  (mapcar #'scratchpad-member-window (scratchpad-members pad)))
+
+(defun scratchpad-pad-of-window (window &optional (compositor *compositor*))
+  "The scratchpad PAD holding WINDOW, or NIL when WINDOW is on no pad."
+  (when (and window compositor)
+    (block found
+      (maphash (lambda (name pad)
+                 (declare (ignore name))
+                 (when (find window (scratchpad-members pad)
+                             :key #'scratchpad-member-window :test #'eq)
+                   (return-from found pad)))
+               (compositor-scratchpad compositor))
+      nil)))
+
+(setf (documentation 'scratchpad-name 'function)
+      "The scratchpad's name string."
+      (documentation 'scratchpad-spawn-when-empty 'function)
+      "The command words run when the pad is opened empty, or NIL."
+      (documentation 'scratchpad-hide-when-empty 'function)
+      "True when losing the pad's last window hides the pad."
+      (documentation 'scratchpad-proportional-size 'function)
+      "True when a member keeps its width and height as proportions of the usable area."
+      (documentation 'scratchpad-modal 'function)
+      "True when a visible pad owns its output and draws the backdrop."
+      (documentation 'scratchpad-sticky 'function)
+      "True when the pad stays visible across workspace switches on its output."
+      (documentation 'scratchpad-visible-output 'function)
+      "The output showing the pad, or NIL when the pad is hidden.")
 
 (defun initialize-rattoon (compositor &key width height (workspace-count nil)
                                           (name "output-1"))
@@ -1592,29 +1698,45 @@ With one, the rule may name another output or workspace, a layout for that works
 for the window to float, open fullscreen or maximized, size and anchor a floating window,
 join a named scrolling column, and choose focus.  The rule's layout is given to the
 destination workspace, which is per-workspace state (D152), so the next window the rule
-sends there is arranged the same way.  Returns SURFACE."
+sends there is arranged the same way.  A window launched by a scratchpad's
+SPAWN-WHEN-EMPTY joins that pad on the launching output unless a rule names an explicit
+output or workspace destination, because an explicit placement rule still wins (D345).
+Returns SURFACE."
   (let* ((rule (matching-rule surface compositor t))
-         (spec (and rule (getf rule :spec))))
-    (let ((workspace (rule-destination compositor rule :surface surface)))
-      (when (and workspace spec)
-        (setf (workspace-layout workspace)
-              (layout-from-spec spec :compositor compositor)
-              (workspace-layout-explicit-p workspace) t))
-      (when workspace
-        (let ((focus (if (and rule (option-present-p rule :focused))
-                         (and (getf rule :focused) t)
-                         t))
-              (display (and rule (option-present-p rule :column-display)
-                            (getf rule :column-display))))
-          (assign-client :client surface :workspace workspace
-                         :float (and rule (or (getf rule :float)
-                                              (getf rule :pinned)))
-                         :focus focus
-                         :default-display display
-                         :reason :open
-                         :compositor compositor)
+         (spec (and rule (getf rule :spec)))
+         (output (or (focused-output compositor) (first (compositor-outputs compositor))))
+         (launch (take-pending-scratchpad-launch compositor output))
+         (explicit-destination
+           (and rule (or (getf rule :output)
+                         (option-present-p rule :workspace)))))
+    (if (and launch (not explicit-destination))
+        (progn
+          (add-window-to-scratchpad compositor surface launch
+                                    :source-output output
+                                    :source-workspace (and output (output-selection output))
+                                    :focus t)
           (when (and rule (apply-rule-placement-post surface rule compositor))
-            (apply-layout compositor)))))
+            (apply-layout compositor)))
+        (let ((workspace (rule-destination compositor rule :surface surface)))
+          (when (and workspace spec)
+            (setf (workspace-layout workspace)
+                  (layout-from-spec spec :compositor compositor)
+                  (workspace-layout-explicit-p workspace) t))
+          (when workspace
+            (let ((focus (if (and rule (option-present-p rule :focused))
+                             (and (getf rule :focused) t)
+                             t))
+                  (display (and rule (option-present-p rule :column-display)
+                                (getf rule :column-display))))
+              (assign-client :client surface :workspace workspace
+                             :float (and rule (or (getf rule :float)
+                                                  (getf rule :pinned)))
+                             :focus focus
+                             :default-display display
+                             :reason :open
+                             :compositor compositor)
+              (when (and rule (apply-rule-placement-post surface rule compositor))
+                (apply-layout compositor))))))
     surface))
 
 (defun output-current-workspace (&optional (output (focused-output *compositor*)))
@@ -1913,6 +2035,10 @@ same name that returns gets its declared workspaces and windows back."
           (remove output (compositor-outputs compositor)))
     (when (eq (focused-output compositor) output)
       (setf (focused-output compositor) (first (compositor-outputs compositor))))
+    ;; A scratchpad shown on the departing output keeps its windows in the workspaces
+    ;; being carried over; its visibility now belongs to the surviving output so a
+    ;; toggle there sees the same pad instead of one stranded on a dead monitor (D345).
+    (scratchpad-retarget-output output target compositor)
     (carry-workspaces-to-output old-workspaces target)
     (sync-usable-area compositor)
     (apply-layout compositor)
@@ -3356,6 +3482,12 @@ Returns WORKSPACE."
   (let* ((output (workspace-output workspace))
          (old (and output (output-selection output))))
     (unless (eq old workspace)
+      ;; A scratchpad shown on this output that is not sticky hides with the workspace it
+      ;; was over; a sticky one follows into the new workspace after the switch (D345).
+      (when output
+        (dolist (pad (scratchpads-visible-on-output output compositor))
+          (unless (scratchpad-sticky pad)
+            (hide-scratchpad-pad pad :compositor compositor :focus nil))))
       ;; A switch that interrupts a crossfade finishes the old one first, so the
       ;; outgoing workspace is hidden and its nodes are at full opacity before the new
       ;; transition starts.
@@ -3374,10 +3506,15 @@ Returns WORKSPACE."
                 (adjoin old (compositor-transition-groups compositor) :test #'eq)))
         (when output (output-select output workspace))
         (show-workspace workspace t)
+        (when output
+          (dolist (pad (scratchpads-visible-on-output output compositor))
+            (when (scratchpad-sticky pad)
+              (move-scratchpad-pad-to-workspace pad output workspace compositor))))
         (let ((focus (or (workspace-focused workspace)
                          (first (remove nil (workspace-shown-windows workspace))))))
           (focus-change workspace (and (live-window-p focus) focus) compositor
                         :reason :workspace))
+        (when output (refresh-scratchpad-backdrop compositor))
         (when (and animate-p output)
           (animate-workspace-transition compositor output old workspace))))
     workspace))
@@ -3753,7 +3890,9 @@ workspace, layout or floating placement (PLACE-NEW-WINDOW).  Returns its scene n
         (when shown (cf:raise-window-with-popups compositor shown)))
       (place-new-window compositor surface)
       (let ((shown (scene-node surface)))
-        (when shown (setf (scene:node-visible-p shown) t)))
+        (when shown
+          (setf (scene:node-visible-p shown)
+                (not (scratchpad-hidden-window-p surface compositor)))))
       (maybe-animate-window-open compositor surface)
       (attach-dialog-shade compositor surface)
       (cf:request-frame compositor)

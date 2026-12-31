@@ -240,6 +240,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | the default layout, and the session-wide layout policy | `(set-default-layout TYPE &rest OPTIONS)` |
 | a workspace's layout | `(set-workspace-layout WORKSPACE TYPE &rest OPTIONS)` |
 | a workspace declaration | `(define-workspace NAME-OR-:number &rest OPTIONS)` |
+| a named scratchpad | `(define-scratchpad NAME-OR-:name &rest OPTIONS)` |
 | an output's default layout, enabled state, position, mode and refresh, scale, startup focus, VRR policy, tearing and direct-scanout gates (scale may be fractional) | `(configure-output NAME &rest OPTIONS)` |
 | a virtual output | `(add-virtual-output &rest OPTIONS)`, `(remove-virtual-output NAME)` |
 | the session's chrome | `(set-decoration &rest OPTIONS)` |
@@ -552,7 +553,7 @@ its setters and the layout protocol.  A plugin's package uses `CL`, `RATTOON.CON
 
 | To | Call | Package |
 |---|---|---|
-| set the session | `set-default-layout`, `set-workspace-layout`, `define-workspace`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-input`, `set-hot-corners`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
+| set the session | `set-default-layout`, `set-workspace-layout`, `define-workspace`, `define-scratchpad`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-input`, `set-hot-corners`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
 | react to an event | `add-hook`, `remove-hook`, `run-hooks`, and the six `*...-hook*` variables | `rattoon.init` |
 | change a function you do not own | `advise`, `unadvise`, `advised-p` | `rattoon.init` |
 | load another file | `load-plugin`, `plugin-unload`, `*plugin-path*` | `rattoon.init` |
@@ -1558,10 +1559,12 @@ window (D160, D202).  The workspace commands a binding may call are `switch-work
 `rotate-frame`, `resize-column`, `adjust-master-ratio`, `consume-frame`, `expel-frame`,
 `scroll-layout`, `end-grab`, `move-floating`, `resize-floating`, `overview-toggle`,
 `toggle-maximized`, `minimize`, `unminimize`, `close-window`, `kill-window`,
-`move-to-scratchpad`, `scratchpad-toggle` and `spawn`; their arguments are ordinary
-function arguments, and a workspace selector takes the object, its name, its positive
-number or `:next`/`:previous` (declared workspace names and numbers are checked at load or
-resolved on demand) (D342).
+`move-window-to-scratchpad`, `restore-window-from-scratchpad`, `scratchpad-toggle` and
+`spawn`; their arguments are ordinary function arguments, and a workspace selector takes
+the object, its name, its positive number or `:next`/`:previous` (declared workspace names
+and numbers are checked at load or resolved on demand) (D342).  The scratchpad commands
+take an optional pad name (`(scratchpad-toggle "music")`), and still accept a positional
+compositor for the pre-D345 form (D345).
 
 `(focus-window :direction :left)` focuses the window whose frame is nearest that way on
 screen -- the window above a stack, not the tall master beside it, because the neighbour
@@ -1590,11 +1593,57 @@ window it names.  The focused window is the one with the keyboard, so a click, a
 the pointer in a follow-the-mouse session, or a bar's activate changes what the next key
 acts on, and makes the screen that window is on the focused output (D225).
 `(close-window)` asks the focused window's client to close and
-`(kill-window)` ends that client's connection, which no client can ignore;
-`(move-to-scratchpad)` keeps the focused window out of every arrangement and
-`(scratchpad-toggle)` shows it as a floating frame centred over the selected workspace, or
-hides it again.  Everything else in the image is still reachable from the
-REPL, which is the same call without the binding in front of it.
+`(kill-window)` ends that client's connection, which no client can ignore.
+`(move-window-to-scratchpad)` keeps the focused window out of every arrangement and
+`(scratchpad-toggle)` shows it as a floating frame over the selected workspace, or hides
+it again; `(restore-window-from-scratchpad)` returns a member to where it came from.
+Everything else in the image is still reachable from the REPL, which is the same call
+without the binding in front of it.
+
+### 5.6.1 Scratchpads: named pads and their options (D187, D345)
+
+A scratchpad is a named set of windows kept off every arrangement and shown together as
+floating frames on the selected workspace of one output.  The implicit `"default"` pad
+always exists, so a configuration that never mentions scratchpads behaves as before and
+`(scratchpad-toggle)` / `(move-window-to-scratchpad)` act on it.  `DEFINE-SCRATCHPAD`
+declares a named pad (or configures `"default"` by that name):
+
+```lisp
+(define-scratchpad "music"
+  :spawn-when-empty "spotify --minimized" ; command string or word list
+  :hide-when-empty t                      ; hide when the last member closes
+  :proportional-size t                    ; keep sizes proportional across areas
+  :modal nil                              ; no backdrop; use the windows behind
+  :sticky t)                              ; stay up across workspace switches
+(define-key (key "F12") (scratchpad-toggle "music"))
+(define-key (key "Shift+F12") (move-window-to-scratchpad "music"))
+```
+
+`:spawn-when-empty` runs its command when an empty pad is toggled open and records that
+pad as the destination for the first new window on that output, so the application joins
+the pad (an explicit `:output`/`:workspace` window rule still wins).  `:hide-when-empty`
+hides the pad when its last member closes; without it an emptied open pad stays open
+until toggled shut.  `:proportional-size` scales a member's width, height and relative
+position when the usable area changes (a move to another output); without it the member
+keeps its logical pixel size and is recentred.  `:modal` (true by default) draws the
+scratchpad dim/blur backdrop and owns the output; `:modal nil` draws no backdrop and
+leaves focus on windows behind while the pad stays shown.  `:sticky` keeps a shown pad
+over the new workspace when the output switches workspace, moving its members with it; a
+non-sticky pad hides on the switch.  Only one pad is shown per output at a time (another
+pad already visible there is hidden), different outputs can show different pads, and
+toggling a pad visible on another output moves it to the invoking output.
+
+`(scratchpad-toggle NAME)`, `(move-window-to-scratchpad NAME)`,
+`(scratchpad-shown-window NAME)` and `(restore-window-from-scratchpad :window ... :pad ...)`
+accept the pad name; the commands still accept a positional compositor for old callers.
+A member remembers its source output, workspace and tiled or floating state (and floating
+rectangle) when moved to a pad, and restoring it — through
+`RESTORE-WINDOW-FROM-SCRATCHPAD` or `MOVE-WINDOW-TO-WORKSPACE` — puts it back there, or on
+the current workspace when that workspace no longer exists.  A reload clears pad
+declarations and options; a named pad the new file no longer declares is dropped after the
+load and its windows restored to their remembered destinations.  The collection is
+`COMPOSITOR-SCRATCHPAD`, a table keyed by pad name (`SCRATCHPAD-NAMED`,
+`SCRATCHPAD-WINDOWS`), and `:is-scratchpad` matches any pad member.
 
 **The default key map.**  `rattoon/config/init.lisp` is the fallback configuration, so its
 bindings are what a session has out of the box when no user file exists (D190, D191).  The
@@ -1642,7 +1691,7 @@ always used Alt+Ctrl for a nudge.
 | `PREFIX+r` / `PREFIX+Shift+r` | `cycle-extent` / `(cycle-extent :direction :previous)` | a scrolling column's width, one preset forward or back |
 | `PREFIX+Ctrl+h` / `PREFIX+Ctrl+l` | `(adjust-master-ratio -0.05)` / `0.05` | move the divider |
 | `PREFIX+m` / `PREFIX+n` / `PREFIX+Shift+m` | `toggle-maximized` / `minimize` / `unminimize` | a frame fills the area / a window leaves it / comes back |
-| `PREFIX+minus` / `PREFIX+Shift+minus` | `scratchpad-toggle` / `move-to-scratchpad` | the scratchpad |
+| `PREFIX+minus` / `PREFIX+Shift+minus` | `scratchpad-toggle` / `move-window-to-scratchpad` | the default scratchpad (named pads take their name argument) |
 | `PREFIX+o` | `overview-toggle` | the grid of workspaces |
 | `PREFIX+Escape` / `PREFIX+Shift+Escape` | `lock` / `(quit)` | start the lock client now / end the session |
 | `XF86AudioRaiseVolume` / `XF86AudioLowerVolume` | the file's `volume` command | `wpctl` by one step |
@@ -2267,7 +2316,7 @@ values when it names none.  Its own extras:
 | `:windows-opacity` | none | focus/target changes to a window rule's `:opacity` |
 | `:workspaces` | `:style`, `:effect` | workspace switching: `:slide`, `:fade`, `:reveal` |
 | `:overview` | `:workspace-curve`, `:effect` | open/close and the selection ring's navigation |
-| `:scratchpad` | `:dim`, `:blur` | the backdrop behind a visible scratchpad |
+| `:scratchpad` | `:dim`, `:blur` | the backdrop behind a visible modal scratchpad |
 | `:dialogs` | `:dim` | the shade over a parent while a parented toplevel is attached |
 | `:border` | none | the focus-border colour |
 | `:dim-unfocused` | `:dim` | the dark shade over unfocused window content |

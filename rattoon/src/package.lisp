@@ -300,11 +300,23 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:unminimize-window
    #:window-context
    #:workspace-holding
-   ;; closing, killing and the scratchpad
+   ;; closing, killing and the scratchpads
    #:focused-window
    #:close-window
    #:kill-window
+   #:define-scratchpad
+   #:scratchpad
+   #:scratchpad-named
+   #:scratchpad-windows
+   #:scratchpad-name
+   #:scratchpad-spawn-when-empty
+   #:scratchpad-hide-when-empty
+   #:scratchpad-proportional-size
+   #:scratchpad-modal
+   #:scratchpad-sticky
+   #:scratchpad-visible-output
    #:move-window-to-scratchpad
+   #:restore-window-from-scratchpad
    #:scratchpad-toggle
    #:scratchpad-shown-window
    #:compositor-scratchpad
@@ -727,6 +739,7 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:set-environment-variables
                 #:add-window-rule
                 #:add-layer-rule
+                #:define-scratchpad
                 #:define-key
                 #:submap)
   (:export
@@ -756,6 +769,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-environment-variables
    #:add-window-rule
    #:add-layer-rule
+   #:define-scratchpad
    #:define-key
    #:submap)
   (:documentation

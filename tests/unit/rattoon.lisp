@@ -8999,7 +8999,8 @@ would have committed."
              (region (rattoon:focused-output compositor)))
         (ok (eq surface (rattoon:move-window-to-scratchpad compositor))
             "the focused window moves to the scratchpad")
-        (ok (member surface (rattoon:compositor-scratchpad compositor)))
+        (ok (member surface (rattoon:scratchpad-windows
+                             (rattoon:scratchpad-named nil compositor))))
         (ok (not (member surface (rattoon:workspace-windows workspace)))
             "and leaves the arrangement")
         (ok (not (scene:node-visible-p (cf:surface-scene-node surface))))
@@ -9019,7 +9020,8 @@ would have committed."
             "the toggle hides it again")
         (ok (not (member surface (rattoon:workspace-windows workspace))))
         (ok (not (scene:node-visible-p (cf:surface-scene-node surface))))
-        (ok (member surface (rattoon:compositor-scratchpad compositor))
+        (ok (member surface (rattoon:scratchpad-windows
+                             (rattoon:scratchpad-named nil compositor)))
             "and it waits on the scratchpad for the next show")))))
 
 (deftest the-scratchpad-shows-over-whichever-workspace-is-selected
@@ -9040,6 +9042,293 @@ would have committed."
           (ok (eq surface (rattoon:scratchpad-toggle compositor))
               "and it comes back on whichever group is showing now")
           (ok (member surface (rattoon:workspace-windows first))))))))
+
+(deftest named-scratchpads-keep-their-own-windows-and-toggles
+  (with-rattoon (compositor :width 1000 :height 600 :workspace-count 2)
+    (apply-rule-config compositor
+                       "(define-scratchpad \"music\")
+                        (define-scratchpad \"notes\")")
+    (multiple-value-bind (first-window) (fake-window compositor :title "player")
+      (rattoon:move-window-to-scratchpad "music" :compositor compositor)
+      (multiple-value-bind (second-window) (fake-window compositor :title "editor")
+        (rattoon:move-window-to-scratchpad "notes" :compositor compositor)
+        (let ((music (rattoon:scratchpad-named "music" compositor))
+              (notes (rattoon:scratchpad-named "notes" compositor))
+              (default (rattoon:scratchpad-named nil compositor)))
+          (ok (equal (list first-window) (rattoon:scratchpad-windows music))
+              "the music pad holds its own window")
+          (ok (equal (list second-window) (rattoon:scratchpad-windows notes))
+              "the notes pad holds its own window")
+          (ok (null (rattoon:scratchpad-windows default))
+              "the implicit default pad is separate")
+          (ok (not (member first-window (rattoon:workspace-windows
+                                         (rattoon:current-workspace compositor))))
+              "a stored window leaves the arrangement")
+          (ok (eq first-window (rattoon:scratchpad-toggle "music"
+                                                          :compositor compositor))
+              "toggling music shows its window")
+          (ok (eq first-window (rattoon:scratchpad-shown-window
+                                "music" :compositor compositor))
+              "the shown-window query answers for the named pad")
+          (ok (eq notes (rattoon:scratchpad-named "notes" compositor))
+              "the other pad is still there")
+          (ok (eq second-window (rattoon:scratchpad-toggle "notes"
+                                                           :compositor compositor))
+              "showing notes replaces music as the visible pad on the output")
+          (ok (null (rattoon:scratchpad-visible-output music))
+              "so music is hidden")
+          (ok (not (member first-window (rattoon:workspace-windows
+                                         (rattoon:current-workspace compositor))))
+              "and its window is out of the arrangement")
+          (ok (member second-window (rattoon:workspace-windows
+                                     (rattoon:current-workspace compositor)))
+              "while notes' window is shown")
+          (ok (null (rattoon:scratchpad-toggle "notes" :compositor compositor))
+              "toggling notes hides it")
+          (ok (member second-window (rattoon:scratchpad-windows notes))
+              "and it stays stored on its pad"))))))
+
+(deftest named-scratchpad-options-hide-when-empty-and-sticky
+  (with-rattoon (compositor :width 1000 :height 600 :workspace-count 2)
+    (apply-rule-config compositor
+                       "(define-scratchpad \"term\" :hide-when-empty t)
+                        (define-scratchpad \"sticky\" :sticky t)
+                        (define-scratchpad \"loose\" :modal nil)")
+    (let ((output (rattoon:focused-output compositor)))
+      (multiple-value-bind (surface) (fake-window compositor :title "term")
+        (rattoon:move-window-to-scratchpad "term" :compositor compositor)
+        (rattoon:scratchpad-toggle "term" :compositor compositor)
+        (ok (eq output (rattoon:scratchpad-visible-output
+                        (rattoon:scratchpad-named "term" compositor)))
+            "the pad is visible on its output")
+        (setf (srv:surface-mapped-p surface) nil)
+        (rattoon:prune-workspaces compositor)
+        (ok (null (rattoon:scratchpad-visible-output
+                   (rattoon:scratchpad-named "term" compositor)))
+            "closing the last member hides a hide-when-empty pad")
+        (ok (null (rattoon:scratchpad-windows
+                   (rattoon:scratchpad-named "term" compositor)))
+            "and the dead window is dropped from the pad"))
+      (multiple-value-bind (surface) (fake-window compositor :title "sticky")
+        (rattoon:move-window-to-scratchpad "sticky" :compositor compositor)
+        (rattoon:scratchpad-toggle "sticky" :compositor compositor)
+        (let ((second (rattoon:switch-workspace "2" :compositor compositor)))
+          (ok (eq output (rattoon:scratchpad-visible-output
+                          (rattoon:scratchpad-named "sticky" compositor)))
+              "a sticky pad stays visible across a workspace switch")
+          (ok (member surface (rattoon:workspace-windows second))
+              "and its window moves into the new workspace")
+          (ok (scene:node-visible-p (cf:surface-scene-node surface))
+              "drawn there")
+          (rattoon:switch-workspace "1" :compositor compositor)
+          (ok (member surface (rattoon:workspace-windows
+                               (rattoon:current-workspace compositor)))
+              "it follows back too")))
+      (multiple-value-bind (surface) (fake-window compositor :title "loose")
+        (rattoon:move-window-to-scratchpad "loose" :compositor compositor)
+        (rattoon:scratchpad-toggle "loose" :compositor compositor)
+        (ok (null (rattoon::compositor-scratchpad-dim compositor))
+            "a non-modal pad draws no backdrop")
+        (ok (scene:node-visible-p (cf:surface-scene-node surface))
+            "but its window is shown")
+        (rattoon:switch-workspace "2" :compositor compositor)
+        (ok (null (rattoon:scratchpad-visible-output
+                   (rattoon:scratchpad-named "loose" compositor)))
+            "a non-sticky non-modal pad still hides on a workspace switch")))))
+
+(deftest scratchpad-spawn-when-empty-launches-and-joins-pad
+  (with-rattoon (compositor :width 1000 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(define-scratchpad \"music\" :spawn-when-empty \"spotify --minimized\")
+                        (define-scratchpad \"notes\" :spawn-when-empty '(\"notesapp\"))
+                        (set-animations :scratchpad '(:dim 0.5))")
+    (let* ((launched '())
+           (rattoon:*spawner* (lambda (&rest arguments)
+                                (push arguments launched)
+                                :fake-process)))
+      (ok (null (rattoon:scratchpad-toggle "music" :compositor compositor))
+          "toggling an empty pad answers no window yet")
+      (ok (= 1 (length launched)) "its spawn-when-empty command ran")
+      (let ((command (first (first launched))))
+        (ok (equal '("spotify" "--minimized")
+                   (member "spotify" command :test #'string=))
+            "with the configured words in order"))
+      (ok (eq (rattoon:focused-output compositor)
+              (rattoon:scratchpad-visible-output
+               (rattoon:scratchpad-named "music" compositor)))
+          "the empty pad is open while the program starts")
+      (ok (rattoon::compositor-scratchpad-dim compositor)
+          "and draws its backdrop while empty")
+      (multiple-value-bind (surface) (fake-window compositor :app-id "spotify")
+        (ok (member surface (rattoon:scratchpad-windows
+                             (rattoon:scratchpad-named "music" compositor)))
+            "the launched window joins the open pad")
+        (ok (member surface (rattoon:workspace-windows
+                             (rattoon:current-workspace compositor)))
+            "and is shown over the workspace")
+        (ok (scene:node-visible-p (cf:surface-scene-node surface)))
+        (rattoon:scratchpad-toggle "music" :compositor compositor)
+        (ok (null (rattoon:scratchpad-visible-output
+                   (rattoon:scratchpad-named "music" compositor)))
+            "toggling hides the pad")
+        (rattoon:scratchpad-toggle "music" :compositor compositor)
+        (ok (= 1 (length launched))
+            "and showing a populated pad does not spawn again"))
+      ;; A launch whose pad is hidden before the window arrives still stores the window,
+      ;; with the window staying hidden until the next toggle.
+      (rattoon:scratchpad-toggle "notes" :compositor compositor)
+      (ok (= 2 (length launched)) "the second empty pad spawns its command")
+      (rattoon:scratchpad-toggle "notes" :compositor compositor)
+      (ok (null (rattoon:scratchpad-visible-output
+                 (rattoon:scratchpad-named "notes" compositor)))
+          "toggling again closes the pending pad")
+      (multiple-value-bind (surface) (fake-window compositor :app-id "notesapp")
+        (ok (member surface (rattoon:scratchpad-windows
+                             (rattoon:scratchpad-named "notes" compositor)))
+            "the arriving window still joins the pad")
+        (ok (not (member surface (rattoon:workspace-windows
+                                  (rattoon:current-workspace compositor))))
+            "but it is not in the arrangement while the pad is hidden")
+        (ok (not (scene:node-visible-p (cf:surface-scene-node surface)))
+            "so it is not drawn")
+        (ok (eq surface (rattoon:scratchpad-toggle "notes" :compositor compositor))
+            "the next toggle shows it")
+        (ok (member surface (rattoon:workspace-windows
+                             (rattoon:current-workspace compositor))))))))
+
+(deftest scratchpad-proportional-size-scales-across-outputs
+  (with-rattoon (compositor :width 1000 :height 600 :workspace-count 1)
+    (apply-rule-config compositor
+                       "(define-scratchpad \"prop\" :proportional-size t)
+                        (define-scratchpad \"fixed\")")
+    (let* ((first (rattoon:focused-output compositor))
+           (second (rattoon:add-output :compositor compositor
+                                       :name "SECOND-1" :x 0 :y 0
+                                       :width 1600 :height 900
+                                       :workspace-count 1))
+           (width (layout-width first))
+           (height (layout-height first))
+           (second-width (layout-width second))
+           (second-height (layout-height second)))
+      (multiple-value-bind (prop-window) (fake-window compositor :width 300 :height 200)
+        (rattoon:move-window-to-scratchpad "prop" :compositor compositor)
+        (rattoon:scratchpad-toggle "prop" :compositor compositor)
+        (let* ((workspace (rattoon:current-workspace compositor))
+               (frame (rattoon:workspace-frame-of workspace prop-window)))
+          (ok (equal (list (floor (- width 300) 2)
+                           (floor (- height 200) 2)
+                           300 200)
+                     (rattoon:frame-rect frame))
+              "the first show centres the client's preferred size")
+          (setf (rattoon:focused-output compositor) second)
+          (ok (eq prop-window (rattoon:scratchpad-toggle "prop" :compositor compositor))
+              "toggling on another output moves the pad there")
+          (let* ((second-workspace (rattoon:current-workspace compositor))
+                 (second-frame (rattoon:workspace-frame-of second-workspace prop-window)))
+            (ok (equal (list (round (* (floor (- width 300) 2) second-width) width)
+                             (round (* (floor (- height 200) 2) second-height) height)
+                             (round (* 300 second-width) width)
+                             (round (* 200 second-height) height))
+                       (rattoon:frame-rect second-frame))
+                "a proportional pad scales size and relative position to the new area"))))
+      (multiple-value-bind (fixed-window) (fake-window compositor :width 300 :height 200)
+        (rattoon:move-window-to-scratchpad "fixed" :compositor compositor)
+        (setf (rattoon:focused-output compositor) first)
+        (rattoon:scratchpad-toggle "fixed" :compositor compositor)
+        (setf (rattoon:focused-output compositor) second)
+        (rattoon:scratchpad-toggle "fixed" :compositor compositor)
+        (let* ((workspace (rattoon:current-workspace compositor))
+               (frame (rattoon:workspace-frame-of workspace fixed-window)))
+          (ok (equal (list (floor (- (layout-width second) 300) 2)
+                           (floor (- (layout-height second) 200) 2)
+                           300 200)
+                     (rattoon:frame-rect frame))
+              "a non-proportional pad keeps the logical pixel size and recentres"))))))
+
+(deftest scratchpad-restores-to-remembered-workspace-state-and-reload
+  (with-rattoon (compositor :width 1000 :height 600 :workspace-count 3)
+    (apply-rule-config compositor
+                       "(define-scratchpad \"work\")
+                        (define-scratchpad \"temp\")
+                        (add-window-rule :app-id \"floaty\" :float t :size '(400 300))")
+    (let ((second (rattoon:switch-workspace "2" :compositor compositor)))
+      (multiple-value-bind (tiled) (fake-window compositor :title "tiled")
+        (rattoon:move-window-to-scratchpad "work" :compositor compositor)
+        (rattoon:switch-workspace "3" :compositor compositor)
+        (rattoon:scratchpad-toggle "work" :compositor compositor)
+        (ok (member tiled (rattoon:workspace-windows
+                           (rattoon:current-workspace compositor)))
+            "showing the pad puts the member over the current workspace")
+        (ok (eq tiled (rattoon:restore-window-from-scratchpad
+                       :window tiled :compositor compositor))
+            "restoring returns the window")
+        (ok (member tiled (rattoon:workspace-windows second))
+            "to the workspace it was stored from")
+        (ok (null (rattoon:scratchpad-windows
+                   (rattoon:scratchpad-named "work" compositor)))
+            "and removes it from the pad")
+        (ok (null (rattoon:scratchpad-visible-output
+                   (rattoon:scratchpad-named "work" compositor)))
+            "restoring the last member hides the pad"))
+      (rattoon:switch-workspace "2" :compositor compositor)
+      (multiple-value-bind (floating) (fake-window compositor :app-id "floaty")
+        (let ((frame (rattoon:window-frame floating compositor)))
+          (setf (rattoon:frame-rect frame) '(120 80 400 300))
+          (rattoon:apply-layout compositor))
+        (rattoon:move-window-to-scratchpad "work" :compositor compositor)
+        (rattoon:switch-workspace "3" :compositor compositor)
+        (rattoon:scratchpad-toggle "work" :compositor compositor)
+        (rattoon:restore-window-from-scratchpad :window floating :compositor compositor)
+        (let ((frame (rattoon:workspace-frame-of second floating)))
+          (ok (and frame (rattoon:workspace-floating-frame-p second frame))
+              "a floating member returns as a floating frame")
+          (ok (and frame (equal '(120 80 400 300) (rattoon:frame-rect frame)))
+              "at the rectangle it had before entering the pad")))
+      (multiple-value-bind (removable) (fake-window compositor :title "removable")
+        (rattoon:move-window-to-scratchpad "temp" :compositor compositor)
+        (apply-rule-config compositor ";; empty reload")
+        (ok (null (rattoon:scratchpad-named "temp" compositor nil))
+            "a reload drops a named pad the new file no longer declares")
+        (ok (member removable (rattoon:workspace-windows second))
+            "and restores its window to the remembered workspace")
+        (ok (scene:node-visible-p (cf:surface-scene-node removable))
+            "drawn again")))))
+
+(deftest scratchpad-visibility-is-per-output
+  (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
+    (let ((first (rattoon:focused-output compositor))
+          (second (rattoon:add-output :compositor compositor
+                                      :name "SECOND-1" :x 0 :y 0
+                                      :width 800 :height 600
+                                      :workspace-count 1)))
+      (apply-rule-config compositor
+                         "(define-scratchpad \"one\")
+                          (define-scratchpad \"two\")")
+      (multiple-value-bind (one-window) (fake-window compositor :title "one")
+        (rattoon:move-window-to-scratchpad "one" :compositor compositor)
+        (multiple-value-bind (two-window) (fake-window compositor :title "two")
+          (rattoon:move-window-to-scratchpad "two" :compositor compositor)
+          (setf (rattoon:focused-output compositor) first)
+          (rattoon:scratchpad-toggle "one" :compositor compositor)
+          (setf (rattoon:focused-output compositor) second)
+          (rattoon:scratchpad-toggle "two" :compositor compositor)
+          (let ((one (rattoon:scratchpad-named "one" compositor))
+                (two (rattoon:scratchpad-named "two" compositor)))
+            (ok (eq first (rattoon:scratchpad-visible-output one))
+                "one pad stays visible on the first output")
+            (ok (eq second (rattoon:scratchpad-visible-output two))
+                "while another pad is visible on the second output")
+            (ok (member one-window (rattoon:workspace-windows
+                                    (rattoon:output-selection first)))
+                "their windows are drawn on their own outputs")
+            (ok (member two-window (rattoon:workspace-windows
+                                    (rattoon:output-selection second))))
+            (setf (rattoon:focused-output compositor) second)
+            (rattoon:scratchpad-toggle "one" :compositor compositor)
+            (ok (eq second (rattoon:scratchpad-visible-output one))
+                "toggling one on the second output moves it there")
+            (ok (null (rattoon:scratchpad-visible-output two))
+                "and hides the other pad there, since one output shows one pad")))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Rules that reapply

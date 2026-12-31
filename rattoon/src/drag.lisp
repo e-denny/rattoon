@@ -442,7 +442,7 @@ scratchpad window has no arrangement to drop into and is skipped (D337)."
                        (cf.grab:grab-node grab)))
              (window (and node (client-of-node node))))
         (when (and window (live-window-p window)
-                   (not (member window (compositor-scratchpad compositor) :test #'eq)))
+                   (not (scratchpad-window-p window compositor)))
           (multiple-value-bind (group frame) (window-context window compositor)
             (when (and group frame)
               (values compositor window frame group :move))))))))

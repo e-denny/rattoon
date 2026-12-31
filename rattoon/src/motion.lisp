@@ -504,7 +504,11 @@ minimum keeps an event that asked for :BLUR t visible when no radius was configu
       0))
 
 (defun show-scratchpad-backdrop (compositor window area)
-  "Put the scratchpad's dim/blur backdrop behind WINDOW and fade it in."
+  "Put the scratchpad's dim/blur backdrop behind WINDOW and fade it in.
+
+WINDOW is the shown pad member the backdrop belongs beneath, or NIL for an empty pad:
+an empty pad's backdrop is placed on top of the workspace so the pad is visible while
+its SPAWN-WHEN-EMPTY command starts (D345)."
   (destructuring-bind (area-x area-y area-width area-height) area
     (let* ((scene (cf:compositor-scene compositor))
            (existing (compositor-scratchpad-dim compositor))
@@ -523,9 +527,13 @@ minimum keeps an event that asked for :BLUR t visible when no radius was configu
                 (scene:rect-node-blur existing) blur
                 (scene:rect-node-blur-options existing)
                 (and (plusp blur) (blur-render-options compositor))))
-        (let ((anchor (cf:surface-scene-node window)))
-          (scene:scene-place-node-below scene existing :below anchor
-                                        :x area-x :y area-y)
+        (let ((anchor (and window (cf:surface-scene-node window))))
+          (if anchor
+              (scene:scene-place-node-below scene existing :below anchor
+                                            :x area-x :y area-y)
+              (progn
+                (scene:scene-remove-node existing)
+                (scene:scene-add-node scene existing :x area-x :y area-y)))
           ;; A full-area shape, sized from the area every time it is shown.
           (scene:set-node-size existing (max 1 area-width)
                                (max 1 area-height)))

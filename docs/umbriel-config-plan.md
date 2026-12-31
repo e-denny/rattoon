@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-31; D344).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-31; D345).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -193,6 +193,9 @@ per-phase cooldowns, and lock/inhibit policy flags. Phase 6.2 (submaps, mouse/wh
 chords, modifier-only chords and layout-aware ASCII fallback) is implemented and
 verified in D344
 (`docs/adr/0344-submaps-extra-chord-kinds-and-layout-aware-ascii-fallback.md`).
+Phase 7.1 (named scratchpads: named pads, options, per-output visibility and restore
+metadata) is implemented and verified in D345
+(`docs/adr/0345-named-scratchpads-with-options-per-output-visibility-and-restore-metadata.md`).
 The Phase 0 `Mod` alias decision is settled as no alias (explicit chords
 such as `Super+...`). The Phase 0 gap-class decision is settled (2026-12-31): classes
 (a) config-only and (b) small new policy have standing approval and proceed in plan
@@ -322,7 +325,7 @@ rattoon does not have yet.
 | `[screencast] disable_dynamic_confirmation` | no screencast actions | feature. |
 | `[screenshot]` (region modifier/border/dim/hints/freeze/confirm/path/save/copy) | no built-in screenshot actions | feature. |
 | `[global_shortcuts."app"]` overrides | no global-shortcut manager | feature. |
-| `[scratchpad]` (name, spawn_when_empty, hide_when_empty, proportional_size, modal, sticky) | one implicit scratchpad only | **no**: rattoon has a single unnamed pad; no options. |
+| `[scratchpad]` (name, spawn_when_empty, hide_when_empty, proportional_size, modal, sticky) | `define-scratchpad` with `:spawn-when-empty`, `:hide-when-empty`, `:proportional-size`, `:modal`, `:sticky`; implicit `default` pad kept, `:spawn-when-empty` runs on empty toggle and captures the launch; per-output visibility and restore metadata | yes through D345 (named pads; `:default-scratchpad` rule placement and Umbriel's launch-token capture are still not implemented) |
 | idle inhibition | behaviour only | no config option needed. |
 
 ### 1.2 Outputs
@@ -435,7 +438,7 @@ rattoon does not have yet.
 | Umbriel option | rattoon | Gap |
 |---|---|---|
 | `match.*` regex/arrays (`app_id`, `title`, `xdg_tag`, `content_type`, `is_dialog`, `at_startup`, `output`, `workspace`, `layout`, `is_focused`, `is_floating`, `is_fullscreen`, `is_maximized`, `is_maximized_to_edges`, `is_pinned`, `is_scratchpad`, `is_alone`, `is_only_window`, `is_cast_target`) | `:app-id`/`:title` strings/arrays/`(:regex ...)` and `:match` selectors for all the rest; live state selectors re-resolve on settle; `:is-pinned` and `:is-cast-target` read live state (cast target via the tracking seam; no window-capture protocol producer yet) | yes through D319/D321; `:is-only-window` excludes pinned and scratchpad windows |
-| placement: `default_output`, `default_workspace`, `default_scratchpad`, `default_floating`, `default_floating_size` (fractions), `default_floating_size_px`, `default_position` + anchors, `default_scrolling_extent`, `_px`, `default_scrolling_column`, `_order`, `default_column_display`, `default_fullscreen`, `default_maximize`, `default_maximize_to_edges`, `default_focused`, `default_pinned`, `attach_to_parent` | `:output :workspace :float :size :size-fraction :position :scrolling-* :column-display :fullscreen :maximize :maximize-to-edges :focused :pinned :attach-to-parent :reapply :layout` | partial/yes (D319, D321); no named scratchpads (`default_scratchpad`), modal/Xwayland attachment still not distinguished, scrolling extent accepts 0.1..4 in the scrolling layout |
+| placement: `default_output`, `default_workspace`, `default_scratchpad`, `default_floating`, `default_floating_size` (fractions), `default_floating_size_px`, `default_position` + anchors, `default_scrolling_extent`, `_px`, `default_scrolling_column`, `_order`, `default_column_display`, `default_fullscreen`, `default_maximize`, `default_maximize_to_edges`, `default_focused`, `default_pinned`, `attach_to_parent` | `:output :workspace :float :size :size-fraction :position :scrolling-* :column-display :fullscreen :maximize :maximize-to-edges :focused :pinned :attach-to-parent :reapply :layout` | partial/yes (D319, D321); named scratchpads exist in D345 but no `:default-scratchpad` rule placement key yet; modal/Xwayland attachment still not distinguished, scrolling extent accepts 0.1..4 in the scrolling layout |
 | appearance: `opacity` | `:opacity` | yes |
 | appearance: `blur`, `blur_popups`, `blur_client_requests`, `blur_ignore_alpha`, `blur_optimized`, `dim_behind`, border/corner/shadow/title-bar keys, `backdrop_effect`, `border_effect`, `window_effect`, `border_effect_unfocused` | `:opacity`; `:decoration` plist covers border/outer border/radius/corner shape/shadow/colours/blur radius/title-bar/tab-bar/button overrides; top-level `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha` (0..1, default 0), `:blur-optimized`, `:dim-behind` (D320, D321); `:window-effect`, `:backdrop-effect`, `:border-effect`, `:border-effect-unfocused` name a `DEFINE-EFFECT` preset or `:off`/`nil` (D338) | yes; effect keys use rattoon's named UV-warp registry (no presets/pools/multipass/audio/screen/cursor effects); `:blur-ignore-alpha` default 0 vs Umbriel 0.4 |
 | behaviour: `confine_pointer`, `allow_shortcuts_inhibit`, `background_render`, `block_capture`, `focus_on_activate`, `windowed_fullscreen`, `touchpad_scroll_factor`, `vrr`, `tearing`, `hdr`, `block_move` | `:block-capture` leaves the window, its descendants and rattoon's frame chrome out of screencopy while visible (D323); `:allow-shortcuts-inhibit nil` makes the focused window's live inhibitor not suppress bindings (D325); `:confine-pointer t` keeps the pointer inside the focused window's frame while it was already inside (D326); `:focus-on-activate nil` refuses an application's activation request through the framework policy seam while a taskbar's activate still works (D327); `:tearing t/nil` requests or vetoes async presentation for the focused window through the framework presentation-hint seam while the output gate still applies (D328); `:vrr :disabled/:always/:fullscreen` overrides the output's VRR policy while the focused window is on it, with `:fullscreen` following the window's own fullscreen state (D329); `:windowed-fullscreen t` keeps a client fullscreen request in the window's ordinary slot while placement `:fullscreen` stays real (D330); `:touchpad-scroll-factor` 0.1..10 multiplies touchpad axes for the matching window (D331); `:background-render t` keeps a hidden/covered window drawing while the xdg-shell v6 suspended state covers the default (D332); `:hdr` and `:block-move` have no config key (HDR waits on Phase 9 colour, block-move policy not implemented) | partial; all behaviour keys except `:hdr` (refused by name until Phase 9 HDR/colour) and `:block-move` (not in the original Phase 4.4 list; Umbriel's newer behaviour key, not implemented) |
@@ -1044,11 +1047,11 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
 
 ### Phase 7 — Scratchpads, overview, switcher
 
-1. [ ] **Named scratchpads**
-   - [ ] Extend the scratchpad from one implicit pad to named pads: `name`,
+1. [x] **Named scratchpads — DONE (D345, verified; ADR 0345).**
+   - [x] Extend the scratchpad from one implicit pad to named pads: `name`,
      `spawn-when-empty`, `hide-when-empty`, `proportional-size`, `modal`, `sticky`;
      per-output visibility rules and restore metadata.
-   - [ ] Model change: `compositor-scratchpad` becomes a collection keyed by name; keep the
+   - [x] Model change: `compositor-scratchpad` becomes a collection keyed by name; keep the
      implicit `default` pad and current commands compatible.
 2. [ ] **Overview and switcher config**
    - [ ] `set-overview`: zoom, scroll-factor-horizontal/vertical, background-blur,
@@ -1174,19 +1177,18 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D344 are committed (D344 is the
-   Phase 6.2 submap/chord-kind slice and may be in the working tree; D343 is the
-   Phase 1.3 per-output layout default; D338 is `eb649e3`; D336–D337 are `2c42203`,
-   D334–D335 `b3cac70`, D333 `a7a1247`) and whether the latest ADR and this plan
-   document are in the working tree or committed.
+2. Check `git status`/`git log` for the committed history through D344 (D344 is the
+   Phase 6.2 submap/chord-kind slice; D345 is the Phase 7.1 named-scratchpad slice,
+   implemented in the working tree) and whether the latest ADR and this plan document
+   are in the working tree or committed.
 3. Take the next unchecked slice in plan order. Each Phase 0 decision is settled (gap
    classes, rule combination, workspace model, `Mod` alias): classes (a) and (b) have
    standing approval, while a class (c) slice needs explicit user approval before it
    starts.
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D344 is the latest existing number; the next is
-   D345), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D345 is the latest existing number; the next is
+   D346), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -1199,8 +1201,9 @@ Suggested next slices (small, testable, high value):
    refused by name); Phase 4.3 is complete through D338, Phase 5
    input/pointer/focus/cursor config keys are complete through D337, and Phase 6 is
    complete through D344 (`Mod` remains explicit, no alias; submaps, mouse/wheel chords,
-   modifier-only chords and layout-aware ASCII fallback are in D344). The next suggested
-   slice is Phase 7.1 named scratchpads, then Phase 7.2 overview/switcher config.
+   modifier-only chords and layout-aware ASCII fallback are in D344), and Phase 7.1 is
+   complete through D345 (named scratchpads with options, per-output visibility and
+   restore metadata). The next suggested slice is Phase 7.2 overview/switcher config.
    Layer-rule `:backdrop-effect` and `:corner-radius` remain unwired
    (the window-rule effect keys landed in D338); Phase 3.1's stacking `:drop-zones` is a
    feature gap until stacking gains drop zones; a window-capture protocol producer for the

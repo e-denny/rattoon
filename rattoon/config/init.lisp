@@ -365,6 +365,19 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 (define-key (key "Shift+m") (unminimize-window))
 (define-key (key "minus") (scratchpad-toggle))
 (define-key (key "Shift+minus") (move-window-to-scratchpad))
+;;; Scratchpads are named pads; the implicit "default" pad is what the two keys above
+;;; toggle.  DEFINE-SCRATCHPAD adds a named pad with its own options: an application to
+;;; start when the pad is opened empty (:spawn-when-empty, a command string or word
+;;; list), hiding when its last window closes (:hide-when-empty), keeping member sizes
+;;; proportional across monitors (:proportional-size), whether the pad draws the modal
+;;; backdrop (:modal, true by default) and whether it stays up across workspace changes
+;;; (:sticky).  The commands take the pad name; a member restored with
+;;; RESTORE-WINDOW-FROM-SCRATCHPAD returns to the output, workspace and floating state it
+;;; left.  A reload that drops a named pad restores its windows.
+;; (define-scratchpad "music" :spawn-when-empty "spotify" :hide-when-empty t
+;;                    :proportional-size t)
+;; (define-key (key "F12") (scratchpad-toggle "music"))
+;; (define-key (key "Shift+F12") (move-window-to-scratchpad "music"))
 (define-key (key "o") (overview-toggle))
 (define-key (key "Escape") (lock-now))
 ;; Quit on a chord of the map's own.  The built-in Alt+Escape quits too, but when the

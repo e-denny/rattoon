@@ -27,8 +27,9 @@ true, so the screen shows the workspace the window went to; in a :GROUP workspac
 also means the window now answers to the new tag as well as the ones it had.  A FOLLOW of
 NIL leaves the screen on the workspace the key was pressed in and gives the keyboard back
 to that workspace's window, which is the 'file this one away' half of a pair of keys.  A
-window in no frame -- minimized, or the scratchpad -- has nothing to file and answers
-NIL."
+window in no frame -- a minimized window or a hidden scratchpad member -- has nothing to
+file and answers NIL.  A shown scratchpad member leaves its pad and keeps the saved
+floating state and rectangle it had before entering the scratchpad (D345)."
   (let* ((client (focused-window compositor))
          (old (current-workspace compositor))
          (output (or (and old (workspace-output old)) (focused-output compositor)))
@@ -46,12 +47,39 @@ NIL."
                                       output name compositor))
                     (workspace-designator target compositor))))
              (t (workspace-designator target compositor)))))
-    (when (and output client workspace (not (eq workspace old)))
-      (assign-client :client client :workspace workspace
-                     :focus follow :compositor compositor)
-      (unless follow
-        (select-workspace old compositor))
-      client)))
+    (let* ((pad (and client (scratchpad-pad-of-window client compositor)))
+           (member (and pad
+                        (find client (scratchpad-members pad)
+                              :key #'scratchpad-member-window :test #'eq))))
+      (when (and output client workspace (or (not (eq workspace old)) member))
+        ;; A scratchpad member moved to a workspace leaves its pad and keeps the saved
+        ;; floating state and rectangle it had before entering the scratchpad (D345).
+        (let ((float (and member (scratchpad-member-floating-p member)))
+              (rect (and member (scratchpad-member-frame-rect member))))
+          (when member
+            (let ((group (nth-value 0 (window-context client compositor))))
+              (when group
+                (let ((node (cf:surface-scene-node client)))
+                  (when node (setf (scene:node-visible-p node) nil)))
+                (workspace-remove-window group client)))
+            (setf (scratchpad-members pad)
+                  (remove member (scratchpad-members pad) :test #'eq))
+            (when (and (null (scratchpad-members pad))
+                       (scratchpad-visible-output pad))
+              (hide-scratchpad-pad pad :compositor compositor :focus nil)))
+          (assign-client :client client :workspace workspace
+                         :float float
+                         :focus follow :compositor compositor)
+          (when (and float rect)
+            (let ((frame (workspace-frame-of workspace client))
+                  (area (workspace-area workspace)))
+              (when frame
+                (setf (frame-rect frame) (scratchpad-clamp-rect rect area))
+                (apply-layout compositor))))
+          (refresh-scratchpad-backdrop compositor)
+          (unless follow
+            (select-workspace old compositor))
+          client)))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Making and deleting a workspace

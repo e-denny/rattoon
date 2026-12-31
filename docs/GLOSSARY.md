@@ -640,7 +640,7 @@ The modal view that tiles every **Workspace** of every **Output**, draws each ar
 _Avoid_: expose, activities
 
 **Scratchpad**:
-A **Window** kept off the arrangement on a compositor list and toggled over the selected **Workspace** as a **Floating frame** by a **Command**.
+A named set of **Window**s kept off every arrangement and shown together as **Floating frame**s on the selected **Workspace** of one **Output**. The implicit `default` pad always exists; `DEFINE-SCRATCHPAD` declares named pads with `:spawn-when-empty`, `:hide-when-empty`, `:proportional-size`, `:modal` and `:sticky`, and each member remembers its source output, workspace and floating state for restoring (D345).
 _Avoid_: hidden window, special window
 
 **Animation**:

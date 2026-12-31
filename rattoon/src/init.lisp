@@ -489,6 +489,10 @@ bookkeeping.  A check passes NIL and removes the hooks it installed when it retu
                    (let ((message (removed-region-form-message condition)))
                      (when message (error message))))))
             (load path :verbose nil :print nil))
+          ;; Named scratchpads the new file no longer declares are dropped and their
+          ;; windows restored after the load, so a reload that keeps a pad keeps its
+          ;; windows and one that removes it gives them back (D345).
+          (rattoon::sync-scratchpads compositor)
           (setf (rattoon:compositor-config-file compositor) (pathname path))
           ;; The first configuration load settles each output on its lowest-numbered
           ;; workspace when a declaration set replaced the built-in default, because

@@ -2806,3 +2806,60 @@
         (ok (search (second entry) (rattoon:config-error-detail condition)
                     :test #'char-equal)
             (format nil "~A names ~A" (first entry) (second entry)))))))
+
+(deftest define-scratchpad-declares-options-and-validates
+  (with-compositor (compositor)
+    (load-text compositor
+               "(define-scratchpad \"music\"
+                    :spawn-when-empty \"spotify --minimized\"
+                    :hide-when-empty t
+                    :proportional-size t
+                    :modal nil
+                    :sticky t)
+                (define-scratchpad :name \"notes\" :spawn-when-empty '(\"notesapp\" \"-e\"))
+                (define-scratchpad \"default\" :sticky t)")
+    (let ((music (rattoon:scratchpad-named "music" compositor))
+          (notes (rattoon:scratchpad-named "notes" compositor))
+          (default (rattoon:scratchpad-named nil compositor)))
+      (ok (string= "music" (rattoon:scratchpad-name music)))
+      (ok (equal '("spotify" "--minimized")
+                 (rattoon:scratchpad-spawn-when-empty music))
+          "a string command becomes its words")
+      (ok (eq t (rattoon:scratchpad-hide-when-empty music)))
+      (ok (eq t (rattoon:scratchpad-proportional-size music)))
+      (ok (null (rattoon:scratchpad-modal music))
+          ":modal nil is stored")
+      (ok (eq t (rattoon:scratchpad-sticky music)))
+      (ok (equal '("notesapp" "-e")
+                 (rattoon:scratchpad-spawn-when-empty notes))
+          "a word list is accepted as the command")
+      (ok (eq t (rattoon:scratchpad-modal notes))
+          "an omitted :modal keeps the default true")
+      (ok (eq t (rattoon:scratchpad-sticky default))
+          "the implicit default pad can be configured by name")
+      (ok (eq t (rattoon:scratchpad-modal default))
+          "with its other options at defaults"))
+    ;; A reload keeps the default pad object and drops named pads no longer declared.
+    (let ((default-before (rattoon:scratchpad-named nil compositor)))
+      (load-text compositor ";; empty reload")
+      (ok (eq default-before (rattoon:scratchpad-named nil compositor))
+          "the implicit default pad survives a reload")
+      (ok (null (rattoon:scratchpad-sticky default-before))
+          "with its options reset when the new file drops them")
+      (ok (eq t (rattoon:scratchpad-modal default-before)))
+      (ok (null (rattoon:scratchpad-named "music" compositor nil))
+          "a named pad the new file no longer declares is removed")))
+  (with-compositor (compositor)
+    (dolist (entry '(("(define-scratchpad \"x\" :bogus t)" ":bogus")
+                     ("(define-scratchpad \"\")" "cannot be empty")
+                     ("(define-scratchpad 7)" "must be a string or symbol")
+                     ("(define-scratchpad \"x\" :spawn-when-empty \"\")"
+                      "spawn-when-empty")
+                     ("(define-scratchpad \"x\" :spawn-when-empty '(\"\"))"
+                      "spawn-when-empty")
+                     ("(define-scratchpad \"x\") (define-scratchpad \"x\")"
+                      "more than once")))
+      (let ((condition (load-fails compositor (first entry))))
+        (ok (search (second entry) (rattoon:config-error-detail condition)
+                    :test #'char-equal)
+            (format nil "~A names ~A" (first entry) (second entry)))))))
