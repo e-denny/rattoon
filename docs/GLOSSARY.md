@@ -378,12 +378,20 @@ Windows in most-recently-focused order, separate from **Stacking order**; when t
 _Avoid_: tab order, history
 
 **Keybinding**:
-A key and modifier combination, matched exactly, that runs a **Command** before the focused client sees the press; a consumed press also swallows its release. The shipped plain form binds a press action, while the D339 **Binding table form** adds an optional release action, `:repeat`, `:cooldown-ms`, `:allow-when-locked` and `:allow-when-inhibited`. An armed release action stays with the binding that consumed the press until the key is released; a cooldown suppresses repeated press or release actions while still consuming the chord; and `:repeat t` re-runs the press action at the seat's repeat delay and rate while the key is held (the default NIL keeps rattoon's one-action-per-press behaviour, unlike Umbriel).
+A key and modifier combination, matched exactly, that runs a **Command** before the focused client sees the press; a consumed press also swallows its release. The shipped plain form binds a press action, while the D339 **Binding table form** adds an optional release action, `:repeat`, `:cooldown-ms`, `:allow-when-locked` and `:allow-when-inhibited`. An armed release action stays with the binding that consumed the press until the key is released; a cooldown suppresses repeated press or release actions while still consuming the chord; and `:repeat t` re-runs the press action at the seat's repeat delay and rate while the key is held (the default NIL keeps rattoon's one-action-per-press behaviour, unlike Umbriel). D344 adds named **Submap** membership and transitions, `MouseLeft`/`Right`/`Middle`/`Back`/`Forward` and `Wheel*` (aliases for `Scroll*`) chords requiring a modifier, **Modifier-only chord** taps, and layout-aware ASCII fallback for multi-layout keymaps.
 _Avoid_: shortcut, hotkey
 
 **Binding table form**:
-The plist form of `DEFINE-KEY` written after the key spec: `:action` and `:release` take one Lisp form each, `:repeat`, `:allow-when-locked` and `:allow-when-inhibited` are booleans and `:cooldown-ms` is a non-negative integer; `:unbind` stands alone and removes the chord's press and release phases without intercepting it (D339).
+The plist form of `DEFINE-KEY` written after the key spec: `:action` and `:release` take one Lisp form each, `:repeat`, `:allow-when-locked`, `:allow-when-inhibited` and `:submap` (a post-action submap name or `:reset`); `:cooldown-ms` is a non-negative integer, and `:unbind` stands alone and removes the chord's press and release phases without intercepting it (D339, D344).
 _Avoid_: key table, key schema
+
+**Submap**:
+A named keybinding context selected by the `submap[NAME]` chord prefix and the `SUBMAP` command or the binding table's `:submap` transition. Active submaps form a stack: entering a name pushes and `:reset` pops one level; bindings in the default context stop matching inside a submap except a default-context binding whose action is literally `(submap :reset)`, which remains available as an emergency exit; unbinding is scoped to the named submap and a reload returns to the default context (D344).
+_Avoid_: mode, layer
+
+**Modifier-only chord**:
+A `DEFINE-KEY` chord naming one modifier alone (`Super`, `Alt`, `Ctrl`, `Shift`). Its action runs when that modifier is pressed and released with no other key, pointer button or scroll in between; a chord using the modifier cancels the pending tap. It cannot carry `:release` and does not repeat (D344).
+_Avoid_: modifier tap action, bare modifier binding
 
 **Unbind**:
 `(define-key SPEC :unbind)`, which removes the binding for that chord at configuration load time without intercepting future keys; unbinding an inherited (built-in or runtime) binding is restored at the next reload unless the new file unbinds it again (D339).

@@ -390,6 +390,26 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;                          :release (spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "1")
 ;;                          :repeat nil)
 ;; (define-key "Super+space" :unbind)
+;;;
+;;; A chord spec may start with SUBMAP[NAME], (the comma is optional) to bind it only
+;;; inside that named submap, and the table form's :SUBMAP option gives a post-action
+;;; transition (:RESET pops one level).  A command binding can call (SUBMAP "name") or
+;;; (SUBMAP :RESET) directly; a default-context binding whose action is literally
+;;; (SUBMAP :RESET) still works from inside any submap.  MouseLeft, MouseRight,
+;;; MouseMiddle, MouseBack, MouseForward and WheelUp/WheelDown/WheelLeft/WheelRight
+;;; (aliases for rattoon's ScrollUp/Down/Left/Right names) are chords too and require a
+;;; modifier.  A single modifier such as "Super" or "Alt" is a modifier-only tap, fired
+;;; on release when no other key, button or scroll intervened.  With a multi-layout
+;;; keyboard map a non-ASCII active symbol falls back to a printable ASCII symbol from
+;;; another configured layout, so Super+a still works on a Cyrillic layout.
+;; (define-key "Super+r" (submap "resize"))
+;; (define-key "submap[resize],Super+h" (move-window :direction :left))
+;; (define-key "submap[resize],Escape" (submap :reset))
+;; (define-key "submap[resize],Super+Return"
+;;           :action (push-window :right) :submap :reset)
+;; (define-key "Super+MouseBack" :action (focus-next-window))
+;; (define-key "Super+WheelUp" (switch-workspace :previous))
+;; (define-key "Super" (overview-toggle))
 
 ;;; Workspaces.  A fresh session starts with one empty dynamic workspace and grows on
 ;;; demand as you step past it or launch into it; declare a fixed set with

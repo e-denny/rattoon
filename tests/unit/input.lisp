@@ -109,6 +109,24 @@ whether BODY returns or signals.  Returns the value of BODY."
         "the same code is a different key in a different layout")
     (ok (equal '("y") (key-names de '(44))))))
 
+(deftest shortcut-key-names-use-active-layout-and-ascii-fallback
+  (with-keymap (us :layout "us")
+    (ok (equal '("a") (input:key-shortcut-names-for-code 30 us 0))
+        "an ASCII active layout name is the whole shortcut key"))
+  (with-keymap (de :layout "de")
+    (ok (equal '("z") (input:key-shortcut-names-for-code 21 de 0))
+        "an ASCII symbol from the active layout wins; no other layout is consulted"))
+  (with-keymap (trilayout :layout "us,de,ru")
+    (let ((names (input:key-shortcut-names-for-code 30 trilayout 2)))
+      (ok (member "a" names :test #'string-equal)
+          "a non-ASCII active symbol falls back to the ASCII layout's symbol")
+      (ok (= 2 (length names))
+          "both the active symbol and the ASCII fallback are returned")))
+  (with-keymap (ru :layout "ru")
+    (let ((names (input:key-shortcut-names-for-code 30 ru 0)))
+      (ok (not (member "a" names :test #'string-equal))
+          "an unconfigured Latin layout is not invented"))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; Codes and names
 ;;; ---------------------------------------------------------------------------

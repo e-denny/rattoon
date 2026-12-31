@@ -1192,27 +1192,132 @@ spec is a plist with :TYPE, the form LAYOUT-FROM-SPEC reads."
 Matching in the compositor is exact on the modifier mask, so the order names appear in
 does not matter; the last name in a key specification is the key itself.")
 
+(defparameter *canonical-modifier-keys*
+  `((,input:+modifier-shift+ . "Shift")
+    (,input:+modifier-control+ . "Ctrl")
+    (,input:+modifier-mod1+ . "Alt")
+    (,input:+modifier-mod4+ . "Super"))
+  "Canonical key name for a modifier-only chord, one per modifier bit.")
+
+(defparameter *wheel-key-names*
+  '(("SCROLLUP" . "ScrollUp") ("SCROLLDOWN" . "ScrollDown")
+    ("SCROLLLEFT" . "ScrollLeft") ("SCROLLRIGHT" . "ScrollRight")
+    ("WHEELUP" . "ScrollUp") ("WHEELDOWN" . "ScrollDown")
+    ("WHEELLEFT" . "ScrollLeft") ("WHEELRIGHT" . "ScrollRight"))
+  "Wheel chord names and the canonical binding name each spells.
+
+The Wheel* spellings are accepted as aliases for the Scroll* names rattoon's pointer
+path has always used, so both Umbriel's vocabulary and an existing configuration refer
+to the same binding (D344).")
+
+(defparameter *mouse-key-names*
+  '(("MOUSELEFT" . "MouseLeft") ("MOUSERIGHT" . "MouseRight")
+    ("MOUSEMIDDLE" . "MouseMiddle") ("MOUSEBACK" . "MouseBack")
+    ("MOUSEFORWARD" . "MouseForward") ("MOUSESIDE" . "MouseBack")
+    ("MOUSEEXTRA" . "MouseForward"))
+  "Mouse-button chord names and the canonical binding name each spells.")
+
+(defun submap-name-valid-p (name)
+  "Whether NAME is a usable submap name: non-empty, without \"]\", not \"disable\"."
+  (and (stringp name)
+       (plusp (length name))
+       (not (string-equal name "disable"))
+       (null (search "]" name))))
+
+(defun normalize-submap-name (value &key allow-reset)
+  "Normalize VALUE as a submap name or, when ALLOW-RESET, the :RESET transition.
+
+Strings and symbols are accepted for a name; :RESET or \"reset\" mean popping one
+level when ALLOW-RESET is true.  Signals an error for an invalid name."
+  (cond
+    ((and allow-reset
+          (or (eq value :reset)
+              (and (stringp value) (string-equal value "reset"))))
+     :reset)
+    ((or (stringp value) (symbolp value))
+     (let ((name (if (stringp value) value (string-downcase (symbol-name value)))))
+       (unless (submap-name-valid-p name)
+         (error "~S is not a valid submap name: a name must be non-empty, contain no \"]\" and not be \"disable\""
+                value))
+       name))
+    (t (error "a submap must be a non-empty name or :reset, not ~S" value))))
+
+(defun split-submap-prefix (spec)
+  "Split a leading submap[NAME] prefix off SPEC.
+
+Returns two values, the remaining chord and the submap membership (NIL when SPEC has
+no prefix).  The comma after the bracket is optional, matching Umbriel's syntax
+(D344).  Signals an error for an unterminated prefix, an empty or invalid name, or
+nothing left to bind."
+  (let ((prefix "submap["))
+    (if (and (>= (length spec) (length prefix))
+             (string-equal prefix (subseq spec 0 (length prefix))))
+        (let ((close (position #\] spec :start (length prefix))))
+          (unless close
+            (error "the submap prefix in ~S is not closed with \"]\"" spec))
+          (let* ((name (string-trim " " (subseq spec (length prefix) close)))
+                 (rest (subseq spec (1+ close))))
+            (unless (submap-name-valid-p name)
+              (error "~S is not a valid submap name in ~S" name spec))
+            (when (and (plusp (length rest)) (char= (char rest 0) #\,))
+              (setf rest (subseq rest 1)))
+            (when (zerop (length rest))
+              (error "the key in ~S is empty" spec))
+            (values rest name)))
+        (values spec nil))))
+
 (defun parse-key-spec (spec)
   "Parse SPEC, a key specification such as \"Super+Shift+1\".
 
-Returns two values, the modifier mask and the key name.  Signals an error for a name
-that is not a string, an unknown modifier, a repeated modifier or an empty key."
+Returns five values: the modifier mask, the key name, the submap membership (NIL for
+the default context), whether the chord is modifier-only, and its kind (:KEY, :WHEEL,
+:MOUSE or :MODIFIER).  A leading submap[NAME] selects the membership, and mouse or
+wheel chords require at least one modifier so a configuration cannot swallow ordinary
+pointer input (D344).  Signals an error for a name that is not a string, an unknown
+modifier, a repeated modifier, an empty key or a malformed submap prefix."
   (unless (and (stringp spec) (plusp (length spec)))
     (error "a key binding needs a non-empty string such as \"Super+Return\""))
-  (let* ((parts (uiop:split-string spec :separator "+"))
-         (key (string-trim " " (first (last parts))))
-         (modifiers (butlast parts))
-         (mask 0)
-         (seen '()))
-    (when (zerop (length key))
-      (error "the key in ~S is empty" spec))
-    (dolist (name modifiers)
-      (let* ((name (string-upcase (string-trim " " name)))
-             (entry (assoc name *modifier-names* :test #'string=)))
-        (unless entry
-          (error "unknown modifier ~S in ~S" name spec))
-        (when (member name seen :test #'string=)
-          (error "the modifier ~S appears twice in ~S" name spec))
-        (push name seen)
-        (setf mask (logior mask (cdr entry)))))
-    (values mask key)))
+  (multiple-value-bind (chord submap) (split-submap-prefix spec)
+    (let* ((parts (uiop:split-string chord :separator "+"))
+           (tokens (mapcar (lambda (part) (string-trim " " part)) parts))
+           (key (first (last tokens)))
+           (modifiers (butlast tokens))
+           (mask 0)
+           (seen '())
+           (kind :key))
+      (when (or (null tokens) (some (lambda (token) (zerop (length token))) tokens))
+        (error "the key in ~S is empty" spec))
+      ;; A single modifier name is a modifier-only chord (tap the modifier alone).
+      (when (= 1 (length tokens))
+        (let ((entry (assoc (string-upcase key) *modifier-names* :test #'string=)))
+          (when entry
+            (return-from parse-key-spec
+              (values (cdr entry)
+                      (cdr (assoc (cdr entry) *canonical-modifier-keys*))
+                      submap t :modifier)))))
+      (dolist (name modifiers)
+        (let* ((name (string-upcase (string-trim " " name)))
+               (entry (assoc name *modifier-names* :test #'string=)))
+          (unless entry
+            (error "unknown modifier ~S in ~S" name spec))
+          (when (member name seen :test #'string=)
+            (error "the modifier ~S appears twice in ~S" name spec))
+          (push name seen)
+          (setf mask (logior mask (cdr entry)))))
+      ;; A second modifier in the key position is not a key; reject combinations
+      ;; such as Ctrl+Alt rather than binding a nonexistent keysym.
+      (when (assoc (string-upcase key) *modifier-names* :test #'string=)
+        (error "a modifier-only chord names one modifier, not ~S" spec))
+      (let ((upper (string-upcase key)))
+        (cond
+          ((cdr (assoc upper *wheel-key-names* :test #'string=))
+           (setf key (cdr (assoc upper *wheel-key-names* :test #'string=))
+                 kind :wheel)
+           (when (zerop mask)
+             (error "a wheel binding needs a modifier, such as \"Super+~A\"" key)))
+          ((cdr (assoc upper *mouse-key-names* :test #'string=))
+           (setf key (cdr (assoc upper *mouse-key-names* :test #'string=))
+                 kind :mouse)
+           (when (zerop mask)
+             (error "a mouse binding needs a modifier, such as \"Super+~A\"" key)))))
+      (values mask key submap nil kind))))

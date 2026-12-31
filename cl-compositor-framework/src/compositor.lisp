@@ -445,6 +445,10 @@ are what COMPOSITOR-OUTPUTS holds."))
    ;; reload may replace or remove the binding while the key is still held, and the
    ;; release action belongs to the binding that consumed the press.
    (armed-releases :initform nil :accessor compositor-armed-releases)
+   ;; Modifier keys pressed alone whose modifier-only binding is armed to fire on their
+   ;; release, as (NAME . BINDING) entries.  Any other input cancels the pending tap
+   ;; so holding Super and then pressing a key never fires the Super tap (D344).
+   (modifier-taps :initform nil :accessor compositor-modifier-taps)
    ;; The binding currently repeating while its key is held, and the timer that
    ;; re-runs its press action at the seat's repeat rate after the repeat delay.
    ;; NIL when nothing is repeating; one repeating key at a time, as a keyboard has.
@@ -2664,7 +2668,8 @@ type error at the worst possible moment, the click that focuses a menu.  Returns
 
 (defun add-keybinding (compositor key function &key (modifiers 0) description reserved
                        release repeat cooldown-ms allow-when-locked
-                       allow-when-inhibited)
+                       allow-when-inhibited submap submap-after modifier-only
+                       submap-reset)
   "Bind KEY with MODIFIERS to FUNCTION in COMPOSITOR's table, and return that table.
 
 KEY is a key name as CF.INPUT spells it, MODIFIERS the exact mask that must be
@@ -2680,13 +2685,19 @@ while the session is locked.  A binding for the same KEY and MODIFIERS is replac
                      :modifiers modifiers :description description :reserved reserved
                      :release release :repeat repeat :cooldown-ms cooldown-ms
                      :allow-when-locked allow-when-locked
-                     :allow-when-inhibited allow-when-inhibited))
+                     :allow-when-inhibited allow-when-inhibited
+                     :submap submap :submap-after submap-after
+                     :modifier-only modifier-only :submap-reset submap-reset))
 
-(defun remove-keybinding (compositor key &key (modifiers 0))
-  "Drop COMPOSITOR's binding for KEY with MODIFIERS; returns true when one was there.
+(defun remove-keybinding (compositor key &key (modifiers 0) submap modifier-only)
+  "Drop COMPOSITOR's binding for KEY with MODIFIERS from SUBMAP; true when one was there.
 
-KEY is a key name as CF.INPUT spells it and MODIFIERS is the exact mask, 0 by default."
-  (kb:remove-keybinding (compositor-keybindings compositor) key :modifiers modifiers))
+KEY is a key name as CF.INPUT spells it and MODIFIERS is the exact mask, 0 by default.
+SUBMAP is the binding's membership (NIL, the default context) and MODIFIER-ONLY
+selects a modifier-tap binding (D344)."
+  (kb:remove-keybinding (compositor-keybindings compositor) key
+                        :modifiers modifiers :submap submap
+                        :modifier-only modifier-only))
 
 (defun stop-compositor (compositor)
   "Ask the main loop to stop at the end of this cycle."
@@ -3053,6 +3064,15 @@ is cancelled first: a keyboard repeats one key at a time."
                :repeat interval)))))
   compositor)
 
+(defun cancel-modifier-taps (compositor)
+  "Cancel every pending modifier-only tap on COMPOSITOR, and return COMPOSITOR.
+
+Called when any other input arrives -- a non-modifier key, a pointer button or a
+scroll -- so a modifier held as part of a chord never also counts as a tap of its
+own (D344)."
+  (setf (compositor-modifier-taps compositor) nil)
+  compositor)
+
 (defun press-keybinding (compositor binding name time)
   "Consume the press of NAME matched by BINDING at TIME, and return true.
 
@@ -3067,7 +3087,7 @@ that replaces or drops it while the key is held does not lose the armed release 
                 :key #'car :test #'string-equal))
   (when (kb:keybinding-release-function binding)
     (push (cons name binding) (compositor-armed-releases compositor)))
-  (kb:fire-keybinding-press binding time)
+  (kb:run-keybinding-press (compositor-keybindings compositor) binding time)
   (start-key-repeat compositor binding name)
   t)
 
@@ -3083,7 +3103,7 @@ allowed is skipped, but the release is still consumed because the press was cons
                     :key #'car :test #'string-equal))
       (let ((binding (cdr entry)))
         (when (kb:binding-allowed-p binding :locked locked :inhibited inhibited)
-          (kb:fire-keybinding-release binding time)))
+          (kb:run-keybinding-release (compositor-keybindings compositor) binding time)))
       t)))
 
 (defun forget-key-release (compositor key)
@@ -3106,6 +3126,7 @@ Runs an armed release action first, then forgets the key in the consumed list."
   (let ((armed (release-armed-keybinding compositor name locked inhibited time))
         (was-consumed (member name (compositor-consumed-keys compositor)
                               :test #'string-equal)))
+    (stop-key-repeat compositor name)
     (setf (compositor-consumed-keys compositor)
           (remove name (compositor-consumed-keys compositor) :test #'string-equal))
     (and (or armed was-consumed) t)))
@@ -3126,9 +3147,15 @@ sending the key event.
 CODE, when given, is the evdev code the device reported.  It is what a client is sent,
 because a keysym can sit on more than one key and a layout is the client's too; without
 it the code is looked up by name in the session's keymap, which is what an injected key
-has to do.  TIME is the monotonic time for cooldown checks and repeat decisions,
-defaulting to the current clock so a test can advance it without sleeping.  A lock
-short-circuits the order below: the key goes to the lock client and nowhere else,
+has to do.  With CODE, shortcut matching uses the effective layout's symbol and, when
+that is non-ASCII, the configured layout's ASCII symbol for the same physical key
+(D344).  TIME is the monotonic time for cooldown checks and repeat decisions,
+defaulting to the current clock so a test can advance it without sleeping.
+
+A modifier key pressed alone arms its modifier-only binding and does not consume the
+key; the binding's action runs when the modifier comes up with no other input in
+between.  Any other key press, pointer button or scroll cancels that pending tap.  A
+lock short-circuits the order below: the key goes to the lock client and nowhere else,
 except for a binding that explicitly opts in with allow-when-locked.  A switcher, a
 grab or an ordinary binding that ran behind a lock would let a lock be ended, a window
 moved or the compositor quit by whoever is at the keyboard, which is the one thing the
@@ -3138,73 +3165,113 @@ lock exists to prevent."
          (pressed-p (eq state :pressed))
          (grab (compositor-grab compositor))
          (shortcuts-inhibited (keyboard-shortcuts-inhibited-p compositor))
-         (mask nil))
+         (keymap (compositor-effective-keymap compositor))
+         (pressed-modifier (input:key-modifier-mask name keymap))
+         (mask nil)
+         (lookup-names nil)
+         (tap-binding nil))
     (input:update-modifiers modifiers name pressed-p)
     (setf mask (input:modifiers-depressed modifiers))
+    (setf lookup-names
+          (or (and code
+                   (input:key-shortcut-names-for-code
+                    code keymap (input:modifiers-group modifiers)))
+              (list name)))
     (if pressed-p
-        (when (and (compositor-key-repeat-key compositor)
-                   (not (string-equal name (compositor-key-repeat-key compositor)))
-                   (zerop (input:key-modifier-mask name (compositor-effective-keymap compositor))))
-          (stop-key-repeat compositor))
-        (stop-key-repeat compositor name))
+        (progn
+          ;; Any fresh key press cancels a pending modifier tap; this press may arm its
+          ;; own if it is exactly one modifier held alone.
+          (cancel-modifier-taps compositor)
+          (when (and (plusp pressed-modifier)
+                     (= mask pressed-modifier))
+            (let ((binding (kb:modifier-binding-for
+                            (compositor-keybindings compositor) pressed-modifier
+                            :locked (compositor-locked-p compositor)
+                            :inhibited shortcuts-inhibited)))
+              (when binding
+                (push (cons name binding) (compositor-modifier-taps compositor)))))
+          (when (and (compositor-key-repeat-key compositor)
+                     (not (string-equal name (compositor-key-repeat-key compositor)))
+                     (zerop pressed-modifier))
+            (stop-key-repeat compositor)))
+        (progn
+          (let ((entry (assoc name (compositor-modifier-taps compositor)
+                              :test #'string-equal)))
+            (when entry
+              (setf (compositor-modifier-taps compositor)
+                    (remove name (compositor-modifier-taps compositor)
+                            :key #'car :test #'string-equal))
+              (setf tap-binding (cdr entry))))
+          (stop-key-repeat compositor name)))
     (flet ((press (binding)
              (press-keybinding compositor binding name time)))
-      (cond
-        ((compositor-locked-p compositor)
-         (cond
-           (pressed-p
-            (let ((binding (kb:binding-for (compositor-keybindings compositor)
-                                           name mask :locked t)))
-              (if binding
-                  (press binding)
-                  (send-key-to-surface compositor name state code))))
-           ((consume-key-release compositor name :locked t :time time) t)
-           (t (send-key-to-surface compositor name state code))))
-        ;; Escape abandons a drag, before a grab or a binding can claim it: a drag that
-        ;; cannot be cancelled by the key everybody expects ends up dropped somewhere
-        ;; nobody meant.
-        ((and pressed-p (srv:data-drag-active-p seat)
-              (string-equal name "Escape"))
-         (srv:cancel-data-drag seat)
-         (push name (compositor-consumed-keys compositor))
-         t)
-        ;; A held-switcher key is compositor state, not a client's input, so it is asked
-        ;; before grabs and bindings: a menu that swallowed Alt+Tab would make the
-        ;; switcher unreachable exactly when a menu is up.  A focused client that
-        ;; inhibited shortcuts has asked us not to take that key, so it is skipped for
-        ;; that client.
-        ((and (not shortcuts-inhibited) (switcher-key compositor name state))
-         ;; The same bookkeeping a binding does: a key the switcher consumed must not
-         ;; have its release delivered to a client that never saw its press.
-         (if pressed-p
-             (push name (compositor-consumed-keys compositor))
-             (setf (compositor-consumed-keys compositor)
-                   (remove name (compositor-consumed-keys compositor)
-                           :test #'string-equal)))
-         t)
-        ((and grab (grab:grab-key grab name state))
-         t)
-        ;; A focused client that inhibited shortcuts hears every key except the
-        ;; compositor's escape hatch.  A reserved or allow-when-inhibited press is
-        ;; consumed and its release swallowed; anything else goes straight to the client.
-        (shortcuts-inhibited
-         (cond
-           (pressed-p
-            (let ((binding (kb:binding-for (compositor-keybindings compositor)
-                                           name mask :reserved-only t)))
-              (if binding
-                  (press binding)
-                  (send-key-to-surface compositor name state code))))
-           ((consume-key-release compositor name :inhibited t :time time) t)
-           (t (send-key-to-surface compositor name state code))))
-        (pressed-p
-         (let ((binding (kb:binding-for (compositor-keybindings compositor)
-                                        name mask)))
-           (if binding
-               (press binding)
-               (send-key-to-surface compositor name state code))))
-        ((consume-key-release compositor name :time time) t)
-        (t (send-key-to-surface compositor name state code))))))
+      (let ((result
+              (cond
+                ((compositor-locked-p compositor)
+                 (cond
+                   (pressed-p
+                    (let ((binding (kb:binding-for (compositor-keybindings compositor)
+                                                   lookup-names mask :locked t)))
+                      (if binding
+                          (press binding)
+                          (send-key-to-surface compositor name state code))))
+                   ((consume-key-release compositor name :locked t :time time) t)
+                   (t (send-key-to-surface compositor name state code))))
+                ;; Escape abandons a drag, before a grab or a binding can claim it: a drag
+                ;; that cannot be cancelled by the key everybody expects ends up dropped
+                ;; somewhere nobody meant.
+                ((and pressed-p (srv:data-drag-active-p seat)
+                      (string-equal name "Escape"))
+                 (srv:cancel-data-drag seat)
+                 (push name (compositor-consumed-keys compositor))
+                 t)
+                ;; A held-switcher key is compositor state, not a client's input, so it
+                ;; is asked before grabs and bindings: a menu that swallowed Alt+Tab
+                ;; would make the switcher unreachable exactly when a menu is up.  A
+                ;; focused client that inhibited shortcuts has asked us not to take that
+                ;; key, so it is skipped for that client.
+                ((and (not shortcuts-inhibited) (switcher-key compositor name state))
+                 ;; The same bookkeeping a binding does: a key the switcher consumed must
+                 ;; not have its release delivered to a client that never saw its press.
+                 (if pressed-p
+                     (push name (compositor-consumed-keys compositor))
+                     (setf (compositor-consumed-keys compositor)
+                           (remove name (compositor-consumed-keys compositor)
+                                   :test #'string-equal)))
+                 t)
+                ((and grab (grab:grab-key grab name state))
+                 t)
+                ;; A focused client that inhibited shortcuts hears every key except the
+                ;; compositor's escape hatch.  A reserved or allow-when-inhibited press is
+                ;; consumed and its release swallowed; anything else goes straight to the
+                ;; client.
+                (shortcuts-inhibited
+                 (cond
+                   (pressed-p
+                    (let ((binding (kb:binding-for (compositor-keybindings compositor)
+                                                   lookup-names mask :reserved-only t)))
+                      (if binding
+                          (press binding)
+                          (send-key-to-surface compositor name state code))))
+                   ((consume-key-release compositor name :inhibited t :time time) t)
+                   (t (send-key-to-surface compositor name state code))))
+                (pressed-p
+                 (let ((binding (kb:binding-for (compositor-keybindings compositor)
+                                                lookup-names mask)))
+                   (if binding
+                       (press binding)
+                       (send-key-to-surface compositor name state code))))
+                ((consume-key-release compositor name :time time) t)
+                (t (send-key-to-surface compositor name state code)))))
+        ;; A modifier-only tap runs after the release reaches the client, and only if
+        ;; the binding is still allowed in the state at release (D344).
+        (when (and tap-binding
+                   (kb:binding-allowed-p tap-binding
+                                         :locked (compositor-locked-p compositor)
+                                         :inhibited shortcuts-inhibited))
+          (kb:run-keybinding-press (compositor-keybindings compositor)
+                                   tap-binding time))
+        result))))
 
 (defun inject-key (compositor name state &key code (time (ffi:monotonic-seconds)))
   "Inject a key press or release: NAME in STATE, the same path a real device takes.
@@ -3469,7 +3536,29 @@ On advertises it again for clients that bind after the change (D337)."
     enabled))
 
 (defparameter +pointer-buttons+
-  '((:left . #x110) (:right . #x111) (:middle . #x112)))
+  '((:left . #x110) (:right . #x111) (:middle . #x112)
+    (:side . #x113) (:extra . #x114))
+  "Pointer button keywords and the evdev codes a client hears for each.")
+
+(defun pointer-button-code (button)
+  "The evdev code to send a client for BUTTON, which may be a keyword or a code."
+  (or (cdr (assoc button +pointer-buttons+)) button))
+
+(defun pointer-button-binding-name (button)
+  "The binding key name for pointer BUTTON, or NIL when it has no configured name.
+
+The five Umbriel names are MouseLeft, MouseRight, MouseMiddle, MouseBack and
+MouseForward; both the backend keywords and Linux BTN_* aliases map to the same
+name, so a binding works whichever alias the device reports (D344)."
+  (case button
+    (:left "MouseLeft")
+    (:right "MouseRight")
+    (:middle "MouseMiddle")
+    (:side "MouseBack")
+    (:extra "MouseForward")
+    ((#x113 #x116) "MouseBack")
+    ((#x114 #x115) "MouseForward")
+    (t nil)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Who a pointer press belongs to
@@ -3546,7 +3635,7 @@ method does not send is an event the client never sees, and a client that never 
 press must not see its release.")
   (:method ((compositor compositor) button state)
     (let ((seat (compositor-seat compositor))
-          (code (or (cdr (assoc button +pointer-buttons+)) button)))
+          (code (pointer-button-code button)))
       ;; A drag in flight swallows the button: the release is the drop, and the press
       ;; that is still down belongs to whoever started the drag.
       (when (srv:data-drag-active-p seat)
@@ -3669,33 +3758,57 @@ node or no button is down."
 (defun inject-pointer-button (compositor button state)
   "Inject a pointer button event: BUTTON in STATE, as a device would report it.
 
-BUTTON is :left, :right or :middle, and STATE is :pressed or :released.  Three rules,
-in this order.  A press ends an overlay the compositor was showing, because a click
-says the switcher was not what was wanted.  A grab owns the pointer while one is
-active: the grab decides, and the event is not also delivered as a click to the client
-under it.  With no grab, the compositor's own policy decides (`on-pointer-button`),
-which by default means a press focuses the window under the pointer -- the click that
-makes clicking another window work at all -- and the client then hears it.  A press on
-the bare output changes nothing, since there is no click-to-dismiss policy.
+BUTTON is :left, :right or :middle, :side or :extra, or an evdev button code, and STATE
+is :pressed or :released.  A configured mouse chord (MouseLeft, MouseRight,
+MouseMiddle, MouseBack or MouseForward, with a required modifier) is consulted before
+the switcher, grabs and the compositor's policy, so a bound press consumes the button
+and its release too (D344).  A locked session lets through only a mouse binding marked
+allow-when-locked; otherwise the press is the lock client's.
 
-A locked session has none of those rules: the press is the lock client's, delivered to
-the surface the pointer is over, which UPDATE-POINTER made the lock surface.  The
-compositor's own policy is not consulted, because a policy that focused or raised a
-window would be acting on pixels the lock is hiding."
+With no mouse binding, three rules apply, in this order.  A press ends an overlay the
+compositor was showing, because a click says the switcher was not what was wanted.  A
+grab owns the pointer while one is active: the grab decides, and the event is not also
+delivered as a click to the client under it.  With no grab, the compositor's own policy
+decides (`on-pointer-button`), which by default means a press focuses the window under
+the pointer -- the click that makes clicking another window work at all -- and the
+client then hears it.  A press on the bare output changes nothing, since there is no
+click-to-dismiss policy."
   (note-input-activity compositor)
   (note-cursor-pointer-use compositor)
-  (if (compositor-locked-p compositor)
-      (srv:send-pointer-button (compositor-seat compositor)
-                               (or (cdr (assoc button +pointer-buttons+)) button)
+  (when (eq state :pressed)
+    (cancel-modifier-taps compositor))
+  (let* ((binding-name (pointer-button-binding-name button))
+         (locked (compositor-locked-p compositor))
+         (time (ffi:monotonic-seconds)))
+    ;; A mouse chord is matched with the exact modifier mask depressed at the event.
+    ;; It wins before the lock short-circuit only when allow-when-locked permits it;
+    ;; binding-for with :locked applies that policy.
+    (cond
+      ((and binding-name (eq state :pressed)
+            (let ((binding (kb:binding-for
+                            (compositor-keybindings compositor) binding-name
+                            (input:modifiers-depressed (compositor-modifiers compositor))
+                            :locked locked)))
+              (when binding
+                (press-keybinding compositor binding binding-name time)
+                t)))
+       t)
+      ((and binding-name (eq state :released)
+            (member binding-name (compositor-consumed-keys compositor)
+                    :test #'string-equal))
+       (consume-key-release compositor binding-name :locked locked :time time))
+      (locked
+       (srv:send-pointer-button (compositor-seat compositor)
+                                (pointer-button-code button)
+                                state))
+      (t
+       (when (eq state :pressed)
+         (switcher-pointer-press compositor))
+       (let ((grab (compositor-grab compositor)))
+         (if grab
+             (grab:grab-button grab (pointer-button-code button)
                                state)
-      (progn
-        (when (eq state :pressed)
-          (switcher-pointer-press compositor))
-        (let ((grab (compositor-grab compositor)))
-          (if grab
-              (grab:grab-button grab (or (cdr (assoc button +pointer-buttons+)) button)
-                                state)
-              (on-pointer-button compositor button state))))))
+             (on-pointer-button compositor button state)))))))
 
 (defun inject-pointer-gesture (compositor gesture phase
                                &key (fingers 3) time (dx 0) (dy 0)
@@ -3760,6 +3873,7 @@ input event.  Returns true when the client did not hear it, which is what a test
 scroll binding reads."
   (note-input-activity compositor)
   (note-cursor-pointer-use compositor)
+  (cancel-modifier-taps compositor)
   (let ((seat (compositor-seat compositor)))
     (if (or (compositor-locked-p compositor)
             (not (on-pointer-axis compositor axis value)))

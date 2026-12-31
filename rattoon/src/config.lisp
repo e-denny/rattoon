@@ -68,11 +68,18 @@ keybindings, layouts, a decoration and an idle policy without writing a file fir
 ;;; Starting a load
 ;;; ---------------------------------------------------------------------------
 
-(defun config-binding-pair-p (pair key modifiers)
-  "Whether PAIR is the (KEY . MODIFIERS) entry for KEY with MODIFIERS."
-  (and (consp pair)
-       (string-equal key (car pair))
-       (= modifiers (cdr pair))))
+(defun config-binding-entry-p (entry key modifiers submap modifier-only)
+  "Whether ENTRY is the recorded chord for KEY/MODIFIERS in SUBMAP.
+
+The entry is the list (KEY MODIFIERS SUBMAP MODIFIER-ONLY); the submap membership and
+modifier-only kind are part of the identity so reloading removes the right phase of a
+chord bound in more than one context (D344)."
+  (and (listp entry)
+       (= (length entry) 4)
+       (string-equal key (first entry))
+       (= modifiers (second entry))
+       (equal submap (third entry))
+       (eq (and modifier-only t) (and (fourth entry) t))))
 
 (defun restore-config-unbound-bindings (compositor)
   "Put back the inherited bindings a previous file removed with :UNBIND.
@@ -94,7 +101,11 @@ The list is cleared after restoring, ready for this load's :UNBIND forms."
                        :allow-when-locked
                        (cf.keybindings:keybinding-allow-when-locked-p binding)
                        :allow-when-inhibited
-                       (cf.keybindings:keybinding-allow-when-inhibited-p binding)))
+                       (cf.keybindings:keybinding-allow-when-inhibited-p binding)
+                       :submap (cf.keybindings:keybinding-submap binding)
+                       :submap-after (cf.keybindings:keybinding-submap-after binding)
+                       :modifier-only (cf.keybindings:keybinding-modifier-only-p binding)
+                       :submap-reset (cf.keybindings:keybinding-submap-reset-p binding)))
   (setf (compositor-config-unbound-bindings compositor) nil))
 
 (defun begin-configuration (compositor)
@@ -113,9 +124,14 @@ and the session keeps running."
           (loop for (name . options) in (compositor-configured-outputs compositor)
                 when (member :vrr options)
                   collect name)))
-    (dolist (pair (compositor-config-bindings compositor))
-      (cf:remove-keybinding compositor (car pair) :modifiers (cdr pair)))
+    (dolist (entry (compositor-config-bindings compositor))
+      (cf:remove-keybinding compositor (first entry)
+                            :modifiers (second entry)
+                            :submap (third entry)
+                            :modifier-only (fourth entry)))
     (restore-config-unbound-bindings compositor)
+    (cf.keybindings:clear-submaps (cf:compositor-keybindings compositor))
+    (cf:cancel-modifier-taps compositor)
     (setf (compositor-config-bindings compositor) nil
           (compositor-rules compositor) nil
           (compositor-layer-rules compositor) nil
@@ -246,7 +262,8 @@ and the session keeps running."
 ;;; ---------------------------------------------------------------------------
 
 (defparameter +define-key-option-keys+
-  '(:action :release :repeat :cooldown-ms :allow-when-locked :allow-when-inhibited)
+  '(:action :release :repeat :cooldown-ms :allow-when-locked :allow-when-inhibited
+    :submap)
   "Options the table form of DEFINE-KEY accepts, besides :UNBIND on its own.")
 
 (defun define-key-description (source spec)
@@ -271,68 +288,130 @@ head falls back to SPEC."
         spec)))
 
 (defun define-key-binding (spec &key action release repeat cooldown-ms
-                                    allow-when-locked allow-when-inhibited source)
+                                    allow-when-locked allow-when-inhibited
+                                    submap-after submap-reset source)
   "Record a key binding for SPEC from the expanded DEFINE-KEY form.
 
 ACTION and RELEASE are the press and release functions made by the macro; at least one
 must be present.  REPEAT, COOLDOWN-MS, ALLOW-WHEN-LOCKED and ALLOW-WHEN-INHIBITED are
-the table-form options, validated here so a bad value fails the config load with a clear
-message.  SOURCE is the written form, used only to name the binding in a listing.  The
-pair is remembered so the next load can remove exactly what this one added."
+the table-form options, and SUBMAP-AFTER is the post-action submap transition, validated
+here so a bad value fails the config load with a clear message.  A modifier-only or
+wheel chord cannot carry a release action, and repeat is disabled for modifier-only,
+wheel and submap-transition bindings (D344).  SOURCE is the written form, used only to
+name the binding in a listing.  The recorded chord is remembered so the next load can
+remove exactly what this one added."
   (let* ((compositor (config-compositor))
          (description (define-key-description source spec)))
-    (unless (or action release)
-      (error "DEFINE-KEY for ~S needs an action or a :RELEASE action" spec))
-    (unless (or (null action) (functionp action))
-      (error "DEFINE-KEY action for ~S must be a function, not ~S" spec action))
-    (unless (or (null release) (functionp release))
-      (error "DEFINE-KEY :RELEASE for ~S must be a function, not ~S" spec release))
-    (when (and cooldown-ms
-               (not (and (integerp cooldown-ms) (not (minusp cooldown-ms)))))
-      (error ":COOLDOWN-MS for ~S must be a non-negative integer, not ~S"
-             spec cooldown-ms))
-    (multiple-value-bind (modifiers key) (parse-key-spec spec)
-      (cf:add-keybinding compositor key action
-                         :modifiers modifiers
-                         :description description
-                         :release release
-                         :repeat (and repeat t)
-                         :cooldown-ms cooldown-ms
-                         :allow-when-locked (and allow-when-locked t)
-                         :allow-when-inhibited (and allow-when-inhibited t))
-      (setf (compositor-config-bindings compositor)
-            (cons (cons key modifiers)
-                  (remove-if (lambda (pair)
-                               (config-binding-pair-p pair key modifiers))
-                             (compositor-config-bindings compositor))))
-      key)))
+    (multiple-value-bind (modifiers key membership modifier-only kind)
+        (parse-key-spec spec)
+      (unless (or action release)
+        (error "DEFINE-KEY for ~S needs an action or a :RELEASE action" spec))
+      (unless (or (null action) (functionp action))
+        (error "DEFINE-KEY action for ~S must be a function, not ~S" spec action))
+      (unless (or (null release) (functionp release))
+        (error "DEFINE-KEY :RELEASE for ~S must be a function, not ~S" spec release))
+      (when (and cooldown-ms
+                 (not (and (integerp cooldown-ms) (not (minusp cooldown-ms)))))
+        (error ":COOLDOWN-MS for ~S must be a non-negative integer, not ~S"
+               spec cooldown-ms))
+      (when (and release (member kind '(:wheel :modifier)))
+        (error "DEFINE-KEY :RELEASE for ~S is only supported for keys and mouse buttons"
+               spec))
+      (let ((transition (when submap-after
+                          (normalize-submap-name submap-after :allow-reset t))))
+        (cf:add-keybinding compositor key action
+                           :modifiers modifiers
+                           :description description
+                           :release release
+                           :repeat (and repeat
+                                        (not modifier-only)
+                                        (not (eq kind :wheel))
+                                        (null transition))
+                           :cooldown-ms cooldown-ms
+                           :allow-when-locked (and allow-when-locked t)
+                           :allow-when-inhibited (and allow-when-inhibited t)
+                           :submap membership
+                           :submap-after transition
+                           :modifier-only modifier-only
+                           :submap-reset (and submap-reset t))
+        (setf (compositor-config-bindings compositor)
+              (cons (list key modifiers membership modifier-only)
+                    (remove-if (lambda (entry)
+                                 (config-binding-entry-p entry key modifiers membership
+                                                         modifier-only))
+                               (compositor-config-bindings compositor))))
+        key))))
 
 (defun define-key-unbind (spec)
   "Remove the binding for SPEC at config load time and return its key name.
 
 An inherited binding (built-in or runtime) that this removes is remembered so the next
 BEGIN-CONFIGURATION restores it; a binding the same file defined is not restored because
-the reload removes the file's own bindings anyway.  Unbinding a chord that is not bound
-is a no-op, and a later DEFINE-KEY in the same file can bind the chord again."
+the reload removes the file's own bindings anyway.  The submap membership is part of
+the chord, so unbinding submap[resize],Super+space leaves a default-context binding of
+Super+space alone (D344).  Unbinding a chord that is not bound is a no-op, and a later
+DEFINE-KEY in the same file can bind the chord again."
   (let ((compositor (config-compositor)))
-    (multiple-value-bind (modifiers key) (parse-key-spec spec)
+    (multiple-value-bind (modifiers key membership modifier-only kind)
+        (parse-key-spec spec)
+      (declare (ignore kind))
       (let ((binding (cf.keybindings:binding-for
-                      (cf:compositor-keybindings compositor) key modifiers)))
+                      (cf:compositor-keybindings compositor) key modifiers
+                      :submap membership :modifier-only modifier-only)))
         (when binding
-          (unless (some (lambda (pair)
-                          (config-binding-pair-p pair key modifiers))
+          (unless (some (lambda (entry)
+                          (config-binding-entry-p entry key modifiers membership
+                                                  modifier-only))
                         (compositor-config-bindings compositor))
             (push binding (compositor-config-unbound-bindings compositor)))
-          (cf:remove-keybinding compositor key :modifiers modifiers))
+          (cf:remove-keybinding compositor key :modifiers modifiers
+                                :submap membership :modifier-only modifier-only))
         ;; Even a chord whose binding was already removed (for example by the
         ;; begin-of-load reset of the previous file's bindings) may have an armed
         ;; release or a held repeat from before this load.
         (cf:forget-key-release compositor key)
         (setf (compositor-config-bindings compositor)
-              (remove-if (lambda (pair)
-                           (config-binding-pair-p pair key modifiers))
+              (remove-if (lambda (entry)
+                           (config-binding-entry-p entry key modifiers membership
+                                                   modifier-only))
                          (compositor-config-bindings compositor))))
       key)))
+
+(defun submap (name)
+  "Enter the named keybinding submap, or pop one level with :RESET or \"reset\".
+
+Returns the name entered or :RESET.  A binding can call this directly:
+(define-key \"Super+r\" (submap \"resize\")).  A default-context binding whose action
+is literally (submap :reset) remains reachable from inside a submap as an emergency
+exit, matching Umbriel (D344)."
+  (let* ((compositor (config-compositor))
+         (target (normalize-submap-name name :allow-reset t))
+         (table (cf:compositor-keybindings compositor)))
+    (if (eq target :reset)
+        (cf.keybindings:reset-submap table)
+        (cf.keybindings:enter-submap table target))
+    target))
+
+(defun submap-reset-form-p (form)
+  "Whether FORM is the literal call (submap :reset) or (submap \"reset\")."
+  (and (consp form)
+       (symbolp (first form))
+       (string-equal (symbol-name (first form)) "SUBMAP")
+       (= (length form) 2)
+       (let ((argument (second form)))
+         (or (eq argument :reset)
+             (and (stringp argument) (string-equal argument "reset"))))))
+
+(defun define-key-reset-action-p (source)
+  "Whether SOURCE, the written DEFINE-KEY body, has a literal submap-reset action.
+
+A default-context chord with this action is marked as an emergency submap exit so it
+still matches from inside any submap (D344).  The check is syntactic: a helper function
+that calls SUBMAP later cannot be recognized as the exit by the matcher."
+  (if (keywordp (first source))
+      (submap-reset-form-p (getf source :action))
+      (and (= (length source) 1)
+           (submap-reset-form-p (first source)))))
 
 (defun expand-define-key-table (spec options)
   "Expand the table form of DEFINE-KEY for SPEC with OPTIONS.
@@ -368,8 +447,12 @@ any other setter argument."
                 (setf arguments
                       (append arguments
                               (list option (and value `(lambda () ,value))))))
+               (:submap
+                (setf arguments
+                      (append arguments (list :submap-after value))))
                (t (setf arguments (append arguments (list option value))))))
-    `(define-key-binding ,spec ,@arguments :source ',options)))
+    `(define-key-binding ,spec ,@arguments :source ',options
+                         :submap-reset ,(if (define-key-reset-action-p options) t nil))))
 
 (defmacro define-key (spec &rest body)
   "Bind the key SPEC to BODY, or configure it with a table-form plist.
@@ -393,4 +476,5 @@ loaded into.  A table form starts with a keyword and takes :action and :release 
 DEFINE-KEY for the same key replaces this one."
   (if (keywordp (first body))
       (expand-define-key-table spec body)
-      `(define-key-binding ,spec :action (lambda () ,@body) :source ',body)))
+      `(define-key-binding ,spec :action (lambda () ,@body) :source ',body
+                           :submap-reset ,(if (define-key-reset-action-p body) t nil))))

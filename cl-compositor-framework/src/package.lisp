@@ -645,6 +645,7 @@ updates per key.  XKB keycodes are evdev plus 8 and are computed, never stored."
    #:keycode
    #:xkb-keycode
    #:key-name-for-code
+   #:key-shortcut-names-for-code
    #:keysym
    #:keysym-name
    #:keymap-syms
@@ -1017,10 +1018,18 @@ than one modifier set adds more bindings.")
    #:keybinding-cooldown-ms
    #:keybinding-allow-when-locked-p
    #:keybinding-allow-when-inhibited-p
+   #:keybinding-submap
+   #:keybinding-submap-after
+   #:keybinding-modifier-only-p
+   #:keybinding-submap-reset-p
    #:keybinding-last-press-time
    #:keybinding-last-release-time
    #:keybinding-table
    #:keybinding-table-bindings
+   #:active-submap
+   #:enter-submap
+   #:reset-submap
+   #:clear-submaps
    #:make-keybinding-table
    #:add-keybinding
    #:remove-keybinding
@@ -1029,6 +1038,10 @@ than one modifier set adds more bindings.")
    #:keybinding-cooling-down-p
    #:fire-keybinding-press
    #:fire-keybinding-release
+   #:apply-submap-after
+   #:run-keybinding-press
+   #:run-keybinding-release
+   #:modifier-binding-for
    #:dispatch-keybinding))
 
 
@@ -2106,6 +2119,7 @@ have reported.")
    #:add-keybinding
    #:remove-keybinding
    #:forget-key-release
+   #:cancel-modifier-taps
    #:handle-key
    #:stop-compositor
    #:cycle-views
@@ -2669,6 +2683,7 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:add-keybinding
                 #:remove-keybinding
                 #:forget-key-release
+                #:cancel-modifier-taps
                 #:handle-key
                 #:stop-compositor
                 #:cycle-views
@@ -3051,6 +3066,7 @@ defines it.")
    #:add-keybinding
    #:remove-keybinding
    #:forget-key-release
+   #:cancel-modifier-taps
    #:handle-key
    #:stop-compositor
    #:cycle-views

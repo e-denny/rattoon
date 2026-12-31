@@ -212,6 +212,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-window-cast-target
    #:add-layer-rule
    #:define-key
+   #:submap
    ;; outputs and workspaces
    #:rattoon-output
    #:make-rattoon-output
@@ -726,7 +727,8 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:set-environment-variables
                 #:add-window-rule
                 #:add-layer-rule
-                #:define-key)
+                #:define-key
+                #:submap)
   (:export
    #:set-default-layout
    #:set-workspace-layout
@@ -754,7 +756,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-environment-variables
    #:add-window-rule
    #:add-layer-rule
-   #:define-key)
+   #:define-key
+   #:submap)
   (:documentation
    "The setters a configuration file calls.
 

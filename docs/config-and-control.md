@@ -325,6 +325,50 @@ binding restores it at the next reload unless that file still unbinds it.  A scr
 binding (`ScrollUp` etc.) honours `:cooldown-ms` on top of the session's 150 ms
 one-gesture cooldown.
 
+Submaps, mouse and wheel chords, modifier-only chords and layout-aware matching extend
+the same table (D344):
+
+```lisp
+(define-key "Super+r" (submap "resize"))          ; enter a named submap
+(define-key "submap[resize],Super+h" (move-window :direction :left))
+(define-key "submap[resize],Escape" (submap :reset))
+(define-key "submap[resize],Super+Return"         ; post-action transition
+  :action (close-window) :submap :reset)
+(define-key "Super+MouseBack"
+  :action (focus-next-window) :release (focus-previous-window))
+(define-key "Super+WheelUp" (switch-workspace :previous))
+(define-key "Super" (overview-toggle))            ; tap Super alone
+```
+
+A leading `submap[NAME]` (with an optional comma after the bracket) binds a chord only
+while NAME is the active submap; the table form's `:submap NAME` or `:submap :reset`
+applies a transition after its action runs. The `SUBMAP` function is also an ordinary
+command a binding body can call, and a default-context binding whose action is literally
+`(submap :reset)` keeps matching from inside a submap as an emergency exit. Submaps form
+a stack: entering a name pushes onto it and `:reset` pops one level; bindings in the
+default context do not match inside a submap except that reset exit. `:unbind` is scoped
+to the submap named in its chord, and a reload returns to the default context before the
+new file runs.
+
+Mouse chords are named `MouseLeft`, `MouseRight`, `MouseMiddle`, `MouseBack` and
+`MouseForward`; wheel chords are `WheelUp`, `WheelDown`, `WheelLeft` and `WheelRight`,
+accepted as aliases for rattoon's `ScrollUp`, `ScrollDown`, `ScrollLeft` and
+`ScrollRight` names. Both require a modifier, so a file cannot swallow ordinary pointer
+input; a mouse press consumes its press and release, supports `:release`, and is matched
+before the switcher, grabs and pointer policy (while the session is locked only
+`:allow-when-locked` matches; keyboard-shortcuts inhibition does not suppress mouse
+chords). A modifier-only chord names one modifier alone, such as `Super`, `Alt`, `Ctrl`
+or `Shift`: its action runs on the modifier's release only if no other key, pointer
+button or scroll intervened, it cannot carry `:release`, and repeat is disabled. Repeat
+is likewise disabled for wheel chords and bindings with a post-action submap transition,
+matching Umbriel; a mouse chord may still ask for `:repeat t`.
+
+Shortcut matching with a real device code consults the effective layout's level-zero
+symbol and, when that symbol is not printable ASCII, the first printable ASCII symbol
+for the same physical key in another configured layout; an ASCII symbol from the active
+layout is authoritative and no unconfigured Latin layout is invented. A test or script
+that calls `CF:INJECT-KEY` with no code matches the explicit keysym name it names.
+
 Nothing evaluates a value at a different time from ordinary Lisp: `(set-default-layout :master :master-count (if wide-screen-p 2 1))` passes the result of the expression.  A list-valued option is a list, so a `:tabs` option is written `'(:default-display :tabbed)` or `(list :default-display :tabbed)`, the way any other function call takes a list.
 
 ### 5.2 Shape

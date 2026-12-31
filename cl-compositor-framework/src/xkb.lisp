@@ -99,6 +99,9 @@
 (cffi:defcfun ("xkb_keysym_from_name" %keysym-from-name) :uint32
   (name :string) (flags :int))
 
+(cffi:defcfun ("xkb_keysym_to_utf32" %keysym-to-utf32) :uint32
+  (keysym :uint32))
+
 (cffi:defcfun ("xkb_state_new" %state-new) :pointer
   (keymap :pointer))
 
@@ -419,6 +422,40 @@ The answer is cached per code on KEYMAP."
           (setf (gethash code (%names-by-code keymap))
                 (let ((syms (keymap-syms keymap (+ 8 code) 0 0)))
                   (and syms (keysym-name (first syms)))))))))
+
+(defun key-shortcut-names-for-code (code keymap layout)
+  "The keysym names CODE can mean for shortcut matching in KEYMAP at LAYOUT.
+
+Returns one or two names: the level-zero name in the effective LAYOUT and, when that
+symbol is not printable ASCII, the first printable ASCII symbol the same key carries in
+another configured layout (Umbriel's layout-aware fallback, D344).  The active symbol
+is kept as well, so a chord written with a Cyrillic or other non-ASCII keysym still
+matches.  NIL when CODE has no keysym in KEYMAP."
+  (when (and (integerp code) (plusp code) keymap)
+    (let* ((xkb-code (+ 8 code))
+           (count (keymap-layout-count keymap))
+           (layout (max 0 (min (or layout 0) (1- count))))
+           (active (first (keymap-syms keymap xkb-code layout 0))))
+      (when (and active (plusp active))
+        (let ((active-name (keysym-name active))
+              (codepoint (%keysym-to-utf32 active)))
+          (when active-name
+            (if (or (zerop codepoint) (<= codepoint #x7f))
+                (list active-name)
+                (let ((fallback
+                        (loop for index from 0 below count
+                              unless (= index layout)
+                                do (let ((candidate (first (keymap-syms keymap xkb-code index 0))))
+                                     (when (and candidate (plusp candidate))
+                                       (let ((candidate-codepoint (%keysym-to-utf32 candidate)))
+                                         (when (and (<= #x20 candidate-codepoint)
+                                                    (<= candidate-codepoint #x7e))
+                                           (return candidate))))))))
+                  (if fallback
+                      (remove-duplicates
+                       (list active-name (keysym-name fallback))
+                       :test #'string-equal)
+                      (list active-name))))))))))
 
 (defun keymap-syms (keymap xkb-code layout level)
   "The keysyms XKB-CODE produces in LAYOUT at LEVEL, as a list, or NIL.

@@ -45,6 +45,12 @@
                       :reader keybinding-allow-when-locked-p)
    (allow-when-inhibited :initarg :allow-when-inhibited :initform nil
                          :reader keybinding-allow-when-inhibited-p)
+   (submap :initarg :submap :initform nil :reader keybinding-submap)
+   (submap-after :initarg :submap-after :initform nil :reader keybinding-submap-after)
+   (modifier-only :initarg :modifier-only :initform nil
+                  :reader keybinding-modifier-only-p)
+   (submap-reset :initarg :submap-reset :initform nil
+                 :reader keybinding-submap-reset-p)
    (last-press-time :initform nil :accessor keybinding-last-press-time)
    (last-release-time :initform nil :accessor keybinding-last-release-time))
   (:documentation
@@ -63,27 +69,93 @@ ALLOW-WHEN-INHIBITED-P does the same for one configured binding.  REPEAT-P lets
 the press action repeat while the key is held at the seat's repeat rate and
 delay; COOLDOWN-MS, when positive, suppresses a repeated press or release
 action within that many milliseconds while still consuming the input.
-ALLOW-WHEN-LOCKED-P lets the binding run while the session is locked.  The last
-fired times are per phase, so a press cooldown and a release cooldown on the
-same chord do not share a clock."))
+ALLOW-WHEN-LOCKED-P lets the binding run while the session is locked.  SUBMAP is
+the named submap the binding belongs to (NIL is the default context), SUBMAP-AFTER
+is an optional transition applied after its action (a name or :RESET), MODIFIER-ONLY-P
+marks a binding on a modifier key tapped alone rather than a chord with a final key,
+and SUBMAP-RESET-P marks a default-context reset chord that still matches from inside
+a submap as an emergency exit (D344).  The last fired times are per phase, so a press
+cooldown and a release cooldown on the same chord do not share a clock."))
 
 (defclass keybinding-table ()
-  ((bindings :initarg :bindings :initform nil :accessor keybinding-table-bindings))
+  ((bindings :initarg :bindings :initform nil :accessor keybinding-table-bindings)
+   (submaps :initform nil :accessor keybinding-table-submaps))
   (:documentation
    "The bindings a compositor consults, most recently added first.
 
 BINDINGS holds the KEYBINDING instances and is read and replaced through
-KEYBINDING-TABLE-BINDINGS.  Lookup is exact on the key name and on the modifier
-mask, and the first match wins, so the newest binding is the one a press finds
-and an older binding for the same pair is unreachable.  MAKE-KEYBINDING-TABLE
-builds an empty table, or one over a copy of a supplied binding list."))
+KEYBINDING-TABLE-BINDINGS.  SUBMAPS is the active named-submap stack, most recent
+first; NIL is the default context.  Lookup is exact on the key name and on the
+modifier mask, filters by active submap (D344), and the first match wins, so the
+newest binding is the one a press finds and an older binding for the same pair is
+unreachable.  MAKE-KEYBINDING-TABLE builds an empty table, or one over a copy of a
+supplied binding list."))
 
 (defun make-keybinding-table (&key (bindings nil))
   (make-instance 'keybinding-table :bindings (copy-list bindings)))
 
+(defun active-submap (table)
+  "The named submap TABLE is currently in, or NIL for the default context."
+  (first (keybinding-table-submaps table)))
+
+(defun enter-submap (table name)
+  "Push named submap NAME onto TABLE's active-submap stack, and return TABLE.
+
+A submap is matched on the top of the stack.  Pushing a nested submap keeps the
+outer one beneath it, so RESET-SUBMAP returns one level rather than all the way
+to the default context (D344)."
+  (unless (and (stringp name) (plusp (length name)))
+    (error "a submap name must be a non-empty string, not ~S" name))
+  (push name (keybinding-table-submaps table))
+  table)
+
+(defun reset-submap (table)
+  "Pop one level from TABLE's active-submap stack, and return TABLE.
+
+Leafing the default context is a no-op, which is what makes a reset chord harmless
+when no submap is active."
+  (when (keybinding-table-submaps table)
+    (pop (keybinding-table-submaps table)))
+  table)
+
+(defun clear-submaps (table)
+  "Return TABLE to the default context, forgetting every active submap."
+  (setf (keybinding-table-submaps table) nil)
+  table)
+
+(defun normalize-submap-after (value)
+  "Normalize a binding's post-action submap transition VALUE.
+
+NIL means no transition, :RESET or the string \"reset\" pops one level, and any
+other non-empty string enters that named submap.  Returns the stored value, or
+signals an error for a value that cannot name a submap."
+  (cond
+    ((null value) nil)
+    ((or (eq value :reset)
+         (and (stringp value) (string-equal value "reset")))
+     :reset)
+    ((and (stringp value) (plusp (length value)) (not (search "]" value)))
+     value)
+    (t (error "a submap transition must be a non-empty name, :reset, or NIL, not ~S"
+              value))))
+
+(defun same-keybinding-chord-p (binding key modifiers submap modifier-only)
+  "Whether BINDING occupies the same chord slot as KEY/MODIFIERS in SUBMAP.
+
+Two phases of one chord share a slot, as do a key and a modifier-only binding with
+the same text only when their MODIFIER-ONLY kind agrees.  The submap is part of the
+identity so a chord bound in one submap does not replace the default-context one
+(D344)."
+  (and (string-equal key (keybinding-key binding))
+       (= modifiers (keybinding-modifiers binding))
+       (equal (keybinding-submap binding) submap)
+       (eq (and (keybinding-modifier-only-p binding) t)
+           (and modifier-only t))))
+
 (defun add-keybinding (table key function &key (modifiers 0) description reserved
                        release repeat cooldown-ms allow-when-locked
-                       allow-when-inhibited)
+                       allow-when-inhibited submap submap-after modifier-only
+                       submap-reset)
   "Bind KEY with MODIFIERS to FUNCTION in TABLE, and return TABLE.
 
 KEY is a cf.input key name, MODIFIERS the exact mask that must be depressed
@@ -99,38 +171,64 @@ RELEASE must be supplied.  A binding for the same KEY and MODIFIERS is replaced;
 the new binding goes to the front of the table, which is where lookup starts."
   (unless (or function release)
     (error "a key binding for ~S needs an action or a release action" key))
-  (when (and cooldown-ms
-             (not (and (realp cooldown-ms) (not (minusp cooldown-ms)))))
-    (error "the cooldown for ~S must be a non-negative number of milliseconds or NIL, not ~S"
-           key cooldown-ms))
-  (setf (keybinding-table-bindings table)
-        (cons (make-instance 'keybinding :key key :modifiers modifiers
-                                        :function function
-                                        :release release
-                                        :description description
-                                        :reserved reserved
-                                        :repeat (and repeat t)
-                                        :cooldown-ms cooldown-ms
-                                        :allow-when-locked (and allow-when-locked t)
-                                        :allow-when-inhibited (and allow-when-inhibited t))
-              (remove-if (lambda (binding)
-                           (and (string-equal key (keybinding-key binding))
-                                (= modifiers (keybinding-modifiers binding))))
-                         (keybinding-table-bindings table))))
-  table)
+  (unless (or (null submap) (stringp submap))
+    (error "a binding's submap must be NIL or a string, not ~S" submap))
+  (let ((submap-after (normalize-submap-after submap-after)))
+    (when (and cooldown-ms
+               (not (and (realp cooldown-ms) (not (minusp cooldown-ms)))))
+      (error "the cooldown for ~S must be a non-negative number of milliseconds or NIL, not ~S"
+             key cooldown-ms))
+    (setf (keybinding-table-bindings table)
+          (cons (make-instance 'keybinding :key key :modifiers modifiers
+                                          :function function
+                                          :release release
+                                          :description description
+                                          :reserved reserved
+                                          :repeat (and repeat t)
+                                          :cooldown-ms cooldown-ms
+                                          :allow-when-locked (and allow-when-locked t)
+                                          :allow-when-inhibited (and allow-when-inhibited t)
+                                          :submap submap
+                                          :submap-after submap-after
+                                          :modifier-only (and modifier-only t)
+                                          :submap-reset (and submap-reset t))
+                (remove-if (lambda (binding)
+                             (same-keybinding-chord-p binding key modifiers submap
+                                                      modifier-only))
+                           (keybinding-table-bindings table))))
+    table))
 
-(defun remove-keybinding (table key &key (modifiers 0))
-  "Drop the binding for KEY with MODIFIERS from TABLE.
+(defun remove-keybinding (table key &key (modifiers 0) submap modifier-only)
+  "Drop the binding for KEY with MODIFIERS from SUBMAP in TABLE.
 
-KEY is a cf.input key name and MODIFIERS the exact mask, default 0.  Returns
-true when a binding was removed and NIL when there was nothing to drop."
+KEY is a cf.input key name and MODIFIERS the exact mask, default 0.  SUBMAP is the
+binding's membership (NIL, the default context, by default); it is not the active
+submap, so unbinding a chord in the default context leaves a same-named chord in
+another submap alone.  MODIFIER-ONLY selects a modifier-tap binding instead of an
+ordinary key binding.  Returns true when a binding was removed and NIL when there was
+nothing to drop."
   (let ((before (length (keybinding-table-bindings table))))
     (setf (keybinding-table-bindings table)
           (remove-if (lambda (binding)
-                       (and (string-equal key (keybinding-key binding))
-                            (= modifiers (keybinding-modifiers binding))))
+                       (same-keybinding-chord-p binding key modifiers submap
+                                                modifier-only))
                      (keybinding-table-bindings table)))
     (/= before (length (keybinding-table-bindings table)))))
+
+(defun binding-in-submap-p (binding table submap-supplied-p submap)
+  "Whether BINDING is reachable in the contextual submap.
+
+The active submap is the top of TABLE's stack; with SUBMAP-SUPPLIED-P true the caller
+names a membership explicitly (an unbind or inventory lookup).  A default-context
+reset chord remains reachable from inside a submap as an emergency exit (D344)."
+  (let ((membership (keybinding-submap binding)))
+    (if submap-supplied-p
+        (equal membership submap)
+        (let ((active (active-submap table)))
+          (or (equal membership active)
+              (and active
+                   (null membership)
+                   (keybinding-submap-reset-p binding)))))))
 
 (defun binding-allowed-p (binding &key locked inhibited)
   "Whether BINDING may run while the session is LOCKED or shortcuts are INHIBITED.
@@ -143,20 +241,45 @@ marked RESERVED or ALLOW-WHEN-INHIBITED stays available in either mode."
            (keybinding-reserved-p binding)
            (keybinding-allow-when-inhibited-p binding))))
 
-(defun binding-for (table key modifiers &key reserved-only locked)
+(defun binding-for (table key modifiers &key reserved-only locked
+                                      (submap nil submap-supplied-p) modifier-only)
   "Return the binding for KEY pressed with exactly MODIFIERS, or NIL.
 
-KEY is a cf.input key name, compared with STRING-EQUAL, so case does not matter.
+KEY is a cf.input key name, or a list of candidate names (used by the layout-aware
+keysym fallback, D344), compared with STRING-EQUAL so case does not matter.
 MODIFIERS is the exact mask depressed at the press: a binding for Alt+Escape is
-not found while Alt+Shift is held.  RESERVED-ONLY restricts the lookup to
+not found while Alt+Shift is held.  Lookup defaults to the active submap; a
+SUBMAP keyword names a binding membership explicitly.  Modifier-only bindings are
+skipped unless MODIFIER-ONLY is true.  RESERVED-ONLY restricts the lookup to
 bindings available while a client inhibits shortcuts (RESERVED or
 ALLOW-WHEN-INHIBITED).  LOCKED restricts it to bindings marked ALLOW-WHEN-LOCKED."
+  (let ((names (if (listp key) key (list key))))
+    (find-if (lambda (binding)
+               (and (eq (and (keybinding-modifier-only-p binding) t)
+                        (and modifier-only t))
+                    (some (lambda (name)
+                            (string-equal name (keybinding-key binding)))
+                          names)
+                    (= modifiers (keybinding-modifiers binding))
+                    (binding-in-submap-p binding table submap-supplied-p submap)
+                    (binding-allowed-p binding
+                                       :locked locked
+                                       :inhibited reserved-only)))
+             (keybinding-table-bindings table))))
+
+(defun modifier-binding-for (table modifiers &key locked inhibited)
+  "Return the active modifier-only binding for MODIFIERS, or NIL.
+
+A modifier-only chord matches when exactly the modifier it names is depressed alone
+(D344).  The binding must belong to the active submap and be allowed in the state at
+the press: LOCKED and INHIBITED use the same policy as ordinary bindings."
   (find-if (lambda (binding)
-             (and (string-equal key (keybinding-key binding))
+             (and (keybinding-modifier-only-p binding)
                   (= modifiers (keybinding-modifiers binding))
+                  (binding-in-submap-p binding table nil nil)
                   (binding-allowed-p binding
                                      :locked locked
-                                     :inhibited reserved-only)))
+                                     :inhibited inhibited)))
            (keybinding-table-bindings table)))
 
 (defun keybinding-cooling-down-p (binding phase time)
@@ -194,6 +317,40 @@ cooldown.  A binding without a release action does nothing and returns NIL."
       (setf (keybinding-last-release-time binding) time)
       (funcall function)
       t)))
+
+(defun apply-submap-after (table binding)
+  "Apply BINDING's post-action submap transition to TABLE, and return it.
+
+NIL leaves TABLE untouched, :RESET pops one level, and a string enters that
+submap.  The transition is kept on the binding so it runs after the action of the
+binding that matched, even if the action itself changed the stack."
+  (let ((after (keybinding-submap-after binding)))
+    (when after
+      (if (eq after :reset)
+          (reset-submap table)
+          (enter-submap table after)))
+    after))
+
+(defun run-keybinding-press (table binding time)
+  "Fire BINDING's press action on TABLE and apply its submap transition.
+
+Returns true when the press action ran.  The transition applies only after an action
+actually ran, matching the cooldown rule that a suppressed action also does not
+change the active submap (D344)."
+  (let ((ran (fire-keybinding-press binding time)))
+    (when ran
+      (apply-submap-after table binding))
+    ran))
+
+(defun run-keybinding-release (table binding time)
+  "Fire BINDING's release action on TABLE and apply its submap transition.
+
+Returns true when the release action ran.  A release-only binding can carry a
+transition too; a suppressed or absent action leaves the submap alone."
+  (let ((ran (fire-keybinding-release binding time)))
+    (when ran
+      (apply-submap-after table binding))
+    ran))
 
 (defun dispatch-keybinding (table key modifiers &key reserved-only locked
                                                    (time (wayland.ffi:monotonic-seconds)))

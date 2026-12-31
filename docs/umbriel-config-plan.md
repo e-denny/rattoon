@@ -1,6 +1,6 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-31; D343).** Phase 1.1 (output geometry, position,
+**Status (last updated 2026-12-31; D344).** Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -189,10 +189,15 @@ integration landed in D339
 `:cooldown-ms`, `:allow-when-locked` and `:allow-when-inhibited`, and `:unbind` on its
 own removes a chord (restored on a later reload if it was inherited); the framework key
 path gains release arming, a reactor repeat timer using the seat's repeat rate/delay,
-per-phase cooldowns, and lock/inhibit policy flags. Phase 6's submaps and extra chord
-kinds remain. The Phase 0 `Mod` alias decision is settled as no alias (explicit chords
-such as `Super+...`); the scope of later phases remains open, and each slice needs
-explicit selection and design confirmation before implementation.
+per-phase cooldowns, and lock/inhibit policy flags. Phase 6.2 (submaps, mouse/wheel
+chords, modifier-only chords and layout-aware ASCII fallback) is implemented and
+verified in D344
+(`docs/adr/0344-submaps-extra-chord-kinds-and-layout-aware-ascii-fallback.md`).
+The Phase 0 `Mod` alias decision is settled as no alias (explicit chords
+such as `Super+...`). The Phase 0 gap-class decision is settled (2026-12-31): classes
+(a) config-only and (b) small new policy have standing approval and proceed in plan
+order, while class (c) large subsystems are in scope across Phases 6–9 and start only
+on explicit user approval.
 
 Sources read:
 
@@ -444,11 +449,11 @@ rattoon does not have yet.
 |---|---|---|
 | `[keybinds] "Chord" = "action"` | `(define-key "Chord" body)` | yes, different action language (Lisp) |
 | `"unbind"` | `(define-key "Chord" :unbind)` | implemented in D339; inherited bindings restored on reload |
-| table form: `action`, `release`, `repeat`, `allow_when_locked`, `allow_when_inhibited`, `cooldown_ms`, `submap` | table-form plist with `:action :release :repeat :cooldown-ms :allow-when-locked :allow-when-inhibited` | implemented in D339 except `submap`; `:repeat` defaults NIL unlike Umbriel |
-| submap `submap[name],Chord` and `submap <name>` / `submap reset` | no submaps | feature |
-| modifier-only chords | no | no |
-| Mouse*/Wheel* chords, mouse/wheel bindings need a modifier | key parsing is keyboard-only; scroll names exist as binding names | partial; no mouse-button chords |
-| layout-aware ASCII fallback across layouts | no | no |
+| table form: `action`, `release`, `repeat`, `allow_when_locked`, `allow_when_inhibited`, `cooldown_ms`, `submap` | table-form plist with `:action :release :repeat :cooldown-ms :allow-when-locked :allow-when-inhibited :submap` | implemented in D339 and D344; `:repeat` defaults NIL unlike Umbriel and is disabled for modifier-only, wheel and submap-transition bindings |
+| submap `submap[name],Chord` and `submap <name>` / `submap reset` | `(submap "name")`, `(submap :reset)`, `submap[name],Chord`, table `:submap NAME\|:reset`; default-context literal `(submap :reset)` emergency exit | implemented in D344; stack push/pop, scoped unbind, reload resets to default context |
+| modifier-only chords | `(define-key "Super" ...)` / `"Alt"` / `"Ctrl"` / `"Shift"` | implemented in D344 as clean modifier taps; no `:release`, no repeat, cancelled by other key/button/scroll |
+| Mouse*/Wheel* chords, mouse/wheel bindings need a modifier | `MouseLeft/Right/Middle/Back/Forward`, `WheelUp/Down/Left/Right` (aliases for `Scroll*`) require a modifier; mouse release supported | implemented in D344; mouse chords precede switcher/grabs/policy, locked only with `:allow-when-locked` |
+| layout-aware ASCII fallback across layouts | active layout symbol plus printable ASCII symbol from another configured layout when active is non-ASCII | implemented in D344; active ASCII symbol wins and no unconfigured layout is invented |
 | `global_shortcuts` overrides | no | feature |
 
 ### 1.8 Animation, effects, overview, security
@@ -493,11 +498,21 @@ Conventions:
 
 Decisions:
 
-1. [ ] **Gap classes.** Phase 1.1 was taken as the first implementation slice on 2026-12-22
-   and Phase 1.2 as the second; both were chosen alone by the user. For later slices, (a)
-   config-only over existing behaviour and (b) small new policy are recommended; (c) large
-   subsystems (HDR/colour, effects, screenshots, global shortcuts) need their own explicit
-   approval.
+1. [x] **Gap classes.** Settled 2026-12-31. Phase 1.1 was taken as the first
+   implementation slice on 2026-12-22 and Phase 1.2 as the second; both were chosen alone
+   by the user before this decision.
+   - **Classes, by new capability:** (a) config-only over existing behaviour — a setter
+     or parser wired into existing behaviour; (b) small new policy — one small new
+     policy or seam within an existing subsystem, delivered in one ADR; (c) large
+     subsystem — a new subsystem, a new protocol/backend dependency, or a
+     multi-subsystem model change (HDR/colour, effects, screenshots, global shortcuts,
+     spread overview, cheatsheet).
+   - **Approval:** classes (a) and (b) proceed in plan order under standing approval,
+     without asking before each slice. Class (c) starts only on explicit user approval;
+     once approved, no separate design gate is required beyond the slice's normal ADR.
+   - **Scope:** Phases 6–9 are in scope. Phases 6–8 are worked in plan order under the
+     (a)/(b) standing approval; Phase 9 remains class (c), with each subsystem requiring
+     explicit approval.
 2. [x] **Rule combination semantics.** Settled 2026-12-28: keep first-match-wins
    (rattoon's previous behaviour) and document the difference from Umbriel's
    accumulate/later-wins; add selectors without changing merge semantics; implemented
@@ -1002,10 +1017,26 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      actions arm from the consuming binding, repeat uses the seat's repeat delay/rate,
      cooldowns are per press/release phase, and `:unbind` removes press and release
      phases (an inherited binding is restored at the next reload).
-2. [ ] **Submaps and chord kinds**
-   - [ ] Named submaps with `submap[name],Chord` and `submap` transitions/reset; mouse and
-     wheel chords with required modifier; modifier-only chords; layout-aware ASCII
-     fallback.
+2. [x] **Submaps and chord kinds — DONE (D344, verified; ADR 0344).**
+   - [x] Named submaps: a `submap[name],Chord` (optional comma) spec or keybinding-table
+     membership; `:submap NAME` / `:submap :reset` post-action transitions; the
+     `SUBMAP` command enters/pops one stack level; a default-context literal
+     `(submap :reset)` chord remains an emergency exit from any depth; unbind and
+     reload are scoped and a reload returns to the default context.
+   - [x] Mouse chords `MouseLeft`, `MouseRight`, `MouseMiddle`, `MouseBack`,
+     `MouseForward` and wheel chords `WheelUp`, `WheelDown`, `WheelLeft`, `WheelRight`
+     (aliases for `Scroll*`) require a modifier; mouse press/release consumption and
+     `:release` work before the switcher, grabs and policy.
+   - [x] Modifier-only chords (`Super`, `Alt`, `Ctrl`, `Shift`) fire on a clean tap
+     release, are cancelled by any other key, pointer button or scroll, and carry no
+     `:release` or repeat.
+   - [x] Layout-aware ASCII fallback: a real device code matches the active layout's
+     level-zero symbol or, when that is non-ASCII, the first printable ASCII symbol on
+     the same physical key from another configured layout; an ASCII active symbol is
+     authoritative and no unconfigured layout is invented.
+   - [x] Tests added: 7 in `wayland.test.config` and 1 in `wayland.test.input`; full
+     suite 59 suites, 1894 tests, 0 failed, 0 skipped; `check-loads`, `purity-check` and
+     both `--check-config` files green (ADR 0344).
 3. [x] **Integration for the table-form flags — DONE (D339, verified; ADR 0339).**
    - [x] Ensure shortcuts-inhibit (D280) and lock handling respect allowed/inhibited flags;
      document semantics where rattoon differs (e.g., Lisp action bodies on release).
@@ -1083,7 +1114,10 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 ### How to resume in a later session
 
 1. Read `AGENTS.md` and the latest completed ADR
-   (`docs/adr/0343-per-output-layout-defaults-and-workspace-layout-precedence.md` for
+   (`docs/adr/0344-submaps-extra-chord-kinds-and-layout-aware-ascii-fallback.md` for
+   Phase 6.2 submaps, mouse/wheel chords, modifier-only chords and layout-aware ASCII
+   fallback,
+   `docs/adr/0343-per-output-layout-defaults-and-workspace-layout-precedence.md` for
    Phase 1.3 per-output layout defaults and workspace > output > session precedence,
    `docs/adr/0342-workspaces-own-identity-layouts-and-membership-directly-on-outputs.md`
    for the workspace redesign,
@@ -1140,17 +1174,19 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    for Phase 2.1's drag opacity and decoration preference; `0297-display-features-are-output-policy.md`
    for Phase 1.2; `0296-a-file-places-enables-and-focuses-outputs.md` for Phase 1.1),
    then this file's status and open decisions.
-2. Check `git status`/`git log` for whether D296–D343 are committed (D343 is the
+2. Check `git status`/`git log` for whether D296–D344 are committed (D344 is the
+   Phase 6.2 submap/chord-kind slice and may be in the working tree; D343 is the
    Phase 1.3 per-output layout default; D338 is `eb649e3`; D336–D337 are `2c42203`,
    D334–D335 `b3cac70`, D333 `a7a1247`) and whether the latest ADR and this plan
    document are in the working tree or committed.
-3. Pick the next slice with the user; the Phase 0 `Mod` alias decision is settled (no
-   alias, explicit chords), while the scope of later phases and any needed Phase 0
-   decision are still confirmed before starting a slice.
+3. Take the next unchecked slice in plan order. Each Phase 0 decision is settled (gap
+   classes, rule combination, workspace model, `Mod` alias): classes (a) and (b) have
+   standing approval, while a class (c) slice needs explicit user approval before it
+   starts.
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D343 is the latest existing number; the next is
-   D344), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D344 is the latest existing number; the next is
+   D345), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -1161,20 +1197,21 @@ Suggested next slices (small, testable, high value):
 1. Phase 1 is complete through D343 (1.1 D296, 1.2 D297, 1.3 D343).  Phase 4.4's
    remaining `:hdr` waits on the Phase 9 HDR/colour subsystem (it is
    refused by name); Phase 4.3 is complete through D338, Phase 5
-   input/pointer/focus/cursor config keys are complete through D337, and Phase 6's
-   binding table form and policy integration are complete through D339 (`Mod` remains
-   explicit, no alias). Phase 6's remaining slice is submaps and extra chord kinds
-   (mouse/wheel chords with required modifier, modifier-only chords and layout-aware
-   ASCII fallback). Layer-rule `:backdrop-effect` and `:corner-radius` remain unwired
+   input/pointer/focus/cursor config keys are complete through D337, and Phase 6 is
+   complete through D344 (`Mod` remains explicit, no alias; submaps, mouse/wheel chords,
+   modifier-only chords and layout-aware ASCII fallback are in D344). The next suggested
+   slice is Phase 7.1 named scratchpads, then Phase 7.2 overview/switcher config.
+   Layer-rule `:backdrop-effect` and `:corner-radius` remain unwired
    (the window-rule effect keys landed in D338); Phase 3.1's stacking `:drop-zones` is a
    feature gap until stacking gains drop zones; a window-capture protocol producer for the
    `:is-cast-target` tracking seam also remains future work. Phase 5's deliberate gaps:
    no tiled move drag (window-drag-toggle floating only floats to tiled), no scrolling
    stretch-to-edge maximized special case, no overview card edge scroll, and
    `:x11-input-allow` is refused until an EIS/X11 backend exists.
-2. Later phases from the gap matrix (Phase 6 submaps/chord kinds, Phase 7
-   scratchpads/overview/switcher, Phase 8 general/events/security extras), each with its
-   own ADR.
+2. Later phases from the gap matrix (Phase 7 scratchpads/overview/switcher, Phase 8
+   general/events/security extras) in plan order under the (a)/(b) standing approval,
+   and Phase 9 large subsystems only once each is explicitly approved; each slice
+   carries its own ADR.
 
 Verification per slice:
 
@@ -1192,7 +1229,10 @@ Verification per slice:
 Open questions for the user before the relevant slices:
 
 - Which phases are in scope next, and whether policy features (input devices, rules,
-  keys) are wanted now or only config-over-existing-behaviour?
+  keys) are wanted now or only config-over-existing-behaviour? Settled 2026-12-31:
+  Phases 6–9 are in scope, including policy features; classes (a)/(b) proceed in plan
+  order under standing approval and class (c) needs explicit approval per subsystem.
 - Rule merge semantics: settled in D319 as keep first-match-wins.
 - Are the large subsystems (effects, HDR/colour, screenshots, global shortcuts)
-  wanted at all?
+  wanted at all? Settled 2026-12-31: yes, they are in scope as class (c), started
+  only on explicit user approval.

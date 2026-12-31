@@ -1750,6 +1750,218 @@
           (format nil "~S is refused at load" text)))))
 
 ;;; ---------------------------------------------------------------------------
+;;; Submaps, mouse/wheel chords, modifier-only chords and layout fallback (D344)
+;;; ---------------------------------------------------------------------------
+
+(deftest define-key-parses-submaps-mouse-wheel-and-modifier-only-chords
+  (with-compositor (compositor)
+    (load-text compositor "
+(define-key \"submap[resize],Super+h\"
+  :action (close-window) :submap :reset)
+(define-key \"submap[resize]Escape\" (close-window))
+(define-key \"Super+MouseBack\"
+  :action (close-window) :release (kill-window))
+(define-key \"Super+WheelUp\" (close-window))
+(define-key \"Super\" (overview-toggle))")
+    (let ((table (cf:compositor-keybindings compositor))
+          (mod4 input:+modifier-mod4+))
+      (let ((binding (kb:binding-for table "h" mod4 :submap "resize")))
+        (ok binding "a submap-prefixed chord is bound in that submap")
+        (ok (string= "resize" (kb:keybinding-submap binding))
+            "the membership is stored on the binding")
+        (ok (eq :reset (kb:keybinding-submap-after binding))
+            ":submap :reset is stored as the post-action transition"))
+      (ok (kb:binding-for table "Escape" 0 :submap "resize")
+          "the comma after the submap prefix is optional")
+      (let ((mouse (kb:binding-for table "MouseBack" mod4)))
+        (ok mouse "MouseBack is a mouse binding name")
+        (ok (functionp (kb:keybinding-release-function mouse))
+            "a mouse binding can carry a release action"))
+      (ok (kb:binding-for table "ScrollUp" mod4)
+          "WheelUp is accepted and normalized to rattoon's ScrollUp name")
+      (let ((tap (kb:binding-for table "Super" mod4 :modifier-only t)))
+        (ok tap "a single modifier names a modifier-only chord")
+        (ok (kb:keybinding-modifier-only-p tap)
+            "and is marked as modifier-only")
+        (ok (null (kb:binding-for table "Super" mod4))
+            "ordinary key lookup does not match the modifier-only binding")
+        (ok (eq tap (kb:modifier-binding-for table mod4)))
+        (ok (eq tap (kb:binding-for table "Super" mod4 :modifier-only t)))))))
+
+(deftest define-key-refuses-bad-submap-and-chord-specs
+  (with-compositor (compositor)
+    (dolist (text '("(define-key \"MouseLeft\" (close-window))"
+                    "(define-key \"WheelUp\" (close-window))"
+                    "(define-key \"submap[resize\" (close-window))"
+                    "(define-key \"submap[],Super+a\" (close-window))"
+                    "(define-key \"submap[resize],\" (close-window))"
+                    "(define-key \"submap[disable],Super+a\" (close-window))"
+                    "(define-key \"Ctrl+Alt\" (close-window))"
+                    "(define-key \"Super\" :action (close-window) :release (kill-window))"
+                    "(define-key \"Super+WheelUp\" :action (close-window) :release (kill-window))"
+                    "(define-key \"Super+a\" :action (close-window) :submap \"bad]name\")"
+                    "(define-key \"Super+a\" :action (close-window) :submap \"disable\")"))
+      (ok (load-fails compositor text)
+          (format nil "~S is refused at load" text)))))
+
+(deftest submaps-switch-matching-and-reset
+  (with-compositor (compositor)
+    (load-text compositor "
+(defparameter *p62-submap-events* nil)
+(define-key \"Super+r\" (progn (push :root *p62-submap-events*) (submap \"resize\")))
+(define-key \"Super+q\" (push :root-q *p62-submap-events*))
+(define-key \"submap[resize],Super+h\" (push :resize-h *p62-submap-events*))
+(define-key \"submap[resize],Super+i\"
+  :action (push :resize-i *p62-submap-events*)
+  :submap \"inner\")
+(define-key \"submap[inner],Super+j\" (push :inner-j *p62-submap-events*))
+(define-key \"Escape\" (submap :reset))")
+    (let ((table (cf:compositor-keybindings compositor))
+          (mod4 input:+modifier-mod4+))
+      (labels ((events ()
+                 (symbol-value (find-symbol "*P62-SUBMAP-EVENTS*" :rattoon-user)))
+               (press (key &optional modifier)
+                 (when modifier
+                   (cf:inject-key compositor modifier :pressed))
+                 (let ((result (cf:inject-key compositor key :pressed)))
+                   (cf:inject-key compositor key :released)
+                   (when modifier
+                     (cf:inject-key compositor modifier :released))
+                   result)))
+        (ok (eq t (press "r" "Super_L")) "the root chord runs")
+        (ok (equal "resize" (kb:active-submap table))
+            "its action enters the named submap")
+        ;; A default-context binding is not reachable from inside a submap.
+        (ok (null (press "q" "Super_L"))
+            "a root-only chord is not matched while a submap is active")
+        (ok (equal '(:root) (events)))
+        (ok (eq t (press "h" "Super_L")) "the submap chord runs")
+        (ok (eq t (press "i" "Super_L")) "the post-action transition runs")
+        (ok (equal "inner" (kb:active-submap table))
+            "and pushes the nested submap")
+        (ok (eq t (press "j" "Super_L")) "the nested submap chord runs")
+        ;; A default-context (submap :reset) action is an emergency exit from any depth.
+        (ok (eq t (press "Escape")) "the root reset chord matches from a submap")
+        (ok (equal "resize" (kb:active-submap table))
+            "it pops one level")
+        (ok (eq t (press "Escape")))
+        (ok (null (kb:active-submap table)) "and another pops to the default context")
+        (ok (equal '(:inner-j :resize-i :resize-h :root) (events)))))))
+
+(deftest submaps-unbind-and-reload-are-scoped
+  (with-compositor (compositor)
+    (load-text compositor "
+(define-key \"Super+h\" (close-window))
+(define-key \"submap[resize],Super+h\" (kill-window))")
+    (let ((table (cf:compositor-keybindings compositor))
+          (mod4 input:+modifier-mod4+))
+      (ok (kb:binding-for table "h" mod4 :submap "resize"))
+      (load-text compositor "
+(define-key \"Super+h\" (close-window))
+(define-key \"submap[resize],Super+h\" :unbind)")
+      (ok (kb:binding-for table "h" mod4)
+          "unbinding the submap chord leaves the default chord alone")
+      (ok (null (kb:binding-for table "h" mod4 :submap "resize"))
+          "and removes the submap chord")
+      (rattoon:submap "resize")
+      (ok (equal "resize" (kb:active-submap table)))
+      (load-text compositor "(define-key \"Super+h\" (close-window))")
+      (ok (null (kb:active-submap table))
+          "a reload returns to the default submap context"))))
+
+(deftest mouse-and-wheel-bindings-run-with-their-modifier
+  (with-compositor (compositor)
+    (load-text compositor "
+(defparameter *p62-pointer-events* nil)
+(define-key \"Super+MouseBack\"
+  :action (push :mouse-pressed *p62-pointer-events*)
+  :release (push :mouse-released *p62-pointer-events*))
+(define-key \"Super+WheelUp\" (push :wheel-up *p62-pointer-events*))")
+    (labels ((events ()
+               (symbol-value (find-symbol "*P62-POINTER-EVENTS*" :rattoon-user))))
+      ;; Unmodified pointer input is not captured by mouse/wheel chords.
+      (cf:inject-pointer-button compositor :side :pressed)
+      (cf:inject-pointer-button compositor :side :released)
+      (cf:inject-pointer-axis compositor :vertical -120)
+      (ok (null (events)) "unmodified mouse and wheel input stays with the client")
+      (cf:inject-key compositor "Super_L" :pressed)
+      (ok (eq t (cf:inject-pointer-button compositor :side :pressed))
+          "the mouse chord consumes its press")
+      (ok (eq t (cf:inject-pointer-button compositor :side :released))
+          "and consumes its release")
+      (ok (equal '(:mouse-released :mouse-pressed) (events))
+          "both phases ran")
+      (ok (eq t (cf:inject-pointer-button compositor #x116 :pressed))
+          "the BTN_BACK alias matches MouseBack")
+      (cf:inject-pointer-button compositor #x116 :released)
+      (setf (rattoon:compositor-scroll-binding-interval compositor) 0d0
+            (rattoon:compositor-scroll-binding-until compositor) 0d0)
+      (ok (eq t (cf:inject-pointer-axis compositor :vertical -120))
+          "Super+WheelUp matches the ScrollUp binding")
+      (ok (equal '(:wheel-up :mouse-released :mouse-pressed
+                   :mouse-released :mouse-pressed)
+                 (events)))
+      (cf:inject-key compositor "Super_L" :released))))
+
+(deftest modifier-only-chords-fire-on-a-clean-tap
+  (with-compositor (compositor)
+    (load-text compositor "
+(defparameter *p62-tap-events* nil)
+(define-key \"Super\" (push :tap *p62-tap-events*))
+(define-key \"Super+h\" (push :chord *p62-tap-events*))
+(define-key \"submap[resize],Super\" (push :resize-tap *p62-tap-events*))")
+    (labels ((events ()
+               (symbol-value (find-symbol "*P62-TAP-EVENTS*" :rattoon-user))))
+      (cf:inject-key compositor "Super_L" :pressed)
+      (cf:inject-key compositor "Super_L" :released)
+      (ok (equal '(:tap) (events))
+          "a clean modifier press and release runs the tap action")
+      (cf:inject-key compositor "Super_L" :pressed)
+      (cf:inject-key compositor "h" :pressed)
+      (cf:inject-key compositor "h" :released)
+      (cf:inject-key compositor "Super_L" :released)
+      (ok (equal '(:chord :tap) (events))
+          "a chord using the modifier cancels the tap and runs the chord")
+      (cf:inject-key compositor "Super_L" :pressed)
+      (cf:inject-pointer-button compositor :left :pressed)
+      (cf:inject-pointer-button compositor :left :released)
+      (cf:inject-key compositor "Super_L" :released)
+      (ok (equal '(:chord :tap) (events))
+          "a pointer press also cancels the tap")
+      (rattoon:submap "resize")
+      (cf:inject-key compositor "Super_L" :pressed)
+      (cf:inject-key compositor "Super_L" :released)
+      (ok (equal '(:resize-tap :chord :tap) (events))
+          "a modifier-only binding belongs to the active submap"))))
+
+(deftest layout-aware-ascii-fallback-matches-shortcuts
+  (with-compositor (compositor)
+    (load-text compositor "
+(set-keyboard :layout \"us,de,ru\" :options '(\"grp:alt_shift_toggle\"))
+(defparameter *p62-layout-events* nil)
+(define-key \"Super+z\" (push :z *p62-layout-events*))
+(define-key \"Super+y\" (push :y *p62-layout-events*))
+(define-key \"Super+a\" (push :a *p62-layout-events*))")
+    (labels ((events ()
+               (symbol-value (find-symbol "*P62-LAYOUT-EVENTS*" :rattoon-user)))
+               (tap-super (name code)
+                 (cf:inject-key compositor "Super_L" :pressed)
+                 (cf:inject-key compositor name :pressed :code code)
+                 (cf:inject-key compositor name :released :code code)
+                 (cf:inject-key compositor "Super_L" :released)))
+      ;; German layout: evdev 21 is z, not the us layout's y.
+      (input:set-modifiers-layout (cf:compositor-modifiers compositor) 1)
+      (tap-super "y" 21)
+      (ok (equal '(:z) (events))
+          "the active layout's ASCII symbol matches, not the us name")
+      ;; Russian layout: evdev 30 is Cyrillic_ef, with us layout's a as fallback.
+      (input:set-modifiers-layout (cf:compositor-modifiers compositor) 2)
+      (tap-super "a" 30)
+      (ok (equal '(:a :z) (events))
+          "a Cyrillic key falls back to the ASCII symbol from another layout")
+      (input:set-modifiers-layout (cf:compositor-modifiers compositor) 0))))
+
+;;; ---------------------------------------------------------------------------
 ;;; Loading again
 ;;; ---------------------------------------------------------------------------
 

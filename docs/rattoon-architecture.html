@@ -2550,8 +2550,9 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <code>(load path)</code> with the ordinary reader/evaluator. No intermediate
       configuration object exists.</li>
     <li><strong><code>begin-configuration</code></strong> removes previous bindings from
-      the keybinding table and restores inherited bindings a previous file removed with
-      <code>:unbind</code>, clears rules/layer rules/decoration/blur policy/settings/cursor
+      the keybinding table, restores inherited bindings a previous file removed with
+      <code>:unbind</code> and clears the active-submap stack (D344), clears rules/layer
+      rules/decoration/blur policy/settings/cursor
       policy/lock/
       Xwayland/workspace declarations/group-layout templates, cancels animations and clears
       custom curves/effects, resets workspace layouts to master, re-answers decoration
@@ -2564,10 +2565,12 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <code>apply-layout</code>; <code>set-workspace-layout</code> updates the named,
       numbered or resolved workspace's layout;
       <code>define-key</code> expands to <code>define-key-binding</code> (or
-      <code>define-key-unbind</code> for <code>:unbind</code>), calls
-      <code>cf:add-keybinding</code> with the table-form action, release, repeat, cooldown
-      and policy flags (D339), and records <code>(key . modifiers)</code> on
-      <code>compositor-config-bindings</code> for reload removal;
+      <code>define-key-unbind</code> for <code>:unbind</code>), parses submap membership,
+      mouse/wheel names and modifier-only chords, calls <code>cf:add-keybinding</code>
+      with the table-form action, release, repeat, cooldown, policy, submap membership and
+      transition flags (D339, D344), and records <code>(key modifiers submap modifier-only)</code>
+      on <code>compositor-config-bindings</code> for reload removal; the
+      <code>submap</code> command enters/pops the keybinding table's active-submap stack;
       <code>add-window-rule</code>/<code>add-layer-rule</code> normalize and append plists in file order
       (layer rules accept matcher selectors, <code>:match</code>, <code>:dim-behind</code>,
       the blur keys and <code>:block-capture</code>, D322; window rules accept

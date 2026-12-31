@@ -1042,7 +1042,14 @@ and framework seam landed with D281.*
   consuming input, with separate press and release clocks; an `:allow-when-locked` binding
   runs ahead of the lock client's short-circuit; and `:allow-when-inhibited` or `:reserved`
   bindings run while a client inhibits shortcuts. `forget-key-release` drops an armed release
-  and active repeat for a chord when a configuration explicitly unbinds it. A locked session
+  and active repeat for a chord when a configuration explicitly unbinds it. D344 adds a
+  named-submap stack to the binding table (`enter-submap`, `reset-submap`, `clear-submaps`,
+  `active-submap`) with per-binding `:submap`, `:submap-after` and `:submap-reset`, a
+  modifier-only tap path whose pending press is cancelled by any other key, button or scroll,
+  and mouse-button chord resolution (`MouseLeft`, `MouseRight`, `MouseMiddle`, `MouseBack`,
+  `MouseForward`) before the switcher, grabs and policy; `add-keybinding`/`remove-keybinding`
+  take `:submap`, `:submap-after`, `:modifier-only` and `:submap-reset` while existing callers
+  keep their default context. A locked session
   still sends ordinary keys to the lock client and suppresses grabs and the switcher. The
   framework's defaults are Alt+Esc (stop the loop),
   Alt+Tab (cycle the focus stack) and Alt+F1 (the bottom window in draw order to the top, and
@@ -1063,6 +1070,9 @@ and framework seam landed with D281.*
   client receives is the merged layout (four levels per key, dead keys and all) with no need for
   `/usr/share/X11/xkb` of its own (D57). Everything a compositor asks about a keyboard is then a
   question to the keymap: `key-name-for-code` names an evdev code from its unshifted level,
+  `key-shortcut-names-for-code` gives the effective layout's shortcut name and, when it is
+  non-ASCII, the first printable ASCII symbol the same physical key carries in another
+  configured layout (D344),
   `keycode` turns a binding's keysym name back into a code (case-insensitively, and a shifted
   keysym like `"asciitilde"` finds the key that types it), `key-modifier-mask` presses a key in a
   throwaway `xkb_state` to see what it sets, and `modifiers` *is* an `xkb_state`: the modifiers a
