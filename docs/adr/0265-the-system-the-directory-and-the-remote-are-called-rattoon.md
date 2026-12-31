@@ -60,3 +60,5 @@ an older evidence line that quoted a command's output now says `rattoon` where t
 of the day printed the old name, and D89's own table for the `cl-` prefix rename reads
 `cl-rattoon` -> `rattoon`; this entry is the record of what the name was before.  The
 screenshots under `~/.cache/cl-coppice/` (the pre-D89 name) stay where they are.
+
+**Amended by D342.** The session workspace state file mentioned here was later removed completely; the configuration directory remains.

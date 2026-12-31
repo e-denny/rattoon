@@ -64,3 +64,5 @@ device globals, independent connector lists, syncing one leaves the other alone)
 The targeted `rattoon config drm-lease` run reports 3 suites, 357 tests, 0 failed, 0
 skipped; the full suite reports 53 suites, 1568 tests, 0 failed, 0 skipped; and
 `./scripts/purity-check.sh` reports `purity: ok`.
+
+**Amended by D342.** Output names still key workspace declarations, rules and remembered windows; there is no session state file and region trees were removed.

@@ -47,3 +47,5 @@ has no numeric argument type yet); no drag for `MASTER-COUNT`, which is a discre
 rather than a line; no per-group `SHARE` for a scrolling group that was configured without
 a width; still no resize cursor while the pointer is over a line, and no real pointer device
 has driven any of it.
+
+**Amended by D342.** Master ratio/count and column width are per-workspace settings; each workspace owns its layout object, so the region-shared-layout premise is obsolete.

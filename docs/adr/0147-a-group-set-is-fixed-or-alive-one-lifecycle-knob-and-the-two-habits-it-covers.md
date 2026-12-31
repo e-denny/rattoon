@@ -55,3 +55,5 @@ are a decision and a dynamic region's are not.
 is the shape, §5.6 of the config document), so it is a session argument or a Lisp call;
 there is no "keep at most N groups" cap, no per-group pinning, and no rule that says a
 window with a given app-id belongs in a named group (that is the rules item in phase 6).
+
+**Superseded by D340 and D342.** `:fixed`/`:dynamic` and `:minimum` were replaced by per-workspace persistence and declarations; a dynamic session starts with one empty workspace, ensures an ahead workspace, and prunes empty dynamic workspaces (D340, D342).

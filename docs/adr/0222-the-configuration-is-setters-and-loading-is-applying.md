@@ -77,3 +77,5 @@ hotplug.  Suite: 43 suites / 1264 tests green.
 rather than aliased, and `define-command` is gone too, so a file written for the dialect
 fails with an undefined function and is edited once.  A failed load can leave a partial
 configuration in force; the session reports it and keeps running rather than rolling back.
+
+**Amended by D342.** Setters still change the running compositor immediately; workspace declarations replace region/split/group-layout setters and update existing workspace objects on reload instead of replacing a region tree.

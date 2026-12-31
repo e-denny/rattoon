@@ -57,3 +57,5 @@ per-surface popup list to keep together.  Smart-hide bars, an `:exclusive` rule 
 per-output layer rules are not implemented; a rule cannot change a zone, only the layer.
 The usable area is the compositor's one output, so with several outputs the zones would be
 one output's -- multi-output rendering (D181) is the prerequisite, and it lands there.
+
+**Amended by D342.** Exclusive zones reserve space that rattoon applies as the workspace area; the old region-tree root no longer exists.

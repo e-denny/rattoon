@@ -22,13 +22,13 @@ just before hiding them, leaving a restore-before-hide window in the cleanup seq
    selecting the new one and starts no workspace animation.  Switching to an occupied
    workspace keeps the configured fade, slide and reveal transitions unchanged.
 2. **The transition finish hides the outgoing workspace before restoring its node
-   state.** `ANIMATE-WORKSPACE-TRANSITION` removes the outgoing group from the transition
-   list, hides its clients and chrome, and only then restores positions, opacity,
-   clips and effects for both workspaces.  The hidden workspace's node state is still
+   state.** `ANIMATE-WORKSPACE-TRANSITION` removes the outgoing workspace from the
+   transition list, hides its clients and chrome, and only then restores positions,
+   opacity, clips and effects for both workspaces.  The hidden workspace's node state is still
    restored so it can be shown again at its layout geometry; it is never visible at that
    geometry for a cleanup frame.
 
 **Consequences.** Switching from a populated workspace to an empty one shows the empty
 workspace immediately with no outgoing flash.  Transitions between occupied workspaces
 retain their motion and end with the outgoing workspace hidden, its state restored, and
-no transition group left behind.
+no outgoing workspace left in the transition set.

@@ -64,3 +64,5 @@ instead.  No per-output bindings and no per-output set of rules, no `:size`, `:s
 (a tree is structure, not a presentation setting), and nothing here has met a real second
 output -- the tests add a second RATTOON-OUTPUT to the model, which is what a dock would add,
 but no card was programmed.
+
+**Superseded by D342.** Per-output region-tree blocks (`output`, `define-region`, `define-split`) were removed; `DEFINE-WORKSPACE` with `:output` declares each output's workspaces and keeps connector naming.

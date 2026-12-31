@@ -58,3 +58,5 @@ its own preferred size, so a dialog is the cascade's size until a resize binding
 floating frame is lost when a configuration installs a new region tree, because the client
 carry-over is by group name and nothing carries the floating placement (D149).  No test drives
 a real client through it; every claim is the model's arithmetic and a headless compositor.
+
+**Amended by D342.** The floating frame still sits outside the workspace's tiled tree; a reload no longer replaces a region tree and leaves workspace objects in place.

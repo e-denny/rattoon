@@ -55,3 +55,5 @@ edges or to other windows; a window cannot be dragged into another group or onto
 node position, so a client-side-decorated window's geometry offset is not modelled, which was
 already true of `PLACE-WINDOW`; and nothing here has met a real pointer, a real client or a
 second output -- every claim is a headless compositor with faked toplevels and injected events.
+
+**Amended by D342.** The drag behaviour is unchanged; there is no session state file at all, so a restart rebuilds everything from configuration (D342).

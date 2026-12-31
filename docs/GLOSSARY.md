@@ -128,7 +128,7 @@ _Avoid_: dirty region, invalidation
 
 **Rectangle set**:
 A geometry object representing unions, intersections and differences of rectangles, used for **Damage**, **Input region**, **Opaque region** and clipping.
-_Avoid_: region (reserve that for rattoon's screen subdivision)
+_Avoid_: region (unqualified); say Damage region, Input region or Opaque region (rattoon's old screen Region was removed by D342)
 
 **Input region**:
 The part of a **Surface** that receives pointer input; a point outside it passes through to whatever is beneath.
@@ -189,7 +189,7 @@ A screen the compositor presents to: one mode, **Scale** and transform, a **Rend
 _Avoid_: monitor, display, screen (when the object is meant)
 
 **Output geometry**:
-An **Output**'s rectangle in **Layout space** -- its configured position or automatic place -- its **Scale** and its name; one owner holds those values and every reader and setter goes through it.  A disabled **Output** keeps its regions and windows but draws no frames and takes no pointer.
+An **Output**'s rectangle in **Layout space** -- its configured position or automatic place -- its **Scale** and its name; one owner holds those values and every reader and setter goes through it.  A disabled **Output** keeps its workspaces and windows but draws no frames and takes no pointer.
 _Avoid_: screen rect, output state
 
 **Output display policy**:
@@ -424,15 +424,15 @@ _Avoid_: mouse pointer, arrow
 ### Rattoon window model
 
 **Focus change**:
-A transition that makes a **Window**'s **Group** focus, the focused **Output**, **Keyboard focus**, **Layout** and **Decoration** agree. A requested Focus change names a **Group** and an optional **Window**; a reconciled one follows the **Seat**'s **Keyboard focus**.
+A transition that makes a **Window**'s **Workspace** focus, the focused **Output**, **Keyboard focus**, **Layout** and **Decoration** agree. A requested Focus change names a **Workspace** and an optional **Window**; a reconciled one follows the **Seat**'s **Keyboard focus**.
 _Avoid_: focus sync, focus refresh
 
 **Screen settle**:
-The pass that makes every **Shown frame**'s **Layout** rectangle, resolved **Decoration**, content rectangle and **Scene** nodes agree, places its clients and configures them, and hides the chrome of **Group**s not shown. It is the one place a change of geometry or chrome is applied to the screen.
+The pass that makes every **Shown frame**'s **Layout** rectangle, resolved **Decoration**, content rectangle and **Scene** nodes agree, places its clients and configures them, and hides the chrome of **Workspace**s not shown. It is the one place a change of geometry or chrome is applied to the screen.
 _Avoid_: layout sync, decoration sync
 
 **Session**:
-One running rattoon instance: its **Output**s, **Region**s, **Group**s, windows, configuration, clients and **State file**.
+One running rattoon instance: its **Output**s, **Workspace**s, windows, configuration and clients. There is no session state file; the configuration (or the built-in default) is the whole workspace setup.
 _Avoid_: compositor (the object), server; use **Seat session** for libseat's handle
 
 **Window**:
@@ -440,43 +440,43 @@ A mapped **Toplevel** that rattoon arranges, decorates and focuses. Rattoon code
 _Avoid_: client, app
 
 **Window membership**:
-A **Window**'s places in the model: its (**Region**, **Group**, **Frame**) slots, the **Group** that has minimized it, and its place on the **Scratchpad**. Every location question -- which frame, group or region, or whether it is floating or minimized -- is a question about this relation.
+A **Window**'s places in the model: its (**Workspace**, **Frame**) slots, the **Workspace** that has minimized it, and its place on the **Scratchpad**. Every location question -- which frame or workspace, or whether it is floating or minimized -- is a question about this relation.
 _Avoid_: window location, membership index
 
-**Region**:
-A rectangle of an **Output** with its own grouping model, ordered set of **Group**s, selected group and **Layout**; a leaf of the output's region tree.
-_Avoid_: workspace, area, pane
+**Workspace**:
+A named, numbered place on one **Output** that arranges its **Window**s in a frame tree under one **Layout**; an output owns an ordered set of these and shows one at a time. A workspace's number is a stable positive integer while it lives and its name defaults to that number as a string; selectors take the object, its name, its number or `:next`/`:previous` (D342).
+_Avoid_: region, group (for the object), workspace object, desktop, tag
 
-**Region split**:
-A division of an **Output**'s area into two **Region**s or nested splits by direction and ratio; an output's regions form a binary tree of these.
-_Avoid_: boundary (for the tree node)
+**Desktop workspace**:
+A `:desktop` **Workspace**, exclusive like virtual desktops: a **Window** belongs to exactly one workspace, and assigning it elsewhere removes its other memberships.
+_Avoid_: region, group
 
 **Group**:
-A named set of **Window**s arranged together in one **Region**, with its own frame tree and focus memory; a region shows one group at a time.
-_Avoid_: workspace, desktop, tag
+A `:group` **Workspace**, tag-like: a **Window** may belong to several group workspaces on one **Output** and be arranged differently in each; assigning it to a group removes any desktop membership first. A client is never in a desktop and a group at once, and every workspace holding it belongs to one output (D342).
+_Avoid_: workspace (for the object), grouping model
 
-**Grouping model**:
-A **Region**'s rule for **Group** membership: desktop grouping puts each **Window** in one group, while tag grouping lets it belong to several and be arranged in each.
-_Avoid_: workspace mode
+**Workspace type**:
+`:desktop` or `:group`; a `:desktop` workspace is exclusive, a `:group` workspace is a tag set. The invariant is that a **Window** is either in exactly one desktop or in one or more groups and no desktop, and all its workspaces are on one output (D342).
+_Avoid_: grouping model, workspace mode
 
-**Group lifecycle**:
-Whether a **Region**'s **Group** set is fixed, pre-defined and kept even when empty, or dynamic, created on demand and pruned to a minimum.
-_Avoid_: workspace policy
+**Workspace persistence**:
+Whether an empty **Workspace** is kept: a declared workspace persists unless `:persistent nil`, while the built-in default and undeclared workspaces are dynamic, pruned when empty except the selected workspace, the last workspace and the ahead workspace (D340, D342).
+_Avoid_: group lifecycle, minimum, fixed/dynamic region
 
-**Named workspace**:
-A `DEFINE-WORKSPACE` declaration that gives a **Group** metadata and overrides without introducing a separate workspace inventory: `:home-output` ties it to an **Output** through hotplug, `:persistent` overrides the region's lifecycle for emptying, `:order` places it in the region's order, `:layout` and its options set its **Layout**, and `:tabs` overrides the five **Tab behaviour** keys for that group only. A positional `:index` rule applies layout and tab overrides to whichever group sits at that one-based position and never creates one (D315).
-_Avoid_: global workspace, workspace object (for the declaration)
+**Declared workspace**:
+A `DEFINE-WORKSPACE` declaration that sets a workspace's name, optional number, output, type, layout, tabs and persistence. Declarations replace an output's built-in empty dynamic workspace and are remembered so hotplugged or returning outputs and reloads rebuild the declared workspaces; `:persistent nil` makes a declared workspace dynamic (D342).
+_Avoid_: named workspace, home output, positional rule
 
 **Workspace behaviour**:
-The four session-wide `SET-WORKSPACES` choices: `:back-and-forth` (selecting the shown workspace returns to the previous one), `:empty-above` (a dynamic **Region** keeps an empty leading group), `:skip-empty` (next/previous skips empty groups) and `:cross-output-switch` (`:focus` shows the other **Output**, `:pull` brings the group onto the current **Region**). The per-output keys `:min-workspaces`, `:cyclic-workspaces` and `:workspace-axis` live on `CONFIGURE-OUTPUT` and `DEFINE-REGION` (D315).
-_Avoid_: workspace policy, workspace mode
+The four session-wide `SET-WORKSPACES` choices: `:back-and-forth` (selecting the shown workspace returns to the previous one), `:empty-above` (an output holding a dynamic workspace keeps an empty leading workspace), `:skip-empty` (next/previous skips empty workspaces) and `:cross-output-switch` (`:focus` shows the other **Output**, `:pull` brings the workspace onto the current output). The per-output keys `:cyclic-workspaces` and `:workspace-axis` live on `CONFIGURE-OUTPUT`; the workspace set comes from declarations or the built-in dynamic default (D315, D342).
+_Avoid_: workspace policy, workspace mode, min-workspaces
 
 **Frame**:
-The unit a **Group** arranges: a stack of zero or more **Window**s with one shown, either a leaf of the frame tree or a **Floating frame** outside it. One window is an ordinary window, several are a **Tab group**, zero is an **Empty slot**.
+The unit a **Workspace** arranges: a stack of zero or more **Window**s with one shown, either a leaf of the frame tree or a **Floating frame** outside it. One window is an ordinary window, several are a **Tab group**, zero is an **Empty slot**.
 _Avoid_: pane, tile
 
 **Frame tree**:
-The binary tree of **Frame**s and **Frame split**s that a **Group** arranges; a **Layout** computes one rectangle per frame leaf.
+The binary tree of **Frame**s and **Frame split**s that a **Workspace** arranges; a **Layout** computes one rectangle per frame leaf.
 _Avoid_: tiling tree
 
 **Frame split**:
@@ -496,19 +496,19 @@ A **Frame** that keeps its own rectangle outside the tiled frame tree or under a
 _Avoid_: floating window (for the frame)
 
 **Shown frame**:
-A **Frame** of the **Group** a **Region** is showing, with its **Layout** rectangle and whether another maximized **Frame** in the same **Group** hides it.
+A **Frame** of the **Workspace** an **Output** is showing, with its **Layout** rectangle and whether another maximized **Frame** in the same **Workspace** hides it.
 _Avoid_: visible frame, on-screen window
 
 **Single-display rule**:
-The invariant that a **Window** has memberships in **Group**s of exactly one **Region**, and a region shows one group, so no window is displayed on two outputs at once.
+The invariant that all **Workspace**s containing a **Window** belong to one **Output**, and an output shows one workspace, so no window is displayed on two outputs at once; a cross-output `:group` assignment or workspace move that would split a client's memberships is refused (D145, D342).
 _Avoid_: single-window rule
 
 **Layout**:
-A policy object that answers where a **Group**'s **Frame**s go, where new frames are inserted, which windows are shown and which **Layout boundary** lines can be dragged.
+A policy object that answers where a **Workspace**'s **Frame**s go, where new frames are inserted, which windows are shown and which **Layout boundary** lines can be dragged. A workspace has one layout (D342).
 _Avoid_: tiler, tiling manager, window manager
 
 **Layout boundary**:
-A line inside a **Group**'s arrangement that a pointer drag can move to change a frame's share; a **Layout** reports only the lines it will honour.
+A line inside a **Workspace**'s arrangement that a pointer drag can move to change a frame's share; a **Layout** reports only the lines it will honour.
 _Avoid_: divider (when the draggable line is meant)
 
 **Master position**:
@@ -528,7 +528,7 @@ A **Frame** maximized to the output's **Usable area** without struts, layout mar
 _Avoid_: fullscreen, borderless maximize
 
 **Window rule**:
-A first-match rule whose selectors match app id or title (exact, array or `(:regex ...)`), an xdg tag or content type, a parented dialog, startup time, destination output/workspace/layout, or live window state — including pinned and cast-target state — and that assigns a new **Window** to a **Region**, **Group**, **Layout**, **Floating frame**, fractional or pixel size, anchor position, scrolling column/display, pin state or fullscreen/maximize/focus state on an **Output**, or supplies live appearance keys (`:opacity`, `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha`, `:blur-optimized`, `:dim-behind`, `:window-effect`, `:backdrop-effect`, `:border-effect`, `:border-effect-unfocused`, `:block-capture`, and the `:decoration` plist) or the live behaviour keys `:allow-shortcuts-inhibit`, `:confine-pointer`, `:focus-on-activate`, `:tearing`, `:vrr`, `:windowed-fullscreen`, `:touchpad-scroll-factor` and `:background-render` (D325, D326, D327, D328, D329, D330, D331, D332, D338); `:reapply` re-applies its placement keys to existing windows (D319, D320, D321, D323, D325, D326, D327, D328, D329, D330, D331, D332, D338).  `:hdr` is refused by name until its subsystem exists.
+A first-match rule whose selectors match app id or title (exact, array or `(:regex ...)`), an xdg tag or content type, a parented dialog, startup time, destination output/workspace/layout, or live window state — including pinned and cast-target state — and that assigns a new **Window** to a **Workspace**, **Layout**, **Floating frame**, fractional or pixel size, anchor position, scrolling column/display, pin state or fullscreen/maximize/focus state on an **Output**, or supplies live appearance keys (`:opacity`, `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha`, `:blur-optimized`, `:dim-behind`, `:window-effect`, `:backdrop-effect`, `:border-effect`, `:border-effect-unfocused`, `:block-capture`, and the `:decoration` plist) or the live behaviour keys `:allow-shortcuts-inhibit`, `:confine-pointer`, `:focus-on-activate`, `:tearing`, `:vrr`, `:windowed-fullscreen`, `:touchpad-scroll-factor` and `:background-render` (D325, D326, D327, D328, D329, D330, D331, D332, D338); `:reapply` re-applies its placement keys to existing windows (D319, D320, D321, D323, D325, D326, D327, D328, D329, D330, D331, D332, D338).  `:hdr` is refused by name until its subsystem exists.
 _Avoid_: placement rule, rule (unqualified)
 
 **Windowed fullscreen**:
@@ -541,7 +541,7 @@ _Avoid_: scroll speed, wheel factor
 
 **Suspended window**:
 An xdg_toplevel that the compositor has hidden on another workspace or tab, in a scratchpad, scrolled out of view or covered by an opaque window: the xdg-shell v6 `suspended` state is configured so the client may stop drawing.  A `:background-render t` **Window rule** keeps the window unsuspended and keeps its frame callbacks and buffer releases flowing; a locked or blanked session and a powered-off output leave windows unsuspended (D332).
-_Avoid_: minimised (that is a **Group** list), hidden tab
+_Avoid_: minimised (that is a **Workspace** list), hidden tab
 
 **Layer rule**:
 A first-match rule whose selectors match a **Layer surface**'s namespace (exact, array or `(:regex ...)`), requested layer, output and startup time, and that overrides its **Layer**, whether its **Exclusive zone** counts, whether it smart-hides for fullscreen on an **Output**, dims below it (`:dim-behind`), blurs it and its popups (`:blur`, `:blur-popups`, `:blur-ignore-alpha`, `:blur-optimized`), or leaves it and its descendants out of captures (`:block-capture`) (D322).
@@ -608,11 +608,11 @@ The bar a **Frame** draws for a multi-client stack, with one slot per tab; ratto
 _Avoid_: tab strip config, tab style
 
 **Tab bar attach**:
-How a **Tab bar** meets its window: `:framed` (the default) draws it inside the frame border with the window, `:joined` puts it against the border's outer edge and `:none` separates it from the window by `:gap` (where -1 follows the group layout's gap).
+How a **Tab bar** meets its window: `:framed` (the default) draws it inside the frame border with the window, `:joined` puts it against the border's outer edge and `:none` separates it from the window by `:gap` (where -1 follows the workspace layout's gap).
 _Avoid_: tab bar mode, detached bar
 
 **Tab behaviour**:
-The five session-wide `SET-TABS` choices: `:default-display` (`:normal` starts a new frame for an arriving tiled window, `:tabbed` joins the active frame as a tab), `:new-tab-position` (`:end` or `:after-active`), `:wrap-focus` (tab cycling and cycle buttons wrap at the ends when true), `:scroll-switches-tabs` (the wheel over a bar steps through its tabs) and `:middle-click-closes` (a middle click on a tab slot asks its client to close) (D314); a **Named workspace**'s `:tabs` plist overrides any of the five for its group alone (D315).
+The five session-wide `SET-TABS` choices: `:default-display` (`:normal` starts a new frame for an arriving tiled window, `:tabbed` joins the active frame as a tab), `:new-tab-position` (`:end` or `:after-active`), `:wrap-focus` (tab cycling and cycle buttons wrap at the ends when true), `:scroll-switches-tabs` (the wheel over a bar steps through its tabs) and `:middle-click-closes` (a middle click on a tab slot asks its client to close) (D314); a **Declared workspace**'s `:tabs` plist overrides any of the five for that workspace alone (D315, D342).
 _Avoid_: tab config, tabs policy
 
 **Shadow**:
@@ -624,11 +624,11 @@ The session's colour vocabulary set by `SET-COLORS` — top-level background, te
 _Avoid_: colour scheme, theme, colour table (for the whole session)
 
 **Overview**:
-The modal view that tiles every **Group** of every **Region**, draws each arrangement scaled with **Snapshot**s, and lets a user select, drag or close windows; while up it owns keyboard and pointer except for configured bindings. Its colours come from the **Shared palette**.
+The modal view that tiles every **Workspace** of every **Output**, draws each arrangement scaled with **Snapshot**s, and lets a user select, drag or close windows; while up it owns keyboard and pointer except for configured bindings. Its colours come from the **Shared palette**.
 _Avoid_: expose, activities
 
 **Scratchpad**:
-A **Window** kept off the arrangement on a compositor list and toggled over the selected **Group** as a **Floating frame** by a **Command**.
+A **Window** kept off the arrangement on a compositor list and toggled over the selected **Workspace** as a **Floating frame** by a **Command**.
 _Avoid_: hidden window, special window
 
 **Animation**:
@@ -666,7 +666,7 @@ The reset-and-evaluate cycle that removes what the previous **Configuration file
 _Avoid_: restart, rollback
 
 **Hook**:
-A named list of functions run at a defined compositor event — startup, config reload, window mapped or closed, group switched, focus changed — managed by `add-hook` and `remove-hook`.
+A named list of functions run at a defined compositor event — startup, config reload, window mapped or closed, workspace switched, focus changed — managed by `add-hook` and `remove-hook`.
 _Avoid_: callback, event listener
 
 **Advice**:
@@ -688,7 +688,3 @@ _Avoid_: API, IPC layer
 **Eval channel**:
 An opt-in authenticated local socket that evaluates Lisp forms in the running image for tools and scripts.
 _Avoid_: control socket
-
-**State file**:
-The per-user file recording each **Output**'s current **Group** so a new **Session** can restore where the user was.
-_Avoid_: saved layout

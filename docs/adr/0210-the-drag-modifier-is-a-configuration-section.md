@@ -29,3 +29,5 @@ Alt.  Suite: 43 suites / 1354 tests green.
 the schema is not); a per-region gesture; and the plain left button on the compositor's
 own chrome without any modifier, which is the other half of "moving a window with a
 mouse" and is a policy about the bar, not about the modifier.
+
+**Amended by D342.** The drag modifier still moves floating windows and layout boundaries; the old region-split line was removed with the region tree.

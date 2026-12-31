@@ -859,7 +859,7 @@ device that exists.  CONNECTOR names the first screen; with no CONNECTOR every c
 connector of every chosen card becomes a screen of its own, the first card and its
 connectors first, placed left to right in the compositor's layout space.  A connector plugged in or pulled out later is noticed within a second:
 the new screen appears, the vanished one is removed with its windows filed onto the first
-screen, and every screen keeps its own buffers, its own flip and its own region tree.  RENDERER is the renderer to draw with, and GL asks
+screen, and every screen keeps its own buffers, its own flip and its own workspace area.  RENDERER is the renderer to draw with, and GL asks
 for the GPU renderer when there is one.  GL is not START's default -- the command line is
 where `the GPU unless told otherwise' lives (D229) -- because a caller that builds a
 compositor for a test wants the reference renderer and no driver in the way.

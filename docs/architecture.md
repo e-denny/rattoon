@@ -56,10 +56,14 @@ cl-wayland-project/
 ├── cl-wayland-protocols/         generated metadata, one component per XML file
 ├── cl-tinywl/       tinywl.lisp  main.lisp
 ├── rattoon/         package.lisp  layout.lisp  frame.lisp  workspace.lisp
-│                    region.lisp  state.lisp  compositor.lisp  membership.lisp
-│                    settle.lisp
-│                    focus.lisp  cursor.lisp  drag.lisp  overview.lisp
-│                    config.lisp  session.lisp  main.lisp
+│                    groups.lisp  compositor.lisp  membership.lisp  settle.lisp
+│                    focus.lisp  cursor.lisp  drag.lisp  overview.lisp  motion.lisp
+│                    animation.lisp  decoration.lisp  maximize.lisp  window-commands.lisp
+│                    pointer.lisp  gestures.lisp  input.lisp
+│                    config.lisp  config-support.lisp  init.lisp  session.lisp  main.lisp
+│                    crash.lisp  spawn.lisp  lock.lisp  logind.lisp  xwayland.lisp
+│                    eval-channel.lisp
+│                    config/init.lisp  config/plugins/
 │                    layouts/   master-stack.lisp  dwindle.lisp  floating.lisp
 │                               scrolling.lisp  monocle.lisp  stacking.lisp
 ├── tests/           cl-wayland-tests.asd  runner.lisp  unit/  fuzz/  interop/

@@ -66,3 +66,5 @@ workspace is not in the scene, and a popup is in the scene but in no workspace. 
 spends two small classes and a scan per cycle to keep them separate, and the payoff is a
 model where hiding, showing, reordering and focusing are each one function with one
 meaning.
+
+**Amended by D342.** The default workspace set is now one empty dynamic workspace instead of nine fixed workspaces, and an output owns its workspaces directly (D342).

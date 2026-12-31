@@ -656,9 +656,9 @@ to go out."
         (ok (eq surface (rattoon:workspace-focused first))
             "and it gets the keyboard back")))))
 
-(deftest showing-a-group-only-toggles-visibility-until-settle-places
-  ;; D291: REGION-SHOW and SHOW-WORKSPACE flip client nodes; the screen settle pass is
-  ;; the one place that places and configures them.  A hidden group whose layout changed
+(deftest showing-a-workspace-only-toggles-visibility-until-settle-places
+  ;; D291: SHOW-WORKSPACE flips client nodes; the screen settle pass is
+  ;; the one place that places and configures them.  A hidden workspace whose layout changed
   ;; keeps its old node position until APPLY-LAYOUT runs.
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
     (let ((region (rattoon:focused-output compositor))
@@ -709,7 +709,7 @@ to go out."
 ;;; Filing a window into a group, making and deleting groups, choosing a layout
 ;;; ---------------------------------------------------------------------------
 
-(deftest moving-a-window-to-a-group-follows-it
+(deftest moving-a-window-to-a-workspace-follows-it
   (with-rattoon (compositor :workspace-count 3)
     (let ((window (fake-window compositor)))
       (ok (eq window (rattoon:move-window-to-workspace "2" :compositor compositor))
@@ -742,9 +742,9 @@ to go out."
             "with the keyboard back on the window that stayed")
         (ok (member filed (rattoon:workspace-windows
                            (rattoon:workspace-named "2" compositor)))
-            "while the filed window is in group 2")))))
+            "while the filed window is in workspace 2")))))
 
-(deftest in-a-tag-region-filing-a-window-adds-a-tag
+(deftest filing-a-window-into-a-group-workspace-adds-a-tag
   (with-rattoon (compositor :workspace-count 3)
     (set-workspaces-type (rattoon:focused-output compositor) :group)
     (let ((window (fake-window compositor)))
@@ -761,20 +761,20 @@ to go out."
 (deftest creating-a-workspace-shows-it
   (with-rattoon (compositor :workspace-count 3)
     (let ((group (rattoon:create-workspace :compositor compositor)))
-      (ok group "a group is made")
+      (ok group "a workspace is made")
       (ok (string= "4" (rattoon:workspace-name group))
           "named with the first number nobody has")
       (ok (= 4 (length (rattoon:workspaces compositor)))
-          "the region has four groups")
+          "the output has four workspaces")
       (ok (eq group (rattoon:current-workspace compositor))
           "and the new one is shown"))))
 
-(deftest a-group-made-ahead-of-a-launch-does-not-steal-the-screen
+(deftest a-workspace-made-ahead-of-a-launch-does-not-steal-the-screen
   (with-rattoon (compositor :workspace-count 3)
     (let ((group (rattoon:create-workspace :name "code" :select nil
                                           :compositor compositor)))
       (ok (string= "code" (rattoon:workspace-name group))
-          "a group may be given a name")
+          "a workspace may be given a name")
       (ok (eq (rattoon:workspace-named "1" compositor)
               (rattoon:current-workspace compositor))
           "and is not shown when the file says not to")
@@ -791,14 +791,14 @@ to go out."
       (let ((group (rattoon:create-workspace :compositor compositor)))
         (declare (ignore group))
         (ok (not (scene:node-visible-p (cf:surface-scene-node window)))
-            "the window of group 3 is hidden while group 4 is shown")
+            "the window of workspace 3 is hidden while workspace 4 is shown")
         (ok (rattoon:delete-workspace :compositor compositor)
-            "the empty group is deleted")
+            "the empty workspace is deleted")
         (ok (= 3 (length (rattoon:workspaces compositor)))
-            "the region is back to three groups")
+            "the output is back to three workspaces")
         (ok (string= "3" (rattoon:workspace-name
                            (rattoon:current-workspace compositor)))
-            "the group before it takes the screen")
+            "the workspace before it takes the screen")
         (ok (scene:node-visible-p (cf:surface-scene-node window))
             "and its windows are drawn again")
         ;; The chrome is resolved from the focus stack, and the keyboard moved after the
@@ -808,9 +808,9 @@ to go out."
         (ok (= #xFFFF0000 (cf:frame-pixel compositor 0 0))
             "and the frame that takes the keyboard wears the active colours")))))
 
-(deftest deleting-the-shown-group-colours-the-group-it-reveals
-  ;; The revealed group's remembered window is not the front of the focus stack: the
-  ;; keyboard was left on a window of an earlier group before the empty group was shown.
+(deftest deleting-the-shown-workspace-colours-the-one-it-reveals
+  ;; The revealed workspace's remembered window is not the front of the focus stack: the
+  ;; keyboard was left on a window of an earlier workspace before the empty workspace was shown.
   ;; The chrome is drawn before the keyboard moves back, so without a sync the revealed
   ;; frame is coloured inactive (D226).
   (with-rattoon (compositor :workspace-count 3 :width 800 :height 600)
@@ -825,26 +825,26 @@ to go out."
                      (rattoon:workspace-named "1" compositor))))
         (rattoon:switch-workspace "3" :compositor compositor)
         (ok (rattoon:delete-workspace :compositor compositor)
-            "the empty group is deleted")
+            "the empty workspace is deleted")
         (ok (eq two (rattoon:workspace-focused
                      (rattoon:current-workspace compositor)))
-            "so the group before it, and its window, come back")
+            "so the workspace before it, and its window, come back")
         (cf:inject-pointer-motion compositor 750 550)
         (cf:render-frame compositor)
         (ok (= #xFFFF0000 (cf:frame-pixel compositor 0 0))
             "and its frame is coloured active")))))
 
-(deftest a-group-with-windows-is-not-deleted
+(deftest a-workspace-with-windows-is-not-deleted
   (with-rattoon (compositor :workspace-count 3)
     (fake-window compositor)
     (ok (signals (rattoon:delete-workspace :compositor compositor))
-        "the group holding a window is refused")
+        "the workspace holding a window is refused")
     (ok (= 3 (length (rattoon:workspaces compositor))) "and stays")))
 
-(deftest a-region-keeps-its-last-group
+(deftest an-output-keeps-its-last-workspace
   (with-rattoon (compositor :workspace-count 1)
     (ok (signals (rattoon:delete-workspace :compositor compositor))
-        "the last group cannot be deleted")))
+        "the last workspace cannot be deleted")))
 
 (deftest choosing-a-layout-keeps-the-screen-s-spacing
   (with-rattoon (compositor :width 1000 :height 600)
@@ -1003,7 +1003,7 @@ to go out."
       (when session (ignore-errors (rattoon:stop session)))
       (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
 
-(deftest a-framework-resize-fits-the-model-and-the-regions
+(deftest a-framework-resize-fits-the-model-and-the-workspace
   (with-rattoon (compositor :width 800 :height 600)
     (let ((output (rattoon:focused-output compositor)))
       (cf:resize-compositor compositor 640 480)
@@ -1013,14 +1013,14 @@ to go out."
           "and its height")
       (let ((region output))
         (ok (= 640 (layout-width region))
-            "the framework geometry change fits the region tree without a poll")
+            "the framework geometry change fits the workspace area without a poll")
         (ok (= 480 (layout-height region))))
       (cf:resize-output (rattoon:output-framework output) 500 400)
       (ok (= 500 (rattoon:output-width output)))
       (ok (= 500 (layout-width output))
           "and a framework output resize notifies rattoon too"))))
 
-(deftest a-second-output-gets-its-own-regions-groups-and-place
+(deftest a-second-output-gets-its-own-workspaces-and-place
   (with-rattoon (compositor :width 400 :height 300)
     (let ((second (rattoon:add-output :compositor compositor
                                       :name "output-2" :x 400 :width 320 :height 240
@@ -1032,10 +1032,10 @@ to go out."
           "the second output starts where the first one ends")
       (let ((region second))
         (ok (= 400 (layout-x region))
-            "its region is at its own place, not the first output's")
+            "its area is at its own place, not the first output's")
         (ok (= 240 (layout-height region)))
         (ok (= 2 (length (rattoon:output-workspaces region)))
-            "and it has the groups it asked for"))
+            "and it has the workspaces it asked for"))
       (ok (equal (list (list 400 0 320 240))
                  (loop for output in (rest (rattoon:compositor-outputs compositor))
                        collect (multiple-value-list
@@ -1072,7 +1072,7 @@ to go out."
           "and is advertised as a wl_output")
       (ok (= 2 (length (rattoon:output-workspaces
                         virtual)))
-          "with regions and groups to arrange windows in")
+          "with workspaces to arrange windows in")
       (rattoon:remove-virtual-output "virtual-1" compositor)
       (ok (= 1 (length (rattoon:compositor-outputs compositor)))
           "removing it leaves the first screen alone")
@@ -1140,6 +1140,64 @@ to go out."
                  (format nil "~A is not part of the rattoon package" name))))
       (when session (ignore-errors (rattoon:stop session)))
       (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
+
+(deftest startup-ignores-and-never-rewrites-a-legacy-state-file
+  (let* ((directory (make-test-directory))
+         (state-home (merge-pathnames "state/" directory))
+         (state-file (merge-pathnames "rattoon/state.sexp" state-home))
+         (legacy "(:version 1 :outputs ((\"output-1\" \"3\")))")
+         (previous (uiop:getenv "XDG_STATE_HOME"))
+         (session nil)
+         (srv:*log-level* :warn))
+    (ensure-directories-exist state-file)
+    (with-open-file (stream state-file :direction :output :if-exists :supersede
+                                         :if-does-not-exist :create)
+      (write-string legacy stream))
+    (unwind-protect
+         (progn
+           #+sbcl (sb-posix:setenv "XDG_STATE_HOME" (namestring state-home) 1)
+           #-sbcl (setf (uiop:getenv "XDG_STATE_HOME") (namestring state-home))
+           (setf session (rattoon:start :mode :headless :width 400 :height 300
+                                        :workspace-count 3
+                                        :display-name "rattoon-legacy-state-test"
+                                        :runtime-dir directory
+                                        :config-path nil))
+           (let* ((compositor (rattoon:session-compositor session))
+                  (output (rattoon:focused-output compositor)))
+             (ok (string= "1" (rattoon:workspace-name (rattoon:output-selection output)))
+                 "startup selects the lowest-numbered workspace, not the legacy file's")
+             (rattoon:switch-workspace "3" :compositor compositor)
+             (rattoon:stop session)
+             (setf session nil))
+           (ok (string= legacy (uiop:read-file-string state-file))
+               "switching and stopping leave the legacy file untouched"))
+      (when session (ignore-errors (rattoon:stop session)))
+      (if previous
+          #+sbcl (sb-posix:setenv "XDG_STATE_HOME" previous 1)
+          #+sbcl (sb-posix:unsetenv "XDG_STATE_HOME"))
+      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
+
+(deftest package-exports-the-workspace-identity-api
+  (dolist (name '("WORKSPACE" "MAKE-WORKSPACE" "WORKSPACE-NAME" "WORKSPACE-NUMBER"
+                  "WORKSPACE-TYPE" "WORKSPACE-OUTPUT" "WORKSPACE-PERSISTENT"
+                  "WORKSPACE-PERSISTENT-DECLARED-P" "WORKSPACE-DESIGNATOR"
+                  "WORKSPACE-NAMED" "OUTPUT-WORKSPACES" "OUTPUT-WORKSPACE"
+                  "OUTPUT-ADD-WORKSPACE" "OUTPUT-REMOVE-WORKSPACE"
+                  "MOVE-WORKSPACE-TO-OUTPUT" "DEFINE-WORKSPACE"
+                  "CREATE-WORKSPACE" "DELETE-WORKSPACE" "SWITCH-WORKSPACE"))
+    (multiple-value-bind (symbol status) (find-symbol name :rattoon)
+      (ok (and symbol (eq status :external))
+          (format nil "~A is exported from RATTOON" name))))
+  (dolist (name '("REGION" "REGION-NODE" "REGION-SPLIT" "DEFINE-REGION"
+                  "DEFINE-SPLIT" "SET-GROUP-LAYOUT" "SPLIT-REGION"
+                  "WORKSPACE-REGION" "REGION-DESIGNATOR" "REGION-ADD-GROUP"
+                  "REGION-REMOVE-GROUP" "REGION-PRUNE-GROUPS"
+                  "REGION-ENSURE-EMPTY-AHEAD" "OUTPUT-LIFECYCLE" "OUTPUT-MINIMUM"
+                  "OUTPUT-DEFAULT-WORKSPACE-TYPE" "COMPOSITOR-STATE-FILE"
+                  "SAVE-STATE" "RESTORE-STATE" "DEFAULT-STATE-FILE"
+                  "STATE-OUTPUT-WORKSPACE"))
+    (ok (not (eq :external (nth-value 1 (find-symbol name :rattoon))))
+        (format nil "~A is not exported from RATTOON" name))))
 
 (deftest the-command-line-refuses-the-removed-state-flags
   (ok (signals (rattoon::parse-arguments '("--state-file" "state.sexp")) 'error)
@@ -1257,10 +1315,10 @@ to go out."
       (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
 
 ;;; ---------------------------------------------------------------------------
-;;; Grouping models: desktops and tags
+;;; Workspace types: desktops and groups
 ;;; ---------------------------------------------------------------------------
 
-(deftest a-desktop-region-moves-a-client-between-groups
+(deftest a-desktop-workspace-moves-a-client-between-workspaces
   (with-rattoon (compositor :width 800 :height 600)
     (multiple-value-bind (surface) (fake-window compositor)
       (let* ((region (rattoon:focused-output compositor))
@@ -1279,7 +1337,7 @@ to go out."
         (ok (= 1 (length (rattoon:client-slots surface compositor)))
             "a client in a desktop workspace has one membership")))))
 
-(deftest a-tag-region-keeps-a-client-in-two-groups
+(deftest a-group-workspace-keeps-a-client-in-two-workspaces
   (with-rattoon (compositor :width 800 :height 600)
     (multiple-value-bind (surface) (fake-window compositor)
       (let* ((region (rattoon:focused-output compositor))
@@ -1351,6 +1409,32 @@ to go out."
       (rattoon:set-workspace-layout 2 :monocle)
       (ok (eq :monocle (rattoon:layout-name (rattoon:workspace-layout two)))
           "SET-WORKSPACE-LAYOUT accepts a positive number"))))
+
+(deftest workspace-commands-resolve-names-and-numbers
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
+    (apply-rule-config compositor
+                       "(define-workspace \"chat\" :number 9 :output \"output-1\")")
+    (let ((window (fake-window compositor)))
+      (rattoon:move-window-to-workspace 2 :compositor compositor)
+      (ok (member window
+                  (rattoon:workspace-windows (rattoon:workspace-named 2 compositor)))
+          "MOVE-WINDOW-TO-WORKSPACE accepts a positive number")
+      (rattoon:move-window-to-workspace "chat" :compositor compositor)
+      (ok (member window
+                  (rattoon:workspace-windows (rattoon:workspace-named "chat" compositor)))
+          "and a workspace name")
+      (ok (= 9 (rattoon:workspace-number (rattoon:current-workspace compositor)))
+          "switching or moving by name selects the same workspace"))
+    (let ((created (rattoon:create-workspace :number 11 :select nil
+                                             :compositor compositor)))
+      (ok (= 11 (rattoon:workspace-number created))
+          "CREATE-WORKSPACE accepts a positive number")
+      (rattoon:switch-workspace 11 :compositor compositor)
+      (ok (eq created (rattoon:current-workspace compositor))
+          "SWITCH-WORKSPACE accepts a positive number")
+      (rattoon:delete-workspace :workspace 11 :compositor compositor)
+      (ok (null (rattoon:output-workspace (rattoon:focused-output compositor) 11))
+          "DELETE-WORKSPACE accepts a positive number"))))
 
 (deftest one-membership-lookup-answers-tags-and-floating-together
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
@@ -1436,7 +1520,7 @@ to go out."
       (ok (not (rattoon::tiled-window-p unplaced compositor))
           "and is not tiled until the arrangement claims it"))))
 
-(deftest shown-frames-answer-selected-groups-and-maximize-visibility
+(deftest shown-frames-answer-selected-workspaces-and-maximize-visibility
   ;; The Shown-frame query is the one answer to what is on screen: only the selected
   ;; workspace, every frame with its Layout rectangle, and a visible flag that follows
   ;; maximize.
@@ -1533,7 +1617,7 @@ to go out."
                           (rattoon:overview-entry-rect (second entries))))
               "the two tags arrange it in different places"))))))
 
-(deftest clicking-the-overview-shows-the-group-and-focuses-the-client
+(deftest clicking-the-overview-shows-the-workspace-and-focuses-the-client
   (with-rattoon (compositor :width 800 :height 600)
     (multiple-value-bind (surface) (fake-window compositor)
       (let* ((region (rattoon:focused-output compositor))
@@ -1630,7 +1714,7 @@ to go out."
                                       group 0 0 800 600))))
                 "and it takes that slot's rectangle")))))))
 
-(deftest a-desktop-switch-hides-one-group-and-shows-the-other
+(deftest a-desktop-switch-hides-one-workspace-and-shows-the-other
   (with-rattoon (compositor :width 800 :height 600)
     (multiple-value-bind (surface node) (fake-window compositor)
       (declare (ignore node))
@@ -1646,7 +1730,7 @@ to go out."
 ;;; Group lifecycle on a live compositor
 ;;; ---------------------------------------------------------------------------
 
-(deftest a-launch-into-the-last-dynamic-group-keeps-one-empty-ahead
+(deftest a-launch-into-the-last-dynamic-workspace-keeps-one-empty-ahead
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
     (let ((region (rattoon:focused-output compositor)))
       (setf (rattoon:workspace-persistent (rattoon:output-selection region)) nil)
@@ -1660,7 +1744,7 @@ to go out."
         (ok (null (rattoon:workspace-windows (rattoon:output-workspace region "2")))
             "the group ahead is empty, waiting")))))
 
-(deftest closing-the-last-client-of-a-dynamic-group-removes-it
+(deftest closing-the-last-client-of-a-dynamic-workspace-removes-it
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
     (let ((region (rattoon:focused-output compositor)))
       (setf (rattoon:workspace-persistent (rattoon:output-selection region)) nil)
@@ -1711,7 +1795,7 @@ to go out."
           (ok (equal '("1" "2") (rattoon:output-workspace-names region))
               "workspace 3 is removed when workspace 2 becomes empty"))))))
 
-(deftest a-fixed-region-keeps-a-group-that-lost-its-last-client
+(deftest a-fixed-output-keeps-a-workspace-that-lost-its-last-client
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
     (let* ((region (rattoon:focused-output compositor))
            (two (rattoon:output-workspace region "2")))
@@ -1724,7 +1808,7 @@ to go out."
         (ok (= 2 (rattoon:output-workspace-count region))
             "a fixed region keeps the group it was made with even when empty")))))
 
-(deftest moving-the-last-client-out-of-a-dynamic-group-removes-it
+(deftest moving-the-last-client-out-of-a-dynamic-workspace-removes-it
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
     (let* ((region (rattoon:focused-output compositor))
            (one (rattoon:output-workspace region "1")))
@@ -1848,7 +1932,7 @@ to go out."
            :direction :row :ratio 1/2))
     group))
 
-(deftest a-master-ratio-and-count-are-a-groups-own
+(deftest a-master-ratio-and-count-are-a-workspaces-own
   (let* ((layout (rattoon:make-layout :master))
          (one (three-frame-group layout "1"))
          (two (three-frame-group layout "2")))
@@ -2051,7 +2135,7 @@ the group and the frame of each column."
                  (= -300 (first (node-position first))))
             "and the strip scrolls to put the clicked column at the right edge")))))
 
-(deftest switching-a-group-to-floating-leaves-its-windows-where-they-are
+(deftest switching-a-workspace-to-floating-leaves-its-windows-where-they-are
   ;; Converting a tiling group into a floating one frees the windows; it must not move
   ;; them.  A tiling layout keeps no FRAME-RECT, so without recording the rectangles in
   ;; force the floating layout cascades every window from the corner (D249).
@@ -2210,7 +2294,7 @@ the group and the frame of each column."
                  seen)
           "down and right are the positive axis values, as wl_pointer means them"))))
 
-(deftest a-scroll-binding-can-switch-the-groups
+(deftest a-scroll-binding-can-switch-the-workspaces
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
     (apply-rule-config compositor
                        "(define-key \"Super+ScrollDown\" (switch-workspace :next))
@@ -2321,7 +2405,7 @@ the group and the frame of each column."
       (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
 
 (defun current-group-name (compositor)
-  "The name of the group the focused region is showing."
+  "The name of the workspace the focused output is showing."
   (and (rattoon:current-workspace compositor)
        (rattoon:workspace-name (rattoon:current-workspace compositor))))
 
@@ -2357,7 +2441,7 @@ the group and the frame of each column."
                   :test #'eq)
           "and puts the window there"))))
 
-(deftest a-rule-names-the-group-a-window-joins
+(deftest a-rule-names-the-workspace-a-window-joins
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
     (apply-rule-config compositor "(add-window-rule :app-id \"editor\" :workspace \"2\")")
     (multiple-value-bind (surface) (fake-window compositor :app-id "editor")
@@ -3261,7 +3345,7 @@ the group and the frame of each column."
     (ok (string= "1" (current-group-name compositor))
         "a window no rule names lands in the group that had the focus")))
 
-(deftest a-rule-can-float-a-window-over-the-group
+(deftest a-rule-can-float-a-window-over-the-workspace
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
     (apply-rule-config compositor "(add-window-rule :app-id \"dialog\" :float t)")
     (fake-window compositor :app-id "editor")
@@ -3310,7 +3394,7 @@ the group and the frame of each column."
           (ok (equal (list surface) (rattoon:workspace-windows group))
               "the group holds it once, not once in each"))))))
 
-(deftest a-rule-gives-its-layout-to-the-destination-group
+(deftest a-rule-gives-its-layout-to-the-destination-workspace
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
     (apply-rule-config compositor
                        "(add-window-rule :app-id \"pic\" :workspace \"2\" :layout :dwindle)")
@@ -3462,7 +3546,7 @@ WIDTH and HEIGHT are the size the client asks for."
       (cf:inject-pointer-button compositor :left :released)
       (cf:inject-key compositor "Super_L" :released))))
 
-(deftest a-floating-window-cannot-be-dragged-out-of-the-region
+(deftest a-floating-window-cannot-be-dragged-out-of-the-workspace
   (with-rattoon (compositor :width 800 :height 600)
     (apply-rule-config compositor "(add-window-rule :app-id \"dialog\" :float t)")
     (multiple-value-bind (surface frame) (launch-a-floating-window compositor)
@@ -3829,7 +3913,7 @@ WIDTH and HEIGHT are the size the client asks for."
       (ok (equal '(308 265 200 150) (rattoon:frame-rect frame))
           "the rectangle is the state, so the next layout pass agrees"))))
 
-(deftest a-key-nudge-snaps-to-the-region-edge
+(deftest a-key-nudge-snaps-to-the-workspace-edge
   (with-rattoon (compositor :width 800 :height 600)
     (apply-rule-config compositor "(add-window-rule :app-id \"dialog\" :float t)")
     (multiple-value-bind (surface frame) (launch-a-floating-window compositor)
@@ -4165,7 +4249,7 @@ with one window wants; a test with a neighbour needs the frame the new window go
                            never (rectangles-overlap-p rect other)))
         "no two tiles overlap")))
 
-(deftest a-group-is-fitted-inside-its-tile
+(deftest a-workspace-is-fitted-inside-its-tile
   (multiple-value-bind (scale x y) (rattoon:overview-fit 800 600 100 100)
     (ok (< (abs (- scale 1/8)) 1d-6)
         "an 800x600 region in a 100x100 box is scaled by an eighth")
@@ -4175,7 +4259,7 @@ with one window wants; a test with a neighbour needs the frame the new window go
     (ok (= 1 scale) "a region smaller than its box is not blown up")
     (ok (and (= 150 x) (= 150 y)) "it is centred instead")))
 
-(deftest the-overview-draws-a-tile-for-every-group-of-every-region
+(deftest the-overview-draws-a-tile-for-every-workspace
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
     (let ((view (rattoon:overview-show compositor)))
       (ok (= 3 (length (getf (rattoon:overview-view-layout view) :tiles)))
@@ -4191,7 +4275,7 @@ with one window wants; a test with a neighbour needs the frame the new window go
       (ok (null (overlay-children compositor))
           "hiding it leaves nothing of it in the scene"))))
 
-(deftest the-overview-lists-every-client-of-every-group
+(deftest the-overview-lists-every-client-of-every-workspace
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
     (multiple-value-bind (shown) (fake-window compositor)
       (rattoon:switch-workspace "2" :compositor compositor)
@@ -4233,7 +4317,7 @@ with one window wants; a test with a neighbour needs the frame the new window go
         (ok (not (scene:node-visible-p (cf:surface-scene-node shown)))
             "the group that was showing is hidden")))))
 
-(deftest a-tile-key-walks-the-groups-of-a-region
+(deftest a-tile-key-walks-the-workspaces-of-an-output
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 3)
     (fake-window compositor)
     (rattoon:switch-workspace "2" :compositor compositor)
@@ -4271,7 +4355,7 @@ with one window wants; a test with a neighbour needs the frame the new window go
           (ok (not (scene:node-visible-p (cf:surface-scene-node shown)))
               "the group it replaced is hidden"))))))
 
-(deftest a-drag-moves-a-window-into-another-groups-frame
+(deftest a-drag-moves-a-window-into-another-workspaces-frame
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
     (multiple-value-bind (moving) (fake-window compositor)
       (let ((source (rattoon:current-workspace compositor)))
@@ -6257,7 +6341,7 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
     (ok (= #xFF0000FF (cf:frame-pixel compositor 550 0))
         "and colours the frame it left inactive")))
 
-(deftest a-group-switch-colours-the-group-it-returns-to
+(deftest a-workspace-switch-colours-the-workspace-it-returns-to
   ;; The bug this covers: SELECT-GROUP laid the screen out and gave the remembered window
   ;; the keyboard afterwards, and the chrome asks the focus stack which frame is active --
   ;; so the frame holding the keys was drawn with the inactive colours and stayed that way
@@ -6653,7 +6737,7 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
           (ok (equal '(6 6 388 20) bar)
               "the bar spans the frame's width inside both rings"))))))
 
-(deftest a-hidden-group-takes-its-chrome-with-it
+(deftest a-hidden-workspace-takes-its-chrome-with-it
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 2)
     (apply-rule-config compositor
                        "(set-decoration :border-width 4 :bar :never
@@ -6673,7 +6757,7 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
     (ok (= #xFF00FF00 (cf:frame-pixel compositor 0 0))
         "switching back draws the active border again")))
 
-(deftest a-commit-in-a-hidden-group-does-not-bring-its-chrome-back
+(deftest a-commit-in-a-hidden-workspace-does-not-bring-its-chrome-back
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 2)
     (apply-rule-config compositor
                        "(set-decoration :border-width 4 :bar :always :bar-height 20
@@ -6708,7 +6792,7 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
                   (find-title-node (rattoon:window-frame surface compositor))))
           "and the bar says the title the client last committed"))))
 
-(deftest a-group-drawn-for-the-first-time-puts-its-frame-at-the-margin
+(deftest a-workspace-drawn-for-the-first-time-puts-its-frame-at-the-margin
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 2)
     (apply-rule-config compositor
                        "(set-gaps :width 8 :margin 12)
@@ -7925,7 +8009,7 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
     (ok (zerop (rattoon::scratchpad-backdrop-blur compositor))
         "and the master switch gates it too")))
 
-(deftest client-requested-blur-follows-the-region-and-session-policy
+(deftest client-requested-blur-follows-the-workspace-and-session-policy
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
     (apply-rule-config compositor
                        "(add-window-rule :app-id \"dialog\" :float t)
@@ -8043,7 +8127,7 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
           (ok (null (rattoon::compositor-transition-groups compositor))
               "with no outgoing group left in the transition list"))))))
 
-(deftest a-workspace-reveal-wipes-the-new-group-over-the-old
+(deftest a-workspace-reveal-wipes-the-new-workspace-over-the-old
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
     (let ((now 0d0))
       (let ((rattoon::*animation-clock* (lambda () now)))
@@ -8455,7 +8539,7 @@ would have committed."
 ;;; and a recomputed layout on the way back.  Minimize takes a client out of the
 ;;; arrangement and keeps it, so the way back matters as much as the hiding.
 
-(deftest maximizing-a-frame-fills-the-group-area
+(deftest maximizing-a-frame-fills-the-workspace-area
   (with-rattoon (compositor :width 1000 :height 600)
     (multiple-value-bind (first-surface) (fake-window compositor)
       (multiple-value-bind (second-surface node toplevel) (fake-window compositor)
@@ -8586,7 +8670,7 @@ would have committed."
           (ok (eq second-surface (rattoon:workspace-focused workspace))
               "the restored window takes the keyboard"))))))
 
-(deftest unminimize-search-finds-a-minimized-window-in-another-group
+(deftest unminimize-search-finds-a-minimized-window-in-another-workspace
   (with-rattoon (compositor :workspace-count 2)
     (multiple-value-bind (surface node) (fake-window compositor)
       (declare (ignore node))
@@ -8694,7 +8778,7 @@ would have committed."
           (ok (eq first-surface (rattoon:workspace-focused workspace))
               "and the group's focused client follows it"))))))
 
-(deftest activating-a-window-shows-its-group-and-focuses-it
+(deftest activating-a-window-shows-its-workspace-and-focuses-it
   (with-rattoon (compositor :width 1000 :height 600)
     (multiple-value-bind (window node) (fake-window compositor)
       (declare (ignore node))
@@ -8784,7 +8868,7 @@ would have committed."
         (ok (= #xFF0000FF (cf:frame-pixel compositor 600 0))
             "and the Frame it left wears the inactive one")))))
 
-(deftest a-requested-focus-change-with-nil-clears-an-empty-group
+(deftest a-requested-focus-change-with-nil-clears-an-empty-workspace
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
     (apply-rule-config compositor
                        "(set-decoration :border-width 4 :bar :never
@@ -8906,7 +8990,7 @@ would have committed."
         (ok (srv:client-closed-p client)
             "and its connection is over, which no client can ignore")))))
 
-(deftest the-scratchpad-hides-a-window-and-shows-it-over-the-group
+(deftest the-scratchpad-hides-a-window-and-shows-it-over-the-workspace
   (with-rattoon (compositor :width 1000 :height 600)
     (multiple-value-bind (surface node) (fake-window compositor :width 300 :height 200)
       (declare (ignore node))
@@ -8937,7 +9021,7 @@ would have committed."
         (ok (member surface (rattoon:compositor-scratchpad compositor))
             "and it waits on the scratchpad for the next show")))))
 
-(deftest the-scratchpad-shows-over-whichever-group-is-selected
+(deftest the-scratchpad-shows-over-whichever-workspace-is-selected
   (with-rattoon (compositor :workspace-count 3)
     (multiple-value-bind (surface node) (fake-window compositor)
       (declare (ignore node))
@@ -11119,7 +11203,7 @@ the point of the fake is that nobody has to remember to pass anything."
         (ok (not (eq occupied (first groups)))
             "which is a workspace of its own, before the occupied one")))))
 
-(deftest a-workspace-override-applies-only-to-its-group
+(deftest a-workspace-override-applies-only-to-that-workspace
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 2)
     (apply-rule-config compositor
                        "(define-workspace \"1\" :tabs '(:default-display :tabbed))")

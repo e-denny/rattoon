@@ -37,12 +37,13 @@ NIL."
              ((member target '(:next :previous) :test #'eq)
               (and output (workspace-designator target compositor output)))
              ((or (stringp target) (symbolp target) (integerp target))
-              (let ((name (if (stringp target) target (string target))))
+              (let ((name (and (not (integerp target))
+                               (if (stringp target) target (string target)))))
                 (or (and output (output-workspace output target))
                     (and output (output-create-declared-workspace-for
                                  output target compositor))
-                    (and output (output-create-declared-workspace output name
-                                                                  compositor))
+                    (and output name (output-create-declared-workspace
+                                      output name compositor))
                     (workspace-designator target compositor))))
              (t (workspace-designator target compositor)))))
     (when (and output client workspace (not (eq workspace old)))

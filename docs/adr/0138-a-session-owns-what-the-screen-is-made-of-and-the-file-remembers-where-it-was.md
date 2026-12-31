@@ -64,3 +64,5 @@ handed over the card, and the order in which it is given back is the whole diffe
 between a compositor you can switch away from and one that leaves you on a black VT.  The
 same is true of a parent's window and of a state file: each is held by something else, and
 the slice's job is to release them in the order their owners can still act on them.
+
+**Superseded by D342.** The session workspace state file and restore behaviour are gone completely (slice 4, D342); the workspace setup comes only from the configuration file or the built-in dynamic default.

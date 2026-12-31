@@ -1,9 +1,9 @@
 ;;;; SPDX-FileCopyrightText: 2026 Edgar Denny
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Frames, tabs, regions and the three layouts, checked on symbols.
+;;;; Frames, tabs, workspaces and layouts, checked on symbols.
 ;;;;
-;;;; None of this needs a compositor: a frame's stack, a group's tree and a region's
+;;;; None of this needs a compositor: a frame's stack, a workspace's tree and a workspace's
 ;;;; rectangle are data, so the arrangements the model allows -- empty slots, tabs,
 ;;;; a dwindle half beside a floating half -- are asserted on numbers and lists.
 ;;;; What a client's configure looks like belongs to tests/unit/rattoon.lisp, which
@@ -13,7 +13,7 @@
 
 (uiop:define-package #:wayland.test.windows
   (:use #:cl #:rove)
-  (:documentation "Tests for frames, tabs, regions and layout arithmetic."))
+  (:documentation "Tests for frames, tabs, workspaces and layout arithmetic."))
 
 (in-package #:wayland.test.windows)
 
@@ -79,9 +79,9 @@
     (let ((frame (rattoon:workspace-frame-of group a)))
       (rattoon:workspace-add-window group b :frame frame)
       (ok (equal '(a b) (rattoon:workspace-windows group))
-          "a tab is a client of the group, in stack order")
+          "a tab is a client of the workspace, in stack order")
       (ok (equal (list b) (remove nil (rattoon:workspace-shown-windows group)))
-          "but the group displays one client per frame"))))
+          "but the workspace displays one client per frame"))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Empty slots and splitting
@@ -128,9 +128,9 @@
         "the empty frame left with it")
     (rattoon:workspace-remove-window group 'a)
     (ok (= 1 (rattoon:workspace-tab-count group))
-        "but a group always keeps one frame for the next client")))
+        "but a workspace always keeps one frame for the next client")))
 
-(deftest a-group-with-tabs-keeps-the-frame-when-a-tab-closes
+(deftest a-workspace-with-tabs-keeps-the-frame-when-a-tab-closes
   (let ((group (rattoon:make-workspace :name "1")))
     (rattoon:workspace-add-window group 'a)
     (let ((frame (rattoon:workspace-frame-of group 'a)))
@@ -268,20 +268,46 @@
         "and every workspace keeps its own arrangement")))
 
 (deftest a-workspace-without-a-layout-falls-back-to-master-stack
-  (let ((group (rattoon:make-workspace :name "1")))
-    (ok (typep (rattoon:workspace-effective-layout group) 'rattoon:master-stack)
+  (let ((workspace (rattoon:make-workspace :name "1")))
+    (ok (typep (rattoon:workspace-effective-layout workspace) 'rattoon:master-stack)
         "a workspace with no layout falls back to master and stack")
-    (setf (rattoon:workspace-layout group) (rattoon:make-dwindle-layout))
-    (ok (typep (rattoon:workspace-effective-layout group) 'rattoon:dwindle)
+    (setf (rattoon:workspace-layout workspace) (rattoon:make-dwindle-layout))
+    (ok (typep (rattoon:workspace-effective-layout workspace) 'rattoon:dwindle)
         "and a workspace's own layout wins")))
 
-(deftest a-group-on-its-own-still-has-geometry
-  (let ((group (rattoon:make-workspace :name "1")))
+(deftest a-workspace-on-its-own-still-has-geometry
+  (let ((workspace (rattoon:make-workspace :name "1")))
     (ok (equal (list (list 0 0 1280 800))
-               (mapcar #'rest (rattoon:workspace-frame-rects group 0 0 1280 800)))
+               (mapcar #'rest (rattoon:workspace-frame-rects workspace 0 0 1280 800)))
         "a workspace with no output lays out in the default rectangle")
-    (ok (typep (rattoon:workspace-effective-layout group) 'rattoon:master-stack)
+    (ok (typep (rattoon:workspace-effective-layout workspace) 'rattoon:master-stack)
         "and falls back to master and stack")))
+
+(deftest a-workspace-keeps-its-identity-and-rejects-duplicates
+  (let* ((output (rattoon:make-rattoon-output :width 800 :height 600
+                                              :workspace-count 2))
+         (one (rattoon:output-workspace output "1")))
+    (ok (string= "1" (rattoon:workspace-name one))
+        "a workspace's default name is its number as a string")
+    (ok (= 1 (rattoon:workspace-number one))
+        "and its number is the positive integer identity")
+    (ok (eq :desktop (rattoon:workspace-type one))
+        "a workspace starts as a desktop")
+    (ok (rattoon:workspace-persistent one)
+        "an explicit workspace-count workspace persists")
+    (ok (signals (rattoon:output-add-workspace output :name "1" :number 9) 'error)
+        "a duplicate name on one output is refused")
+    (ok (signals (rattoon:output-add-workspace output :name "dup" :number 1) 'error)
+        "a duplicate number on one output is refused")
+    (ok (signals (rattoon:output-add-workspace output :number 0) 'error)
+        "a non-positive workspace number is refused")
+    (let ((named (rattoon:output-add-workspace output :name "code")))
+      (ok (= 3 (rattoon:workspace-number named))
+          "an unnamed number takes the lowest free positive integer")
+      (ok (string= "code" (rattoon:workspace-name named))
+          "and keeps the name it was given")
+      (ok (eq output (rattoon:workspace-output named))
+          "and the workspace belongs to the output that made it"))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The layout registry
@@ -301,28 +327,28 @@
         (error () t))
       "an unknown policy is refused, and the error names the known ones"))
 
-(defclass full-region (rattoon:layout)
+(defclass full-workspace (rattoon:layout)
   ()
-  (:documentation "A test policy: every frame fills the whole region."))
+  (:documentation "A test policy: every frame fills the whole workspace."))
 
-(defmethod rattoon:layout-frame-rects ((layout full-region) group x y width height)
+(defmethod rattoon:layout-frame-rects ((layout full-workspace) group x y width height)
   (rattoon:pair-frames-with-rects
    (rattoon:container-frames (rattoon:workspace-frames group))
    (loop repeat (rattoon:container-frame-count (rattoon:workspace-frames group))
          collect (list x y width height))))
 
-(rattoon:define-layout :full-region (options)
+(rattoon:define-layout :full-workspace (options)
   ;; The string documents the layout for LAYOUT-DOCUMENTATION; nothing else is left for
   ;; the constructor to configure, so OPTIONS is ignored.
-  "Every frame fills the region; a test's own policy, registered at load."
+  "Every frame fills the workspace; a test's own policy, registered at load."
   (declare (ignore options))
-  (make-instance 'full-region))
+  (make-instance 'full-workspace))
 
 (deftest a-user-policy-registers-itself
-  (ok (member :full-region (rattoon:layout-types))
+  (ok (member :full-workspace (rattoon:layout-types))
       "a policy a file registers is in the registry")
-  (let ((layout (rattoon:make-layout :full-region '())))
-    (ok (typep layout 'full-region)
+  (let ((layout (rattoon:make-layout :full-workspace '())))
+    (ok (typep layout 'full-workspace)
         "and the registry builds it")
     (let ((group (rattoon:make-workspace :name "1" :layout layout)))
       (rattoon:workspace-add-window group 'a)
@@ -335,18 +361,18 @@
 ;;; Monocle, stacking and scrolling
 ;;; ---------------------------------------------------------------------------
 
-(defun three-window-group (layout)
-  "Return a group holding clients A, B and C, with C focused and LAYOUT in charge.
+(defun three-window-workspace (layout)
+  "Return a workspace holding clients A, B and C, with C focused and LAYOUT in charge.
 
-LAYOUT is the layout object the group runs; the clients arrive through the ordinary
+LAYOUT is the layout object the workspace runs; the clients arrive through the ordinary
 insertion path, so their frames are whatever LAYOUT makes of three clients."
-  (let ((group (rattoon:make-workspace :name "1" :layout layout)))
+  (let ((workspace (rattoon:make-workspace :name "1" :layout layout)))
     (dolist (client '(a b c))
-      (rattoon:workspace-add-window group client))
-    group))
+      (rattoon:workspace-add-window workspace client))
+    workspace))
 
-(deftest monocle-fills-the-region-and-shows-one-window
-  (let* ((group (three-window-group (rattoon:make-monocle-layout)))
+(deftest monocle-fills-the-workspace-and-shows-one-window
+  (let* ((group (three-window-workspace (rattoon:make-monocle-layout)))
          (rects (rattoon:workspace-frame-rects group 0 0 800 600)))
     (ok (equal (list (list 0 0 800 600) (list 0 0 800 600) (list 0 0 800 600))
                (mapcar #'rest rects))
@@ -358,34 +384,34 @@ insertion path, so their frames are whatever LAYOUT makes of three clients."
         "and moving the focus moves the monocle")))
 
 (deftest stacking-puts-every-window-on-screen-in-a-pile
-  (let* ((group (three-window-group (rattoon:make-stacking-layout :step 20)))
+  (let* ((group (three-window-workspace (rattoon:make-stacking-layout :step 20)))
          (rects (mapcar #'rest (rattoon:workspace-frame-rects group 0 0 800 600))))
     (ok (equal (list 0 20 40) (mapcar #'second rects))
         "each frame is pushed down by one more step")
     (ok (every (lambda (rect) (= 800 (third rect))) rects)
-        "every frame is the region's width")
+        "every frame is the workspace's width")
     (ok (equal (list 'a 'b 'c) (rattoon:workspace-visible-clients group))
         "every client is displayed, which is what makes it a stack")
     (ok (= 560 (fourth (third rects)))
-        "and each frame is shortened by its offset, so the pile stays inside the region")))
+        "and each frame is shortened by its offset, so the pile stays inside the workspace")))
 
-(deftest a-stack-step-cannot-push-a-frame-off-the-region
-  (let* ((group (three-window-group (rattoon:make-stacking-layout :step 400)))
+(deftest a-stack-step-cannot-push-a-frame-off-the-workspace
+  (let* ((group (three-window-workspace (rattoon:make-stacking-layout :step 400)))
          (rects (mapcar #'rest (rattoon:workspace-frame-rects group 0 0 800 600))))
     (ok (< (second (third rects)) 600)
-        "the last frame still starts inside the region")))
+        "the last frame still starts inside the workspace")))
 
 (deftest scrolling-lays-columns-out-as-a-strip
-  (let* ((group (three-window-group (rattoon:make-scrolling-layout)))
+  (let* ((group (three-window-workspace (rattoon:make-scrolling-layout)))
          (rects (mapcar #'rest (rattoon:workspace-frame-rects group 0 0 1000 600))))
     (ok (equal (list -500 0 500) (mapcar #'first rects))
-        "the focused column ends at the region's right edge and the others are before it")
+        "the focused column ends at the workspace's right edge and the others are before it")
     (ok (every (lambda (rect) (= 500 (third rect))) rects)
-        "each column is the layout's share of the region's width")
+        "each column is the layout's share of the workspace's width")
     (ok (equal (list 'a 'b 'c) (rattoon:workspace-visible-clients group))
         "each column displays its frame's client, so three columns show three windows")))
 
-(deftest a-scrolling-strip-can-centre-itself-in-the-region
+(deftest a-scrolling-strip-can-centre-itself-in-the-workspace
   (let* ((layout (rattoon:make-scrolling-layout :default-extent 1/3
                                                  :center-underfull-strip t))
          (group (rattoon:make-workspace :name "1" :layout layout)))
@@ -393,7 +419,7 @@ insertion path, so their frames are whatever LAYOUT makes of three clients."
     (rattoon:workspace-add-window group 'b)
     (ok (equal '((150 0 300 600) (450 0 300 600))
                (mapcar #'rest (rattoon:workspace-frame-rects group 0 0 900 600)))
-        "a strip narrower than the region is centred instead of left-aligned")))
+        "a strip narrower than the workspace is centred instead of left-aligned")))
 
 (deftest a-scrolling-column-can-stay-centred-on-the-focus
   (let* ((always (rattoon:make-scrolling-layout :default-extent 2/3
@@ -431,7 +457,7 @@ insertion path, so their frames are whatever LAYOUT makes of three clients."
     (ok (= 300 (fourth (first (rattoon:workspace-frame-rects group 0 0 900 600))))
         "default-extent-fraction is the same option as default-extent")))
 
-(deftest a-single-scrolling-column-uses-the-whole-region
+(deftest a-single-scrolling-column-uses-the-whole-workspace
   (let ((group (rattoon:make-workspace :name "1"
                                        :layout (rattoon:make-scrolling-layout))))
     (rattoon:workspace-add-window group 'only)
@@ -453,7 +479,7 @@ insertion path, so their frames are whatever LAYOUT makes of three clients."
       (ok (equal (list 0 300) (mapcar #'second rects))
           "and its frames stack from the top, each half the height"))))
 
-(deftest a-column-width-belongs-to-the-group
+(deftest a-column-width-belongs-to-the-workspace
   (let* ((output (rattoon:make-rattoon-output :width 1000 :height 600
                                               :layout (rattoon:make-scrolling-layout)
                                               :workspace-count 2))
@@ -791,7 +817,7 @@ what a test compares against after a consume or an expel."
         "a frame alone in its column is already a column")
     (ok (equal '((a) (b)) (column-clients group)) "and the strip is unchanged")))
 
-(deftest an-edges-maximized-frame-fills-the-region-without-the-margin
+(deftest an-edges-maximized-frame-fills-the-workspace-without-the-margin
   (let* ((group (rattoon:make-workspace :name "1"
                                         :layout (rattoon:make-master-stack-layout
                                                  :gap 8 :margin 10)))
@@ -803,7 +829,7 @@ what a test compares against after a consume or an expel."
           (rattoon:frame-maximize-to-edges-p frame) t)
     (let ((rects (rattoon:workspace-frame-rects group 0 0 1000 600)))
       (ok (equal '(0 0 1000 600) (rest (first rects)))
-          "edges maximize ignores the layout margin and fills the region")
+          "edges maximize ignores the layout margin and fills the workspace")
       (ok (not (equal (rest (first rects)) (rest (second rects))))
           "the covered frame keeps the layout rectangle"))))
 

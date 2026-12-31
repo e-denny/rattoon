@@ -194,11 +194,11 @@ transition is started from the drawing state the nodes held before this sync."
 (defun placeholder-frame-p (group frame)
   "True when FRAME is GROUP's lone empty tiled frame, not a slot the user split.
 
-A group is born with one empty frame so the first client has somewhere to go (D144),
-and closing a client leaves that same frame behind.  It is not a tile to paint: its
-background covers the whole region and hides the desktop picture behind the bar
-(D310).  A group with more than one tiled frame holds empty leaves the user made by
-splitting, and those keep their chrome so the slots stay visible and chooseable."
+A workspace is born with one empty frame so the first client has somewhere to go
+(D144), and closing a client leaves that same frame behind.  It is not a tile to paint:
+its background covers the whole workspace area and hides the desktop picture behind the
+bar (D310).  A workspace with more than one tiled frame holds empty leaves the user made
+by splitting, and those keep their chrome so the slots stay visible and chooseable."
   (and (frame-empty-p frame)
        (not (member frame (workspace-floating-frames group) :test #'eq))
        (= 1 (container-frame-count (workspace-frames group)))))
@@ -334,11 +334,11 @@ an ordered list of plists, one per Frame, as SETTLE-SCREEN documents."
 (defun settle-screen (compositor)
   "Settle COMPOSITOR's screen once and return the arrangement of its visible frames.
 
-For every output and region leaf, the selected Group's Decorations are resolved, its
-frame rectangles computed once, its clients placed and configured, and its chrome
-painted from the same frame and content rectangles; non-selected Groups keep their
-clients and have their chrome hidden unless a workspace transition still owns them.
-The arrangement is a list of plists, one per visible Frame, in output, region and frame
+For every output, the selected workspace's Decorations are resolved, its frame
+rectangles computed once, its clients placed and configured, and its chrome painted
+from the same frame and content rectangles; non-selected workspaces keep their clients
+and have their chrome hidden unless a workspace transition still owns them.  The
+arrangement is a list of plists, one per visible Frame, in output, workspace and frame
 order: (:FRAME :RECT :CONTENT :BAR :ACTIVE :VISIBLE), where RECT, CONTENT and BAR are
 (X Y WIDTH HEIGHT) lists and BAR is NIL when the decoration draws none.  Requests one
 frame.  Returns the arrangement."

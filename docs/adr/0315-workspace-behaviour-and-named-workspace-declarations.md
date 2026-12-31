@@ -108,3 +108,5 @@ systems and reports `purity: no libwayland or libwlroots in the image`;
 `./scripts/rattoon.sh --check-config rattoon/config/init.lisp` reports
 `config: rattoon/config/init.lisp: loaded`; `git diff --check` is clean. No live
 renderer/VT/hardware/nested gate was run.
+
+**Superseded/amended by D340–D342.** The region/group mapping, `:home-output`/`:order`/`:index` declarations, `:min-workspaces` and per-output `define-region` options were replaced by output-owned workspaces, stable number/name/type/persistence declarations, the dynamic default (D340), the empty-switch transition fix (D341) and D342; `SET-WORKSPACES` choices and `:cyclic-workspaces`/`:workspace-axis` remain.

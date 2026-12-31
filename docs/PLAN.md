@@ -913,29 +913,29 @@ gone; the control surface is exported functions plus a small eval channel.
 **Build**
 
 - **Layouts:** master/stack, dwindle, floating, scrolling (niri's columns), monocle and
-  stacking (sway/ion3 tabbed: every frame the region's size, the pile visible, every client
-  shown), each in its own file under `src/layouts/` and each registered by name in a
+  stacking (sway/ion3 tabbed: every frame the workspace area's size, the pile visible, every
+  client shown), each in its own file under `src/layouts/` and each registered by name in a
   registry the configuration reads -- so a user's policy is selected by the same
   `(set-default-layout ...)` call the built-in ones are (D148).  A layout answers three questions:
-  where frames go, where a new client goes, and which clients are displayed.  A layout
-  belongs to a **region**, not to a screen, so an ultra-wide output can run dwindle on the
-  left and floating on the right at once (D143); per-group layout on top of the region's;
-  mouse-driven move/resize; focus and swap bindings.
-- **Groups and regions:** an output is divided into regions, each with its own groups and
-  selection; a group is a set of frames, and grouping is chosen **per region** -- `:DESKTOPS`
-  (a client is in one group, so selecting another hides it) or `:TAGS` (a client may answer
-  to several groups, arranged differently in each) -- which are one relation with an
-  exclusivity rule, not two models (D142).  A region's group set is `:FIXED` (pre-defined,
-  empty groups kept: the "nine empty desktops" habit) or `:DYNAMIC` (a group created when a
-  launch needs one and removed when its last client leaves, down to a `MINIMUM` count), one
-  knob covering both habits (D147).  Independent per output, named, with hotplug restore.
+  where frames go, where a new client goes, and which clients are displayed.  Each workspace
+  owns one layout (the old region tree and splits were removed in D342); mouse-driven
+  move/resize; focus and swap bindings.
+- **Workspaces:** an output owns an ordered set of named, numbered workspaces; a workspace
+  is a set of frames and is `:DESKTOP` (a client is in one workspace, so selecting another
+  hides it) or `:GROUP` (a client may answer to several group workspaces on one output,
+  arranged differently in each), one membership relation with an exclusivity rule (D142
+  superseded, D342).  With no declarations a session starts with one empty dynamic
+  workspace that keeps an empty workspace ahead and prunes empty dynamic workspaces
+  (D340); declared workspaces persist unless `:PERSISTENT NIL` and rebuild on hotplug
+  (D147 superseded, D342).  Workspaces belong to one output, moves and cross-output
+  conflicts are enforced, and output removal carries them together (D342).
 - **Frames:** a frame holds 0..n clients with one shown, so a frame is a single window, a tab
   stack, or an **empty slot** a user splits in advance and then launches into (D144).  A
   client is displayed once across every output, enforced where membership changes rather
-  than checked afterwards (D145).
-- **Overview:** every client of every group of every region, with the layout's own rectangles,
-  selectable, draggable between layouts, closable -- a view of the model with no second index
-  (D146).
+  than checked afterwards (D145, D342).
+- **Overview:** every client of every workspace, with the layout's own rectangles,
+  selectable, draggable between workspaces, closable -- a view of the model with no second
+  index (D146).
 - **Decorations and text:** frames are drawn by the compositor -- a border with active and
   inactive colours and a corner radius, and one bar that is the shown client's title or the
   frame's tabs -- configured by `SET-DECORATION` and per-rule `:decoration` overrides;
@@ -952,11 +952,12 @@ gone; the control surface is exported functions plus a small eval channel.
   and the 5x7 bitmap font is the fallback when Pango is absent.  `cf.text` completes
   that design.
 - **Rules:** app-id/title matching → workspace, layout, floating, size, output; layer-shell
-  rules for bars/notifications.  *Landed (D157):* app-id and title matching → region, group,
-  layout and a floating window, first match wins; size, output and `:reapply` are not in the
-  schema yet.
+  rules for bars/notifications.  *Landed (D157, D319-D338):* app-id and title matching to
+  workspace, layout, output, floating window and size, plus appearance and live behaviour
+  keys and `:reapply`, first match wins; `:workspace` accepts a name or positive number
+  (D342).
 - **Config:** `~/.config/rattoon/init.lisp` (D11), loaded into the running image as
-  ordinary Lisp: each component has a setter (`set-default-layout`, `define-region`,
+  ordinary Lisp: each component has a setter (`set-default-layout`, `define-workspace`,
   `define-key`, `set-environment-variables` and the rest) that changes the compositor as
   it runs; reload resets the previous file's settings and evaluates the file again,
   `--check-config` evaluates it against a throwaway session, and the running image is the
@@ -1030,56 +1031,50 @@ gone; the control surface is exported functions plus a small eval channel.
   integration (sleep/lid, and a delay inhibitor that holds a sleep for the lock frame --
   D175, D176), output hotplug with re-layout.
 
-### The window model (D142-D157)
+### The window model (D142-D157, D342)
 
 The placement policy is four nested objects, and each one owns one decision: an **output**
-is divided into **regions** (D143), a region shows one of its **groups** (D142), a group
-arranges **frames** (D144), and a frame holds clients with one shown.  A layout is the
-geometry of one region's frames -- so the layout's answer is a rectangle per frame, and the
-frame decides which of its tabbed clients is displayed.  The grouping model is the region's:
-`:DESKTOPS` and `:TAGS` are the same membership relation, and the desktop case is the tag
-case with *no client in two groups*, which is the only difference `ASSIGN-CLIENT` has to
-know about (D142).  One rule is structural rather than checked: a client's memberships all
-live in one region, so with one selected group per region a client cannot be displayed twice
-(D145).  The overview is a walk over that model -- it runs each group's layout to get each
-client's rectangle and stores nothing, so it cannot disagree with the screen (D146).
+owns an ordered set of **workspaces** (D342), each with a unique number, a name defaulting
+to the number, a type (`:desktop` or `:group`), one layout and one selected workspace per
+output; a workspace arranges **frames** (D144), and a frame holds clients with one shown.  A
+layout is the geometry of one workspace's frames -- so the layout's answer is a rectangle
+per frame, and the frame decides which of its tabbed clients is displayed.  A `:desktop`
+workspace puts a client in one workspace; a `:group` workspace is tag-like and lets a client
+belong to several on one output, arranged differently in each (D142 superseded, D342).  A
+client's memberships live on one output, so with one selected workspace per output a client
+cannot be displayed twice (D145, D342).  The overview is a walk over that model -- it runs
+each workspace's layout to get each client's rectangle and stores nothing, so it cannot
+disagree with the screen (D146).
 
 A layout is a file and a registered name (D148).  It answers three questions -- where each
 frame goes, where a new client's frame goes, and which clients are displayed -- and the six
 built-in policies differ in all three: master/stack and floating tile by position, dwindle
 follows the tree, scrolling puts columns in a strip that follows the focus, monocle shows the
-focused frame only, and stacking puts every frame at the region's size in a stepped pile with
-every client visible.  `DEFINE-LAYOUT` puts a policy in the registry, and the configuration
-looks its `:type` up there, so a user's policy is a file and a name and nothing in the
-compositor knows it exists.
+focused frame only, and stacking puts every frame at the workspace area's size in a stepped
+pile with every client visible.  `DEFINE-LAYOUT` puts a policy in the registry, and the
+configuration looks its `:type` up there, so a user's policy is a file and a name and
+nothing in the compositor knows it exists.
 
-Implemented: the model, frame insertion and pruning, the six layouts, region splitting and
-resizing, the fixed and dynamic group lifecycles, the single-display rule, the overview's
-entries and its three commands, the three configuration sections that describe the tree --
-`(region ...)`, `(split ...)` and `(group ...)`, checked together as one tree (D149) -- the
-Super-drag that moves a region boundary (D150), the fourth layout question that says where a
-group's lines are (D151), and the per-group master ratio and column width it needed before
-master/stack and scrolling could answer with their dividers (D152), and the binding dialect's
-keyword arguments (D153), and the region, group and delta argument types that put the split
-screen and the two dividers on keys too (D154), and scrolling's consume and expel (D155), and
-the floating frame that sits outside a group's tiled tree (D156), the window rules that fill
-it -- app-id or title to region, group, layout and float, first match wins (D157) -- and the
-Super-drag that moves and resizes a floating window, with a client's own move or resize
-request ending as the same rectangle (D158), the pointer shape that announces those
-gestures -- a replaceable compositor cursor image that can outrank a client's (D159) -- and
-the keys that move and resize a floating window, a nudge landing on the region's edge when
-it comes within the pointer's own tolerance of it (D160), and the overview drawn as a grid of
-every group of every region -- each arrangement scaled into its tile, a picture of each
-window, and keys, click, drag and a close box acting on what is drawn (D161), and the
-per-output `(output ...)` block that divides each screen its own way, named after the
-connector a VT session programmed (D162): 113
-tests across the nine slices, 80 more in these seven, suite at 882.  Not implemented: an
-output name a binding can use and hotplug for a second output, an argument type
-that names a client or an overview entry, a dragged `master-count`, a themed cursor and
-`cursor-shape-v1`, snapping to another window's edge or to a grid, a default key for a
-floating window, a rule that names an output, a size
-or a layer surface, `:reapply`, an overview tile's tab strip and frame titles, and remembering
-a region tree in the state file (structure belongs to the configuration, D143).
+Implemented: the model, frame insertion and pruning, the six layouts, workspace identity,
+types, output ownership and declarations (D342), the dynamic default with ahead creation
+and pruning (D340) and the empty-destination transition fix (D341), the single-display rule,
+the overview's entries and its three commands, the layout boundary question (D151) and the
+per-workspace master ratio and column width it needed before master/stack and scrolling
+could answer with their dividers (D152), the binding dialect's keyword arguments (D153), and
+the workspace and delta argument types that put the two dividers on keys too (D154), and
+scrolling's consume and expel (D155), and the floating frame that sits outside a workspace's
+tiled tree (D156), the window rules that fill it -- app-id or title to workspace, layout,
+output, size and float, first match wins (D157) -- and the Super-drag that moves and resizes
+a floating window, with a client's own move or resize request ending as the same rectangle
+(D158), the pointer shape that announces those gestures -- a replaceable compositor cursor
+image that can outrank a client's (D159) -- and the keys that move and resize a floating
+window, a nudge landing on the workspace area's edge when it comes within the pointer's own
+tolerance of it (D160), and the overview drawn as a grid of every workspace -- each
+arrangement scaled into its tile, a picture of each window, and keys, click, drag and a close
+box acting on what is drawn (D161), and per-output workspaces named after the connector a VT
+session programmed (D162, D342).  The old region tree, its splits and configuration forms,
+and the session workspace state file were removed (D342); there is no session restore, and a
+restart rebuilds the workspace setup from the configuration.
 
 **Exit gate — the daily-driver checklist** (a week of real use)
 

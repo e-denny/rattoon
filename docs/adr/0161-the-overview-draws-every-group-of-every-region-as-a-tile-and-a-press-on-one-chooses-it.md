@@ -97,3 +97,5 @@ leaves a picture of itself behind until the overview is closed.  Tiles of every 
 grid, so a second output's groups are not placed where that output is; nothing here has met a
 second output, a real pointer or a card, and the pixels (as opposed to the nodes) are a gate's
 business, not these tests'.
+
+**Amended by D342.** The drawn overview's tiles are every workspace of every output rather than every group of every region; the interaction model is unchanged.

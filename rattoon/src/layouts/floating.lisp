@@ -4,9 +4,9 @@
 ;;;; Floating: every frame keeps the rectangle it was given.
 ;;;;
 ;;;; Nothing is tiled here, so a frame keeps the size a client asked for and two frames
-;;;; may overlap.  A frame that has no rectangle yet is cascaded from the region's
-;;;; corner, so a newly launched window is visible rather than exactly on top of the
-;;;; last one.  This is the layout a region runs beside a tiling one on a wide screen.
+;;;; may overlap.  A frame that has no rectangle yet is cascaded from the workspace
+;;;; area's corner, so a newly launched window is visible rather than exactly on top of
+;;;; the last one.  A workspace can run this layout instead of a tiling one.
 
 (in-package #:cl-user)
 
@@ -17,12 +17,12 @@
   (:documentation
    "A layout that leaves every frame where the user put it.
 
-Each frame's own RECT is its place, clamped so it stays inside the region; a frame with
-no rectangle yet is cascaded from the region's corner.  GAP is the cascade's step, so a
-floating region can have loose or tight stacks of new windows."))
+Each frame's own RECT is its place, clamped so it stays inside the workspace area; a
+frame with no rectangle yet is cascaded from the area's corner.  GAP is the cascade's
+step, so a floating workspace can have loose or tight stacks of new windows."))
 
 (defun make-floating-layout (&key (gap 0) (margin 0))
-  "A floating layout with MARGIN around the region and GAP between cascaded frames.
+  "A floating layout with MARGIN around the workspace area and GAP between cascaded frames.
 
 Both default to 0 and must not be negative.  Returns the layout."
   (unless (and (integerp margin) (not (minusp margin)))
@@ -33,7 +33,7 @@ Both default to 0 and must not be negative.  Returns the layout."
   :float)
 
 (defmethod layout-floats-p ((layout floating))
-  "A floating layout gives every frame its own rectangle instead of dividing the region."
+  "A floating layout gives every frame its own rectangle instead of dividing the workspace area."
   t)
 
 (defmethod layout-frame-rects ((layout floating) group x y width height)

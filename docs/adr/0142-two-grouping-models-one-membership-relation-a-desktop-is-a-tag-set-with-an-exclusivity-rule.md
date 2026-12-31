@@ -45,3 +45,5 @@ was assigned to, which is what keeps the single-display rule structural (D145). 
 no config section for a tag region yet (`(region ...)`, `(group ...)` are phase-6 items),
 so a tag set is created from Lisp -- `(setf (region-grouping region) :tags)` -- which is in
 the spirit of D141 and not yet a file a person can read.
+
+**Amended by D342.** The two membership models remain, but as per-workspace type (`:desktop` or `:group`); an output owns its workspaces directly and types may mix on one output while the exclusivity invariant across a client's memberships is retained.

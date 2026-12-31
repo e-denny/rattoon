@@ -87,3 +87,5 @@ selection of every region rather than the output's primary group, so a configure
 starts on its first group; a pointer grab that drags a split's ratio; and a binding
 argument type that names a region, so `(switch-workspace "code")` reaches the focused
 region only and a split screen needs the REPL or a Lisp binding for the other side.
+
+**Superseded by D342.** `DEFINE-REGION`, `DEFINE-SPLIT`, `SPLIT` and `SET-GROUP-LAYOUT` were removed without shims; `DEFINE-WORKSPACE` is the single declaration form (D342).

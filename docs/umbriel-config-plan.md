@@ -48,7 +48,7 @@ and `:new-toward-cursor`, scrolling `:center-underfull-strip`, `:center-focused`
 `:center-on-overview-select`, `:scroll-step` (with `SCROLL-LAYOUT` pan actions) and the
 `:default-extent-fraction` alias (D312, D313), and the session-wide `:new-exits-fullscreen`,
 `:client-maximize` (`:column`/`:edges`) and per-edge `:struts` keys (D313). Stacking `:drop-zones`
-remains a feature gap until rattoon gains region placement; the scrolling extent range
+remains a feature gap until rattoon's stacking gains drop zones; the scrolling extent range
 through four viewports landed in D321. Phase 3.2
 (tabs options) is implemented and verified in D314
 (`docs/adr/0314-tab-options-join-order-wrap-switch-and-middle-click.md`): `SET-TABS`
@@ -56,17 +56,19 @@ provides `:default-display` (`:normal`/`:tabbed`), `:new-tab-position` (`:end`/`
 `:wrap-focus`, `:scroll-switches-tabs` and `:middle-click-closes`. Per-workspace
 `layout.tabs` overrides wait for the workspaces slice, and `:scroll-switches-tabs`
 defaults to NIL to preserve rattoon's previous client-scroll behaviour.
-Phase 3.3 (workspaces) is implemented and verified in D315
-(`docs/adr/0315-workspace-behaviour-and-named-workspace-declarations.md`) on the agreed
-region/group mapping: `SET-WORKSPACES` (`:back-and-forth`, `:empty-above`, `:skip-empty`,
-`:cross-output-switch`), per-output `:min-workspaces`, `:cyclic-workspaces` and
-`:workspace-axis` on `CONFIGURE-OUTPUT` and `DEFINE-REGION`, named workspace
-declarations (`DEFINE-WORKSPACE` with `:home-output`, `:persistent`, `:order`, `:layout`,
-`:tabs`) and per-index layout/tab rules. `:min-workspaces` maps to `:dynamic` lifecycle
-with that minimum, `:workspace-axis` orders overview tiles, and `:home-output` carries
-the workspace's group to the remaining output when its output leaves and back when it
-returns. The Phase 0 workspace-model decision is settled as "keep region/group model
-with group metadata and declaration rules"; Phase 4.1 and 4.2 (window rule matching and
+Phase 3.3 (workspaces) was first implemented in D315
+(`docs/adr/0315-workspace-behaviour-and-named-workspace-declarations.md`) and then
+redesigned into the workspace model of D342
+(`docs/adr/0342-workspaces-own-identity-layouts-and-membership-directly-on-outputs.md`):
+an output owns ordered workspaces with stable numbers, names, `:desktop`/`:group` types and
+one layout each; `SET-WORKSPACES` (`:back-and-forth`, `:empty-above`, `:skip-empty`,
+`:cross-output-switch`), per-output `:cyclic-workspaces` and `:workspace-axis` on
+`CONFIGURE-OUTPUT`, and `DEFINE-WORKSPACE` declarations with `:number`, `:output`, `:type`,
+`:persistent`, `:layout` and `:tabs` replace the old region/group mapping. The built-in
+default is one empty dynamic workspace with an ahead workspace (D340) and empty-workspace
+switches skip the outgoing transition (D341); `:min-workspaces` was removed and the region
+tree, splits and session workspace state file are gone (D342). The Phase 0 workspace-model
+decision is settled as an output-owned workspace inventory (D342); Phase 4.1 and 4.2 (window rule matching and
 placement keys) are implemented and verified in D319
 (`docs/adr/0319-window-rule-matching-and-placement-keys.md`), with rule combination
 settled as first-match-wins. Phase 4.3 (window rule appearance keys) is implemented and
@@ -78,7 +80,7 @@ the remaining Phase 4.1–4.3 gaps except the shader-effect keys: `:blur-ignore-
 a numeric client-alpha mask in both renderers, `:pinned` and `:is-pinned` open and track
 floating frames stacked above normal windows, `:is-cast-target` reads a live capture
 mark set through the cast-target tracking seam (no window-capture protocol producer
-yet), `:attach-to-parent` follows later parent region/group moves, and
+yet), `:attach-to-parent` follows later parent workspace moves, and
 `:scrolling-extent` accepts 0.1 to 4 viewports. D338
 (`docs/adr/0338-window-rule-effect-keys-backdrop-border-and-window.md`) completed the
 last Phase 4.3 gap: window rules accept `:window-effect`, `:backdrop-effect`,
@@ -199,8 +201,8 @@ Sources read:
   streaming, xwayland, actions, troubleshooting.
 - rattoon configuration surface: `rattoon/src/config.lisp`,
   `rattoon/src/config-support.lisp`, the setters in `compositor.lisp`, `decoration.lisp`,
-  `animation.lisp`, `layout.lisp`, `region.lisp`, `session.lisp`, `pointer.lisp`,
-  `cursor.lisp`, `lock.lisp`, `xwayland.lisp`, `drag.lisp`, `spawn.lisp`,
+  `animation.lisp`, `layout.lisp`, `workspace.lisp`, `groups.lisp`, `session.lisp`,
+  `pointer.lisp`, `cursor.lisp`, `lock.lisp`, `xwayland.lisp`, `drag.lisp`, `spawn.lisp`,
   `rattoon/config/init.lisp`, and `docs/config-and-control.md` §5.
 
 A note on shape: Umbriel is TOML with a fixed schema, includes, runtime overrides and a
@@ -253,9 +255,8 @@ Rat-toon's current config surface (for reference):
   :title-bar-minimize-glyph-hover :tab-bar-background :tab-bar-text :tab-bar-active
   :tab-bar-active-text :tab-bar-active-unfocused :tab-bar-active-unfocused-text
   :tab-bar-gap (D309, D316).
-- `set-default-layout`, `set-workspace-layout`, `set-group-layout`, `define-region`
-  (`:output :grouping :lifecycle :minimum :groups :workspace-count :layout`),
-  `define-split`, `set-gaps` (`:width :margin`); layout options:
+- `set-default-layout`, `set-workspace-layout`, `define-workspace` (`:number :output
+  :type :persistent :layout :tabs`), `set-gaps` (`:width :margin`); layout options:
   master `:master-count :master-ratio :position :new-on-top :new-becomes-master`;
   dwindle `:preserve-split :new-toward-cursor`; scrolling `:column-width
   :extent-presets :default-extent` (alias `:default-extent-fraction`)
@@ -266,7 +267,7 @@ Rat-toon's current config surface (for reference):
   scrolling, dwindle, monocle, stacking, floating.
 - `set-tabs` `:default-display (:normal :tabbed) :new-tab-position (:end :after-active)
   :wrap-focus :scroll-switches-tabs :middle-click-closes` (D314).
-- `add-window-rule` `:app-id :title :match :output :region :workspace :float :size
+- `add-window-rule` `:app-id :title :match :output :workspace :float :size
   :reapply :decoration :layout :opacity :block-capture :allow-shortcuts-inhibit
   :confine-pointer :focus-on-activate :tearing :vrr :windowed-fullscreen
   :touchpad-scroll-factor :background-render :window-effect :backdrop-effect
@@ -321,21 +322,21 @@ rattoon does not have yet.
 
 | Umbriel option | rattoon | Gap |
 |---|---|---|
-| `enabled` | `:enabled` (D296; rendering-only, keeps regions/windows) | yes |
+| `enabled` | `:enabled` (D296; rendering-only, keeps workspaces/windows) | yes |
 | `focus_at_startup` | `:focus-at-startup` (D296; once at startup, not reload) | yes |
 | `mode` (WIDTHxHEIGHT@HZ, `highest_refresh`, `highest_resolution`) | `:mode "WxH"`, `"WxH@HZ"`, `(W H)`, `:highest-refresh`, `:highest-resolution` (D296) | partial: keywords need VT connector modes; `wl_output.mode` refresh still reports 60 Hz |
 | `position [x,y]` | `:position '(x y)` (D296; explicit wins over auto left-to-right) | yes |
 | `scale` | `:scale` (integer, rational, float, string) | yes |
 | `transform` (normal/90/180/270/flipped-*) | refused by `configure-output` (D296); framework records/reports but does not rotate pixels (D282) | deferred until rotation rendering/input mapping |
-| `vrr` (disabled/always/fullscreen/fullscreen_any) | `:vrr :disabled/:always/:fullscreen/:fullscreen-any` (D297; `:adaptive-sync` bool alias; `:fullscreen` = shown groups, `:fullscreen-any` = any group on the output) | yes |
+| `vrr` (disabled/always/fullscreen/fullscreen_any) | `:vrr :disabled/:always/:fullscreen/:fullscreen-any` (D297; `:adaptive-sync` bool alias; `:fullscreen` = shown workspace, `:fullscreen-any` = any workspace on the output) | yes |
 | `tearing` | `:tearing` bool (D297; default true preserving rattoon behaviour; gates the client's async request) | yes |
 | `direct_scanout` | `:direct-scanout` bool (D297; default true; VT scanout gate refuses with `:disabled`) | yes |
 | `hdr`, `sdr_white`, `sdr_transfer`, `color_profile`, `sdr_gamut`, `bit_depth` | — | no; colour/HDR pipeline feature |
-| `workspaces` (dynamic / int / string array / global) | region lifecycle `:fixed`/`:dynamic`, `:minimum`, `:groups` | partial, different model: rattoon groups are per region, not per-output workspace inventory |
-| `min_workspaces` | region `:minimum` | partial |
-| `cyclic_workspaces` | `switch-workspace :next/:previous` wraps today | no config toggle |
-| `workspace_axis` (vertical/horizontal) | fixed vertical arrangement | no |
-| `layout.mode` (output-wide default) | `set-default-layout` session-wide; `set-workspace-layout` by group | no per-output default |
+| `workspaces` (dynamic / int / string array / global) | built-in dynamic default workspace plus output-owned `DEFINE-WORKSPACE` declarations (D340, D342) | partial: dynamic default and per-output declarations; no single `dynamic` vs array/global mode enum |
+| `min_workspaces` | removed in D342 in favour of declared workspaces; dynamic outputs keep at least one workspace and the ahead workspace | no |
+| `cyclic_workspaces` | `configure-output :cyclic-workspaces` (explicit clamp or wrap; legacy default wraps fixed and grows dynamic) | yes (D315) |
+| `workspace_axis` (vertical/horizontal) | `configure-output :workspace-axis` orders overview tiles | yes (D315) |
+| `layout.mode` (output-wide default) | `set-default-layout` session-wide; `set-workspace-layout` and `define-workspace :layout` by workspace (D342) | no per-output default |
 | `layout.scrolling.default_extent_fraction` | scrolling `:default-extent`, per layout spec | no per-output override |
 | `screen_effect`, `screen_cast_effect` | no screen effects | feature |
 
@@ -357,7 +358,7 @@ rattoon does not have yet.
 | `input.client_window_drag` | `set-input :client-window-drag` (D337) | yes; NIL refuses an application's move request (tiled windows are already refused) |
 | `input.window_drag_toggle` (`none`/`floating`/`pinned`) | `set-input :window-drag-toggle` (D337) | yes for drags rattoon has (floating move drag and application move grab); `:floating` can drop a floating window tiled but rattoon has no tiled move drag to produce the reverse |
 | `input.mod_right_double_click` (`none`/`maximize`) | `set-input :mod-right-double-click` (D337) | yes; Mod+right also resizes floating/tiled windows (nearest edge or boundary), the first click waits 8 px before resizing when `:maximize` is on |
-| `input.tiled_edge_resize` | `set-input :tiled-edge-resize` (D337) | partial: modifier-free boundary drag and double-click equalise for region/frame/master/column boundaries; no scrolling stretch-to-edge maximized special case and edges without a layout boundary do nothing |
+| `input.tiled_edge_resize` | `set-input :tiled-edge-resize` (D337) | partial: modifier-free boundary drag and double-click equalise for frame/master/column boundaries; no scrolling stretch-to-edge maximized special case and edges without a layout boundary do nothing |
 | `input.focus.follows_mouse` (`off`/`sloppy`/`always`) | `set-pointer :focus-mode` / `:focus-follows-mouse` (D336) | yes; boolean stays compatible (`t` = `:sloppy`), `:always` refocuses under a still pointer when layout settles |
 | `input.focus.follows_mouse_max_scroll` | `set-pointer :follows-mouse-max-scroll` (D336) | yes; nil no limit, 0.0 only fully visible columns |
 | `input.focus.hover_raises`, `hover_raise_delay_ms`, `refocus_raises` | `set-pointer :hover-raises :hover-raise-delay-ms :refocus-raises` (D336) | yes; hover/refocus raising default NIL here (focus-only previous behaviour) unlike Umbriel's true |
@@ -418,16 +419,16 @@ rattoon does not have yet.
 | `layout.master.new_becomes_master` | master `:new-becomes-master` | yes (D312) |
 | `layout.stacking.drop_zones`, `drop_zone_actions` | rattoon stacking is an ion3 pile, no drop zones | feature |
 | `layout.tabs.default_display`, `new_tab_position`, `wrap_focus`, `scroll_switches_tabs`, `middle_click_closes` | `set-tabs` (`:default-display`, `:new-tab-position`, `:wrap-focus`, `:scroll-switches-tabs`, `:middle-click-closes`) | yes (D314); per-workspace overrides deferred, `:scroll-switches-tabs` default NIL vs Umbriel true |
-| `[workspaces] back_and_forth`, `empty_above`, `skip_empty`, `cross_output_switch` | no equivalent settings | no |
-| `[[workspace]] name`, `home_output`, `persistent`, `order`, `index`, `output`, per-workspace `layout.*` | `define-region :groups`, `set-workspace-layout`; region `:lifecycle :minimum` | partial; no named-workspace declaration/metadata/per-index rules |
-| per-output `cyclic_workspaces`, `min_workspaces`, `workspace_axis` | region `:minimum`; switch wraps | partial |
+| `[workspaces] back_and_forth`, `empty_above`, `skip_empty`, `cross_output_switch` | `set-workspaces` (`:back-and-forth`, `:empty-above`, `:skip-empty`, `:cross-output-switch`) | yes (D315) |
+| `[[workspace]] name`, `home_output`, `persistent`, `order`, `index`, `output`, per-workspace `layout.*` | `define-workspace` (`:name`/`:number`, `:output`, `:type`, `:persistent`, `:layout` options, `:tabs`) and `set-workspace-layout` (D315, D342) | yes for declarations with layout and tab overrides; names/numbers order workspaces instead of a separate `order`, no positional `index` rule, and output ownership is per workspace rather than a home mapping |
+| per-output `cyclic_workspaces`, `min_workspaces`, `workspace_axis` | `configure-output :cyclic-workspaces` and `:workspace-axis`; `:min-workspaces` removed in D342 | partial: no `min_workspaces` floor; declare persistent workspaces instead |
 
 ### 1.6 Window rules and layer rules
 
 | Umbriel option | rattoon | Gap |
 |---|---|---|
 | `match.*` regex/arrays (`app_id`, `title`, `xdg_tag`, `content_type`, `is_dialog`, `at_startup`, `output`, `workspace`, `layout`, `is_focused`, `is_floating`, `is_fullscreen`, `is_maximized`, `is_maximized_to_edges`, `is_pinned`, `is_scratchpad`, `is_alone`, `is_only_window`, `is_cast_target`) | `:app-id`/`:title` strings/arrays/`(:regex ...)` and `:match` selectors for all the rest; live state selectors re-resolve on settle; `:is-pinned` and `:is-cast-target` read live state (cast target via the tracking seam; no window-capture protocol producer yet) | yes through D319/D321; `:is-only-window` excludes pinned and scratchpad windows |
-| placement: `default_output`, `default_workspace`, `default_scratchpad`, `default_floating`, `default_floating_size` (fractions), `default_floating_size_px`, `default_position` + anchors, `default_scrolling_extent`, `_px`, `default_scrolling_column`, `_order`, `default_column_display`, `default_fullscreen`, `default_maximize`, `default_maximize_to_edges`, `default_focused`, `default_pinned`, `attach_to_parent` | `:output :region :workspace :float :size :size-fraction :position :scrolling-* :column-display :fullscreen :maximize :maximize-to-edges :focused :pinned :attach-to-parent :reapply :layout` | partial/yes (D319, D321); no named scratchpads (`default_scratchpad`), modal/Xwayland attachment still not distinguished, scrolling extent accepts 0.1..4 in the scrolling layout |
+| placement: `default_output`, `default_workspace`, `default_scratchpad`, `default_floating`, `default_floating_size` (fractions), `default_floating_size_px`, `default_position` + anchors, `default_scrolling_extent`, `_px`, `default_scrolling_column`, `_order`, `default_column_display`, `default_fullscreen`, `default_maximize`, `default_maximize_to_edges`, `default_focused`, `default_pinned`, `attach_to_parent` | `:output :workspace :float :size :size-fraction :position :scrolling-* :column-display :fullscreen :maximize :maximize-to-edges :focused :pinned :attach-to-parent :reapply :layout` | partial/yes (D319, D321); no named scratchpads (`default_scratchpad`), modal/Xwayland attachment still not distinguished, scrolling extent accepts 0.1..4 in the scrolling layout |
 | appearance: `opacity` | `:opacity` | yes |
 | appearance: `blur`, `blur_popups`, `blur_client_requests`, `blur_ignore_alpha`, `blur_optimized`, `dim_behind`, border/corner/shadow/title-bar keys, `backdrop_effect`, `border_effect`, `window_effect`, `border_effect_unfocused` | `:opacity`; `:decoration` plist covers border/outer border/radius/corner shape/shadow/colours/blur radius/title-bar/tab-bar/button overrides; top-level `:blur`, `:blur-popups`, `:blur-client-requests`, `:blur-ignore-alpha` (0..1, default 0), `:blur-optimized`, `:dim-behind` (D320, D321); `:window-effect`, `:backdrop-effect`, `:border-effect`, `:border-effect-unfocused` name a `DEFINE-EFFECT` preset or `:off`/`nil` (D338) | yes; effect keys use rattoon's named UV-warp registry (no presets/pools/multipass/audio/screen/cursor effects); `:blur-ignore-alpha` default 0 vs Umbriel 0.4 |
 | behaviour: `confine_pointer`, `allow_shortcuts_inhibit`, `background_render`, `block_capture`, `focus_on_activate`, `windowed_fullscreen`, `touchpad_scroll_factor`, `vrr`, `tearing`, `hdr`, `block_move` | `:block-capture` leaves the window, its descendants and rattoon's frame chrome out of screencopy while visible (D323); `:allow-shortcuts-inhibit nil` makes the focused window's live inhibitor not suppress bindings (D325); `:confine-pointer t` keeps the pointer inside the focused window's frame while it was already inside (D326); `:focus-on-activate nil` refuses an application's activation request through the framework policy seam while a taskbar's activate still works (D327); `:tearing t/nil` requests or vetoes async presentation for the focused window through the framework presentation-hint seam while the output gate still applies (D328); `:vrr :disabled/:always/:fullscreen` overrides the output's VRR policy while the focused window is on it, with `:fullscreen` following the window's own fullscreen state (D329); `:windowed-fullscreen t` keeps a client fullscreen request in the window's ordinary slot while placement `:fullscreen` stays real (D330); `:touchpad-scroll-factor` 0.1..10 multiplies touchpad axes for the matching window (D331); `:background-render t` keeps a hidden/covered window drawing while the xdg-shell v6 suspended state covers the default (D332); `:hdr` and `:block-move` have no config key (HDR waits on Phase 9 colour, block-move policy not implemented) | partial; all behaviour keys except `:hdr` (refused by name until Phase 9 HDR/colour) and `:block-move` (not in the original Phase 4.4 list; Umbriel's newer behaviour key, not implemented) |
@@ -499,9 +500,10 @@ Decisions:
    (rattoon's previous behaviour) and document the difference from Umbriel's
    accumulate/later-wins; add selectors without changing merge semantics; implemented
    in D319.
-3. [x] **Workspace model mapping.** Settled 2026-12-27: map named workspaces onto
-   existing group metadata and per-region settings rather than adding an output-level
-   workspace inventory; implemented in D315.
+3. [x] **Workspace model.** Settled 2026-12-30: an output owns an ordered workspace
+   inventory directly, each workspace with a number, name, type, layout and persistence;
+   the old region/group mapping of D315 was replaced by the workspace redesign of D342
+   (with D340 dynamic ahead creation and D341 empty-workspace switches).
 4. [x] **`Mod` alias.** Settled 2026-12-30: no alias; chords remain explicit (for
    example `Super+...`), matching rattoon's existing syntax.
 
@@ -509,7 +511,7 @@ Decisions:
 
 1. [x] **Output geometry and mode — DONE (D296, verified; ADR 0296).**
    - [x] `:enabled` toggles rendering only (framework `cf:output-enabled-p`, with a
-     `rattoon-output` fallback slot). Disabled outputs keep regions, groups and windows;
+     `rattoon-output` fallback slot). Disabled outputs keep workspaces and windows;
      `begin-configuration` re-enables them before a reload, so omitting `:enabled`
      restores the screen. Chosen over relocating windows like an unplug.
    - [x] `:position '(x y)` in logical coordinates. `relayout-outputs` honours configured
@@ -540,9 +542,9 @@ Decisions:
    - [x] `:vrr` accepts `:disabled` (default), `:always`, `:fullscreen` and
      `:fullscreen-any` (plus the string/underscore spelling); `:adaptive-sync t|nil`
      normalizes into `:vrr :always|:disabled` and `:vrr` wins when both are given.  The
-     policy is evaluated through `output-vrr-enabled-p`: `:fullscreen` asks the groups the
-     output shows (same basis as `output-fullscreen-window-p`), `:fullscreen-any` asks
-     every group of every region on that output through `output-any-fullscreen-window-p`.
+     policy is evaluated through `output-vrr-enabled-p`: `:fullscreen` asks the workspace
+     the output shows (same basis as `output-fullscreen-window-p`), `:fullscreen-any` asks
+     every workspace on that output through `output-any-fullscreen-window-p`.
      `refresh-output-vrr-policy` re-evaluates configured outputs from config apply and the
      event advice for window map, workspace switch, fullscreen start/end and window
      removal; an output without `:vrr` keeps whatever the backend or output management
@@ -573,9 +575,9 @@ Decisions:
      `rattoon/config/init.lisp`.
 3. [ ] **Per-output layout defaults — NOT STARTED; depends on the open Phase 0 workspace
    decision.**
-   - [ ] Output-wide default layout mode and scrolling default extent; rattoon regions/groups
+   - [ ] Output-wide default layout mode and scrolling default extent; rattoon workspaces
      currently own layout specs.
-   - [ ] Tests for precedence: group > workspace > region > output > session default.
+   - [ ] Tests for precedence: workspace declaration/setter > output > session default.
 
 Deferred to Phase 8/9: HDR/colour keys, screen effects.
 
@@ -617,7 +619,7 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      `wayland.test.render`, and extended corner-shape assertions in 1 existing
      `wayland.test.scene` test; see ADR 0303 for exact counts and full-suite evidence.
    - [x] **`:opaque-fullscreen` — DONE (D304, verified; ADR 0304).**
-     Fullscreen frames fill the Group's usable area, hide the other frames, and draw no
+     Fullscreen frames fill the workspace's usable area, hide the other frames, and draw no
      border rings, title bar, radius or shadow.  `set-decoration :opaque-fullscreen t`
      (default `nil`, preserving rattoon's previous opacity/show-through behaviour) paints
      the screen background as an opaque backdrop behind the client, ignores window rule
@@ -715,7 +717,7 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      `:joined` or `:none`, and `:gap` (-1..500, -1 follows the layout gap) separates a
      `:none` bar from its window. A joined or none bar spans the frame's full width
      outside the border rings, with the window background, border rings and shadow
-     around the window alone; a `-1` gap resolves to the group layout's gap when the
+     around the window alone; a `-1` gap resolves to the workspace layout's gap when the
      frame's decoration is settled. The `:tab-bar-background`, `:tab-bar-text`,
      `:tab-bar-active`, `:tab-bar-active-text`, `:tab-bar-active-unfocused`,
      `:tab-bar-active-unfocused-text` and `:tab-bar-gap` keys default to nil and paint
@@ -766,13 +768,13 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
    - [x] Scrolling: `:default-extent-fraction` alias, `:center-underfull-strip`,
      `:center-focused` (`:never/:always/:on-overflow`), `:center-on-overview-select`,
      `:scroll-step` (with `scroll-layout` pan actions) — DONE (D312/D313, verified;
-     ADR 0312/0313); the extent range stays capped at 1 because a column wider than the
-     region is clamped.
+     ADR 0312/0313); the extent range reaches four viewports (D321), clamped to the
+     workspace area.
    - [x] Dwindle: `:preserve-split`, `:new-toward-cursor` — DONE (D312, verified; ADR 0312).
    - [x] Master: `:position` (`:left/:right/:center`), `:new-on-top`, `:new-becomes-master` —
      DONE (D312, verified; ADR 0312; `:center` splits the stack into two side columns).
    - [ ] Stacking: `:drop-zones`, `:drop-zone-actions` only if rattoon's stacking gains
-     region placement; otherwise record as a feature gap, not an option.
+     drop zones; otherwise record as a feature gap, not an option.
    - [x] Tests added by D312: 2 in `wayland.test.config`, 5 in `wayland.test.windows` and
      5 in `wayland.test.rattoon`; by D313: 3 in `wayland.test.config`, 1 in
      `wayland.test.windows` and 7 in `wayland.test.rattoon`; see ADR 0312/0313 for exact
@@ -781,28 +783,30 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
    - [x] `:default-display` (`:normal`/`:tabbed`), `:new-tab-position` (`:end`/
      `:after-active`), `:wrap-focus`, `:scroll-switches-tabs`, `:middle-click-closes` on
      `set-tabs`; defaults preserve rattoon's previous behaviour (`:scroll-switches-tabs`
-     NIL unlike Umbriel), and a `[[workspace]]` `layout.tabs` override waits for the
-     workspaces slice.
+     NIL unlike Umbriel); per-workspace `:tabs` overrides are provided by
+     `define-workspace` (D315, D342).
    - [x] Tests added by D314: 2 in `wayland.test.config` and 5 in `wayland.test.rattoon`;
      see ADR 0314 for exact counts and full-suite evidence.
-3. [x] **Workspaces — DONE (D315, verified; ADR 0315).**
+3. [x] **Workspaces — DONE (D315, redesigned in D340–D342; ADRs 0315, 0340, 0341, 0342).**
    - [x] Global settings setter (`set-workspaces`): `:back-and-forth`, `:empty-above`,
      `:skip-empty`, `:cross-output-switch` (`:focus`/`:pull`); defaults preserve
      rattoon's previous behaviour and all four reset on reload.
-   - [x] Per-output `:cyclic-workspaces`, `:workspace-axis` and `:min-workspaces` on
-     `configure-output` and `define-region`; `:min-workspaces` maps to the region's
-     `:dynamic` lifecycle and minimum floor, `:cyclic-workspaces` accepts an explicit
-     clamp or wrap (unset keeps legacy wrap/grow), and `:workspace-axis` orders the
-     overview tiles.
-   - [x] Named workspace declarations via `define-workspace`: `:home-output`,
-     `:persistent`, `:order`, `:layout` options and `:tabs`, plus positional
-     `(define-workspace :index N :output ... :layout ...)` rules that never create a
-     group; home workspaces follow an output when it leaves and returns, and reloads
-     update existing group objects.
-   - [x] Per-workspace layout and `:tabs` overrides stored on the group and resolved
+   - [x] Per-output `:cyclic-workspaces` and `:workspace-axis` on `configure-output`;
+     `:cyclic-workspaces` accepts an explicit clamp or wrap (unset keeps legacy
+     wrap/grow), and `:workspace-axis` orders the overview tiles. `:min-workspaces` was
+     removed in D342 in favour of declared workspaces.
+   - [x] Workspace declarations via `define-workspace`: name or `:number`, `:output`,
+     `:type` (`:desktop`/`:group`), `:persistent`, `:layout` options and `:tabs`;
+     declarations replace the built-in empty dynamic workspace, persist unless
+     `:persistent nil`, follow returning outputs and hotplug, and reloads update existing
+     workspace objects (D342).
+   - [x] Built-in default of one empty dynamic workspace with ahead creation and pruning
+     (D340) and empty-workspace switches skipping the outgoing transition (D341).
+   - [x] Per-workspace layout and `:tabs` overrides stored on the workspace and resolved
      ahead of the session defaults.
    - [x] Tests added by D315: 4 in `wayland.test.config` and 5 in
-     `wayland.test.rattoon`; see ADR 0315 for exact counts and full-suite evidence.
+     `wayland.test.rattoon`; the redesign's tests and ADR 0342 cover identity,
+     types, persistence, output ownership, moves and output removal.
 
 ### Phase 4 — Window and layer rules
 
@@ -831,7 +835,7 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      assignment/placement path, with open-once semantics and `:reapply` covering every
      key.  D321 adds `:pinned` (opens floating and pinned, stacked above normal
      windows) and makes a child whose rule sets `:attach-to-parent t` follow later
-     parent region/group moves while preserving its floating rectangle and pin state;
+     parent workspace moves while preserving its floating rectangle and pin state;
      modal/Xwayland tool attachment remains open.  `:scrolling-extent` accepts 0.1 to 4
      viewports in the scrolling layout.
 3. [x] **Appearance keys — DONE (D320, D321, D338; ADR 0320, ADR 0321, ADR 0338).**
@@ -915,7 +919,7 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      keyboard when true (default NIL, unlike Umbriel's true); lock keys are shared and
      survive reloads/hotplug.
    - [x] `:track-layout` (`:global`/`:window`) — DONE (D333): `:window` remembers each
-     window's layout group across focus changes through the framework focus seam, panels
+     window's layout across focus changes through the framework focus seam, panels
      and popups keep the current layout, a new window starts on layout 0, and a reload
      clears the remembered layouts. Localed fallback stays a framework/keymap concern
      if added.
@@ -1140,7 +1144,7 @@ Suggested next slices (small, testable, high value):
    (mouse/wheel chords with required modifier, modifier-only chords and layout-aware
    ASCII fallback). Layer-rule `:backdrop-effect` and `:corner-radius` remain unwired
    (the window-rule effect keys landed in D338); Phase 3.1's stacking `:drop-zones` is a
-   feature gap until region placement exists; a window-capture protocol producer for the
+   feature gap until stacking gains drop zones; a window-capture protocol producer for the
    `:is-cast-target` tracking seam also remains future work. Phase 5's deliberate gaps:
    no tiled move drag (window-drag-toggle floating only floats to tiled), no scrolling
    stretch-to-edge maximized special case, no overview card edge scroll, and
@@ -1167,7 +1171,5 @@ Open questions for the user before the relevant slices:
 - Which phases are in scope next, and whether policy features (input devices, rules,
   keys) are wanted now or only config-over-existing-behaviour?
 - Rule merge semantics: settled in D319 as keep first-match-wins.
-- Is the workspace model to stay region/group-based with named-workspace metadata, or
-  should an output-level workspace inventory be introduced?
 - Are the large subsystems (effects, HDR/colour, screenshots, global shortcuts)
   wanted at all?

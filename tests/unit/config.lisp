@@ -4,7 +4,7 @@
 ;;;; Configuration: Lisp loaded into the running image, and the setters it calls.
 ;;;;
 ;;;; There is no schema and no configuration object.  A test loads a file into a headless
-;;;; compositor and reads the compositor: the key table, the layouts on its groups, the
+;;;; compositor and reads the compositor: the key table, the layouts on its workspaces, the
 ;;;; workspace set, the rules and the session settings.  A load that signals is reported by
 ;;;; the loader, and a later load replaces what the previous one installed.
 
@@ -171,22 +171,30 @@
 ;;; The setters
 ;;; ---------------------------------------------------------------------------
 
-(deftest the-layout-setters-change-the-groups
+(deftest the-layout-setters-change-the-workspaces
   (with-compositor (compositor)
     (load-text compositor
                "(set-default-layout :master :master-count 2 :master-ratio 1/2)
 (set-workspace-layout \"2\" :scrolling :extent-presets '(1/3 1/2 1))")
     (ok (= 2 (rattoon:master-count
               (rattoon:workspace-layout (rattoon:workspace-named "1" compositor))))
-        "the default layout is on the first group")
+        "the default layout is on the first workspace")
     (ok (eq :scrolling
             (rattoon:layout-name
              (rattoon:workspace-layout (rattoon:workspace-named "2" compositor))))
-        "and the named group has its own")
+        "and the named workspace has its own")
     (ok (equal '(1/3 1/2 1)
                (rattoon:scrolling-extent-presets
                 (rattoon:workspace-layout (rattoon:workspace-named "2" compositor))))
         "with the column presets it named")))
+
+(deftest set-default-layout-supplies-a-new-workspaces-layout
+  (with-compositor (compositor)
+    (load-text compositor "(set-default-layout :dwindle)")
+    (let ((created (rattoon:create-workspace :name "later" :compositor compositor)))
+      (ok (eq :dwindle
+              (rattoon:layout-name (rattoon:workspace-layout created)))
+          "a workspace created after SET-DEFAULT-LAYOUT starts with that layout"))))
 
 (deftest a-workspace-layout-called-again-replaces-the-first
   (with-compositor (compositor)
@@ -2014,7 +2022,7 @@
           "with its layout options")
       (ok (= 4 (rattoon:output-workspace-count output))
           "declarations updated the existing workspaces and added the numbered one"))
-    ;; A reload updates the same group objects instead of recreating them.
+    ;; A reload updates the same workspace objects instead of recreating them.
     (let ((before (rattoon:output-workspace
                    (rattoon:focused-output compositor) "2")))
       (load-text compositor

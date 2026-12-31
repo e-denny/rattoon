@@ -48,3 +48,5 @@ matches on a client's class or transient-for parent, because neither is publishe
 rule cannot put a window on another output's region tree because there is no `(output ...)`
 section (per-output trees remain unimplemented).  No rule has been exercised against a real
 client: the app id and the title are read from faked toplevels in a headless session.
+
+**Amended by D342.** The rule model is unchanged, and its workspace selector accepts a workspace name or positive number instead of a region/group pair; `:region` was removed.

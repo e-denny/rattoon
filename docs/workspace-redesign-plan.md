@@ -1,6 +1,6 @@
 # Workspace and layout redesign — plan
 
-**Status:** slices 1–5 implemented; slices 6–7 remain.
+**Status:** slices 1–6 implemented; slice 7 remains.
 **Scope:** rattoon's workspace/layout model, configuration surface, commands, state
 handling, tests and docs.
 
@@ -47,6 +47,7 @@ handling, tests and docs.
    dynamic workspace leaves an empty workspace after it, numbered after the current
    workspace (workspace 2 gets workspace 3 even if a lower number was freed); emptying a
    dynamic workspace removes the empty dynamic workspace immediately after it (D340).
+   Switching to an empty workspace changes instantly with no outgoing transition (D341).
    Declaring workspaces with `define-workspace` in `init.lisp` replaces that default with
    the declared set; declared workspaces persist when empty unless declared with
    `:persistent nil`. Undeclared workspaces created by stepping or launching remain
@@ -190,10 +191,10 @@ handling, tests and docs.
 
 ### 6. Tests, ADRs and documentation
 
-- [ ] Delete or rewrite unit tests covering regions, splits, region grouping,
+- [x] Delete or rewrite unit tests covering regions, splits, region grouping,
       `define-region`, `define-split`, `set-group-layout`, region drag/resize, region
       overview and state save/restore.
-- [ ] Add tests for:
+- [x] Add tests for:
       - per-workspace `:desktop` vs `:group` membership rules and cross-type assignment;
       - workspace name/number identity, automatic lowest-free numbering and uniqueness
         errors;
@@ -204,15 +205,15 @@ handling, tests and docs.
       - output ownership, refused cross-output conflicts, explicit workspace moves and
         unplug moving all workspaces together;
       - no state file written or read, and no restore behavior at startup.
-- [ ] Write a new ADR (next number after the highest existing) recording the design:
+- [x] Write a new ADR (next number after the highest existing) recording the design:
       no regions, one layout per workspace, workspace identity/type, output ownership,
       dynamic default and removal of session state; mark affected older ADRs
       (D142, D143, D147, D149, D218, D315 and related region ADRs) as superseded or
       amended.
-- [ ] Update `docs/GLOSSARY.md`, `docs/config-and-control.md` (§5.6 and all region
+- [x] Update `docs/GLOSSARY.md`, `docs/config-and-control.md` (§5.6 and all region
       examples), `docs/architecture.md`, `docs/roadmap.md`, `docs/PLAN.md` and any
       other docs that describe regions, nine-workspace defaults or workspace restore.
-- [ ] Confirm package exports in `rattoon/src/package.lisp` no longer expose removed
+- [x] Confirm package exports in `rattoon/src/package.lisp` no longer expose removed
       region/state symbols and expose the new workspace selector/identity API.
 
 ### 7. Verification

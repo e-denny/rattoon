@@ -108,3 +108,5 @@ focus move).  Targeted run: `3 suites, 485 tests, 0 failed, 0 skipped`; full sui
 `rattoon.sh --check-config rattoon/config/init.lisp` green.  Docs updated in `docs/config-and-control.md` §5.1 and
 §5.7, `docs/GLOSSARY.md`, `docs/rattoon-architecture.html` and
 `docs/umbriel-config-plan.md`.
+
+**Amended by D342.** Struts still inset the layout area; the inset is applied to each workspace's area, not a region tree.

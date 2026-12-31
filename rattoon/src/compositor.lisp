@@ -268,14 +268,14 @@ dynamic by clearing its persistence.  Returns the output."
    ;; A screen plugged in later is built from these, and BEGIN-CONFIGURATION clears them
    ;; before the next load.
    (configured-outputs :initform nil :accessor compositor-configured-outputs)
-   ;; The layout specs a new group inherits: SET-DEFAULT-LAYOUT's and
-   ;; SET-WORKSPACE-LAYOUT's.  A layout is an object on a group, so the spec is what
-   ;; lets a group made after the setter run still start with the right rule.
+   ;; The layout specs a new workspace inherits: SET-DEFAULT-LAYOUT's and
+   ;; SET-WORKSPACE-LAYOUT's.  A layout is an object on a workspace, so the spec is what
+   ;; lets a workspace made after the setter run still start with the right rule.
    (default-layout-spec :initform nil :accessor compositor-default-layout-spec)
    (workspace-layout-specs :initform nil :accessor compositor-workspace-layout-specs)
-  ;; The DEFINE-WORKSPACE declarations in file order: named workspace metadata, layout
-  ;; and per-workspace tab overrides, and per-index layout rules (D315).  BEGIN-
-  ;; CONFIGURATION clears them; a new region or returning output gets them reapplied.
+  ;; The DEFINE-WORKSPACE declarations in file order: workspace identity, output, type,
+  ;; persistence, layout and per-workspace tab overrides (D315, D342).  BEGIN-
+  ;; CONFIGURATION clears them; a new or returning output gets them reapplied.
   (workspace-rules :initform nil :accessor compositor-workspace-rules)
    ;; The window rules the configuration added, in file order.  A rule is a plist
    ;; naming a match and a destination; ON-NEW-TOPLEVEL is what reads them.  They live on
@@ -328,9 +328,9 @@ dynamic by clearing its persistence.  Returns the output."
    ;; (DECORATION.lisp).  NIL means the defaults: enabled, radius zero.
    (blur-settings :initform nil :accessor compositor-blur-settings)
    ;; The session's spacing, from SET-GAPS: GAPS between neighbouring frames
-   ;; and MARGIN between the outer frames and the region's edge, both in layout pixels.
-   ;; A layout whose spec names neither inherits these (LAYOUT-FROM-SPEC), so the file
-   ;; says "8 everywhere" once instead of in every region.
+   ;; and MARGIN between the outer frames and the workspace area's edge, both in layout
+   ;; pixels.  A layout whose spec names neither inherits these (LAYOUT-FROM-SPEC), so
+   ;; the file says "8 everywhere" once instead of in every workspace.
    (gaps :initform 0 :accessor compositor-gaps)
    (margin :initform 0 :accessor compositor-margin)
    ;; The session-wide layout policy from SET-DEFAULT-LAYOUT's global keys: which kinds
@@ -351,11 +351,11 @@ dynamic by clearing its persistence.  Returns the output."
    (wrap-focus :initform t :accessor compositor-wrap-focus)
    (scroll-switches-tabs :initform nil :accessor compositor-scroll-switches-tabs)
    (middle-click-closes :initform nil :accessor compositor-middle-click-closes)
-   ;; The session's workspace behaviour from SET-WORKSPACES (D315): whether selecting the
-   ;; shown workspace returns to the previous one, whether a dynamic region keeps an
-   ;; empty group above the first one, whether next/previous skip empty groups, and
-   ;; whether switching to a named workspace on another output moves focus there or pulls
-   ;; the workspace to this monitor.
+   ;; The session's workspace behaviour from SET-WORKSPACES (D315, D342): whether
+   ;; selecting the shown workspace returns to the previous one, whether an output holding
+   ;; a dynamic workspace keeps an empty workspace above the first one, whether
+   ;; next/previous skip empty workspaces, and whether switching to a named workspace on
+   ;; another output moves focus there or pulls the workspace to this monitor.
    (back-and-forth :initform nil :accessor compositor-back-and-forth)
    (empty-above :initform nil :accessor compositor-empty-above)
    (skip-empty :initform nil :accessor compositor-skip-empty)
@@ -1303,8 +1303,8 @@ live in the parent's workspace, ignoring the placement destination keys."
 
 A rule that names a size is a rule about a floating window: a tiled window's size is the
 arrangement's, which is why the configuration refuses :SIZE without :FLOAT.  The frame keeps
-the position the cascade gave it and takes the rule's size, clamped inside the region its
-group is on; a client that is not floating, or has gone, answers NIL.  Applying the layout
+the position the cascade gave it and takes the rule's size, clamped inside the workspace
+area it occupies; a client that is not floating, or has gone, answers NIL.  Applying the layout
 is what makes the next frame draw at the new size, since the rectangle is the state D156
 established."
   (when (and client (live-window-p client))
@@ -1349,7 +1349,7 @@ established."
   "Apply RULE's floating size and position to CLIENT and return true when changed.
 
 Pixel :SIZE wins over a fractional :SIZE-FRACTION, and an omitted axis keeps the
-frame's current size.  :POSITION anchors the frame in its region, with the right
+frame's current size.  :POSITION anchors the frame in its workspace area, with the right
 and bottom anchors measuring inward from those edges; without :POSITION the frame
 keeps the place the cascade gave it."
   (when (and client
@@ -2884,8 +2884,8 @@ belong to (D323)."
 (defun output-fullscreen-window-p (compositor output)
   "Whether a visible window on OUTPUT is in real fullscreen.
 
-OUTPUT is a framework output.  Only the groups a region is showing are looked at: a
-fullscreen window in a group nobody can see is not what a bar should hide for.  A window
+OUTPUT is a framework output.  Only the workspace the output is showing is looked at: a
+fullscreen window in a workspace nobody can see is not what a bar should hide for.  A window
 with no output of its own is on the primary one, so it hides the primary output's
 smart-hide bar and no other.  A windowed fullscreen keeps an ordinary slot and leaves
 panels visible, so it is not a fullscreen window here (D330)."
@@ -2901,11 +2901,11 @@ panels visible, so it is not a fullscreen window here (D330)."
   nil)
 
 (defun output-any-fullscreen-window-p (compositor output)
-  "Whether any group on OUTPUT, shown or not, holds a mapped real-fullscreen window.
+  "Whether any workspace on OUTPUT, shown or not, holds a mapped real-fullscreen window.
 
-OUTPUT is a framework output, as in OUTPUT-FULLSCREEN-WINDOW-P.  Every group of every
-region leaf counts, because :FULLSCREEN-ANY keeps adaptive sync on across a switch away
-from the fullscreen window's group and back (D297).  A windowed fullscreen window does
+OUTPUT is a framework output, as in OUTPUT-FULLSCREEN-WINDOW-P.  Every workspace of the
+output counts, because :FULLSCREEN-ANY keeps adaptive sync on across a switch away from
+the fullscreen window's workspace and back (D297).  A windowed fullscreen window does
 not ask for fullscreen output policy."
   (let ((model (model-output-for compositor output)))
     (when model
@@ -3867,12 +3867,12 @@ wears the active colours and, in a scrolling strip, the columns are laid out aro
     result))
 
 ;;; ---------------------------------------------------------------------------
-;;; Configuring outputs, rules and region trees
+;;; Configuring outputs, rules and workspace declarations
 ;;; ---------------------------------------------------------------------------
 ;;
-;; These setters change the running compositor.  A screen's size, a window rule and a
-;; layer rule are values on the compositor or the output; installing a region tree
-;; replaces the tree and moves the clients that were in the old one by group name.
+;; These setters change the running compositor.  A screen's size, a window rule, a
+;; layer rule and a workspace declaration are values on the compositor or the output;
+;; declarations replace the built-in default and update existing workspace objects.
 
 (defun output-connector-modes (output)
   "The modes OUTPUT's connector advertises, or NIL when it has no card connector."
@@ -3961,8 +3961,8 @@ scale how many device pixels each of them is, so a 4K panel at scale 2 asks for 
 name `:highest-refresh` / `:highest-resolution` when the connector advertises modes.  A
 mode the card does not offer is logged and the screen keeps the one it has.  `:position`
 is an `(X Y)` pair in logical coordinates and wins over the automatic left-to-right
-placement; `:enabled` toggles whether the output is drawn while keeping its regions and
-windows; `:focus-at-startup` is read once when the session starts.  `:vrr` chooses the
+placement; `:enabled` toggles whether the output is drawn while keeping its workspaces
+and windows; `:focus-at-startup` is read once when the session starts.  `:vrr` chooses the
 output's variable refresh policy and programs adaptive sync through the framework
 output's backend hook; `:tearing` and `:direct-scanout` set the framework output's
 per-frame gates, defaulting to true so a configuration that does not mention them keeps

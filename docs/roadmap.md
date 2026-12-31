@@ -612,10 +612,11 @@ bullets of phase 5's exit gate are met.
 
 Core
 - [x] compositor object, named workspaces, a master/stack layout, and a headless session
-      that takes real clients (D137); several outputs, each with its own regions and groups,
-      from `add-output`/`remove-output` and the framework's outputs (D181)
-- [x] nested and DRM sessions, the seat and device wiring, shutdown that gives the
-      screen back, and a state file that remembers each output's workspace (D138)
+      that takes real clients (D137); several outputs, each owning its own workspaces,
+      from `add-output`/`remove-output` and the framework's outputs (D181, D342)
+- [x] nested and DRM sessions, the seat and device wiring, and shutdown that gives the
+      screen back; the workspace state file of D138 was later removed completely in the
+      workspace redesign (D342)
 - [x] a VT switch away and back leaves a session with a pointer and a keyboard: the seat's
       disable and enable are what suspend and resume the input driver, wired by the
       framework in `start-input` rather than by each compositor (D238).  What is still owed
@@ -635,12 +636,12 @@ Core
       *Not covered:* a wedged runtime (stop-the-world GC), which needs a watchdog in the
       launcher, in another process
 - [x] lisp config (D141, D183): `init.lisp` loaded and evaluated in `RATTOON-USER`, each
-      component set by an ordinary function or macro (`set-default-layout`, `define-region`,
+      component set by an ordinary function or macro (`set-default-layout`, `define-workspace`,
       `define-key`, `set-environment-variables` and the rest), a fresh configuration applied
       only when the whole file loaded, startup diagnostics that report and recover, and
       `--debug-config`
 - [x] hooks and advice: `add-hook`/`remove-hook`/`run-hooks` with the six hooks (startup,
-      reload, window map/close, group switch, focus), wired to their events with advice,
+      reload, window map/close, workspace switch, focus), wired to their events with advice,
       and `advise`/`unadvise` (one piece per position)
 - [x] plugins: `(load-plugin ...)`, `*plugin-path*`, one package per plugin, and
       `(plugin-unload "name")` -- hooks and advice are recorded with the source that
@@ -670,20 +671,20 @@ Core
 
 Layouts
 - [x] master/stack with configurable ratios and counts (D137)
-- [x] layouts are per region, not per screen: a region tree, splitting and resizing, so an
-      ultra-wide output runs two arrangements side by side (D143)
+- [x] one layout per workspace, owned by the workspace directly; the old region tree and
+      splits were removed by the workspace redesign (D143 superseded, D342)
 - [x] dwindle (follows the frame tree's splits) and floating (each frame's remembered
       rectangle) beside master/stack (D148)
-- [x] monocle (one window, the group's frames behind it) and stacking (sway/ion3: every frame
-      the region's size in a stepped pile, every client shown) (D148)
-- [x] scrolling (niri's columns: the strip follows the focus, column width is the group's own
-      setting) (D148)
+- [x] monocle (one window, the workspace's frames behind it) and stacking (sway/ion3: every
+      frame the workspace area's size in a stepped pile, every client shown) (D148)
+- [x] scrolling (niri's columns: the strip follows the focus, column width is the workspace's
+      own setting) (D148)
 - [x] one file per policy and a registry: `define-layout` makes a user's policy a
       configuration's `:type`, with `layout-frame-rects`, `layout-insertion` and
       `layout-display` as the three questions (D148)
 - [x] scrolling consume/expel: merge a frame into the column before it, and split one out,
       as `consume-frame` and `expel-frame` a binding can call (D155)
-- [x] a floating frame sits outside the group's tiled tree: it keeps its own cascaded
+- [x] a floating frame sits outside the workspace's tiled tree: it keeps its own cascaded
       rectangle, no policy divides the space for it, and it comes back out with the
       window it was made for (D156)
 - [x] a floating window opens at the size its client asked for, is moved by Super and the
@@ -696,17 +697,17 @@ Layouts
 - [x] a client's own move or resize request on a *tiled* window is refused rather than run
       as a free grab: the arrangement owns a tile's rectangle, and a grab let the window
       slide out from under its frame's border until the release snapped it back (D211)
-- [x] a dragged region boundary: Super and the left button on a split's line resizes the
-      two sides as the pointer moves; the ratio is a proportion, so an output resize keeps
-      it, and it is not saved because a region tree is configuration (D150)
+- [x] a dragged layout boundary inside a workspace: Super and the left button on a line
+      resizes the two sides as the pointer moves; the value is live workspace state, not
+      configuration written to disk (D150, D342)
 - [x] a layout answers where its draggable lines are (`layout-boundaries`): dwindle answers
       with its frame splits, master/stack with the column divider, scrolling with the
       focused column's edge (D151, D152)
-- [x] the master ratio and count, and the scrolling column width, are the group's own
-      settings first and the layout's second, so a drag in one group leaves the others
+- [x] the master ratio and count, and the scrolling column width, are the workspace's own
+      settings first and the layout's second, so a drag in one workspace leaves the others
       alone (D148, D152)
 - [x] a keyboard command for a master ratio and a column width: a delta argument type,
-      `adjust-master-ratio` and `resize-column`, both writing the group's own setting (D154)
+      `adjust-master-ratio` and `resize-column`, both writing the workspace's own setting (D154)
 - [x] a resize cursor over a boundary or a floating window's edge: the shape is chosen from
       the same hit test the press uses, shown while the modifier is held, and kept by a drag
       in flight; the scene's cursor image is replaceable and can outrank a client's (D159)
@@ -716,8 +717,8 @@ Layouts
       as the fallback for a name a theme does not carry (D197)
 - [x] keyboard move and resize of a floating window: `move-floating` and `resize-floating`
       take a direction, a pixel step and whether to snap, and act on the focused window when
-      it is floating; an edge that comes within the pointer's own tolerance of the region's
-      edge lands flush against it (D160)
+      it is floating; an edge that comes within the pointer's own tolerance of the workspace
+      area's edge lands flush against it (D160)
 - [x] snapping a floating window to another window's edge or to a grid: a nudge lands flush
       against a neighbour, in line with one, or on the grid a binding names with `:grid`, and
       a window's edge beats the grid; the shipped map binds Super+Alt and an arrow to the
@@ -727,54 +728,51 @@ Layouts
       divider and Super+r steps a scrolling column's extent, and Super+Alt nudges or
       resizes a floating window; a dwindle frame split's ratio has no command to bind
       (D191, D196, D202, D203)
-- [x] per-group layout on top of the region's: a group carries its own rule, and a
-      `SET-WORKSPACE-LAYOUT` by group name reaches both sides of a split; group names and
-      switching (D148, D149)
-- [x] per-output regions: `CONFIGURE-OUTPUT` and `DEFINE-REGION` with `:output` give one output its own tree,
-      named after the connector a VT session programmed; an existing output the file does
-      not name keeps its tree, a newly plugged-in one starts on one region, and a rule may
-      name an output (D162)
-- [x] an output name a binding can use: `:region` with `:output` means that screen's region,
-      `:output` alone means its primary region, and the pair is checked against the file's
-      per-output regions (D204).  Hotplug renders: an output is announced and withdrawn
-      (D170), a running session can be given another output with its own tree and have it
-      taken away (D181), and a VT session adds and removes a screen as a cable moves, with
-      the tree the file describes for it (D192); a second physical monitor's walk stays a
-      live harness
-- [x] hotplug restore of group→output mapping: a vanished output's windows are
-      remembered with the region and group they were in, a monitor that comes back gets
-      them again and shows the group it was showing (D205).  A region tree stays out of
-      the state file: the tree is the arrangement the configuration describes (D143),
-      so that half of the item is dropped rather than reversed
-- [x] config setters for a split screen and for a tag set: `define-region`, `define-split` and
-      `(group ...)`, checked together as one tree (D149)
-- [x] binding actions take keyword arguments, so `rotate-frame`, `focus-window`,
-      `split-region` and the drag's `end-grab` are reachable from a key (D153)
-- [x] a binding may name a region and a group, so a group can be switched on a named side
-      of a split, and a delta argument moves a master ratio or a column width (D154)
+- [x] one layout per workspace, chosen by the workspace's own rule; `SET-WORKSPACE-LAYOUT`
+      takes a workspace name, positive number or object and `DEFINE-WORKSPACE` declares the
+      set (D148, D149 superseded, D342)
+- [x] per-output workspaces: each `DEFINE-WORKSPACE` names its `:output`, outputs are
+      named after the connector a VT session programmed, and an existing output keeps its
+      workspaces while declarations rebuild on hotplug (D162, D342)
+- [x] an output name a binding can use: `:output` together with a workspace name or number
+      reaches that screen's workspace, and `MOVE-WORKSPACE-TO-OUTPUT` moves one explicitly
+      (D204, D342).  Hotplug renders: an output is announced and withdrawn (D170), a running
+      session can be given another output with its own workspaces and have it taken away
+      (D181), and a VT session adds and removes a screen as a cable moves, rebuilding the
+      declared workspaces for it (D192, D342); a second physical monitor's walk stays a live
+      harness
+- [x] hotplug restore of workspace→output mapping: a vanished output's windows are
+      remembered with the workspace they were in, its workspaces are carried to the
+      remaining output together, and a monitor that comes back gets its declared
+      workspaces and windows again and shows the workspace it was showing (D205, D342)
+- [x] `DEFINE-WORKSPACE` as the one declaration form for workspace identity, type,
+      output, layout, tabs and persistence (D149 superseded, D342)
+- [x] binding actions take keyword arguments, so `rotate-frame`, `focus-window` and the
+      drag's `end-grab` are reachable from a key (D153)
+- [x] a binding may name a workspace or step through one, and a delta argument moves a
+      master ratio or a column width (D154, D342)
 
 Window management
-- [x] two grouping models, chosen per region: `:desktops` (a client is in one group) and
-      `:tags` (a client may answer to several, arranged differently in each) -- one membership
-      relation with an exclusivity rule (D142)
-- [x] group lifecycle per region: `:fixed` pre-defines the set and keeps empty groups,
-      `:dynamic` creates one ahead of a launch and prunes a group that lost its last client
-      down to a `minimum` -- one knob for both habits (D147)
+- [x] per-workspace types: `:desktop` (a client is in one workspace) and `:group` (a
+      client may answer to several group workspaces on one output, arranged differently in
+      each) -- one membership relation with an exclusivity rule (D142 superseded, D342)
+- [x] workspace persistence and the dynamic default: one empty dynamic workspace with an
+      ahead workspace created on demand and pruned on empty (D340); declared workspaces
+      persist unless `:persistent nil` (D147 superseded, D342)
 - [x] frames hold 0..n clients with one shown: single windows, tabs, and empty slots a user
       splits before launching into them (D144)
 - [x] a client is displayed once across all outputs, enforced where membership changes (D145)
-- [x] the overview: every client of every group of every region, with the layout's own
-      rectangles, selectable, draggable between layouts, closable -- as data and commands
-      (D146)
-- [x] the overview drawn as a grid of every group of every region: each group's arrangement
-      scaled into its tile, a frame's window as a snapshot picture, empty frames as drop
-      targets, and keys, click, drag and a close box acting on what is drawn; modal through
-      the framework's switcher and pointer seams (D161)
+- [x] the overview: every client of every workspace, with the layout's own rectangles,
+      selectable, draggable between workspaces, closable -- as data and commands (D146)
+- [x] the overview drawn as a grid of every workspace of every output: each workspace's
+      arrangement scaled into its tile, a frame's window as a snapshot picture, empty
+      frames as drop targets, and keys, click, drag and a close box acting on what is
+      drawn; modal through the framework's switcher and pointer seams (D161)
 - [x] an overview tile's tab strip and frame titles, a drag ghost, and an overview that
       follows a window closing while it is up: a stacked frame's tabs are a strip of
       segments along its bottom, each with its window's title and the shown one marked and
       clickable; a frame with one window puts its title over the picture; a drag carries the
-      window's footprint under the pointer; and a window leaving its group rebuilds the
+      window's footprint under the pointer; and a window leaving its workspace rebuilds the
       overview instead of taking it away (D206)
 - [x] an overview that draws a frame the way the screen draws it: the picture is the frame's
       content rectangle -- inside its border and its bar -- and a lone window's title is
@@ -801,19 +799,19 @@ Window management
       the client's first buffer arrives, and the first *mapped* commit is where a window takes
       the keyboard -- so a terminal appears once, at its slot, instead of at its own default
       size for a round trip (D246). Owed: open a terminal in the session and look
-- [x] window rules (app-id/title → region/group/layout/float): added with
+- [x] window rules (app-id/title → workspace/layout/float): added with
       `add-window-rule`, applied when a window maps, first match wins, and a rule's layout
-      goes to the destination group (D157)
+      goes to the destination workspace (D157, D342)
 - [x] window rules that name an output or a size, and `:reapply` for windows already on
-      screen: `:output` and `:region` were already there (D162) and `:reapply` came with the
-      reload work (D188), so the slice's remainder was `:size` -- a floating window's frame
-      takes the size the rule names, a rule that names `:size` without `:float t` is a rule
-      about a window the layout owns, and a `:reapply` rule resizes a window that is already
-      floating (D207)
+      screen: `:output` and `:workspace` (name or positive number) were already there
+      (D162, D342) and `:reapply` came with the reload work (D188), so the slice's remainder
+      was `:size` -- a floating window's frame takes the size the rule names, a rule that
+      names `:size` without `:float t` is a rule about a window the layout owns, and a
+      `:reapply` rule resizes a window that is already floating (D207)
 - [x] layer rules and exclusive zones (D180): `add-layer-rule`
-      overrides the layer a layer surface asked for, and the region tree is rebuilt
-      around the area the exclusive zones leave, so tiling, the cascade and fullscreen stop
-      at a bar.  A rule may also name an output, ignore the client's zone, or hide the bar
+      overrides the layer a layer surface asked for, and the usable workspace area is
+      recomputed around the area the exclusive zones leave, so tiling, the cascade and
+      fullscreen stop at a bar.  A rule may also name an output, ignore the client's zone, or hide the bar
       while a visible fullscreen window is on its output, its zone released with it
       (D189).  A layer surface's own popup can still be reordered by a later arrangement;
       pointer-reveal auto-hide and a number that overrides the client's zone are not
@@ -823,22 +821,22 @@ Window management
       a click (D172).  A raise stops at the top and overlay layers, so a click cannot put
       a window over a panel (D179).  Follow-mouse, click-to-focus as a *choice* and urgent
       hints remain
-- [x] maximize and minimize (D186): a maximized frame fills the group's area with its
+- [x] maximize and minimize (D186): a maximized frame fills the workspace's area with its
       neighbours hidden behind it, every tab of the frame is maximized together, and the
       xdg state and a bar's state follow; a minimized window leaves the arrangement (its
       space goes back to the others, as a close does), keeps running, and comes back
       through a binding, a bar's activate or an activation token.  Fullscreen is D181's
       per-output usable area.  Closing asks the client and killing ends its connection;
       the scratchpad keeps a window out of every arrangement and shows it as a centred
-      floating frame over whichever group is selected (D187)
+      floating frame over whichever workspace is selected (D187)
 - [x] the default key map in the shipped configuration (D191): `focus-window` takes a
       screen direction as well as the layout order and reads the geometry, so the window
       above a stack is the one in that column; `move-window` swaps the focused window's
       frame with its neighbour, carrying the tabs and the maximized state and keeping the
-      keyboard; `move-window-to-workspace` files a window into a name, an index or
-      `:next`/`:previous`, following it or (`:follow nil`) not, and adds a tag in a
-      `:tags` region; `create-workspace` and `delete-workspace` make and remove a group
-      (an empty one -- a group holding windows is refused); `set-layout` and
+      keyboard; `move-window-to-workspace` files a window into a workspace name, positive
+      number or `:next`/`:previous`, following it or (`:follow nil`) not, and adds a tag
+      in a `:group` workspace; `create-workspace` and `delete-workspace` make and remove a
+      workspace (an empty one -- a workspace holding windows is refused); `set-layout` and
       `cycle-layout` choose the policy and keep the gaps and margin.  All of it is bound
       in `rattoon/config/init.lisp`, which is also what a session with no user file reads.
       Moving a window to another output, and a default key for nudging a floating window,
@@ -847,8 +845,8 @@ Window management
       `:focus-follows-mouse` and `:focus-delay` focuses the window under the pointer without
       raising it, and the delay restarts on every motion (D194)
 - [x] the session's spacing: `SET-GAPS` is the gap and margin
-      every layout takes unless it names its own, and an edited section re-spaces the groups
-      already arranged (D195)
+      every layout takes unless it names its own, and an edited section re-spaces the
+      workspaces already arranged (D195)
 - [x] client-side decorations as a session setting: `SET-DECORATION :client-side t` answers
       every negotiation `client-side` and the frames follow the answer, so a desktop of
       header-bar toolkits gets no compositor bar; a reload re-answers the windows on screen
@@ -1175,7 +1173,7 @@ Session
 - [x] virtual outputs (D273).
       `add-virtual-output` / `remove-virtual-output` in rattoon and
       `rattoon.config` build a framework output into memory with its own target,
-      `wl_output` global, regions, groups and remembered windows; the declaration is
+      `wl_output` global, workspaces and remembered windows; the declaration is
       idempotent by name so a reload updates rather than duplicates it, and removing a
       physical output by the virtual command is refused.  No command-line flag creates
       one at start, and a reload that drops the declaration leaves it in place.

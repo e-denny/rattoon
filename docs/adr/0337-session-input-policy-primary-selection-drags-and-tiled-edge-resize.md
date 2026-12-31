@@ -112,3 +112,5 @@ ok`; `./scripts/rattoon.sh --check-config` reports `loaded` for both
 `rattoon/config/init.lisp` and the user's `~/.config/rattoon/init.lisp`; `git diff
 --check` is clean.  No live desktop session, real X11 client or EIS backend was
 exercised.
+
+**Amended by D342.** Modifier-free tiled-edge resize still equalises frame, master and column boundaries; the region-split boundary was removed with the region tree.

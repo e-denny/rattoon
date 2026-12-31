@@ -35,3 +35,5 @@ walked with two regions on one output rather than two outputs; the code path is 
 because the walk is over outputs and then over regions.  There is no rule language yet
 (D11/D141 sections) that says "this client belongs to that group", so the constraint is
 enforced on the assignments that exist, not on a rule match that does not.
+
+**Amended by D342.** The structural rule is now that all workspaces holding a client belong to one output and an output selects one workspace; group membership is checked across outputs by `ASSIGN-CLIENT`, which refuses a conflicting assignment naming the client and workspace.

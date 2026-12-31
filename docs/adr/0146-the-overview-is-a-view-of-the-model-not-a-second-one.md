@@ -36,3 +36,5 @@ window is.  If a session ever has thousands of frames, the fix is a rect cache i
 **Not done.**  No thumbnails and no animation: this slice is the model and the commands, and
 the visual overview needs a scene pass that renders each client into its entry's rectangle.
 No keyboard navigation of the overview, no drop indicators, no "close all in this group".
+
+**Amended by D342.** The overview still stores nothing and now walks outputs and workspaces directly instead of regions and groups; `OVERVIEW-MOVE` takes a workspace.

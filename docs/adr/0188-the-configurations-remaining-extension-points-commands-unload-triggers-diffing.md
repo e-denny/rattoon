@@ -61,3 +61,5 @@ already made its definitions.  A layout a plugin registered stays in the registr
 the class object.  The file watcher is a poll, not inotify; the trigger is at most a second
 late.  And a command defined by a file cannot have destructuring parameters or `&aux`; the
 checker refuses the lambda-list keywords it cannot describe.
+
+**Amended by D342.** Reload still resets settings and extension registrations; workspace declarations replace the old region-definition/tree templates and update existing workspace objects.

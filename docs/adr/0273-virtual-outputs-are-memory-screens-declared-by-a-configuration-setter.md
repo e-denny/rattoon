@@ -49,3 +49,5 @@ it has no connector to ask.
 loads a file that declares one with a mode, scale, region and groups, reloads it with
 a different mode and checks there is still one virtual screen.  The rattoon and config
 suites report 335 tests, 0 failed.
+
+**Amended by D342.** Virtual outputs still get their own workspaces and remembered windows; the region-tree/group vocabulary is now workspace declarations and dynamic defaults.

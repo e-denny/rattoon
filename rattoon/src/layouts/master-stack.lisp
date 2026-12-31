@@ -66,16 +66,16 @@ and MARGIN default to 0 and must not be negative.  Returns the layout."
 (defun master-stack-master-count (layout group)
   "How many masters GROUP's master column holds: its own setting, else the layout's.
 
-A region's layout object is shared by its groups (D148), so a count a user changed for
-one group is stored on the group; the layout's value is what a group inherits when it
-has said nothing."
+Each workspace owns its layout object (D148, D342), so a count a user changed for one
+workspace is stored on the workspace; the layout's value is what a workspace inherits
+when it has said nothing."
   (or (workspace-layout-setting group :master-count) (master-count layout)))
 
 (defun master-stack-master-ratio (layout group)
   "GROUP's master column share: its own setting, else the layout's.
 
-The same reason as MASTER-STACK-MASTER-COUNT: a ratio dragged in one group must not
-move the divider in every other group of the region."
+The same reason as MASTER-STACK-MASTER-COUNT: a ratio dragged in one workspace must not
+move the divider in every other workspace."
   (or (workspace-layout-setting group :master-ratio) (master-ratio layout)))
 
 (defun master-stack-rects (layout x y width height count
@@ -146,7 +146,7 @@ the first stack frames on the left and any extra frame on the right."
 (defmethod layout-rectangles ((layout master-stack) width height count)
   "Lay COUNT windows out in a master column and a stack column.
 
-WIDTH and HEIGHT are the region's size in layout coordinates.  The first
+WIDTH and HEIGHT are the workspace area's size in layout coordinates.  The first
 MASTER-COUNT windows fill the master column from the top down; the remaining windows
 fill the stack column beside it.  With no stack the master column takes the whole
 width, and MASTER-RATIO has no effect.  Returns the list of (X Y WIDTH HEIGHT)

@@ -63,3 +63,5 @@ modifier and the tolerance are not configurable, because there is no section for
 gestures yet; and none of it has been tried with a real pointer device -- the tests inject
 events into a headless session, which proves the model arithmetic and the grab's lifetime
 but not the feel.
+
+**Amended by D342.** The region boundary drag and region splits were removed; the layout-boundary drag for frame splits, master ratio and column width remains (D151, D152, D342).

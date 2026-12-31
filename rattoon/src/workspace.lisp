@@ -499,13 +499,13 @@ rule.  A workspace with no output has no place on a screen yet and nothing to re
   (call-next-method))
 
 (defun (setf workspace-layout-setting) (value workspace key)
-  "Store VALUE as WORKSPACE's per-group setting KEY and return VALUE."
+  "Store VALUE as WORKSPACE's own layout setting KEY and return VALUE."
   (setf (getf (workspace-layout-state workspace) key) value))
 
 (defun workspace-tab-option (workspace key compositor)
   "The tab setting KEY in force for WORKSPACE in COMPOSITOR.
 
-A workspace declaration's :TABS plist wins for its own group; an omitted key falls
+A workspace declaration's :TABS plist wins for that workspace; an omitted key falls
 back to the session's SET-TABS value on COMPOSITOR, or to rattoon's built-in default
 when COMPOSITOR is NIL.  KEY is one of :DEFAULT-DISPLAY, :NEW-TAB-POSITION,
 :WRAP-FOCUS, :SCROLL-SWITCHES-TABS and :MIDDLE-CLICK-CLOSES."
@@ -527,7 +527,7 @@ when COMPOSITOR is NIL.  KEY is one of :DEFAULT-DISPLAY, :NEW-TAB-POSITION,
               (:middle-click-closes nil))))))
 
 ;;; ---------------------------------------------------------------------------
-;;; The clients of a group
+;;; The clients of a workspace
 ;;; ---------------------------------------------------------------------------
 
 (defun workspace-tiled-frames (workspace)
@@ -538,7 +538,7 @@ when COMPOSITOR is NIL.  KEY is one of :DEFAULT-DISPLAY, :NEW-TAB-POSITION,
   "True when FRAME is one WORKSPACE's layout does not tile.
 
 A frame in WORKSPACE-FLOATING-FRAMES was made outside the arrangement for a client that
-asked to float.  A frame of a group whose layout floats -- the :floating layout -- is also
+asked to float.  A frame of a workspace whose layout floats -- the :floating layout -- is also
 its own even though it stays a leaf of the tree, because that layout keeps each frame at
 its FRAME-RECT rather than dividing the space.  A drag that moves a window and a nudge
 that moves it by key both ask this question, so the two gestures agree about which
@@ -569,7 +569,7 @@ caller may walk it while removing clients."
 (defun workspace-shown-windows (workspace)
   "The displayed client of each frame of WORKSPACE, in layout order.
 
-This is what a group actually puts on the screen: one client per frame, the frame's
+This is what a workspace actually puts on the screen: one client per frame, the frame's
 tab, the tiled frames first and the floating ones after them.  A frame that is empty
 contributes NIL, so the tiled part stays aligned with CONTAINER-FRAMES and an empty
 slot is still visible as a position."
@@ -674,11 +674,11 @@ pseudo-client is -- answers NIL, and the caller falls back to its own geometry."
 (defun workspace-add-floating-window (workspace window)
   "Put WINDOW in a new floating frame of WORKSPACE and return the frame.
 
-The frame is made outside the group's tiled tree, so no layout divides the space for it.
-It is centred in the group's region -- a window floats to be seen, and a column of
-windows is what it floated out of -- and sized to what the client asked for, the surface's
-buffer bounded by its size hints, because a floating window's size is the client's, not the
-compositor's; a client with no buffer yet gets two thirds of the region.  A second and
+The frame is made outside the workspace's tiled tree, so no layout divides the space for
+it.  It is centred in the workspace area -- a window floats to be seen, and a column of
+windows is what it floated out of -- and sized to what the client asked for, the
+surface's buffer bounded by its size hints, because a floating window's size is the
+client's, not the compositor's; a client with no buffer yet gets two thirds of the area.  A second and
 third floating window step down and right from that middle rather than landing on the
 first.  The client joins the frame as its tab, which is what makes a dialog with a
 floating window of its own fit the model.  Returns the frame."
@@ -704,11 +704,11 @@ floating window of its own fit the model.  Returns the frame."
 (defun workspace-float-window (workspace window)
   "Move WINDOW out of WORKSPACE's arrangement and into a floating frame of its own.
 
-WORKSPACE-ADD-WINDOW floats a window that is new to the group; this is the other request,
+WORKSPACE-ADD-WINDOW floats a window that is new to the workspace; this is the other request,
 the one a rule with :REAPPLY makes about a window that is already tiled: the client keeps
 its membership and leaves the tile it was sharing, its frame is forgotten when that leaves
 nothing in it, and it is given a rectangle of its own.  A window that already floats is
-left where it is, and one that is not in this group at all is not this function's
+left where it is, and one that is not in this workspace at all is not this function's
 business.  Returns the floating frame, or NIL."
   (let ((frame (workspace-frame-of workspace window)))
     (cond
@@ -723,7 +723,7 @@ business.  Returns the floating frame, or NIL."
   "Drop FRAME from WORKSPACE if it is empty, and return true when it went.
 
 A floating frame is made for its client, so it goes when it is empty.  A tiled frame
-goes unless it is the group's only one, because a group always keeps a frame to put the
+goes unless it is the workspace's only one, because a workspace always keeps a frame to put the
 next client in (D144).  A removed frame also stops being the slot a launch fills.
 Callers check that FRAME is empty; this only decides whether to keep it."
   (when (and (frame-empty-p frame)
@@ -750,14 +750,14 @@ Callers check that FRAME is empty; this only decides whether to keep it."
   "Add WINDOW to WORKSPACE and return WINDOW.
 
 WINDOW is a mapped toplevel client.  FRAME, when given, is the frame the client joins
-as a tab and shown; that is the explicit 'move this into that group' case.  Otherwise
-the client goes where the group is set up to put it:
+as a tab and shown; that is the explicit 'move this into that workspace' case.  Otherwise
+the client goes where the workspace is set up to put it:
 
 - a new floating frame, when FLOAT is true, so a rule can give a window the rectangle
   it asked for instead of a tile (WORKSPACE-ADD-FLOATING-WINDOW);
 - the target frame, when the user focused an empty one, so a launch fills the slot
   that was chosen;
-- the group's only frame, when it is still empty, so the first client fills the group
+- the workspace's only frame, when it is still empty, so the first client fills the workspace
   rather than sitting beside an empty slot;
 - a tab in the target or focused frame when DEFAULT-DISPLAY is :TABBED, so a window that
   would have started a new column joins the active frame instead;
@@ -767,10 +767,11 @@ the client goes where the group is set up to put it:
 NEW-TAB-POSITION is :END (the default, append the newcomer to the frame's stack) or
 :AFTER-ACTIVE (insert it beside the shown tab); it only matters when the client joins a
 frame that already holds clients, including the :TABBED default-display case.  A client
-already in the group keeps its place, and a client added to a second frame of the same
-group is moved there.  FLOAT applies only to a client that is not in the group yet,
+already in the workspace keeps its place, and a client added to a second frame of the
+same workspace is moved there.  FLOAT applies only to a client that is not in the
+workspace yet,
 because moving one out of the arrangement it was tiled in is a different request.  FOCUS
-defaults to true and makes WINDOW the group's focused client; pass NIL to add without
+defaults to true and makes WINDOW the workspace's focused client; pass NIL to add without
 taking the keyboard."
   (let ((existing (workspace-frame-of workspace window))
         (after-active (eq new-tab-position :after-active)))
@@ -855,9 +856,9 @@ taking the keyboard."
   "Remove WINDOW from WORKSPACE and return WINDOW, or NIL when it was not there.
 
 When the removed window had the focus, the window that takes its place in layout order
-gets the focus; at the end of the list that is the previous window, and an empty group
+gets the focus; at the end of the list that is the previous window, and an empty workspace
 has no focused window.  A tiled frame left empty is removed from the tree unless it is
-the group's only frame, so closing a window gives its space back but a group always has
+the workspace's only frame, so closing a window gives its space back but a workspace always has
 a frame to put the next one in; a floating frame left empty is removed altogether,
 because it was made for that client and has no slot to keep.  This is the answer to the
 keyboard question a closing window raises, made where the layout order is known."
@@ -892,7 +893,7 @@ keyboard question a closing window raises, made where the layout order is known.
 (defun workspace-focus-window (workspace window)
   "Make WINDOW the focused window of WORKSPACE and return it.
 
-WINDOW must already be in the group; a window that is not there is refused with NIL
+WINDOW must already be in the workspace; a window that is not there is refused with NIL
 rather than silently focused, because a focused window that the layout does not
 contain cannot be drawn or typed at.  Focusing a client that lives in a frame with
 several shows its tab, so cycling windows and cycling tabs are the same key."
@@ -904,10 +905,10 @@ several shows its tab, so cycling windows and cycling tabs are the same key."
 (defun workspace-focus-frame (workspace frame)
   "Make FRAME the slot the next client joins, and show and focus its client.
 
-FRAME must be one of the group's frames.  An empty frame has no client to focus, so
-the group's focused client is left alone; the frame is remembered as the target, which
+FRAME must be one of the workspace's frames.  An empty frame has no client to focus, so
+the workspace's focused client is left alone; the frame is remembered as the target, which
 is the point of focusing an empty slot: the next launch fills it.  Returns FRAME, or
-NIL when it is not in the group."
+NIL when it is not in the workspace."
   (when (member frame (container-frames (workspace-frames workspace)) :test #'eq)
     (setf (workspace-target-frame workspace) frame)
     (let ((client (frame-shown-client frame)))
@@ -922,7 +923,7 @@ NIL when it is not in the group."
 (defun workspace-split-frame (workspace &key frame (direction :row))
   "Split the selected frame of WORKSPACE in two and return the new tree.
 
-FRAME defaults to the target frame, else the focused client's frame, else the group's
+FRAME defaults to the target frame, else the focused client's frame, else the workspace's
 only frame.  An empty frame splits into two empty frames, which is how a user lays out
 slots before launching anything; a frame with a client keeps it and gains an empty
 neighbour.  DIRECTION is :ROW or :COLUMN.  The target becomes the frame the next
@@ -944,7 +945,7 @@ client joins, so the user chooses which of the two to fill."
   "Show the next (:NEXT) or previous (:PREVIOUS) tab of FRAME and return the client.
 
 FRAME defaults to the frame of the focused client; a client that is not in a frame of
-this group is refused with NIL.  WRAP defaults to true, so the ends join up; NIL stops at
+this workspace is refused with NIL.  WRAP defaults to true, so the ends join up; NIL stops at
 the first or last tab (SET-TABS :WRAP-FOCUS).  The newly shown client takes the focus, so
 rotating a frame also moves the keyboard into it, which is what makes a tab click and a
 tab key do the same thing."
@@ -1191,9 +1192,10 @@ shadow out, so a client with no decorations and one with a header bar both land 
 same slot.  The position is the compositor's to set, so the node moves at once.  The
 size belongs to the client's window, so the compositor asks for it with a configure and
 the client answers by committing a buffer around it.  A window whose toplevel already
-knows this size is not asked again, which keeps a group switch from sending a configure
-per window when nothing about the slot changed.  VISIBLE, when given, also sets the
-node's visibility, which is how a hidden tab and a hidden group are both expressed.
+knows this size is not asked again, which keeps a workspace switch from sending a
+configure per window when nothing about the slot changed.  VISIBLE, when given, also
+sets the node's visibility, which is how a hidden tab and a hidden workspace are both
+expressed.
 Returns WINDOW."
   (place-client-node window x y frame)
   (let ((node (cf:surface-scene-node window)))
@@ -1285,7 +1287,7 @@ for a frame that has not been laid out yet."
 The focused client's Frame wins when more than one Frame holds a fullscreen client,
 so focusing one of them puts that one on the screen; otherwise the first fullscreen
 Frame in tiled order and then floating order is the one.  A fullscreen Frame fills the
-Group's area and hides the others (D304)."
+workspace's area and hides the others (D304)."
   (let* ((frames (append (container-frames (workspace-frames workspace))
                          (workspace-floating-frames workspace)))
          (focused (workspace-focused workspace))
@@ -1299,15 +1301,15 @@ Group's area and hides the others (D304)."
 (defun workspace-visible-clients (workspace)
   "The clients WORKSPACE's layout puts on the screen, in layout order, floating last.
 
-A fullscreen Frame is the only visible one: its shown client fills the Group's area
+A fullscreen Frame is the only visible one: its shown client fills the workspace's area
 and every other Frame is hidden behind it.  Otherwise the layout decides how many
 tiled clients: :FRAME shows one client per frame (the frame's tab), :STACK shows every
-client of every frame, and :SINGLE shows only the focused frame's tab.  A group whose
-focused client is gone falls back to its first frame, because a monocle with nothing
-to monocle has to show something.  A floating frame is outside the layout, so its tab
-is shown whatever the layout says -- a window that floats above the tiles does not
-disappear because a monocle is in force.  Returns the clients, and may return
-duplicates only if a client is in two frames of one group, which the model does not
+client of every frame, and :SINGLE shows only the focused frame's tab.  A workspace
+whose focused client is gone falls back to its first frame, because a monocle with
+nothing to monocle has to show something.  A floating frame is outside the layout, so
+its tab is shown whatever the layout says -- a window that floats above the tiles does
+not disappear because a monocle is in force.  Returns the clients, and may return
+duplicates only if a client is in two frames of one workspace, which the model does not
 allow."
   (let* ((layout (workspace-effective-layout workspace))
          (frames (container-frames (workspace-frames workspace)))
@@ -1357,11 +1359,11 @@ workspace belongs to an output, and the fallback rectangle otherwise."
 Returns a list of (FRAME FRAME-X FRAME-Y FRAME-WIDTH FRAME-HEIGHT), the tiled frames in
 layout order and the floating ones after them.  A floating frame is not in the tree, so
 no policy divides the space for it: it keeps its own rectangle, clamped inside the
-region, or is cascaded when it has none yet.  A maximized frame takes the region inside
-the layout's margin, and no policy is asked; an edges-maximized frame takes the output's
-usable area without the session's struts or the layout's margin.  Empty frames are
-included, which is what lets one function draw the screen and another draw an overview
-of groups that are not on screen."
+workspace area, or is cascaded when it has none yet.  A maximized frame takes the area
+inside the layout's margin, and no policy is asked; an edges-maximized frame takes the
+output's usable area without the session's struts or the layout's margin.  Empty frames
+are included, which is what lets one function draw the screen and another draw an
+overview of workspaces that are not on screen."
   (let* ((layout (workspace-effective-layout workspace))
          (fullscreen (workspace-fullscreen-frame workspace))
          (rects (layout-frame-rects layout workspace x y width height))
@@ -1373,16 +1375,16 @@ of groups that are not on screen."
                                                               x y width height)
                                             (cascade-rect index x y width height
                                                           :offset +floating-cascade-offset+))))))
-    ;; A fullscreen frame is the Group's usable area itself, ignoring the layout's
+    ;; A fullscreen frame is the workspace's usable area itself, ignoring the layout's
     ;; gaps and margin and drawing no chrome; the others keep the rectangles the
     ;; layout gave them and are hidden by WORKSPACE-VISIBLE-CLIENTS.  A maximized
-    ;; frame is the group's area inside the margin; the others keep the rectangles the
-    ;; layout gave them, because restoring maximized must be a recomputation and not a
-    ;; remembered geometry.  They are hidden until it is.  The group's area is the
-    ;; region inside the layout's margin, exactly as every other arrangement of the
-    ;; same group is: a maximum that filled the region to the edge would be the one
-    ;; frame with no gap around it, which reads as a different window rather than the
-    ;; same window larger (D227).
+    ;; frame is the workspace's area inside the margin; the others keep the rectangles
+    ;; the layout gave them, because restoring maximized must be a recomputation and not
+    ;; a remembered geometry.  They are hidden until it is.  The maximized area is the
+    ;; workspace area inside the layout's margin, exactly as every other arrangement of
+    ;; the same workspace is: a maximum that filled the workspace area to the edge would
+    ;; be the one frame with no gap around it, which reads as a different window rather
+    ;; than the same window larger (D227).
     (multiple-value-bind (area-x area-y area-width area-height)
         (inset-rect x y width height (layout-margin layout))
       (let ((edges-rect (workspace-edges-rect workspace x y width height)))

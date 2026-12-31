@@ -68,3 +68,5 @@ by key.  Suite green, loads and purity green.
 direction keys cover the tiled case.  A "move window to output" key waits for a second
 physical connector.  Group names are not unique across regions (a binding names a group of
 the focused region), and `create-workspace` refuses a duplicate within the region only.
+
+**Amended by D342.** The shipped map's workspace helpers look up workspaces by name or number; `:tags` regions became `:group` workspaces, and the default set is dynamic unless declared.

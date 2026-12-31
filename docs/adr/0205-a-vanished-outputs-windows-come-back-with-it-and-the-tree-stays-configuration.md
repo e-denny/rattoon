@@ -53,3 +53,5 @@ an output showing group 3, removed and added again, showing group 3.  Suite: 43 
 output across a session restart (the client does not survive it), and the live two-monitor
 walk -- the only connector on this machine is HDMI-A-1, so the walk stays a harness rather
 than a claim.
+
+**Amended by D342.** Remembered output windows remain in memory; on removal all workspaces of a vanished output move together to the surviving output, and there is no state file (D342).

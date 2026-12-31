@@ -51,3 +51,5 @@ would make switching type mean editing the keys as well.
 scrolling policy has no "consume into this column" / "expel from this column" yet -- its
 columns are created, they are not merged.  A user's policy has the same status as a
 built-in one and no more.
+
+**Amended by D342.** The layout registry and its questions are unchanged, but each workspace owns one layout and `SPLIT-REGION` is gone with the region tree (D342).

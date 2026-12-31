@@ -118,14 +118,14 @@ cleared, so one test cannot leak into another."
   (with-rattoon-session (compositor)
     (with-test-directory (directory)
       (let ((path (write-file (merge-pathnames "init.lisp" directory)
-                              "(defun panel-groups () (list \"1\" \"2\"))
-(set-default-layout :master :master-count (length (panel-groups)))
+                              "(defun panel-workspaces () (list \"1\" \"2\"))
+(set-default-layout :master :master-count (length (panel-workspaces)))
 (define-key \"Super+q\" (quit))")))
         (rattoon.init:load-config compositor path)
         (ok (= 2 (rattoon:master-count
                   (rattoon:workspace-layout (rattoon:workspace-named "1" compositor))))
             "a computed count reaches the setter")
-        (ok (find-symbol "PANEL-GROUPS" :rattoon-user)
+        (ok (find-symbol "PANEL-WORKSPACES" :rattoon-user)
             "a definition the file made stays in the image")
         (ok (kb:binding-for (cf:compositor-keybindings compositor)
                             "q" input:+modifier-mod4+)
@@ -142,8 +142,8 @@ cleared, so one test cannot leak into another."
   (if t :dwindle :master))
 (when t
   (set-default-layout (choose-layout)))
-(loop for group in '((\"2\" . :floating) (\"3\" . :master))
-      do (set-workspace-layout (car group) (cdr group)))")))
+(loop for entry in '((\"2\" . :floating) (\"3\" . :master))
+      do (set-workspace-layout (car entry) (cdr entry)))")))
         (rattoon.init:load-config compositor path)
         (ok (eq :dwindle
                 (rattoon:layout-name
@@ -255,7 +255,7 @@ cleared, so one test cannot leak into another."
 (deftest the-events-are-wired-to-their-hooks
   (ok (rattoon.init:advised-p 'cf:on-new-toplevel) "a window that maps")
   (ok (rattoon.init:advised-p 'cf:focus-surface) "a focus change")
-  (ok (rattoon.init:advised-p 'rattoon:switch-workspace) "a group switch")
+  (ok (rattoon.init:advised-p 'rattoon:switch-workspace) "a workspace switch")
   (ok (rattoon.init:advised-p 'rattoon::workspace-remove-window) "a window that leaves"))
 
 ;;; ---------------------------------------------------------------------------
@@ -545,7 +545,7 @@ the tests can observe what the advice does to its call and its result."
 ;;; A reload applies the sections that changed and nothing else
 ;;;
 ;;; The documentation promises that changing one binding does not rebuild the tree or
-;;; restart the idle clock; the test compares the identity of the region and the group
+;;; restart the idle clock; the test compares the identity of the output and workspace
 ;;; objects.
 
 (deftest a-reload-that-changes-a-binding-does-not-rebuild-the-tree
@@ -710,7 +710,7 @@ the tests can observe what the advice does to its call and its result."
           "its terminal key is in the table")
       (ok (= 1 (rattoon:master-count
                 (rattoon:workspace-layout (rattoon:workspace-named "1" compositor))))
-          "and it arranges groups the way a desktop usually does"))))
+          "and it arranges workspaces the way a desktop usually does"))))
 
 (deftest check-config-loads-code-and-finds-a-file-that-signals
   (with-test-directory (directory)
@@ -798,8 +798,8 @@ the tests can observe what the advice does to its call and its result."
 
 (deftest the-shipped-configuration-maps-a-desktop-s-keys
   ;; This file is also what a session with no user file reads, so its map is the
-  ;; compositor's out-of-the-box one: focus and move by direction, groups by number and
-  ;; by step, group management, layout choice, and the window and session commands.
+  ;; compositor's out-of-the-box one: focus and move by direction, workspaces by number and
+  ;; by step, workspace management, layout choice, and the window and session commands.
   ;; The prefix comes from SESSION-MODE (D236), so a TTY session is simulated by binding
   ;; *SESSION* to one: a headless fixture has no keyboard and takes Alt.
   (with-rattoon-session (compositor)
@@ -832,16 +832,16 @@ the tests can observe what the advice does to its call and its result."
           (ok (string= "focus-next-window" (description "Tab"))
               "tab walks the windows in layout order")
           (ok (string= "show-group" (description "2"))
-              "a digit shows a group")
+              "a digit shows a workspace")
           (ok (string= "move-to-group" (description "2" (logior mod4 shift)))
               "and shift files the focused window into it")
           (ok (string= "switch-workspace" (description "bracketleft"))
-              "a bracket steps back a group")
+              "a bracket steps back a workspace")
           (ok (string= "move-window-to-workspace"
                        (description "bracketright" (logior mod4 shift)))
-              "and with shift takes the window a group forward")
+              "and with shift takes the window a workspace forward")
           (ok (string= "create-workspace" (description "n" (logior mod4 shift)))
-              "shift with n makes a group")
+              "shift with n makes a workspace")
           (ok (string= "delete-workspace" (description "c" (logior mod4 shift)))
               "and shift with c deletes an empty one")
           (ok (string= "cycle-layout" (description "t")) "t cycles the layout")
@@ -856,7 +856,7 @@ the tests can observe what the advice does to its call and its result."
                                      (digit-char-p (char key 0))
                                      (= mod4 (kb:keybinding-modifiers binding)))))
                             (kb:keybinding-table-bindings table))))
-              "nine digits show nine groups")
+              "nine digits show nine workspaces")
           (ok (= 9 (length (remove-if-not
                             (lambda (binding)
                               (let ((key (kb:keybinding-key binding)))

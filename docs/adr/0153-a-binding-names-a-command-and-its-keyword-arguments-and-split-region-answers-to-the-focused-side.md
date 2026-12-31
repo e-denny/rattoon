@@ -45,3 +45,5 @@ side of a split -- `(split-region :region ...)` and a region-qualified `switch-w
 remain REPL-only; no numeric delta type, so `adjust-column-width` and a master-ratio nudge
 have no binding; the overview's commands take entries and stay out of the schema; and a
 binding cannot pass `:compositor`, which is deliberate: the running image is the session.
+
+**Amended by D342.** Command forms still take positional and keyword arguments; `split-region` was removed with regions and splits.

@@ -62,12 +62,12 @@ target without DRM master, so the hardware path can be gated on a machine whose 
 the display (D54). Purity (no
 libwayland, no wlroots) runs over all of it. The gate exits 0.
 
-Phase 6 has started: `rattoon` has its compositor object and the window model -- outputs
-divided into regions, a region showing one of its groups, a group arranging frames that hold
-one window, a tab stack, or an empty slot; two grouping models (`:desktops` and `:tags`)
-chosen per region; three layouts (master/stack, dwindle, floating); a client displayed once
-across every output; and an overview over all of it (D142-D146) -- plus headless, nested and
-VT sessions, and a configuration file
+Phase 6 has started: `rattoon` has its compositor object and the window model -- each output
+owns ordered workspaces, a workspace has a stable number, name and type (`:desktop` or
+`:group`), one layout and frames that hold one window, a tab stack, or an empty slot; the
+default is one dynamic empty workspace and declarations replace it; a client is displayed
+once across every output; and an overview covers all of it (D142-D146, D342) -- plus
+headless, nested and VT sessions, and a configuration file
 that is Lisp loaded into the image: each setter changes the running compositor, and
 definitions and hooks apply as they are evaluated.  `--check-config` evaluates the file
 against a throwaway session (D137-D141, D222).  Triple-buffered presentation landed in D283:
@@ -148,38 +148,38 @@ What exists:
 - `rattoon` — the daily-driver compositor's first slices: a `rattoon-compositor` over the
   framework, one or more outputs sharing one scene (D181), and a window model of four nested
   objects (D142-D146).
-  An output is divided into **regions**, each with its own grouping model, group set,
-  selection and layout, so an ultra-wide screen can run two arrangements side by side; a
-  region shows one of its **groups**, and grouping is chosen per region: `:desktops` (a
-  client is in one group, so switching hides it) or `:tags` (a client may answer to several
-  groups and is arranged differently in each).  A group arranges **frames**, and a frame
-  holds 0..n clients with one shown, so a frame is a window, a tab stack, or an empty slot
-  a user splits in advance and launches into.  A region's group set is `:fixed` (pre-defined empties
-  kept) or `:dynamic` (a group is created when a launch needs one and removed when its last
-  client leaves, down to a minimum), so both the "nine empty desktops" and the "workspace per
-  task" habits are one knob.  Layouts are master/stack, dwindle, floating, scrolling (niri's
-  columns), monocle and stacking (sway/ion3), one file each under `rattoon/src/layouts/` and
-  each registered by name, so `(define-layout :mine ...)` in a config makes `:mine` a layout
-  the layout registry accepts, and scrolling's columns can be consumed into the one before and
-  expelled back out (`consume-frame`, `expel-frame`, D155); a floating frame sits outside a
-  group's tiled tree, so one window can float over the arrangement that still tiles the rest
-  (D156); and `ADD-WINDOW-RULE` sends a new window to the region, group or floating frame its
-  application id or title asks for (D157); a client is displayed once across every output, enforced where
-  membership changes; `(overview)` reports every client of every group of every region
-  with the layout's own rectangle, selectable, draggable between layouts and closable; and
-  Super with the left button drags the line between two regions, which every layout on both
-  sides follows because a split divides the area a layout is handed (D150); a layout also
-  says where its own draggable lines are, so a dwindle split, a master/stack divider and a
-  scrolling column's edge can be moved by hand, and each writes the group's own setting
-  rather than the region's layout object (D151, D152); the same Super-drag moves a floating
-  window and resizes it from an edge or corner, and a client's own `xdg_toplevel.move` or
-  `.resize` request ends as the same rectangle (D156, D158); the pointer shows what the
-  gesture under it would do -- a double arrow on a line's axis, the diagonal at a floating
-  window's corner -- and that picture can outrank a client's own cursor while it does
-  (D159); the keyboard moves and resizes a floating window too, with a nudge that lands on
-  the region's edge when it comes within eight pixels of it (D160); and the overview is
-  drawn -- a grid of every group of every region, each arrangement scaled into its tile
-  with a picture of each window, chosen by keys, click, drag or a close box (D161).  The
+  An output owns ordered **workspaces** directly (the old region tree and splits were
+  removed, D342); each workspace has a unique positive-integer number, a name defaulting to
+  the number, a type -- `:desktop` (a client is in one workspace, so switching hides it) or
+  `:group` (a client may answer to several group workspaces on one output, arranged
+  differently in each) -- one layout and focus memory, and the output shows one at a time.
+  A workspace arranges **frames**, and a frame holds 0..n clients with one shown, so a frame
+  is a window, a tab stack, or an empty slot a user splits in advance and launches into.
+  With no declarations a session starts with one empty dynamic workspace that keeps an empty
+  workspace ahead and prunes empty dynamic workspaces while keeping one floor (D340);
+  `DEFINE-WORKSPACE` declarations replace that default, persist when empty unless
+  `:persistent nil`, and rebuild on hotplug (D342).  Layouts are master/stack, dwindle,
+  floating, scrolling (niri's columns), monocle and stacking (sway/ion3), one file each under
+  `rattoon/src/layouts/` and each registered by name, so `(define-layout :mine ...)` in a
+  config makes `:mine` a layout the layout registry accepts, and scrolling's columns can be
+  consumed into the one before and expelled back out (`consume-frame`, `expel-frame`, D155);
+  a floating frame sits outside a workspace's tiled tree, so one window can float over the
+  arrangement that still tiles the rest (D156); and `ADD-WINDOW-RULE` sends a new window to
+  the workspace, layout, output or floating frame its application id or title asks for
+  (D157); a client is displayed once across every output, enforced where membership changes
+  and across output ownership (D145, D342); `(overview)` reports every client of every
+  workspace with the layout's own rectangle, selectable, draggable between workspaces and
+  closable; a layout says where its own draggable lines are, so a dwindle split, a
+  master/stack divider and a scrolling column's edge can be moved by hand, and each writes
+  the workspace's own setting (D151, D152); the same Super-drag moves a floating window and
+  resizes it from an edge or corner, and a client's own `xdg_toplevel.move` or `.resize`
+  request ends as the same rectangle (D156, D158); the pointer shows what the gesture under
+  it would do -- a double arrow on a line's axis, the diagonal at a floating window's corner
+  -- and that picture can outrank a client's own cursor while it does (D159); the keyboard
+  moves and resizes a floating window too, with a nudge that lands on the workspace area's
+  edge when it comes within eight pixels of it (D160); and the overview is drawn -- a grid of
+  every workspace, each arrangement scaled into its tile with a picture of each window,
+  chosen by keys, click, drag or a close box (D161).  The
   compositor draws a frame's chrome: a border in the active or inactive colour, a
   background, and one bar that is the shown client's title, configured by
   `SET-DECORATION` with per-rule overrides and inset into the client's rectangle, with rounded corners drawn as a cached mask or a GPU shader; a frame with
@@ -255,33 +255,33 @@ What exists:
   into memory and has to be asked for (D230). A session draws with the GPU (EGL/GLES2):
   `--no-gl` asks for the reference pixman renderer, and a machine whose EGL cannot be
   opened is told so and falls back to it rather than refusing to start (D229). On a VT every connected connector
-  becomes a screen of its own, placed left to right with its own frame, regions and
+  becomes a screen of its own, placed left to right with its own frame, workspaces and
   `wl_output`, and a cable plugged in or pulled out is noticed within a second: the new
-  screen appears with the tree the configuration describes for it, and a vanished one
-  files its windows onto the first screen (D192). A new window joins the focused
-  region's selected group and is tiled
+  screen appears with the declared workspaces for it, and a vanished one carries its
+  workspaces and windows to the remaining output (D192, D342). A new window joins the
+  focused output's selected workspace and is tiled
   unless `ADD-WINDOW-RULE` sends it elsewhere -- a rule matches the client's application id or
-  title and names a region, a group, a layout or a floating frame, and the first match wins
-  (D157) -- Alt+j and Alt+k walk the windows, Alt along with 1-9 switches group, a closed
-  window's frame is given back, Super+m fills the focused frame's group area with its
-  window and hides the neighbours behind it, Super+n takes the focused window out of the
-  arrangement without closing it and Super+Shift+n brings the newest one back (D186),
+  title and names a workspace, a layout, an output or a floating frame, and the first match
+  wins (D157) -- Alt+j and Alt+k walk the windows, Alt along with 1-9 switches workspace, a
+  closed window's frame is given back, Super+m fills the focused frame's workspace area
+  with its window and hides the neighbours behind it, Super+n takes the focused window out
+  of the arrangement without closing it and Super+Shift+n brings the newest one back (D186),
   Super+Shift+q asks the focused window's client to close while Super+Shift+x ends its
   connection, and Super+minus shows or hides a scratchpad window kept out of every
   arrangement (D187). The shipped configuration maps the desktop on `PREFIX` -- arrows
   and h/j/k/l focus by screen direction, the same keys with Shift move the focused
-  window, digits show a group and Shift+digit files the window into it, brackets step a
-  group, Shift+n and Shift+c make and delete one, `PREFIX+t` cycles the layout,
+  window, digits show a workspace and Shift+digit files the window into it, brackets step
+  a workspace, Shift+n and Shift+c make and delete one, `PREFIX+t` cycles the layout,
   `PREFIX+Escape` locks (D191) -- where `PREFIX` is Super when rattoon has the machine's
   keyboard (a TTY session) and Alt when it runs nested inside a compositor that already
   holds Super, because that parent does not pass it down (D236). There is no session
   state file: a session starts on each output's lowest-numbered workspace, and the
-  workspace setup comes from the configuration file (or the built-in default). The
+  workspace setup comes from the configuration file (or the built-in dynamic default). The
   configuration file (`$XDG_CONFIG_HOME/rattoon/init.lisp`, else the first
   `rattoon/init.lisp` under `$XDG_DATA_DIRS`, else the typical one shipped in
   `rattoon/config/init.lisp` -- copy it to your home and edit, D190) is Lisp loaded into
   the image, the way `init.el` is (D141, D183).  There is no schema and no parsing: each
-  component has a setter -- `(set-default-layout :master ...)`, `(define-region "left" ...)`,
+  component has a setter -- `(set-default-layout :master ...)`, `(define-workspace "web" ...)`,
   `(define-key "Super+Return" (launch "kitty"))`, `(set-environment-variables "GDK_BACKEND"
   "wayland")`, `(set-decoration ...)`, `(add-window-rule ...)`, `(set-pointer ...)`,
   `(set-keyboard ...)`, `(set-cursor ...)`, `(set-drag-modifier ...)`,
@@ -296,12 +296,12 @@ What exists:
   noticed by a one-second poll; a form that signals stops that load, with the changes the
   forms before it made still in force.  `--check-config` evaluates the file against a
   throwaway headless compositor, and `(compositor-config-file)` names the file the session
-  is running.  A region describes a leaf, a split joins two of them into the screen's tree
-  (D149), and `(define-region ... :output "DP-1")` gives one output its own tree; an
-  output the file does not name keeps the tree it already had (D162).  A rule names a window by its application id or title and says which
-  region, group or floating frame it belongs in (D157), and a binding's action is ordinary
-  Lisp, so it may pass keyword arguments, name a region or a group and step a divider's
-  value (D153, D154).  A scrolling layout takes `:extent-presets` and `:default-extent`
+  is running.  `(define-workspace "web" :output "DP-1" :type :group)` declares a workspace
+  with its number, output, type, layout, tabs and persistence, and declarations replace the
+  built-in empty dynamic workspace (D149 superseded, D342).  A rule names a window by its
+  application id or title and says which workspace, output or floating frame it belongs in
+  (D157), and a binding's action is ordinary Lisp, so it may pass keyword arguments, name a
+  workspace or a number and step a divider's value (D153, D154, D342).  A scrolling layout takes `:extent-presets` and `:default-extent`
   for its column widths, a binding may name `ScrollUp`, `ScrollDown`, `ScrollLeft` or
   `ScrollRight` so a modifier and the wheel run a command, a rule's `:decoration` plist
   overrides the chrome one window wears, and `CONFIGURE-OUTPUT` names a screen's mode

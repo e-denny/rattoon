@@ -3,42 +3,40 @@
 ;;;;
 ;;;; Dragging a line the arrangement is divided by.
 ;;;;
-;;;; What a drag writes is one of four things, and each answers a question the model can
+;;;; What a drag writes is one of three things, and each answers a question the model can
 ;;;; ask rather than one this file guesses:
 ;;;;
-;;;;   A REGION SPLIT divides the screen, so every layout respects it: change its ratio
-;;;;   and each side's layout divides the smaller rectangle by its own rule.
-;;;;
-;;;;   A FRAME SPLIT is an arrangement inside one group, so the policy says where its
+;;;;   A FRAME SPLIT is an arrangement inside one workspace, so the policy says where its
 ;;;;   lines are -- LAYOUT-BOUNDARIES (D151).  Dwindle's lines are its tree's splits;
 ;;;;   a policy that arranges by position answers NIL, because dragging a line it would
 ;;;;   ignore is a control that does nothing.
 ;;;;
-;;;;   A MASTER RATIO and a COLUMN WIDTH are also inside one group, and the policy that
-;;;;   divides by them answers with them (D152).  Both are written as the group's own
-;;;;   settings, never as the layout's: a region shares its layout object among its
-;;;;   groups, so dragging the divider in one group must not move it in every group.
-;;;
-;;;;   A FLOATING FRAME's RECTANGLE is the fifth, and it is not a line at all: a floating
+;;;;   A MASTER RATIO and a COLUMN WIDTH are also inside one workspace, and the policy
+;;;;   that divides by them answers with them (D152).  Both are written as the
+;;;;   workspace's own settings, never as the layout's: each workspace owns its layout
+;;;;   object (D342), so dragging the divider in one workspace must not move it in every
+;;;;   workspace.
+;;;;
+;;;;   A FLOATING FRAME's RECTANGLE is the third, and it is not a line at all: a floating
 ;;;;   window is outside the tree a layout divides, so the press that moves or resizes it
 ;;;;   is the press that would otherwise be its own.  The grab writes the frame's
 ;;;;   rectangle, which is the floating frame's whole place and size (D156, D158).  A key
 ;;;;   asks the same question with a direction instead of a pointer: MOVE-FLOATING and
-;;;;   RESIZE-FLOATING nudge that rectangle, and an edge that reaches the region's edge,
-;;;;   a neighbour's edge or a grid lands on it (D160, D202).
+;;;;   RESIZE-FLOATING nudge that rectangle, and an edge that reaches the workspace
+;;;;   area's edge, a neighbour's edge or a grid lands on it (D160, D202).
 ;;;;
 ;;;; Enumerating all of them through the same description keeps one hit test and one
 ;;;; grab: a boundary is a line (its axis, its position, its own extent) and a value to
-;;;; write (the span it divides and what object owns the value).  A region split's span
-;;;; is its rectangle; the others' are the spaces the layout drew, with the same
-;;;; arithmetic the layout used to draw them.
+;;;; write (the span it divides and what object owns the value).  The span is the space
+;;;; the layout drew, with the same arithmetic the layout used to draw it; the old
+;;;; region-split boundary was removed with the region tree (D342).
 ;;;;
 ;;;; The gesture is a modifier and the left button within a few pixels of a line.  A
 ;;;; modifier is required because a line is the edge of a client's rectangle rather
-;;;; than a gap (a split has no gap, D143), so without one the press belongs to the
-;;;; client -- and a compositor that takes those silently is a compositor whose windows
-;;;; cannot be clicked at their edges.  Which modifier is the configuration's: Super
-;;;; unless SET-DRAG-MODIFIER names another, because the built-in key map uses Alt.
+;;;; than a gap, so without one the press belongs to the client -- and a compositor that
+;;;; takes those silently is a compositor whose windows cannot be clicked at their edges.
+;;;; Which modifier is the configuration's: Super unless SET-DRAG-MODIFIER names another,
+;;;; because the built-in key map uses Alt.
 
 (in-package #:cl-user)
 
@@ -300,8 +298,7 @@ has no resizable edge -- a maximized tile, or a layout with no boundary near it 
   "Start a Mod+right resize for the window under (X, Y), or return NIL.
 
 A floating window resizes from its nearest edge or corner through the floating grab; a
-tiled window resizes from the nearest layout or region boundary through a boundary
-grab.  The window takes focus first, as a pointer press does.  Returns the grab or NIL
+tiled window resizes from the nearest layout boundary through a boundary grab.  The window takes focus first, as a pointer press does.  Returns the grab or NIL
 when the window has no resizable edge (D337)."
   (let ((window (mod-right-window-at compositor x y :frames frames)))
     (when window
@@ -555,14 +552,14 @@ written as the workspace's own settings, so the other workspaces keep theirs (D1
    ;; the line five pixels on the first motion.
    (offset :initarg :offset :reader boundary-grab-offset))
   (:documentation
-   "A drag of one boundary: a region split's line, a frame split's, or a group setting's.
+   "A drag of one boundary: a frame split's line or a workspace layout setting's.
 
 The grab holds the boundary description, the compositor, and the pointer's offset from
 the line.  Every motion writes the new value through RESIZE-BOUNDARY and lays the screen
 out again, so the window keeps up with the mouse; there is nothing to commit when the
 button is released, because the value *is* the state.  A frame split's ratio lives in
-the group's frame tree, and a master ratio or column width in the group's layout
-settings -- both the group's own arrangement, not persisted across restarts."))
+the workspace's frame tree, and a master ratio or column width in the workspace's layout
+settings -- both the workspace's own arrangement, not persisted across restarts."))
 
 (defmethod cf.grab:grab-motion ((grab boundary-grab) x y)
   "Move the boundary GRAB holds to the pointer, and lay the screen out again."
@@ -647,7 +644,7 @@ both are skipped (D249).  Returns the winning record, or NIL when none matches."
 (defun floating-frame-at (compositor x y &key frames)
   "The movable floating Shown frame under (X, Y), as a record, or NIL.
 
-Only the selected groups of COMPOSITOR's regions are on screen, so SHOWN-FRAMES is the
+Only the selected workspaces of COMPOSITOR's outputs are on screen, so SHOWN-FRAMES is the
 set searched; FRAMES, when given, is that list computed once by the caller's event.  A
 frame floats when MOVABLE-FLOATING-FRAME-P says so -- in the group's FLOATING list or
 under the :FLOATING layout, and not maximized -- and the rectangle is the Layout
@@ -912,7 +909,7 @@ A tiled frame's bar only focuses it, because the arrangement owns where it sits 
 
 The framework's move and resize grabs are used by every compositor built on it --
 tinywl, the framework's own tests -- so the write-back that ends a drag must answer only
-for a compositor whose windows are rattoon's regions and frames."
+for a compositor whose windows are rattoon's workspaces and frames."
   (let ((compositor (cf.grab:grab-owner grab)))
     (and (typep compositor 'rattoon-compositor) compositor)))
 
@@ -1025,9 +1022,10 @@ as above."
 ;; A pointer puts a window where the eye wants it; a key has to be told a direction and a
 ;; distance, and then it should be able to mean a line without counting pixels.  The
 ;; nudge is the same arithmetic the drag uses -- MOVE-FLOATING-RECT and
-;; RESIZE-FLOATING-RECT -- so the two gestures cannot disagree about the floor, the region
-;; or the opposite edges, and SNAP-EDGE adds the lines a key may land on: the region's
-;; edge, another window's edge flush against it or in line with it, and a grid.
+;; RESIZE-FLOATING-RECT -- so the two gestures cannot disagree about the floor, the
+;; workspace area or the opposite edges, and SNAP-EDGE adds the lines a key may land on:
+;; the workspace area's edge, another window's edge flush against it or in line with it,
+;; and a grid.
 ;; ---------------------------------------------------------------------------
 
 (defparameter +floating-nudge-step+ 8
@@ -1228,16 +1226,16 @@ so a key that nudges the window starts from the pixels the person is looking at.
   "Move the focused floating window STEP pixels in DIRECTION and return its rectangle.
 
 DIRECTION is :LEFT, :RIGHT, :UP or :DOWN, and STEP is a whole number of pixels.  The
-window moves by translating, so its size is untouched, and it stays inside its region
-however far it is nudged.  With SNAP true -- the default -- a window that comes within
-+FLOATING-RESIZE-TOLERANCE+ of the region's edge, or of another window's edge, lands on
-that line while moving towards it: flush against a neighbour, or in line with one, so one
-key press can mean flush against that window without the person counting pixels.  GRID, a
-whole number of pixels, adds a grid, measured from the region's origin, for a window with
-no neighbour to line up with; a window edge and the region's edge win over it.  SNAP NIL
-moves by exactly STEP, every time.  The region is the one the window already lives in, not
-the focused region, because a floating window cannot be pushed out of the region that
-holds it.
+window moves by translating, so its size is untouched, and it stays inside its workspace
+area however far it is nudged.  With SNAP true -- the default -- a window that comes
+within +FLOATING-RESIZE-TOLERANCE+ of the workspace area's edge, or of another window's
+edge, lands on that line while moving towards it: flush against a neighbour, or in line
+with one, so one key press can mean flush against that window without the person counting
+pixels.  GRID, a whole number of pixels, adds a grid, measured from the workspace area's
+origin, for a window with no neighbour to line up with; a window edge and the workspace
+area's edge win over it.  SNAP NIL moves by exactly STEP, every time.  The area is the one
+the window already lives in, not the focused output's, because a floating window cannot
+be pushed out of the workspace that holds it.
 
 Returns the rectangle the window now has, or NIL when the focused client is not a
 floating window, so a binding that moves one is harmless while a tile has the focus."
@@ -1264,7 +1262,7 @@ floating window, so a binding that moves one is harmless while a tile has the fo
 DIRECTION names the edge that moves -- :LEFT, :RIGHT, :UP or :DOWN -- so the opposite
 edges stay where they are, which is the same gesture the pointer makes from an edge.  A
 negative STEP shrinks from that edge, so (RESIZE-FLOATING :LEFT :STEP -20) pulls the
-left side in by twenty pixels.  The region, the smallest size and the snapping are the
+left side in by twenty pixels.  The workspace area, the smallest size and the snapping are the
 same as MOVE-FLOATING's, applied to the edge that moved: a resize may land flush against
 another window, in line with one, or on the grid GRID names.
 

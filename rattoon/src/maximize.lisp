@@ -1,14 +1,15 @@
 ;;;; SPDX-FileCopyrightText: 2026 Edgar Denny
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; Maximize and minimize: a frame that takes the group's area, and a window that
+;;;; Maximize and minimize: a frame that takes the workspace's area, and a window that
 ;;;; leaves the arrangement with a way back.
 ;;;;
 ;;;; Both are layout decisions, so they live in this model rather than in the framework.
-;;;; Maximize is a frame's state: the layout gives that frame the group's whole area and
-;;;; hides the others behind it, so restoring is a recomputation and never a remembered
-;;;; geometry, and every tab of the frame is maximized together.  Minimize removes a
-;;;; client from its group and keeps it in the group's minimized list: still mapped,
+;;;; Maximize is a frame's state: the layout gives that frame the workspace's whole area
+;;;; and hides the others behind it, so restoring is a recomputation and never a
+;;;; remembered geometry, and every tab of the frame is maximized together.  Minimize
+;;;; removes a client from its workspace and keeps it in the workspace's minimized list:
+;;;; still mapped,
 ;;;; still alive, hidden, and put back where the user asks for it.
 ;;;;
 ;;;; The protocol half is two hooks and a configure.  A client's set_maximized is an
@@ -19,7 +20,7 @@
 ;;;; thing, so a window is maximized the same way whoever asked.
 ;;;;
 ;;;; Activation is the way back from a taskbar: SHOW-AND-FOCUS-SURFACE is specialised
-;;;; here, so clicking a minimized window in a bar puts it back into its group instead of
+;;;; here, so clicking a minimized window in a bar puts it back into its workspace instead of
 ;;;; showing a node the model does not contain.
 
 (in-package #:cl-user)
@@ -59,7 +60,7 @@ knows both, so the two are updated together."
 The frame's flag is the whole model change; the layout does the rest -- the area for the
 frame, hidden neighbours, and the configure that tells each client its new state with
 the size it occupies.  EDGES true selects the edges variant: the frame fills the
-output's usable area without struts, gaps or borders instead of the group's area inside
+output's usable area without struts, gaps or borders instead of the workspace's area inside
 the layout margin.  Restoring recomputes the arrangement, so a frame that was maximized
 while the output was one size comes back correctly at another.  Returns FRAME."
   (let ((maximized (and maximized t))
@@ -76,8 +77,8 @@ while the output was one size comes back correctly at another.  Returns FRAME."
 (defun maximize-window (window &optional (compositor *compositor*))
   "Maximize WINDOW's frame, focus it, and return the frame or NIL.
 
-The window's group must be in a region: the region is the area a maximized frame
-fills, and a group that belongs to no region has no answer to give.  A client's own
+The window's workspace must belong to an output: the workspace area is what a maximized
+frame fills, and a workspace that belongs to no output has no answer to give.  A client's own
 maximize request follows the session's :CLIENT-MAXIMIZE policy: :COLUMN (the default)
 maximizes inside the layout margin like window-toggle-maximize, and :EDGES fills the
 usable area without struts, gaps or borders for a tiled frame in a tiling or stacking
@@ -157,11 +158,11 @@ COMPOSITOR defaults to *COMPOSITOR*.  This is the command a binding calls."
     (and window (minimize-window window compositor))))
 
 (defun ensure-group-shown (group &optional (compositor *compositor*))
-  "Make GROUP the group its region is showing, and return GROUP.
+  "Make GROUP the workspace its output is showing, and return GROUP.
 
-A region displays one group, so a window whose group is hidden has no place to be
-raised on until its group is the one selected: drawing it over the group on screen
-would be two groups on one region.  The minimized way back and an activation both
+An output displays one workspace, so a window whose workspace is hidden has no place to
+be raised on until its workspace is the one selected: drawing it over the workspace on
+screen would be two workspaces on one output.  The minimized way back and an activation both
 arrive with such a window, which is why the switch has one answer."
   (let ((output (workspace-output group)))
     (when (and output (not (eq group (output-selection output))))
@@ -171,14 +172,14 @@ arrive with such a window, which is why the switch has one answer."
 (defun restore-minimized-window (group window &optional (compositor *compositor*))
   "Put WINDOW back into GROUP, show it, focus it and return it.
 
-The window joins the group the way a new one does -- the layout's insertion rule
+The window joins the workspace the way a new one does -- the layout's insertion rule
 decides where -- so restoring never resurrects a frame whose geometry no longer fits
 the screen.  Returns WINDOW, or NIL when it was not in GROUP's minimized list."
   (when (member window (workspace-minimized group) :test #'eq)
     (setf (workspace-minimized group)
           (remove window (workspace-minimized group) :test #'eq))
-    ;; The window comes to the person who asked for it: a group that is not the one
-    ;; on its region would put the restored window back into a hidden group.
+    ;; The window comes to the person who asked for it: a workspace that is not the one
+    ;; selected on its output would put the restored window back into a hidden workspace.
     (ensure-group-shown group compositor)
     (let ((node (cf:surface-scene-node window))
           (toplevel (window-toplevel window)))
@@ -236,7 +237,7 @@ through SHOW-AND-FOCUS-SURFACE."
 
 The client is not told directly here; the layout pass that follows configures it with
 the state and the size it must occupy, which is the one configure that answers the
-request.  Returns NIL when the window is not in a group with a region."
+request.  Returns NIL when the window is not in a workspace with an output."
   (declare (ignore toplevel))
   (and (maximize-window surface *compositor*) t))
 
@@ -292,10 +293,11 @@ and focus it -- would draw a window the model does not contain.  This is the sea
 activation arrives through: an xdg-activation token and a taskbar's activate both end
 here, so the way back is the same for both.
 
-An activation is also a focus move that no command makes, so the group is shown first
-and the model and the chrome are brought up to date afterwards: the window a bar chose
-is the one the next key acts on, and a window of a group that is not on its region is
-shown with its group rather than painted over the group that was on screen."
+An activation is also a focus move that no command makes, so the workspace is shown
+first and the model and the chrome are brought up to date afterwards: the window a bar
+chose is the one the next key acts on, and a window of a workspace that is not selected
+on its output is shown with its workspace rather than painted over the workspace that
+was on screen."
   (let ((group (workspace-holding surface compositor)))
     (if (and group (member surface (workspace-minimized group) :test #'eq))
         (let ((restored (restore-minimized-window group surface compositor)))

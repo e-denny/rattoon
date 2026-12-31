@@ -36,3 +36,5 @@ places a new window in a named region, and no configuration section that describ
 The split is not remembered in the state file either -- a restart gives back one region --
 because the state file (D138) records selections, and a region tree is structure that
 belongs to the configuration, which is a phase-6 item.
+
+**Superseded by D342.** The region tree and splits were removed; a workspace owns exactly one layout and its output area directly.

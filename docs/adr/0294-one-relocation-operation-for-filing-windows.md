@@ -69,3 +69,5 @@ remembered-output and restore behavior is otherwise unchanged; nothing is export
 tests, 0 failed, 0 skipped. `scripts/check-loads.sh` loads all six systems and reports
 `purity: no libwayland or libwlroots in the image`, and `scripts/purity-check.sh`
 reports `purity: ok`.
+
+**Amended by D342.** Relocation still shares one path for remembered windows and output removal; workspace removal/carrying moves whole workspaces together (D342).

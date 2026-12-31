@@ -50,3 +50,5 @@ and the overview's commands stay REPL calls; `:GROUP` is only the focused region
 group on the other side of a split needs the REPL; no `:OUTPUT` argument type while there is
 one manual output in practice; and a region name in a file with no region sections is not
 checked, by the argument above rather than by oversight.
+
+**Amended by D342.** The region argument was removed; a workspace selector accepts an object, name, positive number, `:next` or `:previous`, and the delta argument remains.

@@ -1,7 +1,7 @@
 ;;;; SPDX-FileCopyrightText: 2026 Edgar Denny
 ;;;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;;;
-;;;; The overview: every group of every region as a tile, drawn over the screen.
+;;;; The overview: every workspace of every output as a tile, drawn over the screen.
 ;;;;
 ;;;; D146 made the overview a computed view -- OVERVIEW, OVERVIEW-FRAMES and the three
 ;;;; commands -- and left the drawing for later.  This is the drawing, and it keeps the
@@ -9,11 +9,12 @@
 ;;;; overview opens, so they cannot be stale; what is kept is only the overlay's nodes and
 ;;;; the selection, which are what a person is looking at.
 ;;;;
-;;;; A tile is one (region, group) of one output: a group that is not selected is drawn
-;;;; too, which is the point of an overview -- it is how a group of a region on the other
-;;;; side of a split is reached without switching to it first.  Inside a tile the group's
-;;;; own arrangement is scaled into the tile, so the picture says how the group arranges,
-;;;; not only that it exists.
+;;;; A tile is one workspace of one output: a workspace that is not selected is drawn
+;;;; too, which is the point of an overview -- it is how a workspace on another output or
+;;;; another workspace of this output is reached without switching to it first.  Inside a
+;;;; tile the workspace's own arrangement is scaled into the tile, so the picture says how
+;;;; the workspace arranges, not only that it exists.  The old region tree was removed in
+;;;; D342.
 ;;;;
 ;;;; The overlay is the framework's: a second root above every window and below the cursor,
 ;;;; never hit-tested.  Its background is opaque, so the windows under it are culled out of
@@ -755,17 +756,18 @@ frame's stack, so Tab visits a group's windows in the order the group arranges t
 (defun overview-choose-entry (compositor entry)
   "Show ENTRY's group, focus its client and take the overview away.
 
-This is the click and the Enter, and it is OVERVIEW-SELECT: the region selects the group,
-the group focuses the tab, the layout is applied and the keyboard moves there."
+This is the click and the Enter, and it is OVERVIEW-SELECT: the output selects the
+workspace, the workspace focuses the tab, the layout is applied and the keyboard moves
+there."
   (overview-hide compositor)
   (overview-select (overview-entry-of entry) compositor))
 
 (defun overview-choose-frame (compositor view tile frame)
   "Show TILE's group and choose FRAME as where the next launch goes, then take the overview away.
 
-SWITCH-WORKSPACE is the path, not REGION-SELECT: selecting a group is not the same thing
-as showing it, and a picture chosen in the overview must not leave the group it came from
-still on screen behind it."
+SWITCH-WORKSPACE is the path: selecting a workspace is not the same thing as showing it,
+and a picture chosen in the overview must not leave the workspace it came from still on
+screen behind it."
   (declare (ignore view))
   (overview-hide compositor)
   (let ((workspace (getf tile :workspace)))
@@ -793,8 +795,9 @@ here.  Returns the client, or NIL when it was already gone."
 (defun overview-drop (compositor entry target)
   "Move ENTRY's client into the frame TARGET names and take the overview away.
 
-This is MOVE-CLIENT, so a drop from one region to another is a membership change under the
-one-display rule (D145); a drop on the client's own frame changes nothing.  Returns the
+This is MOVE-CLIENT, so a drop from one workspace to another is a membership change under
+the one-display rule and workspace type rules (D145, D342); a drop on the client's own
+frame changes nothing.  Returns the
 client, or NIL when it has gone."
   (overview-hide compositor)
   (let ((client (getf entry :client))
@@ -936,8 +939,8 @@ exception is a press the configuration has bound, which is the compositor's own 
 runs behind the overlay (OVERVIEW-YIELDS-KEY-P).
 
 Tab and j/k walk the entries, h/l walk the tiles, Enter chooses and Escape closes.  The
-tile keys are what the grid is for: a region's other group is one key away instead of a
-walk through every window of the current one."
+tile keys are what the grid is for: another workspace is one key away instead of a walk
+through every window of the current one."
   (when (and (compositor-overview compositor)
              (eq state :pressed)
              (overview-yields-key-p compositor name))
@@ -1054,8 +1057,8 @@ fade alone is a cross-dissolve, and a small slide gives the tiles a direction.")
 (defun overview-show (&optional (compositor *compositor*))
   "Draw COMPOSITOR's overview over the screen and return the view.
 
-Every group of every region becomes a tile, so a group that is not selected is visible and
-reachable.  A press in flight is ended first, because the overlay takes the pointer and a
+Every workspace of every output becomes a tile, so a workspace that is not selected is
+visible and reachable.  A press in flight is ended first, because the overlay takes the pointer and a
 grab would keep it.  Showing an overview that is already up rebuilds it, which is what a
 command that shows the current state should do."
   (when compositor

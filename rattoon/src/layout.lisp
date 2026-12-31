@@ -37,14 +37,14 @@
    (gap-explicit-p :initform nil :accessor layout-gap-explicit-p)
    (margin-explicit-p :initform nil :accessor layout-margin-explicit-p))
   (:documentation
-   "A rule that divides a region among the frames of one group.
+   "A rule that divides a workspace area among the frames of one workspace.
 
 LAYOUT-FRAME-RECTS is the interface every policy implements.  A layout carries its own
-parameters as slots, so changing a region's layout is changing one object rather than a
-global setting, and two regions may run different rules at the same time.  GAP is the
-space between neighbouring frames and MARGIN the space between the outer frames and the
-region's edge; both default to 0.  NAME is the registry keyword the layout was built
-from, for diagnostics and for the control surface."))
+parameters as slots, so changing a workspace's layout is changing one object rather than
+a global setting, and two workspaces may run different rules at the same time (D342).
+GAP is the space between neighbouring frames and MARGIN the space between the outer
+frames and the workspace area's edge; both default to 0.  NAME is the registry keyword
+the layout was built from, for diagnostics and for the control surface."))
 
 (defgeneric layout-frame-rects (layout group x y width height)
   (:documentation
@@ -52,8 +52,8 @@ from, for diagnostics and for the control surface."))
 
 Returns a list of (FRAME X Y WIDTH HEIGHT), one per frame of
 (WORKSPACE-FRAMES GROUP), in layout order.  GROUP is passed rather than the frame tree
-so a policy can also read what the group knows and the tree does not: the focused
-client, the frame it lives in, and the group's own layout state
+so a policy can also read what the workspace knows and the tree does not: the focused
+client, the frame it lives in, and the workspace's own layout state
 (WORKSPACE-LAYOUT-SETTING).  A policy that needs none of it ignores the argument.  The
 rectangles are the layout's whole answer; nothing is applied here."))
 
@@ -110,7 +110,7 @@ what a monocle layout means.  The default is :FRAME."))
   (:documentation
    "The lines of this group's arrangement a pointer may drag, each as a plist.
 
-X, Y, WIDTH and HEIGHT are the region the group is laid out in.  A boundary is
+X, Y, WIDTH and HEIGHT are the workspace area the workspace is laid out in.  A boundary is
 (:KIND :FRAME-SPLIT :TARGET SPLIT :AXIS :X|:Y :ORIGIN N :EXTENT N :POSITION N :START N
 :LENGTH N): the kind and target say what a drag writes, AXIS which coordinate it moves
 on, ORIGIN and EXTENT are the span whose fraction is the value a drag produces,
@@ -202,8 +202,8 @@ frame is never placed outside the region it belongs to.  Returns (X Y WIDTH HEIG
   "RECT clamped inside X, Y, WIDTH, HEIGHT, so a frame cannot be dragged off-screen.
 
 RECT is (X Y WIDTH HEIGHT) or NIL, and NIL answers NIL.  The size shrinks to the
-region's when it is bigger, and the origin moves so the frame's far edge is at the
-region's."
+workspace area's when it is bigger, and the origin moves so the frame's far edge is at
+the area's."
   (when rect
     (destructuring-bind (frame-x frame-y frame-width frame-height) rect
       (let* ((frame-width (max 1 (min frame-width width)))
@@ -219,7 +219,7 @@ region's."
 A window floats to be seen, and the middle of the group is where a question is seen: the
 first floating window is centred exactly, and each further one steps OFFSET down and
 right from that middle so two of them are not one on top of the other, wrapped and clamped
-inside the region the way a cascade is.  The size is the window's own, shrunk to the region
+inside the workspace area the way a cascade is.  The size is the window's own, shrunk to the area
 when a client asks for more than there is, because a floating window's size is the client's
 and not the compositor's.  Returns (X Y WIDTH HEIGHT)."
   (let* ((size-width (max 1 (min window-width width)))
@@ -274,7 +274,7 @@ which LAYOUT-TYPES can report.  The name may be a keyword or a symbol, which is 
 into one, so `(define-layout master (options) ...)` and `:MASTER` are the same name.
 
     (define-layout :centred (options)
-      \"One frame, centred, at half the region's size.\"
+      \"One frame, centred, at half the workspace area's size.\"
       (make-instance 'centred-layout
                      :gap (getf options :gaps 0)
                      :margin (getf options :margin 0)))"
@@ -333,7 +333,7 @@ for a layout the image does not have has made a mistake worth hearing."
 (defun layout-spacing-spec (spec compositor)
   "SPEC with the :GAPS and :MARGIN it leaves out taken from COMPOSITOR, or 0.
 
-A spec that names one of them keeps it, because a region that says :gaps 2 means two
+A spec that names one of them keeps it, because a workspace that says :gaps 2 means two
 pixels even when the session says eight; a spec that names neither inherits the session's
 spacing, which is what SET-GAPS is for.  COMPOSITOR may be NIL -- a layout
 built outside a session, in a test or on the REPL -- and then silence is zero."
@@ -363,7 +363,7 @@ names no gaps gets COMPOSITOR's, and one that names them keeps them
 
 (defgeneric layout-rectangles (layout width height count)
   (:documentation
-   "The rectangles LAYOUT gives COUNT windows in a WIDTH by HEIGHT region.
+   "The rectangles LAYOUT gives COUNT windows in a WIDTH by HEIGHT workspace area.
 
 Returns a list of (X Y WIDTH HEIGHT) in window order: the first rectangle is the
 first window's slot.  A count of zero returns NIL.  This is the arithmetic on numbers,
@@ -423,7 +423,7 @@ three before a reload."
 
 Positive edges reserve space inside the layer-shell exclusive zones and negative
 edges let the layout extend beneath panels or past the output edge.  The answer keeps
-at least one pixel in each dimension, because a region is a rectangle a client can be
+at least one pixel in each dimension, because a workspace area is a rectangle a client can be
 configured for.  Returns four values X, Y, WIDTH and HEIGHT."
   (let ((left (or (getf struts :left) 0))
         (right (or (getf struts :right) 0))

@@ -681,7 +681,7 @@ rectangle.
   and a fullscreen window fills it (D180).  `effective-layer` lets a compositor override the
   layer a surface asked for (a rule by namespace), and stacking, the usable area and keyboard
   interactivity all read the answer; `usable-area-changed` is announced when an arrangement
-  finds the area different, which is rattoon's cue to rebuild its region tree.
+  finds the area different, which is rattoon's cue to recompute its workspace area.
 - **Placement** is a policy hook, not a framework rule:
   `(defmethod cf:on-new-toplevel ((c my-compositor) surface) ...)`. The default is a cascade
   at 32-pixel steps from the origin, which is enough to make two windows two windows.
@@ -835,7 +835,7 @@ renderer primitive has to know about it; hit testing divides back through the sa
 A node's clip rectangle is likewise resolved into a device rectangle on its draw items and
 intersected with the renderer's item clip (D253).  Mesh nodes carry a `cf.scene:mesh` grid,
 which `collect-draw-items` transforms into the draw item the renderer warps with its mesh
-primitive; the workspace reveal uses the node clip to wipe an incoming group in, and drag
+primitive; the workspace reveal uses the node clip to wipe an incoming workspace in, and drag
 physics uses meshes for the content snapshot and the frame shadow (D253).  Layout
 move/resize animations keep the client node at native scale and clip it to the animating
 content rectangle while the chrome scales, so a resized terminal's text stays undistorted

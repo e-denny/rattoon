@@ -51,3 +51,5 @@ is already correct and names the two that are next.
 **Not done.**  No dragged master/stack or scrolling boundary (above); no resize cursor while
 the pointer is over a line; the modifier and the tolerance are still not configurable; and
 the gesture has only been driven by injected events, never by a real pointer.
+
+**Amended by D342.** `LAYOUT-BOUNDARIES` is unchanged, and its lines now belong to the one workspace that owns the layout; the old region-boundary line was removed.

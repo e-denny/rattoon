@@ -62,3 +62,5 @@ region in it; the other is a running session with two outputs and two bindings, 
 **Not in this slice.**  A key that moves a window to another output, a region designator
 that is output-qualified in one string, `:output` on commands that take no region, and the
 live walk on a second physical monitor.
+
+**Superseded by D342.** The `:region` argument on bindings was removed; `:output` remains and pairs with a workspace name or positive number for `switch-workspace`, `move-window-to-workspace` and workspace rules.

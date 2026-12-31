@@ -10,8 +10,8 @@
 ;;;; client cannot ignore -- for the window whose client has stopped answering.
 ;;;;
 ;;;; The scratchpad is a window kept out of every arrangement until it is asked for: it
-;;;; leaves its group and lives on a list, and showing it puts it into the selected group
-;;;; as a floating frame in the middle of the region.  It is not the minimized list: a
+;;;; leaves its workspace and lives on a list, and showing it puts it into the selected
+;;;; workspace as a floating frame in the middle of the workspace area.  It is not the minimized list: a
 ;;;; minimized window comes back where the layout puts it, while a scratchpad window is a
 ;;;; palette that appears over whatever is there and goes away again.
 
@@ -24,10 +24,10 @@
 ;;; ---------------------------------------------------------------------------
 
 (defun focused-window (&optional (compositor *compositor*))
-  "The client the selected group of COMPOSITOR has focused, or NIL.
+  "The client the selected workspace of COMPOSITOR has focused, or NIL.
 
-The selected region's selected group is the group a key is about; a minimized or hidden
-scratchpad window is in no group's focus, so it is not the answer here."
+The focused output's selected workspace is the workspace a key is about; a minimized or
+hidden scratchpad window is in no workspace's focus, so it is not the answer here."
   (let ((group (current-workspace compositor)))
     (and group (workspace-focused group))))
 
@@ -155,12 +155,12 @@ nothing is focused."
                 window)))))))
 
 (defun scratchpad-toggle (&optional (compositor *compositor*))
-  "Show the scratchpad window over the selected group, or hide it again.
+  "Show the scratchpad window over the selected workspace, or hide it again.
 
-Showing puts the window into the selected group as a floating frame centred in the
-region; hiding takes it out and leaves it on the list.  A window that is showing in
-another group is moved to this one rather than being hidden and shown again, so the key
-means the same thing on every group.  Returns the window when it is now showing, NIL
+Showing puts the window into the selected workspace as a floating frame centred in the
+workspace area; hiding takes it out and leaves it on the list.  A window that is showing
+in another workspace is moved to this one rather than being hidden and shown again, so
+the key means the same thing on every workspace.  Returns the window when it is now showing, NIL
 when it was hidden or there was nothing to show."
   (let* ((workspace (current-workspace compositor))
          (area (and workspace (workspace-area workspace)))

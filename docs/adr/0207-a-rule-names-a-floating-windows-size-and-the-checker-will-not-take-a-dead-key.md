@@ -52,3 +52,5 @@ D156's "a client added to a group it is already in stays where it is" blocks the
 the size could apply -- that is a change to how a move decides float, not to rules; and a
 position beside the size (`:position` or a corner), which would be a second rectangle key and
 is not what the line asked for.
+
+**Amended by D342.** `:output` remains; `:region` was removed in favour of `:workspace` with a name or positive number, and the state file that remembered a tree is gone (D342).

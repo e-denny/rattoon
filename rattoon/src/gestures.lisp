@@ -70,7 +70,7 @@ signs; the larger absolute axis wins and a tie goes to the horizontal axis."
   "Run the configured action for the completed FINGERS-finger swipe (DX, DY).
 
 The action runs once on release and only after the travel passed the short-travel
-threshold.  :WORKSPACES steps the focused region's group with the same wrapping and
+threshold.  :WORKSPACES steps the focused output's selected workspace with the same wrapping and
 dynamic-growth rules as SWITCH-WORKSPACE: down/right is next and up/left previous, the
 same direction the wheel's ScrollDown/ScrollUp bindings use.  :OVERVIEW toggles the
 overview.  :NONE runs nothing (the gesture was consumed because another direction of
@@ -293,11 +293,11 @@ whose rectangle contains the point; outside every output answers NIL."
                   output))))))
 
 (defun output-focused-window-fullscreen-p (compositor output)
-  "True when OUTPUT's shown group's focused window is in real fullscreen.
+  "True when OUTPUT's shown workspace's focused window is in real fullscreen.
 
 The test follows the output containing the corner rather than the globally focused
 output, so a fullscreen window on another monitor does not suppress it; a retained
-fullscreen window that is not the shown group's focused window does not either.  A
+fullscreen window that is not the shown workspace's focused window does not either.  A
 windowed fullscreen keeps an ordinary slot, so it is not a fullscreen view here."
   (let ((model (model-output-for compositor output)))
     (when model

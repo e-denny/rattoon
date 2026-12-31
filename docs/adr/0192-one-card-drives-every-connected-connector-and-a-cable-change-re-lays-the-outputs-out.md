@@ -80,3 +80,5 @@ back when it goes; a plugged-in output gets the tree the file describes for it a
 first screen's tree alone; the card's connected connectors are read by name; a poll with no
 connector changes nothing; the cursor plane is used for one screen and dropped for two).  Suite
 41 suites / 1256 tests green; loads and purity green.
+
+**Amended by D342.** Hotplug still adds and removes outputs; a vanished output's workspaces are carried together to the remaining output and a returning connector rebuilds its declarations.
