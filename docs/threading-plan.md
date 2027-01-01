@@ -1,6 +1,6 @@
 # Multi-threaded input and KMS — plan
 
-**Status:** slices 0 (D346), 1 (D347), 2 (D348) and 3 (D350) landed; slice 4 remains unchecked.  The real VT hardware soak in §3 is still open: this machine has no free seat/VT and the new gate skips 77 there; the manual walk is in `docs/testing.md` §11.
+**Status:** slices 0–4 landed as D346, D347, D348, D350 and D351.  The hardware gate `scripts/threading-gate.sh` now passes on a real VT (D352: **24 checks, 0 failed** on TTY2/card1/HDMI-A-1, including the main-stall cursor bypass, diagnostics and a VT switch away to VT3 and back).  One §3 box, the physical hotplug and real-VT soak walk, remains open; the manual walk is in `docs/testing.md` §11.  D351 records the deviation that VT sessions were switched to the threaded default by explicit user decision before that hardware walk, with `--no-threads` as the diagnostic fallback.
 **Scope:** the framework's input and DRM/KMS paths, the reactor seams they need, and
 rattoon's session wiring and configuration.  The model is mutter's split: the main
 thread keeps the Wayland protocol, policy, scene and renderer; a dedicated input
@@ -239,9 +239,9 @@ deviation from the plan's config wording.
 ## 3. End-to-end verification and diagnostics
 
 **Landed as D350.**  Diagnostics, the heartbeat stall guard, the recording-backend
-responsiveness test and `scripts/threading-gate.sh` are covered by tests and the gate
-skips 77 honestly on this machine (no free VT / allowed card).  The physical soak is
-left unchecked until it is walked on hardware.
+responsiveness test and `scripts/threading-gate.sh` are covered by tests; the gate
+was then walked on hardware and passed (D352, 24 checks, 0 failed).  The physical
+hotplug/soak box is left unchecked until it is walked on hardware.
 
 - [x] Extend diagnostics (`cf.compositor` diagnostics, display state dump, crash
       report, eval channel) with per-worker liveness, mailbox depth and high-water
@@ -264,7 +264,7 @@ left unchecked until it is walked on hardware.
       blocked; also check VT switch away/back, hotplug and clean stop.  Document the
       manual walk in `docs/testing.md` for a machine where the synthetic device is
       unavailable.
-- [ ] Soak a real VT session (not run on this machine; no free VT/allowed card): repeated motion bursts with clients animating, repeated
+- [ ] Soak a real VT session (hardware gate walked and passed in D352; the longer soak/hotplug walk is still owed): repeated motion bursts with clients animating, repeated
       config reloads, several VT switches, connector hotplug and client
       connect/disconnect; check fd count, RSS, thread count and queue high-water marks
       stay flat, and the stall guard never fires.
@@ -275,22 +275,27 @@ left unchecked until it is walked on hardware.
 
 ## 4. Documents, rollout and closing the plan
 
-- [ ] `docs/threading.md`: final ownership table, thread diagram, message catalog,
+- [x] `docs/threading.md`: final ownership table, thread diagram, message catalog,
       ordering guarantees, cursor authority rules, libseat broker, failure/fallback
       paths, scheduling policy and measured latency baseline.
-- [ ] Update `docs/architecture.md` §5 (diagram and rules), `docs/framework.md`
+- [x] Update `docs/architecture.md` §5 (diagram and rules), `docs/framework.md`
       (`cf.backend.libinput`, `cf.backend.drm`, `cf.backend.vt`, `cf.session`,
       `cf.compositor` cursor/frame sections), `docs/memory-and-rendering.md` §11
       (per-thread allocation and foreign-memory ownership), `docs/protocol-layer.md`
       §7 if the cycle drain order changed, `docs/config-and-control.md` for the new
       switch/setter, `docs/testing.md` for the new suites and gate, `docs/roadmap.md`
       for the phase/slice record, and `README.md` status/reading list.
-- [ ] Record any deviation from this plan in the slice's ADR rather than editing the
+- [x] Record any deviation from this plan in the slice's ADR rather than editing the
       settled decisions above silently; keep this checklist honest by ticking steps
       only when their tests/gates pass in the same tree.
-- [ ] Turn the threaded path on by default for VT sessions once sections 0–3 are
+- [x] Turn the threaded path on by default for VT sessions once sections 0–3 are
       green on real hardware, with `--no-threads` documented as the diagnostic
       fallback and the single-thread path still covered by the existing gates.
-- [ ] Close the plan: re-read it against the implementation, tick the last boxes,
+      **Deviation recorded in D351:** enabled by explicit user decision before the
+      real-hardware soak was walked; `--no-threads` and `(set-threads :enabled nil)`
+      remain the fallbacks.
+- [x] Close the plan: re-read it against the implementation, tick the last boxes,
       report what was verified on hardware and what was only headless, and leave the
-      tree clean (no scratch logs, PNGs or experiment files in the repo).
+      tree clean (no scratch logs, PNGs or experiment files in the repo).  The §3
+      hardware soak box stays open and is reported as not walked on this machine;
+      D351 is the closing record.

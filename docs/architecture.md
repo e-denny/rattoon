@@ -296,15 +296,18 @@ protocol error, not a Lisp error.
 
 ## 5. Threading
 
-The three-role model is D346/D347/D348 (`docs/threading.md`,
-`docs/threading-plan.md`): main owns Wayland protocol, policy, the scene,
-renderers and `libseat`; the `rattoon-input` worker owns the libinput context,
-its descriptor, decoding and pointer-delta accumulation; one
-`rattoon-kms-<card>` worker per card owns that card's DRM descriptor, every
-ioctl against it, flips and the cursor plane.  The cursor plane is the one
-bypass: with main-published `:input` authority the input worker posts clamped
-positions to the card worker's coalescing inbox, and a flip in flight defers
-the cursor commit until its completion.
+The three-role model is D346/D347/D348 with diagnostics and rollout in
+D350/D351 (`docs/threading.md`, `docs/threading-plan.md`): main owns Wayland
+protocol, policy, the scene, renderers, buffer memory and `libseat`; the
+`rattoon-input` worker owns the libinput context, its descriptor, decoding,
+device configuration and pointer-delta accumulation; one `rattoon-kms-<card>`
+worker per card owns that card's DRM descriptor, every ioctl against it, flips,
+modeset and the cursor plane.  The cursor plane is the one bypass: with
+main-published `:input` authority the input worker posts clamped positions to
+the card worker's coalescing inbox, and a flip in flight defers the cursor commit
+until its completion.  VT sessions use the threaded path by default (D351);
+headless and nested sessions stay single-threaded, and `--no-threads` is the
+diagnostic fallback.
 
 ```
 ┌──────────────────────────── main thread ────────────────────────────┐
@@ -315,9 +318,10 @@ the cursor commit until its completion.
         │ (eventfd wake, drained before  │ (async present,     │ (wayland.reactor:post)
         │ timers and idles)              │ cursor status)      │
 ┌───────┴───────────────────────┐ ┌─────┴────────────────┐ ┌──┴──────────────────┐
-│ rattoon-input worker          │ │ KMS worker per card  │ │ control channel,    │
-│ libinput fd, udev, decoding,  │ │ DRM ioctls, flips,   │ │ eval socket, child  │
-│ pointer accumulation, batches │ │ modeset, cursor      │ │ reaper (signalfd)   │
+│ rattoon-input worker (:input) │ │ KMS worker per card  │ │ control channel,    │
+│ libinput fd, udev, decoding,  │ │ (:kms) DRM ioctls,   │ │ eval socket, child  │
+│ pointer accumulation, batches │ │ flips, modeset,      │ │ reaper, stall guard │
+│                               │ │ cursor plane         │ │ (heartbeats)        │
 └───────────────────────────────┘ └──────────────────────┘ └─────────────────────┘
 ```
 
@@ -327,23 +331,31 @@ Rules:
   their backends.  No mutable Lisp graph, foreign pointer or protocol object crosses a
   thread boundary: workers publish immutable snapshots/batches and plain messages through
   bounded `wayland.thread` mailboxes with eventfd wake sources.
-- Input batches are drained on main before timers and idles and applied through the
-  existing `apply-raw-event`/`deliver`/sink seam; both assert they are on the main
-  thread.  The input worker brokers libseat `open_restricted`/`close_restricted` to main
-  and parks on the session's pre-disable hook before libseat closes devices.
+- Input batches and KMS completions are drained on main before timers and idles through
+  their bounded mailboxes (eventfd wake sources), and worker logs are drained at the end
+  of the cycle.  Input is applied through the existing `apply-raw-event`/`deliver`/sink
+  seam; both assert they are on the main thread.  The input worker brokers libseat
+  `open_restricted`/`close_restricted` to main and parks on the session's pre-disable
+  hook before the KMS worker parks and libseat closes devices (D347, D348).
 - The KMS worker owns its card's descriptor and runs every DRM ioctl; main keeps
   policy, buffer mappings and `libseat`.  Present requests are asynchronous and
   completions carry status, vblank timestamp and the retired buffer; cursor
   snapshots and `:input`/`:main` authority govern the one bypass.  A dead or
-  wedged worker falls back to a direct device on main (D348).
+  wedged worker falls back to a direct device on main (D348); a worker that
+  misses its heartbeat is reported once and either falls back on the KMS side or
+  asks for a clean input stop while main stays healthy (D350).  `cf:dump-state`
+  includes the thread registry and per-worker statistics without blocking on a
+  worker.  A configuration or `SET-THREADS` that turns threading off on a live
+  VT session moves every screen on the card through that fallback (D351).
 - Other threads submit closures with `(wayland.reactor:post reactor (lambda () …))`; they
   run at the top of the next dispatch cycle, i.e. between messages, never inside one.
 - `SIGCHLD` is handled via `signalfd` in the reactor; every worker blocks the worker
   signal set before running its body.  No thread is ever destroyed on a join timeout;
   shutdown is a bounded close/join handshake while the broker keeps answering requests.
-- The single-thread path remains the default and fallback; headless and nested sessions
-  stay single-threaded.  Rendering is synchronous with the main loop: a dedicated render
-  thread remains explicitly out of scope until there is a measured reason.
+- VT sessions default to the threaded path (`--no-threads` is the diagnostic
+  fallback); headless and nested sessions stay single-threaded.  Rendering is
+  synchronous with the main loop: a dedicated render thread remains explicitly out
+  of scope until there is a measured reason.
 
 ## 6. Conditions and the debugger
 

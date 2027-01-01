@@ -21,8 +21,8 @@
   --gl                  draw with the GPU (EGL/GLES2); this is the default, and the flag
                         is accepted so an older command line keeps working
   --no-gl               draw with the reference renderer (pixman) instead of the GPU
-  --threads             opt in to the threaded input and KMS workers (VT sessions)
-  --no-threads          use the single-threaded backend (the default for now)
+  --threads             use the threaded input and KMS workers (the VT default)
+  --no-threads          use the single-threaded backend (diagnostic fallback)
   --card PATH           take only this card with --drm (default: every card with a
                         connector plugged into it, which is not card0 on every machine)
   --connector NAME      which output of the first card to program; with none, every
@@ -88,9 +88,11 @@ ARGUMENTS is the command-line tail as a list of strings.  Signals an error namin
 offending argument when an option is unknown or a value is missing.  GL is ON unless
 --no-gl says otherwise: a compositor draws with the GPU, and --gl stays accepted because
 a command line that names the default it already has is not a mistake (D229).  Threads
-are single-threaded unless --threads is given, and --no-threads spells the default out;
-:THREADS is present in the plist only when one of those two flags was given, so a bare
-command line lets a configuration's SET-THREADS decide.  Returns :HELP when --help was
+A VT session is threaded by default (D351), while headless and nested sessions stay
+single-threaded; --no-threads is the diagnostic fallback and --threads spells the VT
+default out.  :THREADS is present in the plist only when one of those two flags was
+given, so a bare command line lets the session default and a configuration's SET-THREADS
+decide.  Returns :HELP when --help was
 given."
   (let ((options '())
         (mode nil)

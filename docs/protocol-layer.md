@@ -393,6 +393,7 @@ reused for something else in the meantime.
                  │  per-client fd      (EPOLLIN/OUT)  │
                  │  drm fd             (vblank)       │
                  │  libinput fd        (input)        │
+                 │  worker mailboxes   (eventfd wake) │
                  │  seat fd            (VT switch)    │
                  │  timerfd            (frame/anim)   │
                  │  signalfd           (CHLD/TERM/USR1)│
@@ -413,7 +414,14 @@ Steps 2 and 3 become descriptors: the connection layer registers each client's
 socket as a source whose readable callback pumps and dispatches; the reactor
 itself only orders commands, descriptors, timers and idles.  That order is
 implemented in `wayland.reactor` (`run-once`) and is a tested contract, not a
-convention.
+convention.  On the threaded backend (D346-D351) the main cycle registers the
+input outbox and each KMS completion outbox eventfd as reactor sources, so
+`run-once` drains and applies immutable input batches and KMS completions in the
+descriptor phase before timers and idles; `rattoon:advance` drains any batches
+stashed during a bounded control wait first and drains the worker log ring at the
+end of the cycle, and the libseat broker services input open/close requests
+every cycle and while a park/join wait is pending.  Unthreaded headless and
+nested cycles keep the single-thread order below.
 
 Details that are easy to get wrong and are therefore tested explicitly:
 

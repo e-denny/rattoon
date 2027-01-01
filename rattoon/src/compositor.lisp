@@ -463,10 +463,13 @@ dynamic by clearing its persistence.  Returns the output."
    ;; the supervisor.
    (xwayland-enabled :initform nil :accessor compositor-xwayland-enabled)
    (xwayland-command :initform nil :accessor compositor-xwayland-command)
-   ;; Whether the session asked for the threaded input/KMS path (SET-THREADS,
-   ;; --threads/--no-threads, docs/threading.md).  NIL -- the single-threaded
-   ;; path -- is the default and remains the fallback until the slices in
-   ;; docs/threading-plan.md make the threaded path the VT default.
+   ;; Whether this session runs the threaded input/KMS path (SET-THREADS,
+   ;; --threads/--no-threads, docs/threading.md).  D351 makes the VT session's
+   ;; default threaded and keeps headless/nested single-threaded; the default is
+   ;; kept separately so a reload that omits SET-THREADS returns to the mode's
+   ;; own answer rather than always to the single-threaded path.
+   (threads-default-enabled-p :initform nil
+                              :accessor compositor-threads-default-enabled-p)
    (threads-enabled-p :initform nil :accessor compositor-threads-enabled-p)
    (xwayland-launcher :initform nil :accessor compositor-xwayland-launcher)
    (xwayland-supervisor :initform nil :accessor compositor-xwayland-supervisor)

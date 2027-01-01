@@ -342,11 +342,11 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; :command replaces the satellite program and its arguments.
 ;; (set-xwayland :enabled t :command '("/usr/local/bin/xwayland-satellite"))
 
-;;; Threading.  The threaded input and KMS workers are being brought up slice by
-;;; slice (docs/threading-plan.md); the default is still the single-threaded path, and
-;;; --no-threads is the fallback.  This records the opt-in on the compositor until
-;;; the workers are enabled by default for VT sessions.
-;; (set-threads :enabled t)
+;;; Threading.  VT sessions use the threaded input and KMS workers by default
+;;; (D351); headless and nested sessions stay single-threaded, and --no-threads is
+;;; the diagnostic fallback.  This is how a configuration names the single-threaded
+;;; path explicitly:
+;; (set-threads :enabled nil)
 
 ;;; The pointer gesture.  A modifier and the left button drag a floating window, resize it
 ;;; from an edge or corner, or move a layout boundary; Super is the default, and a

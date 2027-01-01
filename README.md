@@ -74,6 +74,11 @@ against a throwaway session (D137-D141, D222).  Triple-buffered presentation lan
 three scanout buffers by default, a queued composited flip drawn into the free buffer, and
 frame callbacks answered when the card reports the flip retired.  D284 gives those callbacks
 and presentation feedback the kernel completion event's vblank timestamp on real scanouts.
+Threaded input and KMS (D346-D351) is the default for VT sessions now: `rattoon-input`
+owns libinput and `rattoon-kms-<card>` owns each card's DRM descriptor, flips and cursor
+plane, with bounded mailboxes, a cursor bypass, diagnostics in `cf:dump-state`, a heartbeat
+stall guard and `--no-threads` as the single-threaded fallback; headless and nested
+sessions remain single-threaded.  The real-hardware VT soak/hotplug walk is still owed.
 
 Surplus-descriptor detection landed in D278 and shm pools are opportunistically sealed
 against shrinking in D279.  Touch input landed in D281 (per-point `wl_touch` seat state,
@@ -380,7 +385,7 @@ cl-wayland-core
 7. [`docs/roadmap.md`](docs/roadmap.md) — task-level checklists per phase.
 8. [`docs/testing.md`](docs/testing.md) — how each claim in the plan gets verified.
 9. [`docs/prior-art.md`](docs/prior-art.md) — what is borrowed from wayflan, ulubis, StumpWM, wlroots, tinywl, river, niri, Umbriel.
-10. [`docs/threading.md`](docs/threading.md) — the three-role threading model, ownership table and worker message catalog (D346–D350).
+10. [`docs/threading.md`](docs/threading.md) — the three-role threading model, ownership table, ordering, cursor authority, libseat broker, diagnostics and message catalog (D346–D351).
 
 ## Workspace
 

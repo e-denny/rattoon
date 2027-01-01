@@ -9,9 +9,25 @@ card's DRM descriptor.  Slice 0 (D346) landed the substrate, slice 1 (D347)
 moved libinput onto `rattoon-input`, and slice 2 (D348) moved the KMS path onto
 `rattoon-kms-<card>` with asynchronous presentation and the cursor bypass, and
 slice 3 (D350) adds worker diagnostics, the heartbeat stall guard, the
-recording-backend responsiveness test and the hardware gate.  Headless and
-nested sessions stay on the single-thread path, which remains the fallback
-after the threaded VT path becomes the default.
+recording-backend responsiveness test and the hardware gate, and slice 4 (D351)
+makes the threaded input and KMS path the default for VT sessions with
+`--no-threads` as the diagnostic fallback.  Headless and nested sessions stay on
+the single-thread path.
+
+```
+┌──────────────────────────── main thread (rattoon-main) ───────────────────────────┐
+│ Wayland protocol · policy / scene · renderers · buffer memory · libseat            │
+│ cycle: commands → epoll/dispatch → input/KMS mailboxes → flush → timers → idles    │
+│ diagnostics: dump-state (thread registry + workers) · stall guard main beat        │
+└──────▲───────────────────────────────▲──────────────────────────────▲─────────────┘
+       │ input batches / broker req    │ KMS completions              │ reactor:post
+       │ (bounded outbox, eventfd)     │ (bounded outbox, eventfd)    │ (control/eval/guard)
+┌──────┴───────────────────────┐ ┌─────┴────────────────────────────┐ ┌──┴──────────────┐
+│ rattoon-input (:input)       │ │ rattoon-kms-<card> (:kms)        │ │ rattoon-stall-  │
+│ libinput fd · udev · decode  │ │ DRM descriptor · ioctls · flips  │ │ guard (:guard)  │
+│ motion clamp · batch pool    │ │ modeset · hotplug · cursor plane │ │ worker heartbeats│
+└──────────────────────────────┘ └──────────────────────────────────┘ └─────────────────┘
+```
 
 All threads and locks here are created through `bordeaux-threads`, not SBCL's
 native threading package.  The only implementation-specific pieces are signals
@@ -33,6 +49,8 @@ the live backtrace captured when a worker fails.
 | Framebuffer creation/import/destroy bookkeeping | KMS thread | main keeps buffer memory and holds a reference until the reply or cancel returns it |
 | Worker logs and liveness timestamps | workers write, main drains | `wayland.thread` ring and registry |
 | Immutable input snapshots, batches and the preallocated batch pool | input thread produces, main consumes | `input-event-snapshot`/`input-event-batch`; main returns consumed batches to the shared fixed pool |
+| Threading request and session-mode default | main | `compositor-threads-enabled-p` with `compositor-threads-default-enabled-p`; a VT defaults threaded, headless/nested single-threaded, `--no-threads` disables both workers at start (D351) |
+| Stall guard and worker diagnostics | `rattoon-stall-guard` reads the registry and lock-protected counters | main-beat miss writes a reason-only crash report and exits 70; a worker miss posts a KMS fallback to the reactor or asks for a clean input stop; never enters the debugger |
 
 Workers never hold a global compositor lock and never call `wayland.server:log-message`
 or touch protocol/scene objects.  The only waits in normal operation are the
@@ -112,8 +130,9 @@ The substrate lives in `cl-wayland-core/src/thread.lisp`, package
   `input-mailbox` reactor source drains batches before timers and idles and
   returns each consumed batch to the pool.  `rattoon:advance` calls
   `cf:drain-input` before seat/display work so batches stashed during a control
-  wait are applied first.  `--threads`/`set-threads` select the worker for VT
-  sessions; the default and headless/nested paths remain single-threaded.
+  wait are applied first.  VT sessions use the worker by default (D351);
+  `--no-threads`/`(set-threads nil)` select the single-threaded fallback, and
+  headless/nested sessions remain single-threaded.
   `cf.backend.drm`/`cf.backend.vt` add the per-card worker on the same substrate:
   `start-kms-card` opens/adopts a descriptor on the worker and returns a
   `kms-card` whose `kms-proxy-device` routes every generic DRM call through
@@ -122,8 +141,10 @@ The substrate lives in `cl-wayland-core/src/thread.lisp`, package
   counter/plist (mailbox depth/high-water, coalesced/dropped, flip counts,
   event-to-apply and flip latencies, buffer references, fallback flag); the
   worker test status carries cursor move/set/coalesced/defer counts and
-  motion-to-plane latency.  KMS selection happens when a VT output opens; input
-  selection swaps live as in D347 (D348 point 11).
+  motion-to-plane latency.  KMS selection happens when a VT output opens (threaded by default on a VT);
+  input selection swaps live as in D347, and disabling threading on a live VT
+  session moves the card back to the single-thread presenter through the
+  fallback path (D351).
 
 ## 3. Message catalog
 
@@ -153,12 +174,75 @@ API is used.  The settings command therefore routes every libinput device
 setting the framework has; any future LED control must use the same path
 (D347).
 
-The hardware cursor is the one bypass: main publishes an immutable pointer and
-cursor snapshot plus an authority flag.  With `:input` authority the input
-thread posts clamped positions directly to the owning card's KMS thread; any
-grab, constraint, lock, warp, cursor-image change or output change switches
-authority to `:main`, which sends the absolute position and disables the direct
-path.  A `:scene` refusal keeps the existing fallback (main paints the pointer).
+### 3.1 Ordering guarantees
+
+- **Input.** Batches are drained on main before timers and idles and applied in
+  batch order through `apply-raw-event`/`deliver`; both assert the main thread.
+  Keys, buttons, touch/tablet events, device add/remove, errors and broker
+  requests are never dropped or reordered.  Motion coalesces latest-wins only
+  within its epoch between non-motion barriers; a per-stream sequence advances
+  even when a motion is coalesced, and main assigns Wayland serials at
+  application time.  The single-thread and threaded traces are differentially
+  tested against the same scripted input.
+- **KMS.** Requests and completions travel through bounded FIFOs; control
+  operations stop the worker until their reply; per-CRTC present requests keep
+  one flip in flight plus a bounded queue of depth two (a third is refused with
+  `:queue-full`).  Cursor positions coalesce latest-wins per output inside the
+  card inbox, and a move or image change arriving during a flip is deferred and
+  flushed after that flip's completion before the next queued present is issued.
+  Pause cancels queued and in-flight presents with `:cancelled` and clears
+  deferred cursor state so nothing is applied after resume.  No KMS request
+  blocks the worker waiting on main.
+- **Worker lifecycle.** Stop/close is a bounded request-and-join; already-queued
+  values remain drainable and pending input batches are discarded rather than
+  applied after stop.  Worker logs are rate-limited into a bounded ring drained
+  on main.
+
+### 3.2 Cursor authority and the bypass
+
+Main remains the authority for the logical pointer, grabs, pointer constraints,
+focus and the cursor picture.  `publish-kms-cursor-snapshot` publishes an
+immutable snapshot (output id, CRTC, handle/picture size, geometry, hotspot,
+scale, visibility, pointer position, authority) and wakes the owning card;
+`set-kms-cursor-authority` is the explicit `:main`/`:input` switch.  With
+`:input` authority the input thread resolves each motion against its immutable
+geometry snapshot, clamps to the route box and posts a `kms-cursor-position`
+straight to the card inbox; the KMS worker clamps again and moves the plane
+without a main cycle, counting moves, sets, coalesces and defers.  Any grab,
+constraint, lock, pointer warp, cursor-image change or output/geometry/scale
+change switches authority to `:main` and sends the absolute position, which
+makes the worker ignore direct input positions.  A `:scene` answer or a card
+without a usable plane keeps the fallback: the plane is hidden and the frame
+paints the pointer, with the existing counters and one-line explanation.
+
+### 3.3 The libseat broker
+
+`libseat` remains owned by main.  In threaded input mode libinput's
+`open_restricted`/`close_restricted` callbacks on `rattoon-input` do not touch
+`cf.session`; they post an `input-broker-request` (operation, path/flags or fd,
+fixed deadline) on the input outbox and wait on the reply mailbox.  Main
+services the request queue every cycle and while a bounded wait/park/join is
+pending: it refuses opens on a disabled session, checks the deadline before
+opening, opens or closes through `libseat` on main and returns the descriptor or
+`-errno` (a timed-out worker returns `-ETIMEDOUT`).  On VT pre-disable the input
+worker suspends through the broker while main still services it, then the KMS
+worker parks; only then does libseat close and acknowledge the devices.  Enable
+resumes input first (devices reopen through the broker) and then republishes
+cursor/screen state.
+
+### 3.4 Measured latency baseline
+
+The baseline is the instrumented counters exposed without blocking a worker:
+`kms-card-statistics` carries `:event-to-apply-latency`/`:max-event-to-apply-latency`,
+`:flip-queue-latency`/`:max-flip-queue-latency`,
+`:motion-to-cursor-plane-latency`/`:max-motion-to-cursor-plane-latency`,
+flip-queue depth/high-water and mailbox counters; `input-driver-statistics`
+carries event-to-apply latency and its maximum plus mailbox coalesced/dropped
+counts; `cf:dump-state` prints them beside the thread registry.  No real
+hardware numbers have been recorded yet on this machine (no free seat/VT, so
+`scripts/threading-gate.sh` skips 77); the first hardware walk should record
+these fields for the baseline, and the recording-backend responsiveness test
+asserts the counters and bounded queues without claiming a production latency.
 
 ## 4. Lifecycle, failure and scheduling
 
@@ -185,8 +269,12 @@ path.  A `:scene` refusal keeps the existing fallback (main paints the pointer).
   back by a fallback command posted to the live reactor (main takes DRM
   ownership back, hides the hardware cursor and continues on the single-thread
   presenter), and an input worker asks the session loop to stop cleanly because
-  its libinput context and grabs cannot be handed over from a stuck thread.  No
-  worker ever enters the debugger.
+  its libinput context and grabs cannot be handed over from a stuck thread.  A
+  configuration or `SET-THREADS` that asks for the single-threaded path on a
+  live VT session also moves every screen on each live card through the same
+  fallback hook (logged at `:info`, D351); enabling the threaded KMS path from
+  such a session takes effect at the next VT start.  No worker ever enters the
+  debugger.
 - **Diagnostics.** `cf.backend.drm:kms-card-statistics` returns a non-blocking
   plist (never sends a worker request): worker liveness, mailbox depth/high-water,
   coalesced/dropped counts, event-to-apply, flip-queue and motion-to-cursor-plane
@@ -210,21 +298,27 @@ path.  A `:scene` refusal keeps the existing fallback (main paints the pointer).
 
 ## 5. Command line and configuration
 
-- `rattoon --threads` requests the threaded path; `rattoon --no-threads` spells
-  out the single-threaded path.  The default is single-threaded, and both flags
-  are accepted while slices 1–3 land.  An explicit flag is present in the
-  parsed plist only when given; it reaches the input driver at start and is
-  applied after the configuration load so `--no-threads` is an escape hatch.
-- `(set-threads :enabled t)` (or `(set-threads t)`) records the same request on
-  the compositor; `(set-threads :enabled nil)` is the default.  A reload whose
-  file omits `set-threads` resets to the single-threaded path.  The property is
-  exposed as `compositor-threads-enabled-p`.  With D347/D348 it is behavioural for
-  input on VT sessions: `sync-session-input-threading` replaces the live input
-  driver once at startup and after a configuration load (or direct setter) when
-  the request changes between threaded and single-threaded.  KMS worker selection
-  is fixed when a VT output opens (from `--threads`; D348 point 11 records why a
-  live card-owner swap is not done).  Headless and nested sessions remain
-  single-threaded regardless.
+- **Default (D351).**  A VT session uses the threaded input and KMS path by
+  default; headless and nested sessions stay single-threaded.  `rattoon
+  --no-threads` is the diagnostic fallback that starts a VT session without
+  either worker; `rattoon --threads` spells the VT default out.  An explicit flag
+  is present in the parsed plist only when given; a bare command line leaves the
+  session-mode default and the configuration file in charge.
+- **Configuration.**  The session mode's default is stored separately
+  (`compositor-threads-default-enabled-p`): a reload whose file omits
+  `set-threads` returns to that default (threaded on a VT, single-threaded for
+  headless/nested), while `(set-threads :enabled nil)` selects the
+  single-threaded fallback and `(set-threads :enabled t)` / `(set-threads t)`
+  requests threaded.  The effective setting is exposed as
+  `compositor-threads-enabled-p`.  `sync-session-input-threading` swaps the live
+  input driver once at startup and after a load or direct setter when the
+  request changes; when the request is NIL on a live VT session it also moves
+  every screen on every live KMS card back to the single-thread presenter
+  through the fallback path (D351).  KMS worker selection still happens when a
+  VT output opens: the default-on path opens it threaded, and a session that
+  switched to single-threaded live cannot promote the card back without
+  reopening it, so `(set-threads t)` after a fallback takes effect for KMS at
+  the next VT start (D348 point 11).
 
 ## 6. Tests
 
@@ -258,6 +352,9 @@ pointer converges, queues stay bounded and the batch pool/heap stay stable) and
 the stall-guard entry-to-fallback routing; `wayland.test.rattoon` adds the main
 beat/worker beat guards and the diagnostics lines in `cf:dump-state` and crash
 reports, and `wayland.test.input-thread` adds `input-driver-statistics`.
+Slice 4 adds the session-mode threading default and reload behaviour in
+`wayland.test.config`/`wayland.test.rattoon`, the CLI wording, and the
+multi-screen card fallback test in `wayland.test.kms-thread`.
 
 `scripts/threading-gate.sh` (`scripts/threading-gate.lisp`) is the hardware VT
 gate: it starts rattoon in `:drm --threads` mode with the eval socket, blocks
@@ -271,5 +368,6 @@ free seat); the manual VT switch, hotplug and soak walk is in
 `docs/testing.md` §11.
 
 `docs/architecture.md` §5 records the D346/D347 narrowing: main owns policy,
-protocol and the renderer; the input worker owns libinput, and the KMS worker
-will own DRM in slice 2.  Single-thread remains the default and fallback.
+protocol and the renderer; the input worker owns libinput, and one KMS worker per
+card owns DRM.  VT sessions use the threaded path by default (D351); headless
+and nested sessions and the `--no-threads` escape hatch remain single-threaded.

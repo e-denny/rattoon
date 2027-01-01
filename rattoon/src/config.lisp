@@ -171,7 +171,8 @@ and the session keeps running."
           (compositor-default-layout-spec compositor) nil
           (compositor-workspace-layout-specs compositor) nil
           (compositor-workspace-rules compositor) nil
-          (compositor-threads-enabled-p compositor) nil)
+          (compositor-threads-enabled-p compositor)
+          (compositor-threads-default-enabled-p compositor))
     ;; Display-feature policy is configuration state like enabled: a reload that drops
     ;; :VRR or names an output without :TEARING/:DIRECT-SCANOUT starts from the
     ;; framework defaults before the new file's CONFIGURE-OUTPUT forms run (D297).
@@ -270,12 +271,12 @@ and the session keeps running."
   "Ask for the threaded input/KMS path, or the single-threaded one; return the setting.
 
 OPTIONS take :ENABLED with true to opt in or NIL to keep the single-threaded
-path, and may also be a single boolean as a shorthand.  The default is NIL:
-headless and nested sessions stay single-threaded, and a VT session keeps the
-existing path until the threaded input and KMS workers in
-docs/threading-plan.md are enabled by default.  The setting is recorded on the
-compositor and reset by a reload whose file omits SET-THREADS; the command line
---threads/--no-threads sets the same initial value."
+path, and may also be a single boolean as a shorthand.  A VT session's default is
+the threaded input and KMS path (D351); headless and nested sessions stay
+single-threaded.  The setting is recorded on the compositor and a reload whose
+file omits SET-THREADS returns to the session mode's default; the command line
+--threads/--no-threads sets the same initial value and --no-threads is the
+diagnostic fallback."
   (let ((compositor (config-compositor))
         (enabled nil))
     (cond

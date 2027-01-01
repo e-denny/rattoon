@@ -694,8 +694,20 @@ The renderer and the input path are the two places where a GC pause is visible. 
   or direct-scanout request has a main-side reference and its `drm-destroy-dumb`
   is deferred until the completion or cancellation returns the reference, so a
   flip never scans unmapped memory.  The input worker's motion path stays
-  allocation-free once warm; its cursor position post to a KMS card only runs
-  when a route exists and is dropped under `:main` authority.
+  allocation-free once warm (a fixed preallocated batch pool refilled by the
+  worker and returned by main after application); its cursor position post to a
+  KMS card only runs when a route exists and is dropped under `:main` authority.
+- **Workers share no Lisp objects; diagnostics use locked counters.**  SBCL's
+  GC stops all Lisp threads, so no GC-sensitive binding is held across a foreign
+  call or a thread hop (`with-pointer-to-vector-data` stays inside one call).
+  Input batches, KMS requests/completions and cursor snapshots are fixed before
+  publication; the only shared mutable objects are the bounded mailboxes, the
+  thread registry, the worker log ring and the lock-protected KMS metrics box
+  that feeds `kms-card-statistics` without a worker request (D346, D350).  The
+  recording-backend responsiveness test drains a 1000-event burst under a parked
+  main thread and asserts the batch pool is reused and heap growth after a full
+  GC is bounded; the diagnostic counters are read under their locks and never
+  block on a stalled worker (D350).
 - Hot-path functions are compiled with `(optimize (speed 3) (safety 1))` and are periodically
   checked for new consing with `sb-ext:get-bytes-consed` around a scripted interaction.
 - Benchmarks in `tests/perf/` assert: bytes consed per frame, per pointer motion, and per

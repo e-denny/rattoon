@@ -227,14 +227,55 @@ at a dead screen.  It is a limit on being trapped, not on being slow, so it is m
 from the end of one cycle to the end of the next: a cycle that starts and never returns
 is exactly what it is waiting to see.")
 
+(defun session-default-threads-enabled-p (mode)
+  "The threading default for a session in MODE: T for a VT, NIL otherwise."
+  (eq mode :drm))
+
+(defun sync-session-kms-fallback-hooks (session)
+  "Make each live card's fallback move every screen on that card to direct DRM.
+
+A card can drive several screens, so the per-output hook installed by
+INSTALL-VT-FRAME-HOOKS would otherwise only swap the last output when the card
+falls back.  This hook is installed on the card and updates every screen in
+SESSION that names it (D351)."
+  (let ((installed (make-hash-table :test #'eq)))
+    (dolist (screen (session-screens session))
+      (let* ((vt-output (vt-screen-vt-output screen))
+             (card (and vt-output (vt:vt-output-kms-card vt-output))))
+        (when (and card (not (gethash card installed)))
+          (setf (gethash card installed) t
+                (drm:kms-card-fallback-hook card)
+                (lambda (card direct reason)
+                  (dolist (other (session-screens session))
+                    (let ((other-output (vt-screen-vt-output other)))
+                      (when (and other-output
+                                 (eq (vt:vt-output-kms-card other-output) card))
+                        (vt:vt-output-kms-fallback other-output card direct reason))))))))))
+  session)
+
+(defun fallback-session-kms-cards (session reason)
+  "Move every live KMS card in SESSION to the single-thread presenter.
+
+Called when the session's configuration or SET-THREADS asks for the
+single-threaded path on a live VT session (D351).  A card already fallen back or
+closed is left alone; an input driver switch is the caller's job."
+  (dolist (screen (session-screens session))
+    (let* ((vt-output (vt-screen-vt-output screen))
+           (card (and vt-output (vt:vt-output-kms-card vt-output))))
+      (when (and card (not (drm:kms-card-fallback-p card))
+                 (not (drm:kms-card-closed-p card)))
+        (drm:kms-card-fallback card :reason reason :log-level :info))))
+  session)
+
 (defun sync-session-input-threading (session)
   "Make SESSION's input driver match COMPOSITOR's threads-enabled request.
 
 Called after a configuration load and when SET-THREADS runs outside a load.  A
 threaded driver is replaced by the single-thread one (or the reverse) only when
 the request actually changed, so an ordinary reload leaves a live input worker
-running.  Headless and nested sessions never had a libinput driver and are left
-alone."
+running.  When the request is NIL on a VT session with a live KMS worker, the
+card is moved back to the single-thread presenter too (D351).  Headless and
+nested sessions never had a libinput driver and are left alone."
   (when (and session (eq (session-mode session) :drm) (session-seat session))
     (let* ((compositor (session-compositor session))
            (want (and (compositor-threads-enabled-p compositor) t))
@@ -246,7 +287,11 @@ alone."
         (setf (session-input session)
               (cf:start-input compositor :session (session-seat session)
                               :threads want)))
-      (sync-session-cursor-routes session)))
+      (sync-session-cursor-routes session)
+      (sync-session-kms-fallback-hooks session)
+      (unless want
+        (fallback-session-kms-cards session
+                                    "threading was disabled for this session"))))
   session)
 
 (defun sync-session-cursor-routes (session)
@@ -277,7 +322,8 @@ hook is moved to the end of the seat's pre-disable list so input parks before KM
     (dolist (screen (session-screens session))
       (let ((vt-output (vt-screen-vt-output screen)))
         (when (and vt-output (vt:vt-output-kms-card vt-output) (session-seat session))
-          (vt:install-vt-kms-lifecycle vt-output (session-seat session) :last t)))))
+          (vt:install-vt-kms-lifecycle vt-output (session-seat session) :last t))))
+    (sync-session-kms-fallback-hooks session))
   session)
 
 (defun sync-session-input-threading-for (compositor)
@@ -752,6 +798,7 @@ because each screen has its own scanout buffers and its own flip."
     (restore-output-windows compositor output)
     (setf (session-screens session)
           (append (session-screens session) (list screen)))
+    (sync-session-kms-fallback-hooks session)
     (sync-screen-cursor-plane session)
     (relayout-outputs compositor)
     (srv:log-message :info "session: connector ~A is screen ~D of ~D"
@@ -1017,10 +1064,12 @@ forms that name a command or a definition, and EVAL-DEADLINE is the wall-clock b
 one form in seconds.
 
 THREADS requests the threaded input/KMS path when true and the single-threaded path
-when NIL; its default is the single-threaded path, and an explicit value here overrides
-the loaded configuration while a bare command line leaves SET-THREADS in charge.  The
-input worker swaps live; the KMS worker's card selection is fixed when a VT output
-opens (docs/threading.md, D348 point 11).
+when NIL; a VT session defaults to threaded and headless/nested sessions to
+single-threaded (D351).  An explicit value here overrides the loaded configuration
+while a bare call leaves the session-mode default and SET-THREADS in charge.  The input
+worker swaps live and disabling it on a VT also falls the card back; a card that opened
+single-threaded is not promoted live until the next VT start (docs/threading.md,
+D348 point 11, D351).
 
 Signals an error, after tearing down anything it had already opened, when the parent
 is missing, the seat is refused, or the screen cannot be programmed."
@@ -1117,9 +1166,12 @@ is missing, the seat is refused, or the screen cannot be programmed."
                  (error "a VT session needs a card, and ~A has no card* node: is the driver loaded, and is /dev/dri there?"
                         "/dev/dri"))
                (setf card (first card-paths))
-               (setf output (vt:open-vt-output seat :path card :connector connector
-                                                    :crtc-id crtc-id :renderer renderer
-                                                    :threads (and threads t)))
+               (setf output (vt:open-vt-output
+                             seat :path card :connector connector
+                             :crtc-id crtc-id :renderer renderer
+                             :threads (if threads-supplied-p
+                                          (and threads t)
+                                          (session-default-threads-enabled-p :drm))))
                (unless (vt:vt-output-enabled-p output)
                  (error "the seat opened but is not enabled yet (state ~A): a VT session needs a seat that is usable now"
                         (seat:session-state-string seat)))
@@ -1153,11 +1205,15 @@ is missing, the seat is refused, or the screen cannot be programmed."
                         :display-name (or display-name "rattoon-1")
                         :runtime-dir runtime-dir
                         :renderer (or renderer (cf.render:reference-renderer))))
-                 ;; The command-line --threads/--no-threads value has to reach the
-                 ;; input driver at start; the configuration file may change it
-                 ;; later and SYNC-SESSION-INPUT-THREADING replaces the driver if so.
-                 (when threads-supplied-p
-                   (setf (compositor-threads-enabled-p compositor) (and threads t)))
+                 ;; A VT session defaults to the threaded input/KMS path (D351).
+                 ;; The command-line value, when given, is the session's default
+                 ;; and request; the configuration file may still change it.
+                 (setf (compositor-threads-default-enabled-p compositor)
+                       (if threads-supplied-p
+                           (and threads t)
+                           (session-default-threads-enabled-p :drm))
+                       (compositor-threads-enabled-p compositor)
+                       (compositor-threads-default-enabled-p compositor))
                  (vt:install-vt-frame-hooks compositor output)
                  (seat:add-session-enable-hook
                   seat (lambda (session)
@@ -1241,11 +1297,14 @@ is missing, the seat is refused, or the screen cannot be programmed."
                     session (vt:vt-output-path (vt-screen-vt-output root))))
                  (when (session-drm-lease-devices session)
                    (seat:add-session-disable-hook
-                    seat (lambda (session)
-                           (declare (ignore session))
+                    seat (lambda (seat-session)
+                           (declare (ignore seat-session))
                            ;; A VT switch takes DRM master away; a lease cannot outlive
                            ;; it, so every live lease on every card is finished and its
-                           ;; connector offered again on the way back.
+                           ;; connector offered again on the way back.  The hook's
+                           ;; argument is the cf.session seat, not this rattoon session,
+                           ;; so reading the lease table from the outer binding is
+                           ;; required (D351).
                            (dolist (entry (session-drm-lease-devices session))
                              (drm-lease:revoke-drm-leases
                               (session-lease-entry-record entry))))))

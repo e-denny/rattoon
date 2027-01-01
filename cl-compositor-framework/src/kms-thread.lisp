@@ -241,6 +241,11 @@ main by KMS-CARD-STATISTICS under the same lock."
                      :reader kms-worker-cursor-snapshots)
    (cursor-positions :initform (make-hash-table :test #'equal)
                      :reader kms-worker-cursor-positions)
+   ;; Latest input-thread timestamp per output for a position not yet committed;
+   ;; KMS-WORKER-APPLY-CURSOR uses it so a move deferred behind a flip still
+   ;; records its real motion-to-plane latency when the plane finally moves (D352).
+   (cursor-times :initform (make-hash-table :test #'equal)
+                 :reader kms-worker-cursor-times)
    (cursor-deferred :initform (make-hash-table :test #'equal)
                     :reader kms-worker-cursor-deferred)
    (cursor-applied :initform (make-hash-table :test #'equal)
@@ -492,7 +497,8 @@ for an ioctl on main (D348)."))
         :message message
         :value (list :queued-cancelled t))))
     (setf (kms-worker-queued-presents worker) '())
-    (clrhash (kms-worker-cursor-deferred worker))))
+    (clrhash (kms-worker-cursor-deferred worker))
+    (clrhash (kms-worker-cursor-times worker))))
 
 (defun kms-worker-note-stat (worker key &optional value)
   "Keep the counter sampled by diagnostics in a tiny plist on the worker."
@@ -564,7 +570,23 @@ on the same plane (D348)."
                     (incf (kms-worker-cursor-moves worker))
                     (setf (gethash output-id (kms-worker-cursor-applied worker))
                           (list :handle handle :width width :height height
-                                :x x :y y)))))))))))
+                                :x x :y y))
+                    ;; A direct or deferred input position records its latency
+                    ;; only when the plane actually moves; a cursor-snapshot
+                    ;; republish has no input time and records nothing.
+                    (let ((sent (gethash output-id (kms-worker-cursor-times worker))))
+                      (when (and sent (plusp sent))
+                        (remhash output-id (kms-worker-cursor-times worker))
+                        (let ((latency (- (wayland.ffi:monotonic-seconds) sent)))
+                          (when (>= latency 0d0)
+                            (setf (kms-worker-last-motion-latency worker) latency)
+                            (when (> latency (kms-worker-max-motion-latency worker))
+                              (setf (kms-worker-max-motion-latency worker) latency))
+                            (kms-metrics-note (kms-worker-metrics worker)
+                                              :motion-to-cursor-plane-latency latency)
+                            (kms-metrics-note (kms-worker-metrics worker)
+                                              :max-motion-to-cursor-plane-latency latency
+                                              :max-p t))))))))))))))
 
 (defun kms-worker-crtc-flip-p (worker crtc-id)
   (not (null (gethash crtc-id (kms-worker-pending-crtcs worker)))))
@@ -616,6 +638,10 @@ deferred behind the flip in flight for its CRTC."
                 (progn
                   (setf (gethash output-id (kms-worker-cursor-positions worker))
                         (cons x y))
+                  (let ((sent (kms-cursor-position-time position)))
+                    (when (plusp sent)
+                      (setf (gethash output-id (kms-worker-cursor-times worker))
+                            sent)))
                   (if (kms-worker-crtc-flip-p
                        worker (or (kms-cursor-snapshot-crtc-id snapshot) 0))
                       (progn (setf (gethash output-id (kms-worker-cursor-deferred worker))
@@ -625,19 +651,8 @@ deferred behind the flip in flight for its CRTC."
                       (progn
                         (ignore-errors
                           (kms-worker-apply-cursor worker snapshot))
-                        (let ((sent (kms-cursor-position-time position)))
-                          (when (plusp sent)
-                            (let ((latency (- (wayland.ffi:monotonic-seconds) sent)))
-                              (setf (kms-worker-last-motion-latency worker) latency)
-                              (when (> latency (kms-worker-max-motion-latency worker))
-                                (setf (kms-worker-max-motion-latency worker) latency))
-                              (kms-metrics-note (kms-worker-metrics worker)
-                                                :motion-to-cursor-plane-latency latency)
-                              (kms-metrics-note (kms-worker-metrics worker)
-                                                :max-motion-to-cursor-plane-latency latency
-                                                :max-p t))))
-                        :applied)))))))))
-  nil)
+                        :applied))))))))
+  nil))
 
 (defun kms-worker-flush-deferred-cursors (worker crtc-id)
   "After a flip on CRTC-ID retires, apply the latest deferred cursor snapshot."
@@ -975,7 +990,11 @@ deferred behind the flip in flight for its CRTC."
                                     :path (getf payload :path "seat")
                                     :attributes (getf payload :attributes))))
        (setf (kms-worker-paused-p worker) nil)
-       t)
+       ;; KMS-CARD-RESUME expects the plain device description so the proxy's fd
+       ;; and metadata are refreshed after the seat handed a new descriptor in
+       ;; (D351).  Returning T here left the proxy fd NIL after a VT switch back.
+       (let ((current (kms-worker-device worker)))
+         (if current (kms-worker-device-description current) t)))
       (:close
        (setf (kms-worker-paused-p worker) t)
        (kms-worker-cancel-all worker :status :cancelled :operation :closed
@@ -1205,9 +1224,16 @@ deferred behind the flip in flight for its CRTC."
               (setf completion
                     (kms-worker-completion worker request :value value)))
           (drm-error (condition)
-            (thread:log-worker-message
-             :error "kms ~A: ~(~A~) failed: ~A" (kms-worker-name worker)
-             (kms-request-kind request) condition)
+            ;; TAKE-MASTER is best effort on a VT (D59): the kernel may refuse
+            ;; SET MASTER on an unprivileged seat descriptor while the CRTC
+            ;; programming still succeeds, so that expected refusal is not an
+            ;; error line on every VT start.
+            (unless (and (eq (kms-request-kind request) :master-request)
+                         (member (drm-error-errno condition)
+                                 (list ffi:+eacces+ ffi:+ebusy+)))
+              (thread:log-worker-message
+               :error "kms ~A: ~(~A~) failed: ~A" (kms-worker-name worker)
+               (kms-request-kind request) condition))
             (setf completion
                   (kms-worker-completion worker request
                                          :status :error
@@ -2030,17 +2056,21 @@ letting libseat take a card whose worker is still committing (D348)."
       (kms-card-fallback card :reason condition)
       nil)))
 
-(defun kms-card-fallback (card &key reason)
+(defun kms-card-fallback (card &key reason (log-level :error))
   "Take this card back onto the main thread after a worker death or failed pause.
 
 Queued frames are completed as cancelled, the worker is joined bounded, and a
 direct DRM-DEVICE is put in KMS-CARD-DIRECT-DEVICE from the descriptor the worker
 left open.  A hook lets a VT output swap its scanout over and hide the hardware
-cursor so the scene paints it; the single-thread presenter then continues (D348)."
+cursor so the scene paints it; the single-thread presenter then continues (D348).
+LOG-LEVEL controls the one line; a configuration that deliberately asks for the
+single-thread path uses :INFO instead of an error (D351)."
   (unless (kms-card-fallback-p card)
     (setf (kms-card-fallback-p card) t)
-    (srv:log-message :error "kms ~A: falling back to the single-thread presenter~@[: ~A~]"
-                     (kms-card-name card) reason)
+    (when log-level
+      (srv:log-message log-level
+                       "kms ~A: falling back to the single-thread presenter~@[: ~A~]"
+                       (kms-card-name card) reason))
     ;; Cancel every outstanding completion on main so a frame waiting on a flip
     ;; is not left holding its buffer or its presentation callbacks.
     (let ((callbacks (kms-copy-hash-table (kms-card-callbacks card)))

@@ -2524,10 +2524,13 @@ without a main cycle (D348)."
                                   (render:dmabuf-buffer-fourcc (second cursor-image))
                                   (and (first cursor-image) (third cursor-image)))
                               geometry-width geometry-height scale))
+             ;; OUTPUT-ID is a freshly formatted string, so this must compare
+             ;; content: EQL would never match a snapshot from the previous frame
+             ;; and changed-p would keep authority :main forever (D352).
              (previous (and (drm:kms-card-cursor-snapshot card)
-                            (eql (drm:kms-cursor-snapshot-output-id
-                                  (drm:kms-card-cursor-snapshot card))
-                                 (vt-output-cursor-output-id output))
+                            (equal (drm:kms-cursor-snapshot-output-id
+                                    (drm:kms-card-cursor-snapshot card))
+                                   (vt-output-cursor-output-id output))
                             (drm:kms-card-cursor-snapshot card)))
              (changed-p (or (null previous)
                             (not (equal image-tag

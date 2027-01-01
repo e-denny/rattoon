@@ -212,6 +212,22 @@
                             "the eval socket exists")
                      (check (not (null (rattoon::session-stall-guard session)))
                             "the stall guard is watching the session"))
+                   ;; The cursor bypass only engages after main has published a
+                   ;; snapshot with :input authority.  The first frame publishes
+                   ;; with :main (an image change); a couple of frames settle the
+                   ;; snapshot and authority before the live stall begins.
+                   (let* ((compositor (rattoon:session-compositor session))
+                          (card (first cards)))
+                     (loop repeat 60
+                           until (and (cf.backend.drm:kms-card-cursor-snapshot card)
+                                      (eq :input
+                                          (cf.backend.drm:kms-card-cursor-authority card)))
+                           do (cf:request-frame compositor)
+                              (rattoon:advance session :timeout 0.01))
+                     (check (and (cf.backend.drm:kms-card-cursor-snapshot card)
+                                 (eq :input
+                                     (cf.backend.drm:kms-card-cursor-authority card)))
+                            "the cursor snapshot is published with :input authority before the stall"))
                    ;; --- the live main stall and the cursor bypass ---
                    (let* ((output (cf:compositor-primary-output
                                    (rattoon:session-compositor session)))
@@ -246,7 +262,8 @@
                                        (numberp (getf parsed :motion-latency))
                                        (>= (getf parsed :motion-latency) 0d0))
                                   "the worker published motion-to-plane latency")
-                           (check (listp (getf parsed :applied))
+                           (check (and (listp (getf parsed :applied))
+                                       (plusp (length (getf parsed :applied))))
                                   "the worker reports the applied cursor position"))))
                      ;; Main returns: a few cycles drain the stashed batches so
                      ;; the key/button counters and pointer converge.

@@ -252,7 +252,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | the session's workspace behaviour | `(set-workspaces &rest OPTIONS)` |
 | the idle policy | `(set-idle-policy &rest OPTIONS)` |
 | managed Xwayland | `(set-xwayland &rest OPTIONS)` |
-| the threaded input/KMS path | `(set-threads :enabled t)` (input worker live; KMS worker at VT output open) |
+| the threaded input/KMS path | `(set-threads :enabled t)` / `(set-threads :enabled nil)` (VT default threaded; input swaps live, KMS falls back live or opens threaded) |
 | the keyboard | `(set-keyboard &rest OPTIONS)` |
 | the pointer and its devices | `(set-pointer &rest OPTIONS)` |
 | the session's pointer behaviours | `(set-input &rest OPTIONS)` |
@@ -264,13 +264,22 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | a layer rule | `(add-layer-rule &rest OPTIONS)` |
 | a key | `(define-key KEY &body BODY)` or the table-form plist below |
 
-`SET-THREADS` (or `--threads` / `--no-threads`) selects the threaded path for a VT
-session (D347, D348): a reload that changes it replaces the live input driver once after
-the file has run, and a reload that omits it returns to the single-threaded path.  The
-KMS worker is selected when a VT output opens (from `--threads`); a file's setter takes
-effect for the KMS worker on the next VT session start (D348 point 11).  The default is
-still single-threaded, headless and nested sessions stay single-threaded, and the
-threaded path becomes the VT default in slice 4 of `docs/threading-plan.md`.
+`SET-THREADS` (or `--threads` / `--no-threads`) selects the threaded input/KMS path
+(D347, D348, D351).  A VT session uses the threaded path by default; headless and nested
+sessions stay single-threaded.  An explicit flag is present in the parsed command line
+only when given; `--no-threads` is the diagnostic fallback that starts a VT session
+without either worker, and `--threads` spells the VT default out.  The session mode's
+default is stored separately, so a reload whose file omits `SET-THREADS` returns to that
+default (threaded on a VT, single-threaded for headless/nested), while
+`(set-threads :enabled nil)` selects the single-threaded fallback and
+`(set-threads :enabled t)`/`(set-threads t)` requests threaded.  A reload or direct
+setter that changes the request replaces the live input driver once after the file has
+run; on a VT it also moves every screen on every live KMS card back to the single-thread
+presenter through the fallback path when the request is NIL (D351).  A card opened
+single-threaded is not promoted live; turning the request back on after a fallback takes
+effect for the KMS worker at the next VT start (D348 point 11).  Diagnostics for both
+workers are visible in `(cf:dump-state)` and over the eval channel (`threads:`/`workers:`
+sections), and the stall guard watches the main and worker heartbeats (D350).
 
 `SET-DEFAULT-LAYOUT` also takes the session-wide layout keys `:new-exits-fullscreen`,
 `:client-maximize` and `:struts`, which apply to every layout and every workspace rather than
@@ -414,7 +423,7 @@ Nothing evaluates a value at a different time from ordinary Lisp: `(set-default-
 (set-idle-policy :timeout 300 :blank 600
                  :lock-command '("swaylock" "-c" "101010"))
 (set-xwayland :enabled t)
-;; (set-threads :enabled t)  ; opt in to the threaded input/KMS path (VT sessions); single-thread is the default
+;; (set-threads :enabled nil) ; VT sessions are threaded by default (D351); --no-threads is the fallback
 (set-keyboard :layout "us" :variant "colemak" :repeat-rate 25 :repeat-delay 600)
 (set-pointer :accel-speed 0.2 :accel-profile :adaptive :natural-scroll t
              :focus-mode :sloppy :focus-delay 0.15)

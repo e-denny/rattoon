@@ -20,12 +20,12 @@ decomposition is the part worth copying.
 | `cf.compositor` | `wlr_compositor` + shared output arrangement | 2 | the shared compositor core: display, globals, output state, scene and seat wiring, focus stack, keybindings, grabs, frame clock, damage accounting, readback, PNG writer and synthetic input seam; backends supply frame targets and presentation (D287) |
 | `cf.backend.headless` | `wlr_backend_headless` | 2 | thin adapter: `make-headless-compositor` and `make-headless-output` give the core a memory target; no compositor mechanism of its own |
 | `cf.backend.nested` | `wlr_backend_wayland` | 3 | our compositor as a client of a parent compositor |
-| `cf.backend.drm` | `wlr_backend_drm` (dumb path) | 4 | the card, connectors, encoders, CRTCs, mode choice, dumb buffers (D54), and the screen: master, SETCRTC, queued and synchronous page flips, and restore (D55, D283); the cursor is in the scanout (D58); adopting a descriptor somebody else opened is here too (D59) |
+| `cf.backend.drm` | `wlr_backend_drm` (dumb path) | 4 | the card, connectors, encoders, CRTCs, mode choice, dumb buffers (D54), and the screen: master, SETCRTC, queued and synchronous page flips, and restore (D55, D283); the cursor is in the scanout (D58); adopting a descriptor somebody else opened is here too (D59); the per-card KMS worker, proxy device and diagnostics (D348, D350) |
 | `cf.backend.vt` | `wlr_backend_session` + the DRM half of `BACKEND_DRM` | 4 | the card a seat hands out: a `vt-output` that enables itself from the seat's callbacks, programs the screen on every enable and gives it back on every disable, plus the two frame hooks a compositor renders through (D59); one card drives every connector, each screen with its own buffers, flip and signal switch (D192), and a session takes every card with a screen (D275); three scanout buffers by default with queued flips and deferred callbacks (D283) |
 | `cf.backend.libinput` | `wlr_backend_libinput` | 4 | device enumeration and hotplug (udev), one flat event stream decoded into seat calls, pointer accumulation and clamping, key naming (D56) |
 | `cf.backend.multi` | `wlr_backend_multi` | 4 | several backends in one session (DRM + nested for debugging) |
 | `cf.backend.xcursor` | `wlr_util`'s xcursor reader | 2 | X cursor theme files read without a library: the little-endian container, premultiplied pixels, the picture nearest the size asked for, and the theme's directories (D197) |
-| `cf.session` | `wlr_session` (libseat) | 4 | seat availability, device open and close, acknowledging a disable, switching VT (D56), and a hook *list* so more than one module can want the same enable (D59) |
+| `cf.session` | `wlr_session` (libseat) | 4 | seat availability, device open and close, acknowledging a disable, switching VT (D56), and a hook *list* so more than one module can want the same enable (D59); the libseat broker keeps open/close on main while the input worker asks (D347) |
 | `cf.render` | `wlr_renderer` | 2, 5a | the renderer interface: renderer and target objects, the drawing generics, the shared transform geometry, and the regions every renderer clips with (D69) |
 | `cf.render.pixman` | `wlr_renderer_pixman` | 2 | CPU reference renderer: pixman images over foreign memory, the definition of correct |
 | `cf.render.gles2` | `wlr_renderer_gles2` | 5 | the GPU renderer: a surfaceless EGL context and dma-buf import (5a), FBO targets, shm textures, two shader programs, scissor clips — the same frame as pixman byte for byte (5b), and the scanout buffer as its target through a dma-buf import (5c, D69-D71) |
@@ -152,17 +152,21 @@ the same place (D39). `render-frame` projects that flag onto the scene immediate
 drawing, so a compositor states the fact once and the renderer obeys it. A client's own cursor
 surface (`wl_pointer.set_cursor`) is recorded by the seat and still not drawn — phase 5.
 
-`cf.backend.drm` also owns the threaded card seam (D348): `start-kms-card` starts one named
-`rattoon-kms-<card>` worker that adopts the descriptor, runs every DRM ioctl, serialises
-flips per CRTC and owns the cursor plane; `kms-proxy-device` is the `drm-device` main
-keeps, whose generic kernel calls travel as immutable requests over bounded mailboxes.
-`kms-submit-present` is the asynchronous presentation request/completion pair (status,
-vblank time, retired buffer, tag), `kms-card-statistics` exposes the counters and
-latencies, `publish-kms-cursor-snapshot`/`set-kms-cursor-authority` and
-`kms-cursor-route` carry the cursor bypass, and a dead or wedged worker falls back to a
-direct device on main.  `cf.backend.vt`'s `open-vt-output :threads t` wires the output to
-a card worker, installs the KMS pre-disable park hook after input, and swaps the scanout
-back to the single-thread presenter on fallback.
+`cf.backend.drm` also owns the threaded card seam (D348, D350, D351): `start-kms-card`
+starts one named `rattoon-kms-<card>` worker that adopts the descriptor, runs every DRM
+ioctl, serialises flips per CRTC and owns the cursor plane; `kms-proxy-device` is the
+`drm-device` main keeps, whose generic kernel calls travel as immutable requests over
+bounded mailboxes.  `kms-submit-present` is the asynchronous presentation
+request/completion pair (status, vblank time, retired buffer, tag),
+`kms-card-statistics`/`list-kms-cards` expose worker liveness, mailbox counters,
+event-to-apply, flip-queue and motion-to-plane latencies without blocking on a worker,
+`publish-kms-cursor-snapshot`/`set-kms-cursor-authority` and `kms-cursor-route` carry
+the cursor bypass, and a dead or wedged worker falls back to a direct device on main.
+`cf.backend.vt`'s `open-vt-output :threads t` wires the output to a card worker,
+installs the KMS pre-disable park hook after input, and swaps the scanout back to the
+single-thread presenter on fallback; a session-level hook updates every output on the
+card on fallback, and `--no-threads` is the startup escape hatch.  VT sessions use this
+path by default (D351) while headless and nested sessions remain single-threaded.
 
 `cf.backend.drm` is the third backend, and it comes in the two halves the kernel itself splits.
 The first describes the card and changes nothing on it, so it runs while another session owns the
@@ -238,7 +242,12 @@ for its fate (`compositor-cursor-mover`) and a motion costs a plane commit rathe
 where there is no cursor plane, or the image is one the plane cannot take, the scene draws the
 pointer last, as before.  A session can turn the plane off with `cf:set-cursor-policy`'s
 `:hardware-cursor` NIL (D324): the backend hides a plane it was showing, the answer becomes
-`:scene`, and the frame paints the pointer.
+`:scene`, and the frame paints the pointer.  On the threaded path (D348) main publishes an
+immutable `kms-cursor-snapshot` and `:input`/`:main` authority; with `:input` authority the
+input worker posts clamped positions straight to the card worker's coalescing inbox and a
+flip in flight defers the cursor commit until its completion.  Any grab, constraint, lock,
+warp, image change or output change switches authority to `:main` and sends the absolute
+position; a `:scene` answer keeps the pointer in the frame.
 
 What gives it its manners: `EBUSY` from `SET MASTER` means another client owns the card and is
 where the story ends, not a problem to work around; `DRM-CLOSE-SCANOUT` attempts every step even
@@ -475,9 +484,10 @@ them in its event loop, nothing reopens them, and the pointer and the keyboard a
 the rest of the session. With the pair wired, a switch back is one disable and one enable, and
 the devices libinput loses through `close_restricted` come back through `open_restricted`.
 
-The opt-in threaded path (`--threads` or `set-threads` on a VT session, D347/D348) moves the
-libinput context, descriptor polling, raw decoding, device configuration and pointer-delta
-accumulation onto a named `rattoon-input` worker (`src/input-thread.lisp`).  The worker
+The threaded path (the VT default since D351; `--no-threads` is the diagnostic fallback;
+D347/D348) moves the libinput context, descriptor polling, raw decoding, device
+configuration and pointer-delta accumulation onto a named `rattoon-input` worker
+(`src/input-thread.lisp`).  The worker
 copies every event field into immutable `input-event-snapshot` slots inside preallocated
 `input-event-batch` envelopes and posts them through a bounded outbox with an eventfd
 wake; main drains that outbox as a reactor source before timers and idles and passes each
@@ -493,9 +503,10 @@ descriptor or `-errno` with a fixed deadline and refusing opens on a disabled se
 The session's pre-disable hook parks the worker (libinput_suspend closes its descriptors
 through the broker while the seat still holds them) before libseat closes and acknowledges;
 enable resumes it and main answers the reopen requests while waiting.  The single-thread
-path remains the default and fallback for headless and nested sessions and for VT sessions
-without the opt-in; the warm motion publication path allocates nothing per event (measured
-in `wayland.test.input-thread`).
+path remains the default for headless and nested sessions and the `--no-threads` fallback;
+`input-driver-statistics` reports the worker's liveness, mailbox counters and
+event-to-apply latency for `cf:dump-state`.  The warm motion publication path allocates
+nothing per event (measured in `wayland.test.input-thread`).
 
 Contracts:
 

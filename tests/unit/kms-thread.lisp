@@ -586,6 +586,50 @@
                 "the plane never shows a picture from a frame not yet presented"))
           (ok (wait-until (lambda () (not (null completion))) :timeout 0.5)))))))
 
+(deftest deferred-cursor-commit-still-records-motion-to-plane-latency
+  (with-kms-card (card device)
+    (let* ((proxy (drm:kms-card-proxy-device card))
+           (fb (drm:drm-allocate-framebuffer
+                proxy (make-instance 'drm::dumb-buffer
+                                     :width 640 :height 480 :bits-per-pixel 32
+                                     :depth 24 :handle 9 :pitch 2560 :size 10)))
+           (completion nil))
+      (drm:publish-kms-cursor-snapshot
+       card (cursor-snapshot :authority :input :x 50d0 :y 40d0 :handle 12))
+      (ok (wait-until (lambda ()
+                        (drm:kms-card-drain card)
+                        (not (null (kd-first device :move-cursor))))
+                      :timeout 0.5))
+      (drm:kms-submit-present
+       card :crtc-id 33 :framebuffer-id fb :user-data 402
+       :buffer-index 0 :timeout-ms 500
+       :callback (lambda (c) (setf completion c)))
+      (ok (wait-until (lambda ()
+                        (drm:kms-card-drain card)
+                        (not (null (kd-first device :flip))))
+                      :timeout 0.5))
+      (drm:submit-kms-cursor-position
+       card (drm:make-kms-cursor-position
+             :output-id "card-test:Virtual-1" :x 300d0 :y 300d0
+             :time (- (ffi:monotonic-seconds) 0.01))
+       :from-input t)
+      (sleep 0.1)
+      (drm:kms-card-drain card)
+      (ok (null (getf (drm:kms-card-statistics card)
+                      :motion-to-cursor-plane-latency))
+          "a deferred move is not counted before its plane commit")
+      (drm:kms-card-inject-event
+       card (list :type :flip-complete :length 32 :user-data 402
+                  :tv-sec 1 :tv-usec 0 :sequence 4 :crtc-id 33))
+      (ok (wait-until (lambda ()
+                        (drm:kms-card-drain card)
+                        (eql 299 (kd-cursor-x device)))
+                      :timeout 0.5))
+      (let ((stats (drm:kms-card-statistics card)))
+        (ok (plusp (or (getf stats :motion-to-cursor-plane-latency) 0d0))
+            "the deferred commit records its motion-to-plane latency"))
+      (ok (wait-until (lambda () (not (null completion))) :timeout 0.5)))))
+
 (deftest vt-output-threaded-present-and-fallback-seams-work
   (with-kms-card (card device)
     (let* ((proxy (drm:kms-card-proxy-device card))
@@ -674,7 +718,12 @@
         (ok (eq :cancelled status) "pause cancelled the in-flight frame")
         (ok (getf (drm:kms-card-request card :test-status nil) :paused)
             "the worker still answers control requests while parked")
+        ;; A VT disable clears the proxy fd; resume must return the worker's
+        ;; device description so KMS-CARD-RESUME puts the fd back (D351).
+        (setf (drm:drm-device-fd proxy) nil)
         (ok (drm:kms-card-resume card))
+        (ok (integerp (drm:drm-device-fd proxy))
+            "resume refreshed the proxy descriptor from the worker")
         (ok (not (drm:kms-card-suspended-p card)))
         (ok (not (getf (drm:kms-card-request card :test-status nil) :paused)))))))
 
@@ -1039,6 +1088,55 @@
                  (ok (< (- (sb-kernel:dynamic-usage) before) (* 2 1024 1024))
                      "memory stays stable after the burst"))))
       (li:close-input driver)))))
+
+(deftest cursor-authority-becomes-input-on-the-second-identical-publish
+  (let* ((directory (format nil "/tmp/cl-wayland-kms-thread-test-~D-~D/"
+                            (get-universal-time) (random 1000000)))
+         (compositor nil))
+    (ensure-directories-exist directory)
+    (ffi:chmod-path (string-right-trim "/" directory) #o700)
+    (unwind-protect
+         (with-kms-card (card device)
+           (setf compositor (cf:make-compositor :target t :width 320 :height 240
+                                                :display-name "kms-cursor-authority-test"
+                                                :runtime-dir directory))
+           (let ((vt-output (make-instance 'vt:vt-output :session nil
+                                           :path "/dev/dri/card1" :threads t)))
+             (setf (vt:vt-output-kms-card vt-output) card
+                   (vt::vt-output-frame-output vt-output)
+                   (cf:compositor-primary-output compositor))
+             (vt:vt-output-publish-kms-cursor vt-output compositor :result :plane)
+             (ok (eq :main (drm:kms-card-cursor-authority card))
+                 "the first snapshot is :main because the image changed")
+             (vt:vt-output-publish-kms-cursor vt-output compositor :result :plane)
+             (ok (eq :input (drm:kms-card-cursor-authority card))
+                 "an identical second snapshot compares by content, not string identity")))
+      (when compositor
+        (ignore-errors (srv:close-display (cf:compositor-display compositor))))
+      (ignore-errors (uiop:delete-directory-tree (pathname directory)
+                                                :validate t)))))
+
+(deftest disabling-threading-falls-back-every-live-kms-card-screen
+  (with-kms-card (card device)
+    (let* ((output-a (make-instance 'vt:vt-output :session nil :path "fake-a"
+                                    :threads t))
+           (output-b (make-instance 'vt:vt-output :session nil :path "fake-b"
+                                    :threads t))
+           (screen-a (rattoon:make-vt-screen :vt-output output-a))
+           (screen-b (rattoon:make-vt-screen :vt-output output-b))
+           (session (make-instance 'rattoon:session :mode :drm :compositor nil)))
+      (setf (vt:vt-output-kms-card output-a) card
+            (vt:vt-output-kms-card output-b) card
+            (rattoon:session-screens session) (list screen-a screen-b))
+      (rattoon::sync-session-kms-fallback-hooks session)
+      (rattoon::fallback-session-kms-cards session "test disable")
+      (ok (drm:kms-card-fallback-p card)
+          "the card moved to the single-thread presenter")
+      (ok (not (vt:vt-output-threaded-p output-a))
+          "the first screen on the card took the fallback")
+      (ok (not (vt:vt-output-threaded-p output-b))
+          "every screen on the card took the fallback, not only the last hook")
+      (ok (eq device (drm:kms-card-direct-device card))))))
 
 (deftest stalled-worker-entry-posts-the-fallback-on-main
   (let* ((directory (format nil "/tmp/cl-wayland-kms-thread-test-~D-~D/"

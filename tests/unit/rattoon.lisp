@@ -12340,9 +12340,13 @@ the point of the fake is that nobody has to remember to pass anything."
       (cf:inject-key compositor "Super_L" :released))))
 
 (deftest the-command-line-takes-the-threads-switch
+  (ok (rattoon::session-default-threads-enabled-p :drm)
+      "a VT session defaults to the threaded path (D351)")
+  (ok (not (rattoon::session-default-threads-enabled-p :headless)))
+  (ok (not (rattoon::session-default-threads-enabled-p :nested)))
   (ok (null (getf (rattoon::parse-arguments '()) :threads)))
   (ok (not (member :threads (rattoon::parse-arguments '()) :test #'eq))
-      "a bare command line leaves the setting to the configuration")
+      "a bare command line leaves the setting to the session default and configuration")
   (ok (eq t (getf (rattoon::parse-arguments '("--threads")) :threads)))
   (ok (and (member :threads (rattoon::parse-arguments '("--no-threads")) :test #'eq)
            (null (getf (rattoon::parse-arguments '("--no-threads")) :threads)))
