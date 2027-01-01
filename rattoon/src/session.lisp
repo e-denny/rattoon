@@ -245,7 +245,39 @@ alone."
         (when current (ignore-errors (cf:stop-input current)))
         (setf (session-input session)
               (cf:start-input compositor :session (session-seat session)
-                              :threads want)))))
+                              :threads want)))
+      (sync-session-cursor-routes session)))
+  session)
+
+(defun sync-session-cursor-routes (session)
+  "Publish SESSION's KMS cursor routes to its threaded input worker and park order.
+
+Each screen whose card has a live KMS worker becomes an immutable route carrying
+the card's inbox mailbox, output id, geometry and origin.  The KMS pre-disable
+hook is moved to the end of the seat's pre-disable list so input parks before KMS
+(D348).  Headless, nested and single-threaded sessions have nothing to route."
+  (let ((input (session-input session))
+        (routes '()))
+    (when (and input (cf.backend.libinput:input-driver-threaded-p input))
+      (dolist (screen (session-screens session))
+        (let* ((vt-output (vt-screen-vt-output screen))
+               (output (vt-screen-output screen))
+               (card (and vt-output (vt:vt-output-kms-card vt-output))))
+          (when (and card (not (drm:kms-card-fallback-p card)))
+            (push (drm:make-kms-cursor-route
+                   :card-id (drm:kms-card-name card)
+                   :output-id (vt:vt-output-cursor-output-id vt-output)
+                   :inbox (drm::kms-card-inbox card)
+                   :width (output-width output)
+                   :height (output-height output)
+                   :x-origin (output-x output)
+                   :y-origin (output-y output))
+                  routes))))
+      (cf.backend.libinput:set-input-cursor-routes input (nreverse routes)))
+    (dolist (screen (session-screens session))
+      (let ((vt-output (vt-screen-vt-output screen)))
+        (when (and vt-output (vt:vt-output-kms-card vt-output) (session-seat session))
+          (vt:install-vt-kms-lifecycle vt-output (session-seat session) :last t)))))
   session)
 
 (defun sync-session-input-threading-for (compositor)
@@ -708,6 +740,8 @@ failed start can close them again."
                               :path card-path
                               :connector name
                               :share root-vt
+                              :threads (and (compositor-threads-enabled-p
+                                             (session-compositor session)) t)
                               :renderer (vt:vt-output-renderer root-vt))))
               (handler-case
                   (progn
@@ -1006,7 +1040,8 @@ is missing, the seat is refused, or the screen cannot be programmed."
                         "/dev/dri"))
                (setf card (first card-paths))
                (setf output (vt:open-vt-output seat :path card :connector connector
-                                                    :crtc-id crtc-id :renderer renderer))
+                                                    :crtc-id crtc-id :renderer renderer
+                                                    :threads (and threads t)))
                (unless (vt:vt-output-enabled-p output)
                  (error "the seat opened but is not enabled yet (state ~A): a VT session needs a seat that is usable now"
                         (seat:session-state-string seat)))
@@ -1101,7 +1136,9 @@ is missing, the seat is refused, or the screen cannot be programmed."
                  ;; a session that refuses to draw the cards it already has.
                  (dolist (path (rest card-paths))
                    (handler-case
-                       (let ((root (vt:open-vt-output seat :path path :renderer renderer)))
+                       (let ((root (vt:open-vt-output
+                                    seat :path path :renderer renderer
+                                    :threads (and (compositor-threads-enabled-p compositor) t))))
                          (handler-case
                              (progn
                                (when (rest (vt-connected-connectors root))
@@ -1168,6 +1205,7 @@ is missing, the seat is refused, or the screen cannot be programmed."
       ;; decides which input path this VT session runs; the driver started before
       ;; the file loaded may need to be replaced now.
       (sync-session-input-threading session)
+      (sync-session-cursor-routes session)
       ;; A file's :FOCUS-AT-STARTUP is a startup act, not a reload act: a reload edits
       ;; bindings and windows without jumping the pointer to another monitor.
       (apply-startup-focus (session-compositor session))
@@ -1216,9 +1254,13 @@ its parent gets a new layout."
   (let ((compositor (session-compositor session))
         (nested (session-nested session))
         (seat (session-seat session)))
-    ;; Threaded input batches are applied on main before seat dispatch and before
-    ;; the cycle's timers and idles; the reactor's input-mailbox source drains
-    ;; anything that arrives during the wait as well.
+    ;; Threaded input batches and KMS completions are applied on main before seat
+    ;; dispatch and before the cycle's timers and idles; the reactor sources also
+    ;; drain what arrives during the wait (D347, D348).
+    (dolist (screen (session-screens session))
+      (let* ((vt-output (vt-screen-vt-output screen))
+             (card (and vt-output (vt:vt-output-kms-card vt-output))))
+        (when card (ignore-errors (drm:kms-card-drain card)))))
     (when (session-input session)
       (cf:drain-input (session-input session)))
     (cond

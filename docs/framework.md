@@ -152,6 +152,18 @@ the same place (D39). `render-frame` projects that flag onto the scene immediate
 drawing, so a compositor states the fact once and the renderer obeys it. A client's own cursor
 surface (`wl_pointer.set_cursor`) is recorded by the seat and still not drawn — phase 5.
 
+`cf.backend.drm` also owns the threaded card seam (D348): `start-kms-card` starts one named
+`rattoon-kms-<card>` worker that adopts the descriptor, runs every DRM ioctl, serialises
+flips per CRTC and owns the cursor plane; `kms-proxy-device` is the `drm-device` main
+keeps, whose generic kernel calls travel as immutable requests over bounded mailboxes.
+`kms-submit-present` is the asynchronous presentation request/completion pair (status,
+vblank time, retired buffer, tag), `kms-card-statistics` exposes the counters and
+latencies, `publish-kms-cursor-snapshot`/`set-kms-cursor-authority` and
+`kms-cursor-route` carry the cursor bypass, and a dead or wedged worker falls back to a
+direct device on main.  `cf.backend.vt`'s `open-vt-output :threads t` wires the output to
+a card worker, installs the KMS pre-disable park hook after input, and swaps the scanout
+back to the single-thread presenter on fallback.
+
 `cf.backend.drm` is the third backend, and it comes in the two halves the kernel itself splits.
 The first describes the card and changes nothing on it, so it runs while another session owns the
 screen (D54). The second owns the screen -- master, `SETCRTC`, page flips, the events they retire
@@ -463,7 +475,7 @@ them in its event loop, nothing reopens them, and the pointer and the keyboard a
 the rest of the session. With the pair wired, a switch back is one disable and one enable, and
 the devices libinput loses through `close_restricted` come back through `open_restricted`.
 
-The opt-in threaded path (`--threads` or `set-threads` on a VT session, D347) moves the
+The opt-in threaded path (`--threads` or `set-threads` on a VT session, D347/D348) moves the
 libinput context, descriptor polling, raw decoding, device configuration and pointer-delta
 accumulation onto a named `rattoon-input` worker (`src/input-thread.lisp`).  The worker
 copies every event field into immutable `input-event-snapshot` slots inside preallocated
@@ -817,7 +829,10 @@ rectangle.
   filter. Titles and tab strips
   use `cf.text` when it is available; the 5x7 font remains the fallback when Pango is
   missing, and the headless tests bind *PANGO-ENABLED* off so their pixels are the bitmap's
-  and do not depend on the host's fonts.
+  and do not depend on the host's fonts.  `cf.text` initialises fontconfig once before
+  loading Pango and masks floating-point exceptions around each Pango call (D349): Pango's
+  background fontconfig thread would otherwise inherit SBCL's unmasked MXCSR and abort on
+  fontconfig's own sentinel values (the crash that killed a kitty launch).
 - **Rounded rectangles are a renderer primitive** (D163): `FILL-ROUNDED-RECT` and
   `STROKE-ROUNDED-RECT` build or draw an antialiased mask -- cached per size and radius in
   pixman, a signed-distance shader in GLES2 -- and radius 0 takes the existing rectangle path,

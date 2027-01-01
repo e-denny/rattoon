@@ -296,11 +296,15 @@ protocol error, not a Lisp error.
 
 ## 5. Threading
 
-The three-role model is D346/D347 (`docs/threading.md`,
+The three-role model is D346/D347/D348 (`docs/threading.md`,
 `docs/threading-plan.md`): main owns Wayland protocol, policy, the scene,
 renderers and `libseat`; the `rattoon-input` worker owns the libinput context,
-its descriptor, decoding and pointer-delta accumulation; one KMS worker per
-card will own that card's DRM descriptor in slice 2.
+its descriptor, decoding and pointer-delta accumulation; one
+`rattoon-kms-<card>` worker per card owns that card's DRM descriptor, every
+ioctl against it, flips and the cursor plane.  The cursor plane is the one
+bypass: with main-published `:input` authority the input worker posts clamped
+positions to the card worker's coalescing inbox, and a flip in flight defers
+the cursor commit until its completion.
 
 ```
 ┌──────────────────────────── main thread ────────────────────────────┐
@@ -308,8 +312,8 @@ card will own that card's DRM descriptor in slice 2.
 │ owns: display, clients, resources, scene, renderers, policy, libseat│
 └───────▲───────────────────────────────▲────────────────────▲────────┘
         │ input batches / broker request │ KMS completions     │ reactor commands
-        │ (eventfd wake, drained before  │ (slice 2)           │ (wayland.reactor:post)
-        │ timers and idles)              │                     │
+        │ (eventfd wake, drained before  │ (async present,     │ (wayland.reactor:post)
+        │ timers and idles)              │ cursor status)      │
 ┌───────┴───────────────────────┐ ┌─────┴────────────────┐ ┌──┴──────────────────┐
 │ rattoon-input worker          │ │ KMS worker per card  │ │ control channel,    │
 │ libinput fd, udev, decoding,  │ │ DRM ioctls, flips,   │ │ eval socket, child  │
@@ -327,6 +331,11 @@ Rules:
   existing `apply-raw-event`/`deliver`/sink seam; both assert they are on the main
   thread.  The input worker brokers libseat `open_restricted`/`close_restricted` to main
   and parks on the session's pre-disable hook before libseat closes devices.
+- The KMS worker owns its card's descriptor and runs every DRM ioctl; main keeps
+  policy, buffer mappings and `libseat`.  Present requests are asynchronous and
+  completions carry status, vblank timestamp and the retired buffer; cursor
+  snapshots and `:input`/`:main` authority govern the one bypass.  A dead or
+  wedged worker falls back to a direct device on main (D348).
 - Other threads submit closures with `(wayland.reactor:post reactor (lambda () …))`; they
   run at the top of the next dispatch cycle, i.e. between messages, never inside one.
 - `SIGCHLD` is handled via `signalfd` in the reactor; every worker blocks the worker

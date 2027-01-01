@@ -69,6 +69,7 @@
                              (:file "session")
                              (:file "libinput")
                              (:file "input-thread")
+                             (:file "kms-thread")
                              (:file "switcher")
                              (:file "text")
                              (:file "data-device")

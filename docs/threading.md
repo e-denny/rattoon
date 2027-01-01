@@ -6,7 +6,8 @@ the ownership table, the message contract and the substrate decisions.  The
 main thread keeps the Wayland protocol, policy, scene state and rendering; a
 dedicated input thread owns libinput; and one KMS thread per card owns that
 card's DRM descriptor.  Slice 0 (D346) landed the substrate, slice 1 (D347)
-moved libinput onto `rattoon-input`, and the KMS thread remains slice 2.
+moved libinput onto `rattoon-input`, and slice 2 (D348) moved the KMS path onto
+`rattoon-kms-<card>` with asynchronous presentation and the cursor bypass.
 Headless and nested sessions stay on the single-thread path, which remains the
 fallback after the threaded VT path becomes the default.
 
@@ -106,6 +107,16 @@ The substrate lives in `cl-wayland-core/src/thread.lisp`, package
   `cf:drain-input` before seat/display work so batches stashed during a control
   wait are applied first.  `--threads`/`set-threads` select the worker for VT
   sessions; the default and headless/nested paths remain single-threaded.
+  `cf.backend.drm`/`cf.backend.vt` add the per-card worker on the same substrate:
+  `start-kms-card` opens/adopts a descriptor on the worker and returns a
+  `kms-card` whose `kms-proxy-device` routes every generic DRM call through
+  bounded requests; the worker owns the DRM event loop, property/plane caches,
+  per-CRTC flip queue and cursor plane.  `kms-card-statistics` is the baseline
+  counter/plist (mailbox depth/high-water, coalesced/dropped, flip counts,
+  event-to-apply and flip latencies, buffer references, fallback flag); the
+  worker test status carries cursor move/set/coalesced/defer counts and
+  motion-to-plane latency.  KMS selection happens when a VT output opens; input
+  selection swaps live as in D347 (D348 point 11).
 
 ## 3. Message catalog
 
@@ -183,11 +194,13 @@ path.  A `:scene` refusal keeps the existing fallback (main paints the pointer).
 - `(set-threads :enabled t)` (or `(set-threads t)`) records the same request on
   the compositor; `(set-threads :enabled nil)` is the default.  A reload whose
   file omits `set-threads` resets to the single-threaded path.  The property is
-  exposed as `compositor-threads-enabled-p`.  With slice 1 it is behavioural for
+  exposed as `compositor-threads-enabled-p`.  With D347/D348 it is behavioural for
   input on VT sessions: `sync-session-input-threading` replaces the live input
   driver once at startup and after a configuration load (or direct setter) when
-  the request changes between threaded and single-threaded.  Headless and nested
-  sessions remain single-threaded regardless, and the KMS worker is still slice 2.
+  the request changes between threaded and single-threaded.  KMS worker selection
+  is fixed when a VT output opens (from `--threads`; D348 point 11 records why a
+  live card-owner swap is not done).  Headless and nested sessions remain
+  single-threaded regardless.
 
 ## 6. Tests
 
@@ -207,6 +220,13 @@ zero-consing motion measurement.  The reactor's posted-command test now uses
 bordeaux-threads; `wayland.test.config` covers `set-threads` validation and
 reload reset; `wayland.test.rattoon` covers the CLI flags and session
 main-thread registration.
+
+`wayland.test.kms-thread` (`tests/unit/kms-thread.lisp`) covers the KMS worker:
+named owner thread and direct-ioctl guard, control catalog, proxy scanout and flip
+injection, asynchronous present queueing/timeout/refusal, buffer references and
+deferred destruction, cursor authority/clamping/coalescing, cursor-vs-flip
+serialisation, VT park hook order, input-route delivery, VT output present and
+fallback seams, startup failure and fatal-worker fallback.
 
 `docs/architecture.md` §5 records the D346/D347 narrowing: main owns policy,
 protocol and the renderer; the input worker owns libinput, and the KMS worker

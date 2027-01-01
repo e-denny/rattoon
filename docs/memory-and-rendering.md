@@ -687,6 +687,15 @@ The renderer and the input path are the two places where a GC pause is visible. 
   downsamples with bilinear, copies the result out into an octet vector, and frees the target;
   drawing it afterwards is a 1:1 copy at the device size it was taken at, so a frame with an
   overlay open allocates nothing at all. The vectors belong to the switcher and die with it.
+- **One owner thread per foreign descriptor, mapping and object.**  The KMS
+  worker owns the card's DRM descriptor and every ioctl against it (D348); main
+  owns dumb-buffer mappings and renderer targets and mmaps the offset the worker's
+  `MAP_DUMB` returned for a real card.  A buffer named by an outstanding present
+  or direct-scanout request has a main-side reference and its `drm-destroy-dumb`
+  is deferred until the completion or cancellation returns the reference, so a
+  flip never scans unmapped memory.  The input worker's motion path stays
+  allocation-free once warm; its cursor position post to a KMS card only runs
+  when a route exists and is dropped under `:main` authority.
 - Hot-path functions are compiled with `(optimize (speed 3) (safety 1))` and are periodically
   checked for new consing with `sb-ext:get-bytes-consed` around a scripted interaction.
 - Benchmarks in `tests/perf/` assert: bytes consed per frame, per pointer motion, and per

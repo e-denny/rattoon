@@ -1395,6 +1395,110 @@ card would have been given.")
    #:drm-scanout-hide-cursor
    #:drm-scanout-target
    #:drm-scanout-render
+   #:drm-scanout-replace-device
+   #:drm-device-proxy-p
+   #:drm-device-owner-thread
+   #:drm-device-capability
+   #:drm-export-handle-dmabuf
+   #:drm-map-dumb-offset
+   #:drm-device-set-cursor-bo
+   #:drm-device-move-cursor
+   #:drm-client-cap
+   #:drm-property-description
+   #:drm-create-mode-blob
+   #:drm-destroy-mode-blob
+   ;; The KMS worker and its message catalog (D348)
+   #:kms-card
+   #:kms-card-p
+   #:kms-card-name
+   #:kms-card-path
+   #:kms-card-fd
+   #:kms-card-proxy-device
+   #:kms-card-direct-device
+   #:start-kms-card
+   #:stop-kms-card
+   #:kill-kms-card
+   #:kms-card-pause
+   #:kms-card-resume
+   #:kms-card-fallback
+   #:kms-card-fallback-p
+   #:kms-card-fallback-hook
+   #:kms-card-failure
+   #:kms-card-suspended-p
+   #:kms-card-hotplug-snapshot
+   #:kms-card-closed-p
+   #:kms-card-drain
+   #:kms-card-send
+   #:kms-card-request
+   #:kms-card-wait-request
+   #:kms-card-wait-for-callback
+   #:add-kms-card-source
+   #:kms-card-statistics
+   #:kms-card-note-stat
+   #:kms-request
+   #:kms-request-kind
+   #:kms-request-payload
+   #:kms-request-request-id
+   #:kms-completion
+   #:kms-completion-status
+   #:kms-completion-kind
+   #:kms-completion-value
+   #:kms-completion-errno
+   #:kms-completion-message
+   #:kms-completion-operation
+   #:kms-completion-request-id
+   #:kms-card-cancel-request
+   #:kms-cursor-snapshot
+   #:make-kms-cursor-snapshot
+   #:kms-cursor-snapshot-output-id
+   #:kms-cursor-snapshot-card-id
+   #:kms-cursor-snapshot-crtc-id
+   #:kms-cursor-snapshot-plane-id
+   #:kms-cursor-snapshot-framebuffer-id
+   #:kms-cursor-snapshot-handle
+   #:kms-cursor-snapshot-picture-width
+   #:kms-cursor-snapshot-picture-height
+   #:kms-cursor-snapshot-geometry-width
+   #:kms-cursor-snapshot-geometry-height
+   #:kms-cursor-snapshot-pointer-x
+   #:kms-cursor-snapshot-pointer-y
+   #:kms-cursor-snapshot-hotspot-x
+   #:kms-cursor-snapshot-hotspot-y
+   #:kms-cursor-snapshot-scale
+   #:kms-cursor-snapshot-visible-p
+   #:kms-cursor-snapshot-available-p
+   #:kms-cursor-snapshot-atomic-p
+   #:kms-cursor-snapshot-authority
+   #:kms-cursor-snapshot-image-tag
+   #:kms-cursor-position
+   #:make-kms-cursor-position
+   #:kms-cursor-position-output-id
+   #:kms-cursor-position-x
+   #:kms-cursor-position-y
+   #:kms-cursor-position-sequence
+   #:kms-cursor-position-time
+   #:kms-cursor-route
+   #:make-kms-cursor-route
+   #:kms-cursor-route-card-id
+   #:kms-cursor-route-output-id
+   #:kms-cursor-route-inbox
+   #:kms-cursor-route-width
+   #:kms-cursor-route-height
+   #:kms-cursor-route-x-origin
+   #:kms-cursor-route-y-origin
+   #:publish-kms-cursor-snapshot
+   #:set-kms-cursor-authority
+   #:submit-kms-cursor-position
+   #:kms-card-cursor-snapshot
+   #:kms-card-cursor-authority
+   #:kms-submit-present
+   #:kms-card-inject-event
+   #:kms-card-test-status
+   #:kms-card-buffer-refcount
+   #:kms-card-buffer-retained-p
+   #:kms-buffer-retained-p
+   #:kms-defer-buffer-destroy
+   #:kms-card-waitable
    ;; The kernel-call protocol
    #:drm-program-crtc
    #:drm-queue-page-flip
@@ -1427,7 +1531,10 @@ card would have been given.")
    (:ffi :wayland.ffi)
    (:render :cf.render)
    (:pix :cf.render.pixman)
-   (:scene :cf.scene)))
+   (:scene :cf.scene)
+   (:thread :wayland.thread)
+   (:reactor :wayland.reactor)
+   (:srv :wayland.server)))
 
 (uiop:define-package #:cf.syncobj
   (:use #:cl)
@@ -1630,6 +1737,7 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    #:set-input-geometry
    #:submit-input-script
    #:flush-threaded-input
+   #:set-input-cursor-routes
    #:add-input-device
    #:input-fd
    #:compositor-sink
@@ -1794,7 +1902,8 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    (:session :cf.session)
    (:thread :wayland.thread)
    (:reactor :wayland.reactor)
-   (:srv :wayland.server)))
+   (:srv :wayland.server)
+   (:drm :cf.backend.drm)))
 
 (uiop:define-package #:cf.backend.xcursor
   (:use #:cl)
@@ -2041,6 +2150,7 @@ have reported.")
    #:compositor-scene
    #:compositor-cursor-x
    #:compositor-cursor-y
+   #:compositor-cursor-authority
    #:seat-pointer-cursor-image
    #:cursor-shape-image
    #:cursor-shape-image-for
@@ -2369,6 +2479,13 @@ descriptor's reactor source wake the loop for its completion.")
    ;; One line per frame, for a flicker read from the console (TINYWL_FRAME_LOG)
    #:vt-output-frame-log
    #:format-vt-frame-line
+   ;; The KMS worker seam on a VT output (D348)
+   #:vt-output-threaded-p
+   #:vt-output-kms-card
+   #:vt-output-cursor-output-id
+   #:vt-output-publish-kms-cursor
+   #:vt-output-kms-fallback
+   #:install-vt-kms-lifecycle
    ;; The seam a test replaces: a descriptor into a card
    #:open-vt-device)
   (:local-nicknames
@@ -2380,7 +2497,9 @@ descriptor's reactor source wake the loop for its completion.")
    (:pix :cf.render.pixman)
    (:srv :wayland.server)
    (:scene :cf.scene)
-   (:syncobj :cf.syncobj)))
+   (:syncobj :cf.syncobj)
+   (:thread :wayland.thread)
+   (:reactor :wayland.reactor)))
 
 (uiop:define-package #:cf.backend.nested
   (:use #:cl)
@@ -2606,6 +2725,7 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:compositor-scene
                 #:compositor-cursor-x
                 #:compositor-cursor-y
+                #:compositor-cursor-authority
                 #:seat-pointer-cursor-image
                 #:cursor-shape-image
                 #:cursor-shape-image-for

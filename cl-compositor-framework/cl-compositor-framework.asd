@@ -35,6 +35,7 @@ scene graph, seat and focus policy, and the shell protocol state machines."
                ;; the backend that binds them to a card's lease calls.
                (:file "src/drm-lease")
                (:file "src/session")
+               (:file "src/kms-thread")
                (:file "src/vt")
                ;; The shared compositor core, then the headless adapter that gives it a
                ;; memory target.

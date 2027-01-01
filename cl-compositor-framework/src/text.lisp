@@ -42,6 +42,12 @@
 ;; into.  Loading is deferred to the first AVAILABLE-P so a headless test that
 ;; never asks for shaped text never loads a font stack.
 
+(cffi:define-foreign-library libfontconfig
+  (:unix (:or "libfontconfig.so.1" "libfontconfig.so")))
+
+(cffi:define-foreign-library libm
+  (:unix (:or "libm.so.6" "libm.so")))
+
 (cffi:define-foreign-library libpango
   (:unix (:or "libpango-1.0.so.0" "libpango-1.0.so")))
 
@@ -94,6 +100,28 @@ what makes the copy out of cairo a row copy rather than a conversion.")
 ;; created here, set on the layout, and freed here: Pango copies what it needs
 ;; from it.  The layout and its context are GObjects, and both are unreferenced
 ;; when the call is done.
+
+(cffi:defcfun ("FcInit" %fc-init) :int)
+
+;; SBCL runs its Lisp threads with most SSE floating-point exceptions unmasked;
+;; a native thread that Pango/Glib spawns inherits that MXCSR state and aborts on
+;; ordinary operations such as fontconfig converting its 1e99 sentinel double to
+;; a float.  These two fenv calls mask exceptions for the dynamic extent of a
+;; Pango call and restore the caller's environment afterwards (D349).
+(cffi:defcfun ("feholdexcept" %feholdexcept) :int
+  (environment :pointer))
+
+(cffi:defcfun ("feupdateenv" %feupdateenv) :int
+  (environment :pointer))
+
+(defmacro with-masked-fp-exceptions (&body body)
+  "Run BODY with all floating-point exceptions masked, restoring the caller's
+environment afterwards.  Used around calls that may spawn or use Pango's
+fontconfig thread: the child thread inherits the masked MXCSR state (D349)."
+  `(cffi:with-foreign-object (environment :uint8 64)
+     (%feholdexcept environment)
+     (unwind-protect (progn ,@body)
+       (%feupdateenv environment))))
 
 (cffi:defcfun ("pango_font_description_from_string" %font-description-from-string)
     :pointer
@@ -199,6 +227,15 @@ failing.  Returns a boolean."
            (setf *loaded*
                  (handler-case
                      (progn
+                       ;; Pango 1.52+ spawns a [pango] fontconfig thread that runs
+                       ;; FcInit() on its own; racing the main thread's first
+                       ;; fontconfig call corrupts fontconfig's global config (D349).
+                       ;; Initialize it here, single-threaded, before Pango loads or
+                       ;; any layout is created, so Pango's thread finds it done.
+                       (cffi:use-foreign-library libm)
+                       (cffi:use-foreign-library libfontconfig)
+                       (unless (plusp (%fc-init))
+                         (error "FcInit failed"))
                        (cffi:use-foreign-library libpango)
                        (cffi:use-foreign-library libpangocairo)
                        (cffi:use-foreign-library libcairo)
@@ -225,11 +262,12 @@ layout pixels at which the text is ellipsised, or NIL for no limit.  A
 maximum width is a single line cut at the end, never a wrap: a bar line is one
 line.  FUNCTION receives the layout and CR and its values are returned.  The
 layout, its context and the font description are released before returning."
-  (let* ((context (%pango-cairo-create-context cr))
-         (description (%font-description-from-string font))
-         (layout (%layout-new context)))
-    (unwind-protect
-         (progn
+  (with-masked-fp-exceptions
+    (let* ((context (%pango-cairo-create-context cr))
+           (description (%font-description-from-string font))
+           (layout (%layout-new context)))
+      (unwind-protect
+           (progn
            ;; A fractional scale is a fractional resolution, which is exactly what
            ;; Pango wants: 1.5x glyph sizes are metrically real rather than a 2x
            ;; raster squeezed back down, so text stays crisp on a 3/2 output.
@@ -244,9 +282,9 @@ layout, its context and the font description are released before returning."
              (%layout-set-ellipsize layout +ellipsize-end+)
              (%layout-set-single-paragraph-mode layout 1))
            (funcall function layout cr))
-      (%object-unref layout)
-      (%object-unref context)
-      (%font-description-free description))))
+        (%object-unref layout)
+        (%object-unref context)
+        (%font-description-free description)))))
 
 (defun layout-extents (text font scale maximum-width)
   "The logical width and height of TEXT in device pixels at SCALE.

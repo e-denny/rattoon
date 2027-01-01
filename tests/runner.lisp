@@ -52,6 +52,7 @@
     wayland.test.session
     wayland.test.libinput
     wayland.test.input-thread
+    wayland.test.kms-thread
     wayland.test.switcher
     wayland.test.text
     wayland.test.data-device

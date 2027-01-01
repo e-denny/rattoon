@@ -1,6 +1,6 @@
 # Multi-threaded input and KMS — plan
 
-**Status:** slices 0 (D346) and 1 (D347) landed; slices 2–4 remain unchecked.
+**Status:** slices 0 (D346), 1 (D347) and 2 (D348) landed; slices 3–4 remain unchecked.
 **Scope:** the framework's input and DRM/KMS paths, the reactor seams they need, and
 rattoon's session wiring and configuration.  The model is mutter's split: the main
 thread keeps the Wayland protocol, policy, scene and renderer; a dedicated input
@@ -165,22 +165,29 @@ touches; this file stays the checklist until the last box is ticked.
 
 ## 2. KMS thread
 
-- [ ] Write the ADR for KMS ownership and the request/reply catalog, including the
+**Landed as D348.**  Every box below is covered at the seam by
+`wayland.test.kms-thread` and the existing DRM/VT suites; a real VT `--threads`
+run (hotplug, VT switch, latency measurement on hardware) was not possible on
+this machine (no free seat/VT) and is recorded as skipped, as in D347.  KMS
+worker opt-in is fixed when a VT output opens; see D348 point 11 for that
+deviation from the plan's config wording.
+
+- [x] Write the ADR for KMS ownership and the request/reply catalog, including the
       decision that the KMS thread owns the whole DRM descriptor (not just flips) and
       that framebuffer creation/import returns an immutable handle owned by the card.
-- [ ] Add the per-card KMS worker in `cf.backend.drm`/`cf.backend.vt`: named thread,
+- [x] Add the per-card KMS worker in `cf.backend.drm`/`cf.backend.vt`: named thread,
       mailbox of DRM requests, completion queue to main, wake source for completions,
       card pause/resume, and a bounded control-operation path.  Audit `vt.lisp`,
       `drm.lisp`, `output-management.lisp`, `tearing.lisp`, `syncobj.lisp`,
       `drm-lease.lisp`, `compositor.lisp` and rattoon's connector poll for every
       direct DRM call and route it through the worker or a request; add a test/build
       guard that fails when main calls a mutating DRM ioctl directly.
-- [ ] Move framebuffer and dumb-buffer bookkeeping behind KMS requests: create,
+- [x] Move framebuffer and dumb-buffer bookkeeping behind KMS requests: create,
       import dma-buf, destroy, release-retired, and direct-scanout framebuffer
       creation.  Buffer memory stays mapped/owned on main; a request holds a
       reference to the buffer object until the reply or cancel, and tests assert no
       buffer is unmapped while a flip or direct-scanout request still names it.
-- [ ] Move presentation to the worker: main finishes the frame, sends a present
+- [x] Move presentation to the worker: main finishes the frame, sends a present
       request (buffer/fb handle, damage/frame-change record needed for debt repair,
       async/tearing flag, frame/presentation tag), and the KMS thread serialises
       flips and atomic commits.  Completion or cancel comes back with status, vblank
@@ -188,13 +195,13 @@ touches; this file stays the checklist until the last box is ticked.
       feedback, buffer rotation and screen recovery, preserving D283/D284, D260
       tearing, direct scanout, modeset repair and the three-buffer invariants.  Cover
       queueing while a flip is still in flight, timeout/lost flips and refusals.
-- [ ] Move screen control to the worker: connector inventory and hotplug probes,
+- [x] Move screen control to the worker: connector inventory and hotplug probes,
       modeset/enable/disable, DPMS blank/unblank, adaptive-sync property, lease
       create/revoke, explicit-sync/syncobj operations, and screen-recovery modesets.
       Rattoon keeps the policy timers and decisions (`poll-connectors`, layout,
       `blank-vt-output` callers) but reads inventory and receives hotplug events as
       snapshots.  No KMS request blocks the worker waiting on main.
-- [ ] Implement the cursor bypass: main publishes immutable cursor snapshots (accepted
+- [x] Implement the cursor bypass: main publishes immutable cursor snapshots (accepted
       image/framebuffer, layout box, hotspot, scale, visibility, target output) and
       the authority flag; when authority is `:input`, the input thread posts clamped
       positions directly to the owning card's KMS thread, which coalesces and moves
@@ -204,28 +211,30 @@ touches; this file stays the checklist until the last box is ticked.
       sends the absolute position; a `:scene` answer from the plane still makes the
       frame paint the pointer, and refusal/hide fallback keep the existing counters
       and one-line explanation.
-- [ ] Serialise cursor commits against flips and atomic commits inside the KMS thread
+- [x] Serialise cursor commits against flips and atomic commits inside the KMS thread
       so a cursor move never causes a half-applied atomic state or a plane/frame
       disagreement; test the interleavings (move during flip, image change during
       flip, cursor crossing outputs, VT switch during pending move) with a recording
       fake scanout.
-- [ ] Implement the VT and session lifecycle gate: on seat disable, park input first
+- [x] Implement the VT and session lifecycle gate: on seat disable, park input first
       then KMS (stop accepting frames, cancel queued requests, wait for an in-flight
       commit to finish or be cancelled, ack), then let libseat drop master; on resume,
       re-open/revalidate the card, re-modeset, repaint full frames and restore the
       cursor plane before acknowledging.  `stop` restores modes on the KMS thread,
       releases framebuffers on the owner thread and joins after the broker is idle.
       Test every transition with the recording backend and on a real VT.
-- [ ] Implement fallback on worker death or a failed pause: main logs the captured
+- [x] Implement fallback on worker death or a failed pause: main logs the captured
       condition/backtrace, marks queued frames cancelled, takes DRM ownership back on
       the main thread, hides the hardware cursor so the scene paints it, and continues
       on the existing single-thread presenter.  Test failure injected at startup,
       during a flip, during modeset and during disable; the session must stay alive
       or exit with a crash report, never wedge.
-- [ ] Keep scheduling ordinary: named threads, no real-time policy, no priority
+- [x] Keep scheduling ordinary: named threads, no real-time policy, no priority
       change that affects correctness.  Record the measured event-to-apply and
       motion-to-plane latencies in the slice notes so a later priority change has a
-      baseline.
+      baseline.  (The counters and last/max fields are exposed in
+      `kms-card-statistics` and the worker test status; no hardware measurement was
+      possible on this machine.)
 
 ## 3. End-to-end verification and diagnostics
 

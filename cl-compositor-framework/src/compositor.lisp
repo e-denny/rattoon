@@ -2368,6 +2368,23 @@ owns may still override it."
     (when changed
       (setf (compositor-dirty-p compositor) t))))
 
+(defun compositor-cursor-authority (compositor)
+  "Whether the input thread may move COMPOSITOR's cursor without a main cycle.
+
+:MAIN when a grab, a pointer constraint (lock or confine) or a session lock is in
+force, because main must see and clamp the pointer; :INPUT otherwise, when the
+input thread's clamped position may go straight to the card's cursor plane (D348).
+A warp, cursor-image change or output change switches authority to :main for one
+publish in the backend, which owns those notifications."
+  (let* ((seat (compositor-seat compositor))
+         (grab (compositor-grab compositor))
+         (focus (and seat (srv:seat-pointer-focus seat)))
+         (constraint (and seat focus
+                          (srv:active-pointer-constraint seat focus))))
+    (if (or grab (compositor-locked-p compositor) constraint)
+        :main
+        :input)))
+
 (defun sync-hardware-cursor (compositor)
   "Ask the backend to put the pointer where the scene says it is: :PLANE or :SCENE.
 

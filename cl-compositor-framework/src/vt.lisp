@@ -52,6 +52,15 @@
    ;; What is held while the seat is enabled.
    (device :initarg :device :initform nil :accessor vt-output-device)
    (device-id :initarg :device-id :initform nil :accessor vt-output-device-id)
+   ;; The KMS worker seam (D348).  THREADS-P is the opt-in; KMS-CARD is this card's
+   ;; main-side worker handle (shared by outputs on the same card); the pending request
+   ;; is the asynchronous present currently waiting for its completion.
+   (threads-p :initarg :threads :initform nil :accessor vt-output-threaded-p)
+   (kms-card :initform nil :accessor vt-output-kms-card)
+   (kms-pending-request :initform nil :accessor vt-output-kms-pending-request)
+   (kms-last-result :initform nil :accessor vt-output-kms-last-result)
+   (kms-pre-disable-hook :initform nil :accessor vt-output-kms-pre-disable-hook)
+   (kms-fallback-recorded-p :initform nil :accessor vt-output-kms-fallback-recorded-p)
    (scanout :initform nil :accessor vt-output-scanout)
    ;; The compositor the frame hooks belong to, the framework output whose deferred
    ;; presentation callbacks wait for this screen's flip, and the reactor that carries
@@ -282,15 +291,52 @@ DRM-OPEN-DEVICE-FROM-FD adopts it without opening the path a second time, and a 
 puts the descriptor back to the seat rather than leaving the seat believing a device is
 open that is not."))
 
-(defmethod open-vt-device ((output vt-output) session path)
+(defun open-vt-kms-device (output session path)
+  "Open PATH through SESSION and hand its descriptor to OUTPUT's KMS worker.
+
+A worker that fails at startup leaves the descriptor open for the direct
+single-thread device; main logs the captured failure and keeps the session alive
+(D348).  On a resume after a VT switch the existing worker adopts the seat's new
+descriptor rather than a second thread being started."
   (multiple-value-bind (fd id) (session:open-session-device session path)
     (handler-case
-        (values (drm:open-drm-device-from-fd fd :path path) id)
+        (let* ((card (vt-output-kms-card output))
+               (card (if card
+                         (progn
+                           (drm:kms-card-resume card :fd fd :path path
+                                                     :descriptor-revoked t)
+                           card)
+                         (drm:start-kms-card
+                          :name (format nil "rattoon-kms-~A"
+                                        (file-namestring path))
+                          :path path :fd fd))))
+          (setf (vt-output-kms-card output) card)
+          (if (or (null card)
+                  (drm:kms-card-fallback-p card)
+                  (null (drm:kms-card-proxy-device card)))
+              ;; Startup failure: the worker did not take the card; adopt the
+              ;; descriptor directly on main and run the single-thread path.
+              (let ((direct (handler-case (drm:open-drm-device-from-fd fd :path path)
+                              (error (condition)
+                                (ignore-errors (session:close-session-device session id))
+                                (error condition)))))
+                (values direct id))
+              (values (drm:kms-card-proxy-device card) id)))
       (error (condition)
-        ;; DRM-OPEN-DEVICE-FROM-FD has already closed the descriptor it was handed;
-        ;; what is left is to tell the seat, whose bookkeeping still has it open.
         (ignore-errors (session:close-session-device session id))
         (error condition)))))
+
+(defmethod open-vt-device ((output vt-output) session path)
+  (if (vt-output-threaded-p output)
+      (open-vt-kms-device output session path)
+      (multiple-value-bind (fd id) (session:open-session-device session path)
+        (handler-case
+            (values (drm:open-drm-device-from-fd fd :path path) id)
+          (error (condition)
+            ;; DRM-OPEN-DEVICE-FROM-FD has already closed the descriptor it was handed;
+            ;; what is left is to tell the seat, whose bookkeeping still has it open.
+            (ignore-errors (session:close-session-device session id))
+            (error condition))))))
 
 (defun close-vt-device (output)
   "Give OUTPUT's descriptor back to the seat, and forget the device.
@@ -305,15 +351,29 @@ opened the card is the one that gives it back."
   (let ((device (vt-output-device output))
         (id (vt-output-device-id output))
         (session (vt-output-session output))
-        (shared (vt-output-share-source output)))
+        (shared (vt-output-share-source output))
+        (card (vt-output-kms-card output)))
     (setf (vt-output-device output) nil
           (vt-output-device-id output) nil)
     (unless shared
       (when (and id session (session:session-enabled-p session))
         (ignore-errors (session:close-session-device session id)))
-      (when device
-        (setf (drm:drm-device-fd device) nil)
-        (drm:close-drm-device device)))
+      (cond
+        ((and device (drm:drm-device-proxy-p device))
+         ;; On a VT disable the seat has already revoked the descriptor, and the
+         ;; parked worker is resumed on the next enable; only a close while the
+         ;; seat is still enabled stops and joins the worker.
+         (setf (drm:drm-device-fd device) nil)
+         (when (and card (session:session-enabled-p session))
+           (drm:stop-kms-card card)
+           (setf (vt-output-kms-card output) nil)
+           (setf (drm::kms-proxy-open-p device) nil)))
+        (device
+         (setf (drm:drm-device-fd device) nil)
+         (drm:close-drm-device device))
+        ((and card (session:session-enabled-p session))
+         (drm:stop-kms-card card)
+         (setf (vt-output-kms-card output) nil))))
     (values)))
 
 ;;; ---------------------------------------------------------------------------
@@ -405,6 +465,7 @@ the compositor still holds."
            (let ((source (vt-output-share-source output)))
              (unless (vt-output-device source)
                (enable-vt-output source :quiet-p t))
+             (setf (vt-output-kms-card output) (vt-output-kms-card source))
              (values (vt-output-device source) (vt-output-device-id source))))
           (t
            (open-vt-device output session (vt-output-path output))))
@@ -420,6 +481,8 @@ the compositor still holds."
       (when (and quiet-p
                  (null (vt-output-current-connector
                         output (drm:drm-inventory device))))
+        (when (vt-output-kms-card output)
+          (install-vt-kms-lifecycle output (vt-output-session output)))
         (return-from enable-vt-output output))
       (handler-case
           (progn
@@ -452,6 +515,8 @@ the compositor still holds."
               ;; A screen that came back is not the one that failed a second ago, and the
               ;; next failure has to be able to say so.
               (setf (vt-output-reprogram-note output) nil)
+              (when (vt-output-kms-card output)
+                (install-vt-kms-lifecycle output (vt-output-session output)))
               output))
         (error (condition)
           (close-vt-device output)
@@ -520,7 +585,9 @@ The source is registered lazily on the first queued flip and removed when the sc
 goes back; a double-buffered output that always waits synchronously never needs it."
   (let ((scanout (vt-output-scanout output))
         (reactor (vt-output-reactor output)))
-    (when (and scanout reactor)
+    (when (and scanout reactor
+               (not (and (vt-output-kms-card output)
+                         (drm:drm-device-proxy-p (drm:drm-scanout-device scanout)))))
       (let ((device (drm:drm-scanout-device scanout)))
         (unless (and (eq device (vt-output-watched-device output))
                      (vt-output-device-watcher output))
@@ -966,7 +1033,8 @@ card asks for.  DIRECTORY, SCREEN-P and VIRTUAL-P mean what they mean there."
 ;;; ---------------------------------------------------------------------------
 
 (defun open-vt-output (session &key (path "/dev/dri/card0") connector crtc-id mode
-                                      (buffer-count 3) device device-id share renderer)
+                                      (buffer-count 3) device device-id share renderer
+                                      threads)
   "Make the card on PATH this compositor's screen, opened through SESSION.
 
 Returns the new VT-OUTPUT.  The output registers both session hooks itself and enables
@@ -1004,6 +1072,7 @@ error, after removing the hooks it added, when that first enable fails."
                                :connector-explicit-p (and connector t)
                                :device device :device-id device-id
                                :share share
+                               :threads (and threads t)
                                :renderer renderer)))
     (setf (vt-output-enable-hook output)
           ;; QUIET: a VT switch back into a session whose cable is out is a screen to
@@ -1036,13 +1105,20 @@ does is a close, and every close in this project tolerates being the second one.
   (let ((session (vt-output-session output)))
     (disable-vt-output output)
     (let ((enable (vt-output-enable-hook output))
-          (disable (vt-output-disable-hook output)))
+          (disable (vt-output-disable-hook output))
+          (kms-park (vt-output-kms-pre-disable-hook output)))
       (setf (vt-output-enable-hook output) nil
-            (vt-output-disable-hook output) nil)
+            (vt-output-disable-hook output) nil
+            (vt-output-kms-pre-disable-hook output) nil)
       (when enable
         (session:remove-session-enable-hook session enable))
       (when disable
-        (session:remove-session-disable-hook session disable))))
+        (session:remove-session-disable-hook session disable))
+      (when kms-park
+        (session:remove-session-pre-disable-hook session kms-park))
+      (when (vt-output-kms-card output)
+        (ignore-errors (drm:stop-kms-card (vt-output-kms-card output)))
+        (setf (vt-output-kms-card output) nil))))
   t)
 
 ;;; ---------------------------------------------------------------------------
@@ -1309,22 +1385,13 @@ of waiting here), and a frame drawn into a buffer still scanned or queued would 
 This is the call for a caller that holds the screen; a frame that may be drawn while
 somebody else takes it wants VT-OUTPUT-PRESENT, which answers a lost frame instead of
 signalling one."
-  (let ((scanout (vt-output-scanout output)))
-    (unless scanout
-      (error "this output is disabled: there is nothing to present on"))
-    ;; A manual caller may present while a triple-buffered flip is still queued; retire
-    ;; it first so its deferred callbacks are not stranded.
-    (vt-output-settle-flip output :timeout-ms timeout-ms)
-    (drm:drm-scanout-present-next scanout :timeout-ms timeout-ms :async-p async-p)))
-
-;;; ---------------------------------------------------------------------------
-;;; Direct scanout: one client's buffer as the whole screen
-;;; ---------------------------------------------------------------------------
-;;
-;; A frame that composites is never wrong.  A frame that sends a client's buffer
-;; straight to the plane is wrong in ways pixels do not recover from -- a tiled layout
-;; read as packed shows a mosaic, not a warning -- so the whole of the decision is a list
-;; of reasons not to, and every condition is a refusal unless it is certainly true.
+  (if (vt-output-threaded-p output)
+      (vt-output-present-threaded output :timeout-ms timeout-ms :async-p async-p)
+      (let ((scanout (vt-output-scanout output)))
+        (unless scanout
+          (error "this output is disabled: there is nothing to present on"))
+        (vt-output-settle-flip output :timeout-ms timeout-ms)
+        (drm:drm-scanout-present-next scanout :timeout-ms timeout-ms :async-p async-p))))
 
 (defun vt-direct-scanout-decision (output scene)
   "Whether this frame on OUTPUT is one client buffer that can go straight to the plane.
@@ -1737,6 +1804,101 @@ framework's presentation callbacks fire."
                 (vt-output-complete-presentation output)
                 (error condition))))))))
 
+(defun vt-output-submit-present-request (output scanout &key framebuffer buffer
+                                                            buffer-index user-data
+                                                            async-p direct-p timeout-ms)
+  "Submit one KMS present for OUTPUT's SCANOUT and return its request id.
+
+The scanout's pending flip is recorded before publication so DRM-SCANOUT-NEXT-BUFFER
+already avoids the buffer the card is about to scan; the worker completes it
+asynchronously on the main thread through VT-OUTPUT-KMS-PRESENT-COMPLETION (D348)."
+  (let* ((card (vt-output-kms-card output))
+         (device (drm:drm-scanout-device scanout))
+         (atomic-p (drm:drm-scanout-atomic-p scanout))
+         (plane (drm:drm-scanout-plane scanout))
+         (timeout-ms (or timeout-ms 1000)))
+    (unless card
+      (error "this output has no KMS worker"))
+    (setf (drm::drm-scanout-pending scanout)
+          (drm::make-drm-pending-flip :index buffer-index :user-data user-data
+                                      :async-p (and async-p t)))
+    (let ((id (drm:kms-submit-present
+               card
+               :crtc-id (drm:drm-scanout-crtc-id scanout)
+               :plane-id (and atomic-p plane (drm:drm-plane-id plane))
+               :atomic-p atomic-p
+               :framebuffer-id framebuffer
+               :buffer-index buffer-index
+               :user-data user-data
+               :async-p async-p :direct-p direct-p
+               :timeout-ms timeout-ms
+               :buffer buffer
+               :callback (lambda (completion)
+                           (vt-output-kms-present-completion output scanout completion)))))
+      (setf (vt-output-kms-pending-request output) id)
+      id)))
+
+(defun vt-output-kms-present-completion (output scanout completion)
+  "Consume one KMS present COMPLETION on the main thread for OUTPUT's SCANOUT.
+
+Updates the scanout's front/frame counters, releases replaced client
+framebuffers, fires presentation callbacks, and on a timeout or refusal forgets
+the screen contents and runs the existing recovery path (D348)."
+  (let* ((id (drm:kms-completion-request-id completion))
+         (status (drm:kms-completion-status completion))
+         (value (drm:kms-completion-value completion)))
+    (when (eql id (vt-output-kms-pending-request output))
+      (setf (vt-output-kms-pending-request output) nil))
+    (case status
+      (:ok
+       (let* ((event (getf value :event))
+              (direct-p (getf value :direct-p)))
+         (if direct-p
+             (progn
+               (setf (drm::drm-scanout-pending scanout) nil
+                     (drm::drm-scanout-front scanout) nil
+                     (drm::drm-scanout-last-event scanout) event)
+               (incf (drm::drm-scanout-frames scanout))
+               (setf (vt-output-direct-p output) t)
+               (incf (vt-output-direct-frames output))
+               (vt-release-retired-framebuffers output)
+               (vt-output-complete-presentation
+                output :time (drm:drm-event-presentation-time event)))
+             (progn
+               ;; The pending flip's index is still on the scanout, so the existing
+               ;; bookkeeping moves FRONT and counts the frame.
+               (setf (drm::drm-scanout-last-event scanout) event)
+               (drm::drm-scanout-complete-pending scanout event)
+               (vt-release-retired-framebuffers output)
+               (vt-output-complete-presentation
+                output :time (drm:drm-event-presentation-time event))))
+         (setf (vt-output-kms-last-result output)
+               (list :request-id id :status :ok :event event :direct-p direct-p))))
+      (otherwise
+       (setf (drm::drm-scanout-pending scanout) nil)
+       (forget-vt-screen-contents output)
+       (vt-output-complete-presentation output)
+       (let ((condition (make-condition
+                         'drm:drm-error
+                         :operation (or (getf value :operation)
+                                        (drm:kms-completion-operation completion)
+                                        :await-flip)
+                         :errno (or (getf value :errno)
+                                    (drm:kms-completion-errno completion))
+                         :path (or (vt-output-path output) "kms"))))
+         (cond
+           ((or (eq status :timeout)
+                (eq status :cancelled)
+                (drm:drm-error-not-master-p condition))
+            (vt-note-screen-loss output condition))
+           ((vt-recover-screen output condition)
+            (srv:log-message :info "vt: the screen was repaired after a refused flip"))
+           (t (vt-note-screen-loss output condition))))
+       (setf (vt-output-kms-last-result output)
+             (list :request-id id :status status :event :lost
+                   :condition condition)))))
+  completion)
+
 (defun vt-output-settle-flip (output &key (timeout-ms 1000))
   "Retire OUTPUT's pending flip, if any, and complete its presentation.
 
@@ -1744,8 +1906,29 @@ Returns the flip's completion event, :LOST when the card had stopped being ours,
 NIL when there was nothing pending.  The frame that queued the flip is responsible for
 its callbacks; completing them here is what makes the next frame's presenter safe to
 queue another flip."
-  (let ((scanout (vt-output-scanout output)))
-    (when (and scanout (drm:drm-scanout-pending-p scanout))
+  (let ((scanout (vt-output-scanout output))
+        (card (vt-output-kms-card output))
+        (pending (vt-output-kms-pending-request output)))
+    (when (and scanout card pending (drm:drm-device-proxy-p (drm:drm-scanout-device scanout)))
+      (let ((completion (drm::kms-card-wait-request
+                         card pending :timeout (/ timeout-ms 1000.0d0))))
+        (when (eq (drm:kms-completion-status completion) :timeout)
+          ;; The worker did not answer: forget the request and recover.
+          (drm::kms-card-cancel-request card pending)
+          (vt-output-kms-present-completion
+           output scanout
+           (drm::make-kms-completion :request-id pending :kind :present
+                                     :status :timeout :operation :await-flip
+                                     :value (list :cancelled-timeout t))))
+        (return-from vt-output-settle-flip
+          (let ((result (vt-output-kms-last-result output)))
+            (if (and result (eql (getf result :request-id) pending))
+                (if (eq (getf result :status) :ok)
+                    (getf result :event)
+                    :lost)
+                nil)))))
+    (when (and (not (and card (drm:drm-device-proxy-p (drm:drm-scanout-device scanout))))
+               scanout (drm:drm-scanout-pending-p scanout))
       (handler-case
           (vt-output-complete-service
            output
@@ -1762,13 +1945,8 @@ queue another flip."
                 (vt-output-complete-presentation output)
                 (error condition))))))))
 
-(defun vt-output-queue-composited (output &key async-p)
-  "Queue OUTPUT's current composited buffer as a flip; return :QUEUED.
-
-The flip is not waited for here: the next frame may be drawn into a free buffer while
-this one is in flight.  A card that refuses the asynchronous flag is remembered and
-the same queue is attempted as an ordinary vsync flip, exactly as the synchronous
-path does.  Any other refusal is re-signalled for the caller's recovery path."
+(defun vt-output-queue-composited-threaded (output &key async-p)
+  "Queue OUTPUT's current composited buffer on its KMS worker; return :QUEUED."
   (let* ((scanout (vt-output-scanout output))
          (buffer (or (vt-output-current-buffer output)
                      (and scanout (drm:drm-scanout-next-buffer scanout)))))
@@ -1776,24 +1954,66 @@ path does.  Any other refusal is re-signalled for the caller's recovery path."
       (error "this output is disabled: there is nothing to present on"))
     (unless buffer
       (error "no scanout buffer has been prepared for this output"))
-    (vt-output-watch-flips output)
-    (handler-case
-        (progn
-          (drm:drm-scanout-queue-flip scanout buffer :async-p async-p)
-          :queued)
-      (drm:drm-error (condition)
-        (if (and async-p
-                 (not (drm:drm-error-not-master-p condition))
-                 (not (eq :await-flip (drm:drm-error-operation condition))))
+    (when (drm:drm-scanout-pending-p scanout)
+      (vt-output-settle-flip output))
+    (let* ((device (drm:drm-scanout-device scanout))
+           (framebuffer (drm:drm-add-framebuffer device buffer))
+           (user-data (incf (drm:drm-device-flips device)))
+           (index (position buffer (drm:drm-scanout-buffers scanout) :test #'eq)))
+      (handler-case
+          (progn
+            (vt-output-submit-present-request
+             output scanout
+             :framebuffer framebuffer :buffer buffer :buffer-index index
+             :user-data user-data :async-p async-p :direct-p nil
+             :timeout-ms 1000)
+            :queued)
+        (drm:drm-error (condition)
+          (setf (drm::drm-scanout-pending scanout) nil)
+          (when (and async-p
+                     (not (drm:drm-error-not-master-p condition))
+                     (not (eq :await-flip (drm:drm-error-operation condition))))
+            (setf (drm:drm-scanout-async-flip-available-p scanout) nil)
+            (srv:log-message
+             :warn "vt: async flip was refused (~A); using vsync flips from now on"
+             condition)
+            (vt-output-queue-composited-threaded output :async-p nil))
+          (unless async-p (error condition)))))))
+
+(defun vt-output-queue-composited (output &key async-p)
+  "Queue OUTPUT's current composited buffer as a flip; return :QUEUED.
+
+The flip is not waited for here: the next frame may be drawn into a free buffer while
+this one is in flight.  A card that refuses the asynchronous flag is remembered and
+the same queue is attempted as an ordinary vsync flip, exactly as the synchronous
+path does.  Any other refusal is re-signalled for the caller's recovery path."
+  (if (vt-output-threaded-p output)
+      (vt-output-queue-composited-threaded output :async-p async-p)
+      (let* ((scanout (vt-output-scanout output))
+             (buffer (or (vt-output-current-buffer output)
+                         (and scanout (drm:drm-scanout-next-buffer scanout)))))
+        (unless scanout
+          (error "this output is disabled: there is nothing to present on"))
+        (unless buffer
+          (error "no scanout buffer has been prepared for this output"))
+        (vt-output-watch-flips output)
+        (handler-case
             (progn
-              (setf (drm:drm-scanout-async-flip-available-p scanout) nil)
-              (srv:log-message
-               :warn
-               "vt: async flip was refused (~A); using vsync flips from now on"
-               condition)
-              (drm:drm-scanout-queue-flip scanout buffer :async-p nil)
+              (drm:drm-scanout-queue-flip scanout buffer :async-p async-p)
               :queued)
-            (error condition))))))
+          (drm:drm-error (condition)
+            (if (and async-p
+                     (not (drm:drm-error-not-master-p condition))
+                     (not (eq :await-flip (drm:drm-error-operation condition))))
+                (progn
+                  (setf (drm:drm-scanout-async-flip-available-p scanout) nil)
+                  (srv:log-message
+                   :warn
+                   "vt: async flip was refused (~A); using vsync flips from now on"
+                   condition)
+                  (drm:drm-scanout-queue-flip scanout buffer :async-p nil)
+                  :queued)
+                (error condition)))))))
 
 (defun vt-output-present-composited (output &key async-p queue-p)
   "Present OUTPUT's own buffer, repairing the screen if a flip refuses it.
@@ -1845,6 +2065,39 @@ the first moment at which the plane is not reading it."
                 (vt-note-screen-loss output second-condition)))
             (vt-note-screen-loss output condition))))))
 
+(defun vt-output-present-direct-threaded (output scanout framebuffer buffer
+                                                         async-p queue-p timeout-ms)
+  "Present a client's buffer straight to the plane through OUTPUT's KMS worker.
+
+Returns (values result direct-p): result is the completion event, :LOST or :QUEUED.
+A queued direct frame is completed asynchronously; a synchronous caller waits for
+the worker's completion (D348)."
+  (let* ((device (drm:drm-scanout-device scanout))
+         (user-data (incf (drm:drm-device-flips device)))
+         (card (vt-output-kms-card output))
+         (id (vt-output-submit-present-request
+              output scanout
+              :framebuffer framebuffer :buffer buffer :buffer-index nil
+              :user-data user-data :async-p async-p :direct-p t
+              :timeout-ms timeout-ms)))
+    (if queue-p
+        (values :queued t)
+        (let ((completion (drm::kms-card-wait-request
+                           card id :timeout (/ timeout-ms 1000.0d0))))
+          (when (eq (drm:kms-completion-status completion) :timeout)
+            (drm::kms-card-cancel-request card id)
+            (vt-output-kms-present-completion
+             output scanout
+             (drm::make-kms-completion :request-id id :kind :present
+                                       :status :timeout :operation :await-flip
+                                       :value (list :direct-p t :cancelled-timeout t))))
+          (let ((result (vt-output-kms-last-result output)))
+            (if (and result (eql (getf result :request-id) id))
+                (if (eq (getf result :status) :ok)
+                    (values (getf result :event) t)
+                    (values :lost nil))
+                (values :lost nil)))))))
+
 (defun vt-output-present-frame (output compositor &key tearing-p queue-p)
   "Present one frame of OUTPUT, a client's buffer straight to the plane when allowed.
 
@@ -1873,14 +2126,12 @@ hide in it."
     (unless buffer (vt-note-direct-refusal output reason detail))
     (let* ((scanout (vt-output-scanout output))
            (async-p (and tearing-p scanout
-                         (drm:drm-scanout-async-flip-available-p scanout))))
+                         (drm:drm-scanout-async-flip-available-p scanout)))
+           (threaded-p (vt-output-threaded-p output)))
     (cond
       (buffer
        (let ((framebuffer (ensure-vt-direct-framebuffer output buffer)))
          (if (null framebuffer)
-             ;; No framebuffer: either a buffer with no plane list, or the card refused
-             ;; to name it (ENSURE-VT-DIRECT-FRAMEBUFFER keeps the reason).  Either way
-             ;; the frame composites, and the reason is said once.
              (progn (when (vt-output-direct-import-note output)
                       (vt-note-direct-refusal output :import
                                               (vt-output-direct-import-note output)))
@@ -1893,70 +2144,95 @@ hide in it."
              (progn
                (unless (vt-output-direct-p output)
                  (forget-vt-screen-contents output))
-               (handler-case
-                   (let ((event (handler-case
-                                    (drm:drm-scanout-present-framebuffer
-                                     (vt-output-scanout output) framebuffer
-                                     :async-p async-p)
-                                  (drm:drm-error (condition)
-                                    (if (and async-p
-                                             (not (drm:drm-error-not-master-p condition))
-                                             (not (eq :await-flip
-                                                      (drm:drm-error-operation condition))))
-                                        (progn
-                                          (setf (drm:drm-scanout-async-flip-available-p
-                                                 scanout)
-                                                nil)
-                                          (srv:log-message
-                                           :warn
-                                           "vt: async flip was refused (~A); using vsync flips from now on"
-                                           condition)
-                                          (drm:drm-scanout-present-framebuffer
-                                           (vt-output-scanout output) framebuffer
-                                           :async-p nil))
-                                        (error condition))))))
-                     (setf (vt-output-direct-p output) t)
-                     (incf (vt-output-direct-frames output))
-                     ;; The framebuffer this frame replaced is off the plane now, and
-                     ;; only now.
-                     (vt-release-retired-framebuffers output)
-                     (values event t))
-                 (drm:drm-error (condition)
-                   ;; A flip of a client's buffer can be refused where a flip of ours is
-                   ;; not: the layout, the plane's scaling limits, a tiled framebuffer the
-                   ;; plane will not take.  It is a lost frame and a composited one after
-                   ;; it, never the end of the session.
-                   (forget-vt-screen-contents output)
-                   (incf (vt-output-lost-frames output))
-                   (cond
-                     ((or (drm:drm-error-not-master-p condition)
-                          (eq :await-flip (drm:drm-error-operation condition)))
-                      (values :lost nil))
-                     ((eql (drm:drm-error-errno condition) ffi:+enospc+)
-                      ;; Not a fact about this buffer: the driver had no VRAM or IOMMU
-                      ;; space to pin the framebuffer *for this flip*, which the DRM
-                      ;; documentation names as what ENOSPC means from an atomic commit.
-                      ;; Remembering the buffer would retire memory that the next attempt
-                      ;; can pin -- measured on card1, where the first two engage flips of
-                      ;; a 4K client were refused ENOSPC and the frames after them went
-                      ;; straight to the plane.
-                      (vt-note-direct-refusal
-                       output :room
-                       (format nil "~A (~A)" (princ-to-string condition)
-                               (vt-buffer-description buffer)))
-                      (values :lost nil))
-                     (t
-                      (setf (vt-output-direct-p output) nil
-                            (vt-output-direct-refused output)
-                            (cons buffer
-                                  (remove buffer (vt-output-direct-refused output)
-                                          :test #'eq)))
-                      (release-vt-direct-framebuffer output)
-                      (vt-note-direct-refusal
-                       output :commit
-                       (format nil "~A (~A)" (princ-to-string condition)
-                               (vt-buffer-description buffer)))
-                      (values :lost nil)))))))))
+               (if threaded-p
+                   (let ((event (if async-p async-p nil)))
+                     (declare (ignore event))
+                     (handler-case
+                         (multiple-value-bind (presented direct-p)
+                             (vt-output-present-direct-threaded
+                              output scanout framebuffer buffer async-p queue-p 1000)
+                           (when (and (not (eq presented :lost))
+                                      (not (eq presented :queued)))
+                             (setf (vt-output-direct-p output) t)
+                             (incf (vt-output-direct-frames output))
+                             (vt-release-retired-framebuffers output))
+                           (values presented direct-p))
+                       (drm:drm-error (condition)
+                         (forget-vt-screen-contents output)
+                         (incf (vt-output-lost-frames output))
+                         (cond
+                           ((or (drm:drm-error-not-master-p condition)
+                                (eq :await-flip (drm:drm-error-operation condition)))
+                            (values :lost nil))
+                           ((eql (drm:drm-error-errno condition) ffi:+enospc+)
+                            (vt-note-direct-refusal
+                             output :room
+                             (format nil "~A (~A)" (princ-to-string condition)
+                                     (vt-buffer-description buffer)))
+                            (values :lost nil))
+                           (t
+                            (setf (vt-output-direct-p output) nil
+                                  (vt-output-direct-refused output)
+                                  (cons buffer
+                                        (remove buffer (vt-output-direct-refused output)
+                                                :test #'eq)))
+                            (release-vt-direct-framebuffer output)
+                            (vt-note-direct-refusal
+                             output :commit
+                             (format nil "~A (~A)" (princ-to-string condition)
+                                     (vt-buffer-description buffer)))
+                            (values :lost nil))))))
+                   (handler-case
+                       (let ((event (handler-case
+                                        (drm:drm-scanout-present-framebuffer
+                                         (vt-output-scanout output) framebuffer
+                                         :async-p async-p)
+                                      (drm:drm-error (condition)
+                                        (if (and async-p
+                                                 (not (drm:drm-error-not-master-p condition))
+                                                 (not (eq :await-flip
+                                                          (drm:drm-error-operation condition))))
+                                            (progn
+                                              (setf (drm:drm-scanout-async-flip-available-p
+                                                     scanout)
+                                                    nil)
+                                              (srv:log-message
+                                               :warn
+                                               "vt: async flip was refused (~A); using vsync flips from now on"
+                                               condition)
+                                              (drm:drm-scanout-present-framebuffer
+                                               (vt-output-scanout output) framebuffer
+                                               :async-p nil))
+                                            (error condition))))))
+                         (setf (vt-output-direct-p output) t)
+                         (incf (vt-output-direct-frames output))
+                         (vt-release-retired-framebuffers output)
+                         (values event t))
+                     (drm:drm-error (condition)
+                       (forget-vt-screen-contents output)
+                       (incf (vt-output-lost-frames output))
+                       (cond
+                         ((or (drm:drm-error-not-master-p condition)
+                              (eq :await-flip (drm:drm-error-operation condition)))
+                          (values :lost nil))
+                         ((eql (drm:drm-error-errno condition) ffi:+enospc+)
+                          (vt-note-direct-refusal
+                           output :room
+                           (format nil "~A (~A)" (princ-to-string condition)
+                                   (vt-buffer-description buffer)))
+                          (values :lost nil))
+                         (t
+                          (setf (vt-output-direct-p output) nil
+                                (vt-output-direct-refused output)
+                                (cons buffer
+                                      (remove buffer (vt-output-direct-refused output)
+                                              :test #'eq)))
+                          (release-vt-direct-framebuffer output)
+                          (vt-note-direct-refusal
+                           output :commit
+                           (format nil "~A (~A)" (princ-to-string condition)
+                                   (vt-buffer-description buffer)))
+                          (values :lost nil))))))))))
       (t
        (when (vt-output-direct-p output)
          (setf (vt-output-direct-p output) nil)
@@ -1977,6 +2253,38 @@ away, or the card refused the commit -- have different answers.  Returns :LOST."
       (srv:log-message :warn "vt: the screen refused a frame: ~A" note)))
   (incf (vt-output-lost-frames output))
   :lost)
+
+(defun vt-output-present-threaded (output &key (timeout-ms 1000) async-p)
+  "Present OUTPUT's next buffer on its KMS worker and wait bounded for completion."
+  (let ((scanout (vt-output-scanout output)))
+    (unless scanout
+      (error "this output is disabled: there is nothing to present on"))
+    (vt-output-settle-flip output :timeout-ms timeout-ms)
+    (let* ((device (drm:drm-scanout-device scanout))
+           (buffer (drm:drm-scanout-next-buffer scanout))
+           (framebuffer (drm:drm-add-framebuffer device buffer))
+           (user-data (incf (drm:drm-device-flips device)))
+           (index (position buffer (drm:drm-scanout-buffers scanout) :test #'eq))
+           (card (vt-output-kms-card output))
+           (id (vt-output-submit-present-request
+                output scanout
+                :framebuffer framebuffer :buffer buffer :buffer-index index
+                :user-data user-data :async-p async-p :direct-p nil
+                :timeout-ms timeout-ms)))
+      (let ((completion (drm::kms-card-wait-request
+                         card id :timeout (/ timeout-ms 1000.0d0))))
+        (when (eq (drm:kms-completion-status completion) :timeout)
+          (drm::kms-card-cancel-request card id)
+          (vt-output-kms-present-completion
+           output scanout
+           (drm::make-kms-completion :request-id id :kind :present
+                                     :status :timeout :operation :await-flip
+                                     :value (list :cancelled-timeout t))))
+        (let ((result (vt-output-kms-last-result output)))
+          (when (and result (eql (getf result :request-id) id))
+            (if (eq (getf result :status) :ok)
+                (getf result :event)
+                :lost)))))))
 
 (defun vt-output-present (output &key (timeout-ms 1000) async-p)
   "Present the frame drawn into OUTPUT's next buffer: its event, or :LOST.
@@ -2002,35 +2310,15 @@ the history becomes a guess -- forgotten, and the next frame paints whole and is
 presented (FORGET-VT-SCREEN-CONTENTS).  Anything else the kernel refuses is still
 signalled: a commit refused for a reason that is not `not master' is a bug somebody
 has to see."
-  (handler-case (present-vt-output output :timeout-ms timeout-ms :async-p async-p)
-    (drm:drm-error (condition)
-      (if (or (drm:drm-error-not-master-p condition)
-              ;; The commit was accepted and its completion never came: the card was
-              ;; taken away between the two, and nothing will ever retire that flip.
-              (eq :await-flip (drm:drm-error-operation condition)))
-          (progn (forget-vt-screen-contents output)
-                 ;; Said once, because a screen that loses every frame and a screen that
-                 ;; loses none read the same in a statistics line except for one number.
-                 ;; A VT switch is the ordinary case; a completion that never
-                 ;; comes is not, and this is the only place it was ever decided.
-                 (vt-note-screen-loss output condition))
-          (error condition)))))
-
-;;; ---------------------------------------------------------------------------
-;;; The pointer on the cursor plane
-;;; ---------------------------------------------------------------------------
-;;
-;; A DRM session that has a cursor plane can stop drawing the pointer into the frame
-;; at all: the plane composites it over whatever the CRTC is scanning, and moving it
-;; is one commit that costs neither a client's pixels nor a frame.  The compositor
-;; asks a *mover* -- this section is the one that answers -- and the answer is
-;; allowed to be no: a cursor image turned by a wl_surface transform, larger than the
-;; plane's picture, or one the card will not name is drawn by the scene instead.
-;;
-;; What the plane shows is exactly what the software cursor would have drawn, which
-;; is the invariant that keeps the two paths from being two pointers: the same image
-;; (the client's surface, else the built-in arrow), the same hotspot arithmetic
-;; (subtracted before scaling), the same visibility rule.
+  (if (vt-output-threaded-p output)
+      (vt-output-present-threaded output :timeout-ms timeout-ms :async-p async-p)
+      (handler-case (present-vt-output output :timeout-ms timeout-ms :async-p async-p)
+        (drm:drm-error (condition)
+          (if (or (drm:drm-error-not-master-p condition)
+                  (eq :await-flip (drm:drm-error-operation condition)))
+              (progn (forget-vt-screen-contents output)
+                     (vt-note-screen-loss output condition))
+              (error condition))))))
 
 (defun ensure-vt-cursor-framebuffer (output buffer)
   "A framebuffer id naming BUFFER, a client's cursor dma-buf, to OUTPUT's cursor plane.
@@ -2148,6 +2436,146 @@ different picture from the frame would be a pointer that changes when the plane 
                    source-width source-height))))
       (t (values nil)))))
 
+(defun vt-output-cursor-output-id (output)
+  "The stable id an input cursor route and a KMS cursor snapshot share."
+  (format nil "~A:~A"
+          (or (vt-output-path output) "")
+          (or (vt-output-connector-name output) "")))
+
+(defun vt-output-kms-fallback (output card direct reason)
+  "Move OUTPUT off a dead KMS worker back to the single-thread presenter.
+
+The scanout's device is replaced with the direct DRM device the card recovered,
+the hardware cursor is hidden so the scene paints it, and the frame in flight is
+completed/cancelled so the compositor keeps running (D348)."
+  (declare (ignore card reason))
+  (setf (vt-output-kms-fallback-recorded-p output) t)
+  (let ((scanout (vt-output-scanout output))
+        (pending (vt-output-kms-pending-request output)))
+    (setf (vt-output-kms-pending-request output) nil)
+    (when scanout
+      (setf (drm::drm-scanout-pending scanout) nil)
+      (ignore-errors (drm:drm-scanout-hide-cursor scanout))
+      (when direct
+        (drm:drm-scanout-replace-device scanout direct)
+        (setf (vt-output-device output) direct))
+      (forget-vt-screen-contents output)
+      (vt-output-complete-presentation output))
+    (setf (vt-output-threaded-p output) nil)
+    (when pending
+      (srv:log-message :warn "vt: cancelled frame request ~D on KMS fallback" pending)))
+  nil)
+
+(defun install-vt-kms-lifecycle (output session &key last)
+  "Register OUTPUT's KMS park hook on SESSION, after input when LAST.
+
+The pre-disable hook parks the card's worker after the input worker has been
+parked, cancels queued presents and acknowledges while libseat still owns the
+descriptor (D348).  Calling this again moves the hook to the end of the hop list
+when LAST is true."
+  (let ((card (vt-output-kms-card output)))
+    (when (and card (vt-output-threaded-p output))
+      (setf (drm:kms-card-fallback-hook card)
+            (lambda (card direct reason)
+              (vt-output-kms-fallback output card direct reason)))
+      (let ((existing (vt-output-kms-pre-disable-hook output)))
+        (when (and existing (or last (not (member existing (session:session-on-pre-disable session)))))
+          (session:remove-session-pre-disable-hook session existing))
+        (unless (and existing (not last)
+                     (member existing (session:session-on-pre-disable session)))
+          (let ((hook (or existing
+                          (lambda (session)
+                            (declare (ignore session))
+                            (let ((card (vt-output-kms-card output)))
+                              (when (and card (not (drm:kms-card-fallback-p card)))
+                                (drm:kms-card-pause card)))))))
+            (setf (vt-output-kms-pre-disable-hook output) hook)
+            (session:add-session-pre-disable-hook session hook))))))
+  output)
+
+(defun vt-output-publish-kms-cursor (output compositor &key result)
+  "Publish OUTPUT's immutable cursor snapshot and authority to its KMS worker.
+
+The authority is :main for a grab, pointer constraint, session lock, cursor-image
+change, output-size/scale change or a cursor plane that cannot draw the pointer,
+and :input otherwise; the snapshot carries the element's handle, picture size,
+geometry, hotspot, scale and pointer position so the worker can move the plane
+without a main cycle (D348)."
+  (let ((card (vt-output-kms-card output)))
+    (when (and card (not (drm:kms-card-fallback-p card)))
+      (let* ((scanout (vt-output-scanout output))
+             (scene (compositor:compositor-scene compositor))
+             (state (vt-output-frame-output output))
+             (geometry-width (if state
+                                 (compositor:output-width state)
+                                 (compositor:compositor-width compositor)))
+             (geometry-height (if state
+                                  (compositor:output-height state)
+                                  (compositor:compositor-height compositor)))
+             (scale (if state
+                        (compositor:output-scale state)
+                        (compositor:compositor-scale compositor)))
+             (cursor-image (multiple-value-list (vt-cursor-image compositor)))
+             (image-tag (list (or (first cursor-image) :none)
+                              (and (first cursor-image)
+                                   (type-of (second cursor-image)))
+                              (if (and (first cursor-image)
+                                       (typep (second cursor-image) 'render:dmabuf-buffer))
+                                  (render:dmabuf-buffer-fourcc (second cursor-image))
+                                  (and (first cursor-image) (third cursor-image)))
+                              geometry-width geometry-height scale))
+             (previous (and (drm:kms-card-cursor-snapshot card)
+                            (eql (drm:kms-cursor-snapshot-output-id
+                                  (drm:kms-card-cursor-snapshot card))
+                                 (vt-output-cursor-output-id output))
+                            (drm:kms-card-cursor-snapshot card)))
+             (changed-p (or (null previous)
+                            (not (equal image-tag
+                                        (drm:kms-cursor-snapshot-image-tag previous)))))
+             (authority (if (or changed-p
+                                (eq (compositor:compositor-cursor-authority compositor)
+                                    :main)
+                                (not (eq result :plane)))
+                            :main
+                            :input))
+             (buffer (and scanout (drm::drm-scanout-cursor-buffer scanout)))
+             (handle (and (typep buffer 'drm::dumb-buffer)
+                          (drm::dumb-buffer-handle buffer)))
+             (picture-width (if (typep buffer 'drm::dumb-buffer)
+                                (drm::dumb-buffer-width buffer) 0))
+             (picture-height (if (typep buffer 'drm::dumb-buffer)
+                                 (drm::dumb-buffer-height buffer) 0))
+             (snapshot (drm:make-kms-cursor-snapshot
+                        :output-id (vt-output-cursor-output-id output)
+                        :card-id (drm:kms-card-name card)
+                        :crtc-id (and scanout (drm:drm-scanout-crtc-id scanout))
+                        :plane-id (and scanout
+                                        (drm:drm-scanout-cursor-plane scanout)
+                                        (drm::drm-plane-id
+                                         (drm:drm-scanout-cursor-plane scanout)))
+                        :framebuffer-id (and scanout
+                                             (vt-output-cursor-framebuffer output))
+                        :handle handle
+                        :picture-width picture-width
+                        :picture-height picture-height
+                        :geometry-width geometry-width
+                        :geometry-height geometry-height
+                        :pointer-x (float (compositor:compositor-cursor-x compositor) 1d0)
+                        :pointer-y (float (compositor:compositor-cursor-y compositor) 1d0)
+                        :hotspot-x (scene:scene-cursor-hotspot-x scene)
+                        :hotspot-y (scene:scene-cursor-hotspot-y scene)
+                        :scale scale
+                        :visible-p (and (eq result :plane)
+                                        (compositor:compositor-cursor-visible-p compositor))
+                        :available-p (and scanout
+                                          (drm:drm-scanout-cursor-available-p scanout))
+                        :atomic-p (and scanout (drm:drm-scanout-atomic-p scanout))
+                        :authority authority
+                        :image-tag image-tag)))
+        (drm:set-kms-cursor-authority card authority)
+        (drm:publish-kms-cursor-snapshot card snapshot))))
+  output)
+
 (defun vt-output-cursor-mover (output compositor)
   "The mover INSTALL-VT-FRAME-HOOKS gives COMPOSITOR: the closure, not its answer.
 
@@ -2169,19 +2597,27 @@ A commit the kernel *refuses* is not an error a session can afford: the answer b
 (VT-OUTPUT-CURSOR-ERRORS) rather than signalled into the frame path.  The plane is
 hidden best-effort first, so a composited pointer is not painted on top of a stale one;
 if even hiding fails, the next motion tries again."
-  (handler-case (vt-output-cursor-plane-update output compositor)
-    (drm:drm-error (condition)
-      (incf (vt-output-cursor-errors output))
-      ;; Said once, with the reason: the counter alone leaves "the pointer is never
-      ;; on a plane" with no cause.  Once, because the failure repeats per frame.
-      (when (= 1 (vt-output-cursor-errors output))
-        (srv:log-message :warn
-                         "vt: the cursor plane refused this pointer, painting it instead: ~A"
-                         condition))
-      (ignore-errors (let ((scanout (vt-output-scanout output)))
-                       (when scanout
-                         (drm:drm-scanout-hide-cursor scanout))))
-      :scene)))
+  (if (vt-output-kms-fallback-recorded-p output)
+      (progn
+        (let ((scanout (vt-output-scanout output)))
+          (when scanout (ignore-errors (drm:drm-scanout-hide-cursor scanout))))
+        :scene)
+      (let ((result (handler-case (vt-output-cursor-plane-update output compositor)
+                      (drm:drm-error (condition)
+                        (incf (vt-output-cursor-errors output))
+                        ;; Said once, with the reason: the counter alone leaves "the pointer is never
+                        ;; on a plane" with no cause.  Once, because the failure repeats per frame.
+                        (when (= 1 (vt-output-cursor-errors output))
+                          (srv:log-message :warn
+                                           "vt: the cursor plane refused this pointer, painting it instead: ~A"
+                                           condition))
+                        (ignore-errors (let ((scanout (vt-output-scanout output)))
+                                         (when scanout
+                                           (drm:drm-scanout-hide-cursor scanout))))
+                        :scene))))
+        (when (vt-output-kms-card output)
+          (vt-output-publish-kms-cursor output compositor :result result))
+        result)))
 
 (defun vt-cursor-scratch (output width height)
   "A premultiplied ARGB8888 vector with room for a WIDTH x HEIGHT pointer.
@@ -2755,6 +3191,15 @@ belongs to.  Returns COMPOSITOR."
           (vt-output-frame-output output) state
           (vt-output-reactor output)
           (srv:display-reactor (compositor:compositor-display compositor)))
+    (when (and (vt-output-kms-card output) (vt-output-threaded-p output))
+      (let ((card (vt-output-kms-card output))
+            (reactor (srv:display-reactor (compositor:compositor-display compositor))))
+        (setf (drm:kms-card-fallback-hook card)
+              (lambda (card direct reason)
+                (vt-output-kms-fallback output card direct reason)))
+        (unless (drm::kms-card-source card)
+          (drm:add-kms-card-source card reactor))
+        (install-vt-kms-lifecycle output (vt-output-session output))))
     (when state
       (setf (compositor:output-vertical-retrace-p state) t
             (compositor:output-adaptive-sync-hook state) adaptive-hook)

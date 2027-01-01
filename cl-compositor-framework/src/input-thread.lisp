@@ -201,7 +201,10 @@ CONTEXT-FD may be -1 while the worker is suspended or has no context.  Returns
    (ignored-pending :initform 0 :accessor input-worker-ignored-pending)
    (closed-p :initform nil :accessor input-worker-closed-p)
    (entry :initform nil :accessor input-worker-entry)
-   (dispatched :initform 0 :accessor input-worker-dispatched)))
+   (dispatched :initform 0 :accessor input-worker-dispatched)
+   ;; Input-thread cursor routes to KMS workers (D348).  NIL in the ordinary
+   ;; worker and headless tests, which keeps the warm motion path zero-cons.
+   (cursor-routes :initform nil :accessor input-worker-cursor-routes)))
 
 (defmethod event-source-width ((worker input-worker))
   (input-worker-width worker))
@@ -565,6 +568,40 @@ published through the bounded outbox mailbox with an eventfd wake."
              (clrhash (input-worker-motion-slots worker))))))
     raw))
 
+(defun worker-post-cursor-positions (worker raw)
+  "Post RAW's resolved pointer position directly to matching KMS cursor routes.
+
+Each matching route's inbox is a bounded coalescing mailbox; latest wins per output.
+The input thread does no waiting and the KMS worker drops the position when main has
+published :main cursor authority (D348).  With no routes this function does nothing,
+so the warm motion path remains allocation-free."
+  (let ((routes (input-worker-cursor-routes worker)))
+    (when routes
+      (let ((x (raw-event-position-x raw))
+            (y (raw-event-position-y raw))
+            (sequence (raw-event-sequence raw))
+            (time (raw-event-monotonic-time raw)))
+        (dolist (route routes)
+          (let ((origin-x (drm:kms-cursor-route-x-origin route))
+                (origin-y (drm:kms-cursor-route-y-origin route))
+                (width (drm:kms-cursor-route-width route))
+                (height (drm:kms-cursor-route-height route)))
+            (when (and (<= origin-x x) (< x (+ origin-x width))
+                       (<= origin-y y) (< y (+ origin-y height)))
+              (let ((position (drm:make-kms-cursor-position
+                               :output-id (drm:kms-cursor-route-output-id route)
+                               :x (float (- x origin-x) 1d0)
+                               :y (float (- y origin-y) 1d0)
+                               :sequence sequence
+                               :time time)))
+                (thread:mailbox-enqueue
+                 (drm:kms-cursor-route-inbox route)
+                 (drm::make-kms-request
+                  :kind :cursor-move
+                  :payload (list :position position))
+                 :coalesce-key (list :cursor (drm:kms-cursor-route-output-id route))))))))))
+  nil)
+
 (defun worker-publish-scratch (worker)
   "Tag, accumulate where needed and publish WORKER's scratch slot.
 
@@ -579,7 +616,10 @@ publication path itself allocates nothing once its batch is warm (D347)."
       (case (raw-event-kind raw)
         (:motion (worker-accumulate-motion worker raw))
         (:motion-absolute (worker-resolve-absolute worker raw)))
-      (worker-publish-raw worker raw))))
+      (worker-publish-raw worker raw)
+      (when (and (input-worker-cursor-routes worker)
+                 (member (raw-event-kind raw) '(:motion :motion-absolute)))
+        (worker-post-cursor-positions worker raw)))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Worker decoding from libinput
@@ -837,6 +877,11 @@ needing a device.  Each template is copied into the preallocated scratch slot."
            (let ((result (worker-broker-request worker :close "" 0
                                                 (getf payload :fd -1))))
              (worker-post-result worker :test-broker-close id :value result)))
+          (:cursor-routes
+           (setf (input-worker-cursor-routes worker)
+                 (copy-list (getf payload :routes)))
+           (worker-post-result worker :cursor-routes id :value
+                               (length (input-worker-cursor-routes worker))))
           (:close
            (setf (input-worker-closed-p worker) t)
            ;; libinput_unref calls close_restricted for every device it holds;
@@ -1399,6 +1444,24 @@ snapshot, so a property change reaches the thread without main writing its state
       (unless (eq (input-result-status result) :ok)
         (error 'input-error :operation "geometry"
                              :detail (input-result-message result)))))
+  driver)
+
+(defun set-input-cursor-routes (driver routes)
+  "Replace the threaded input worker's KMS cursor routes and return DRIVER.
+
+ROUTES is a list of immutable KMS-CURSOR-ROUTE structures, one per screen whose card
+has a threaded KMS worker and whose main-published authority may let the input thread
+move the cursor plane directly.  Main switches authority to :main on grabs,
+constraints, locks, warps, image changes and output changes.  A single-thread driver
+has no worker to route to and ignores the list."
+  (when (input-driver-threaded-p driver)
+    (let ((copy (copy-list routes)))
+      (let ((result (run-input-command driver :cursor-routes
+                                       (list :routes copy)
+                                       :timeout *input-request-timeout*)))
+        (unless (eq (input-result-status result) :ok)
+          (error 'input-error :operation "cursor-routes"
+                               :detail (input-result-message result))))))
   driver)
 
 (defun submit-input-script (driver events)

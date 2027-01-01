@@ -922,7 +922,12 @@ sampled from, which on this stack is the render node Mesa renders on."
                    :reader drm-device-property-cache)
    (property-detail-cache :initform (make-hash-table :test #'eql)
                           :reader drm-device-property-detail-cache)
-   (plane-cache :initform nil :accessor drm-device-plane-cache))
+   (plane-cache :initform nil :accessor drm-device-plane-cache)
+   ;; The thread that owns every ioctl against this descriptor when a KMS worker
+   ;; owns the card.  NIL means the descriptor was opened on the caller's thread
+   ;; (the single-thread path); a worker sets this so a stray main-thread ioctl is
+   ;; refused rather than racing the owner (D348).
+   (owner-thread :initform nil :accessor drm-device-owner-thread))
   (:documentation
    "One open DRM device node: a card (or a render node) and what it says about
 itself.
@@ -937,6 +942,26 @@ EVENTS and EVENT-LEFTOVERS are a read(2)'s worth of state: one read can deliver
 several flip completions, and the last record in the buffer can be a partial one
 if the kernel wrote the stream in pieces.  Consuming one event must not lose the
 others, and a half event must not be parsed as a whole one."))
+
+(defgeneric drm-device-proxy-p (device)
+  (:documentation
+   "True when DEVICE is the main thread's proxy for a card owned by a KMS worker.
+
+Single-thread devices answer NIL.  The proxy is a DRM-DEVICE subclass whose
+kernel-call methods send immutable requests to the owning worker rather than
+touching the descriptor on the calling thread (D348)."))
+(defmethod drm-device-proxy-p ((device drm-device)) nil)
+
+(defun assert-drm-device-thread (device operation)
+  "Signal DRM-ERROR when OPERATION is called off DEVICE's owning thread.
+
+A card opened on the single-thread path has no owner recorded and is unchanged.
+A worker sets the owner slot when it adopts the descriptor, so the build guard's
+runtime half catches a main-thread ioctl that slipped past the proxy (D348)."
+  (let ((owner (and (typep device 'drm-device) (drm-device-owner-thread device))))
+    (when (and owner (not (eq owner (bordeaux-threads:current-thread))))
+      (drm-failed operation :errno nil :path (drm-device-path device))))
+  device)
 
 (defun drm-device-version (device)
   (format nil "~D.~D.~D"
@@ -967,8 +992,14 @@ a kernel fact and a recording device has to be able to answer it."))
   "Close DEVICE's descriptor.
 
 Closing a descriptor that is already closed does nothing, so a teardown may call
-this unconditionally.  Returns no values."
+this unconditionally.  A proxy asks its KMS worker to release the descriptor on the
+owning thread; unmapping and buffer teardown happen before this call.  Returns no
+values."
+  (when (drm-device-proxy-p device)
+    (funcall 'kms-proxy-close-device device)
+    (return-from close-drm-device (values)))
   (when (drm-device-open-p device)
+    (assert-drm-device-thread device :close)
     (ffi:close-fd (drm-device-fd device))
     (setf (drm-device-fd device) nil))
   (values))
@@ -1058,6 +1089,11 @@ that supplied ATTRIBUTES itself has already said what the descriptor is."
     (if (minusp (%drm-get-cap fd capability value))
         0
         (cffi:mem-ref value :uint64))))
+(defgeneric drm-device-capability (device capability)
+  (:documentation "The value of one DRM capability on DEVICE, as the kernel reports."))
+(defmethod drm-device-capability ((device drm-device) capability)
+  (assert-drm-device-thread device :get-cap)
+  (capability (device-fd device) capability))
 (defun device-fd (device)
   "DEVICE's descriptor, or a DRM-ERROR naming the device if it was closed."
   (let ((fd (drm-device-fd device)))
@@ -1299,13 +1335,16 @@ for the hotplug poll."
 ;; quarter scale, which is exactly the kind of wrong a person notices immediately
 ;; and a log never mentions, so the conversion is one function.
 
-(defun drm-client-cap (device capability value)
-  "Set one drmSetClientCap bit for DEVICE.  Returns true when the driver agreed.
+(defgeneric drm-client-cap (device capability value)
+  (:documentation
+   "Set one drmSetClientCap bit for DEVICE.  Returns true when the driver agreed.
 
 libdrm's Set helpers answer 0 on success and a negative errno on failure, which is
 the opposite of the question being asked: a `plusp' here would report every driver
 that said yes as one that said no, so the fallback would be the only path anybody
-ever measured."
+ever measured."))
+(defmethod drm-client-cap ((device drm-device) capability value)
+  (assert-drm-device-thread device :client-cap)
   (zerop (%drm-set-client-cap (device-fd device) capability value)))
 
 (defun drm-atomic-available-p (device)
@@ -1400,13 +1439,16 @@ table would answer for whichever plane was asked about last."
                                     :id id
                                     :value value))))))
 
-(defun drm-property-description (device property-id)
-  "What PROPERTY-ID is: a plist of :ID, :NAME, :FLAGS and :ENUMS.
+(defgeneric drm-property-description (device property-id)
+  (:documentation
+   "What PROPERTY-ID is: a plist of :ID, :NAME, :FLAGS and :ENUMS.
 
 :ENUMS maps the property's names to its values -- `cursor' to 2, `ARGB8888' to a
 fourcc -- so that a commit can be written in the kernel's words rather than in
 numbers only one driver's header knows.  A property the kernel no longer has comes
-back NIL, which is a hotplug between two calls and not an error."
+back NIL, which is a hotplug between two calls and not an error."))
+(defmethod drm-property-description ((device drm-device) property-id)
+  (assert-drm-device-thread device :get-property)
   (let ((property (%drm-mode-get-property (device-fd device) property-id)))
     (when (cffi:null-pointer-p property)
       (return-from drm-property-description nil))
@@ -1619,11 +1661,14 @@ answer the same question the same way."
               :fb-id (slot 'fb-id))))
       (%drm-mode-free-plane plane))))
 
-(defun drm-planes (device)
-  "Every plane DEVICE lists, with the types the kernel gave them.
+(defgeneric drm-planes (device)
+  (:documentation
+   "Every plane DEVICE lists, with the types the kernel gave them.
 
 Universal planes have to be switched on first, or the list is only the primary
-planes and a cursor plane looks like a thing the card does not have."
+planes and a cursor plane looks like a thing the card does not have."))
+(defmethod drm-planes ((device drm-device))
+  (assert-drm-device-thread device :planes)
   (let ((cached (drm-device-plane-cache device)))
     (or cached
         (progn
@@ -1776,7 +1821,14 @@ names nothing else.  Signals DRM-ERROR when the card refuses."
   "Commit REQUEST.  Signals DRM-ERROR carrying the kernel's errno when it refuses.
 
 FLAGS is a combination of +PAGE-FLIP-EVENT+, +ATOMIC-TEST-ONLY+,
-+ATOMIC-NONBLOCK+ and +ATOMIC-ALLOW-MODESET+."
++ATOMIC-NONBLOCK+ and +ATOMIC-ALLOW-MODESET+.  On a proxy device the recorded
+triples are sent to the KMS worker, which rebuilds the request on the owning
+thread against the worker's property table (D348)."
+  (when (drm-device-proxy-p device)
+    (return-from atomic-commit
+      (funcall 'kms-proxy-atomic-commit device request flags :user-data user-data
+               :watch-trail *atomic-commit-trail* :watched-p *atomic-commit-watching*)))
+  (assert-drm-device-thread device :atomic-commit)
   (let ((result (%drm-mode-atomic-commit (device-fd device) request flags
                                         (cffi:make-pointer (or user-data 0)))))
     (when (minusp result)
@@ -1805,12 +1857,15 @@ FLAGS is a combination of +PAGE-FLIP-EVENT+, +ATOMIC-TEST-ONLY+,
 ;; committed as it is, so "the test passed" and "the commit is the one that was
 ;; tested" are the same statement rather than two.
 
-(defun drm-mode-blob (device mode)
-  "Store MODE as a property blob on DEVICE and return its id.
+(defgeneric drm-create-mode-blob (device mode)
+  (:documentation
+   "Store MODE as a property blob on DEVICE and return its id.
 
 A mode is 68 bytes of timing that the kernel wants by *reference*; the blob is that
 reference.  The caller destroys it after the commit that used it, because the commit
-takes its own reference."
+takes its own reference."))
+(defmethod drm-create-mode-blob ((device drm-device) mode)
+  (assert-drm-device-thread device :create-property-blob)
   (cffi:with-foreign-object (blob :uint32)
     (cffi:with-foreign-object (mode-info '(:struct drm-mode-info))
       (setf (cffi:mem-ref blob :uint32) 0)
@@ -1821,13 +1876,20 @@ takes its own reference."
         (drm-failed 'drm-mode-create-property-blob
                     :errno (ffi:errno) :path (drm-device-path device)))
       (cffi:mem-ref blob :uint32))))
+(defun drm-mode-blob (device mode)
+  (drm-create-mode-blob device mode))
 
-(defun drm-destroy-blob (device id)
-  "Release a property blob.  Idempotent enough for an unwind-protect: a zero is not
-a blob and is skipped rather than passed to the kernel."
+(defgeneric drm-destroy-mode-blob (device id)
+  (:documentation
+   "Release a property blob.  Idempotent enough for an unwind-protect: a zero is not
+a blob and is skipped rather than passed to the kernel."))
+(defmethod drm-destroy-mode-blob ((device drm-device) id)
   (when (and id (plusp id))
+    (assert-drm-device-thread device :destroy-property-blob)
     (%drm-mode-destroy-property-blob (device-fd device) id))
   (values))
+(defun drm-destroy-blob (device id)
+  (drm-destroy-mode-blob device id))
 
 (defun drm-atomic-set-mode (device &key connector-id crtc-id plane-id framebuffer-id mode)
   "Program a screen atomically: the connector's CRTC, the CRTC's mode, and the
@@ -1900,7 +1962,12 @@ synchronous path is those two in sequence."
 The source is registered once per DEVICE and calls every watcher in turn, so several
 outputs on one card share one descriptor registration.  WATCHER is expected to read
 whatever completion belongs to it and leave the rest for the others; DRM-READ-EVENTS
-and DRM-NEXT-EVENT keep the unread events on the device."
+and DRM-NEXT-EVENT keep the unread events on the device.  A proxy device's descriptor
+belongs to its KMS worker, so the watcher is kept on the card and run when a
+completion arrives rather than from a reactor source on main (D348)."
+  (when (drm-device-proxy-p device)
+    (return-from drm-watch-device
+      (funcall 'kms-proxy-watch-device device reactor watcher)))
   (unless (member watcher (drm-device-watchers device) :test #'eq)
     (setf (drm-device-watchers device)
           (append (drm-device-watchers device) (list watcher))))
@@ -1931,6 +1998,9 @@ and DRM-NEXT-EVENT keep the unread events on the device."
 Called during teardown, sometimes after the reactor has already been closed by the
 display that owned it, so removing a source from a closed reactor is not an error --
 there is nothing left to unregister."
+  (when (drm-device-proxy-p device)
+    (return-from drm-unwatch-device
+      (funcall 'kms-proxy-unwatch-device device watcher)))
   (when watcher
     (setf (drm-device-watchers device)
           (remove watcher (drm-device-watchers device) :test #'eq))
@@ -2292,6 +2362,24 @@ narrower pitch would make each row write over the previous one."
 (defconstant +drm-cloexec+ 2)
 (defconstant +drm-rdwr+ 2)
 
+(defgeneric drm-export-handle-dmabuf (device handle)
+  (:documentation
+   "A fresh dma-buf descriptor naming GEM HANDLE on DEVICE; a kernel call a worker
+can own."))
+(defmethod drm-export-handle-dmabuf ((device drm-device) handle)
+  (assert-drm-device-thread device :prime-handle-to-fd)
+  (cffi:with-foreign-object (fd :int)
+    (setf (cffi:mem-ref fd :int) -1)
+    (when (minusp (%drm-prime-handle-to-fd (device-fd device) handle
+                                          (logior +drm-cloexec+ +drm-rdwr+) fd))
+      (drm-failed 'drmPrimeHandleToFD :errno (ffi:errno)
+                                        :path (drm-device-path device)))
+    (let ((descriptor (cffi:mem-ref fd :int)))
+      (when (minusp descriptor)
+        (drm-failed 'drmPrimeHandleToFD :errno (ffi:errno)
+                                          :path (drm-device-path device)))
+      descriptor)))
+
 (defun drm-export-dmabuf (device buffer)
   "BUFFER's memory as a dma-buf file descriptor, opened once and remembered.
 
@@ -2300,16 +2388,8 @@ the renderer imports this descriptor rather than a copy; the descriptor is close
 so a forked client cannot inherit a handle into the compositor's framebuffer budget.
 The caller must not close it -- DRM-DESTROY-DUMB does, in the right order."
   (or (dumb-buffer-dmabuf-fd buffer)
-      (cffi:with-foreign-object (fd :int)
-        (when (minusp (%drm-prime-handle-to-fd (device-fd device)
-                                               (dumb-buffer-handle buffer)
-                                               (logior +drm-cloexec+ +drm-rdwr+)
-                                               fd))
-          (drm-failed 'drmPrimeHandleToFD))
-        (let ((descriptor (cffi:mem-ref fd :int)))
-          (when (minusp descriptor)
-            (drm-failed 'drmPrimeHandleToFD))
-          (setf (dumb-buffer-dmabuf-fd buffer) descriptor)))))
+      (setf (dumb-buffer-dmabuf-fd buffer)
+            (drm-export-handle-dmabuf device (dumb-buffer-handle buffer)))))
 
 (defgeneric drm-import-dmabuf (device descriptor)
   (:documentation
@@ -2509,7 +2589,13 @@ memory, then the mapping, then the memory itself.
 
 A framebuffer left behind would keep the memory alive after DESTROY_DUMB (a leak
 the driver may only report at close), and a mapping left behind would be a
-SIGBUS waiting for the next render."
+SIGBUS waiting for the next render.  On a proxy device a buffer still named by an
+outstanding KMS request is destroyed only when that request completes or is
+cancelled, so a flip never scans unmapped memory (D348)."
+  (when (and (drm-device-proxy-p device)
+             (funcall 'kms-buffer-retained-p device buffer))
+    (funcall 'kms-defer-buffer-destroy device buffer)
+    (return-from drm-destroy-dumb (values)))
   (drm-remove-framebuffer device buffer)
   (drm-unexport-dmabuf buffer)
   (drm-unmap-dumb device buffer)
@@ -2666,7 +2752,11 @@ When USER-DATA is given, a completion for this CRTC that does not carry it is an
 `the display has retired my frame' about a frame it has not shown yet.  DRM-PAGE-FLIP always
 gives it: the counter it stamps on each flip is the only thing that tells two
 completions for the same CRTC apart, and a caller that gets the wrong one flips
-the next frame into the buffer the display is still reading -- a tear."
+  the next frame into the buffer the display is still reading -- a tear."
+  (when (drm-device-proxy-p device)
+    (return-from drm-await-flip
+      (funcall 'kms-proxy-await-flip device crtc-id
+               :timeout-ms timeout-ms :user-data user-data)))
   (let ((deadline (and timeout-ms (+ (ffi:monotonic-seconds) (/ timeout-ms 1000))))
         (skipped '()))
     (unwind-protect
@@ -2989,6 +3079,12 @@ PAGE_FLIP otherwise, with ATOMIC-NOTE carrying the reason for the fallback.  The
 pointer is drawn by the cursor plane when there is one, and by the scene when there
 is not -- one flag, two implementations, and the output decides per frame."))
 
+(defun drm-scanout-replace-device (scanout device)
+  "Point SCANOUT at DEVICE; the fallback moves a screen off a dead KMS worker back to
+the main thread without rebuilding its buffer history (D348)."
+  (setf (slot-value scanout 'device) device)
+  scanout)
+
 (defun drm-scanout-width (scanout)
   (drm-mode-hdisplay (drm-scanout-mode scanout)))
 
@@ -3220,10 +3316,11 @@ path, because driving it is the same shape of commit."
                                                       (drm-cursor-capability-size device)
                                                     (min width height)))
                           :async-flip-available-p
-                          (plusp (capability (device-fd device)
-                                             (if atomic-p
-                                                 +cap-atomic-async-page-flip+
-                                                 +cap-async-page-flip+)))
+                          (plusp (drm-device-capability
+                                  device
+                                  (if atomic-p
+                                      +cap-atomic-async-page-flip+
+                                      +cap-async-page-flip+)))
                           :master-p (drm-device-master-p device)))
       ;; A failed open: undo what was done, newest first, without letting one
       ;; failure hide the next.  On success OPENED is true and the scanout owns
@@ -3412,11 +3509,10 @@ flip is in flight per CRTC."
 The capability is a *maximum*, and every driver that has a cursor plane at all
 documents one.  A driver that answers zero gets the size every cursor theme uses.
 Capped at 256: larger pictures were never measured on any card here."
-  (let ((fd (device-fd device)))
-    (values (let ((width (capability fd +cap-cursor-width+)))
-              (if (plusp width) (min width 256) 64))
-            (let ((height (capability fd +cap-cursor-height+)))
-              (if (plusp height) (min height 256) 64)))))
+  (values (let ((width (drm-device-capability device +cap-cursor-width+)))
+            (if (plusp width) (min width 256) 64))
+          (let ((height (drm-device-capability device +cap-cursor-height+)))
+            (if (plusp height) (min height 256) 64))))
 
 (defun drm-scanout-cursor-size (scanout)
   "The cursor plane's picture size: the driver's capability, or 64x64."
@@ -3651,6 +3747,10 @@ TEST_ONLY runs the kernel's checks -- formats, sizes, resources -- and programs
 nothing, which is what makes it the instrument for a *refused* request: ask whether a
 shape of request would be accepted, without risking the screen it would be accepted on.
 Unlike ATOMIC-COMMIT this never signals, because here a refusal is the answer."
+  (when (drm-device-proxy-p device)
+    (return-from drm-test-commit
+      (funcall 'kms-proxy-test-commit device request :watch-trail *atomic-commit-trail*)))
+  (assert-drm-device-thread device :test-commit)
   (let ((result (%drm-mode-atomic-commit (device-fd device) request +atomic-test-only+
                                          (cffi:null-pointer))))
     (when (minusp result)
@@ -3939,21 +4039,38 @@ function so a recording scanout can answer it."))
 `drmModeMoveCursor`, which is asynchronous.  A generic function so a recording scanout
 can answer it."))
 
-(defmethod drm-scanout-set-cursor-bo ((scanout drm-scanout) handle width height)
-  (let ((result (%drm-mode-set-cursor (device-fd (drm-scanout-device scanout))
-                                      (drm-scanout-crtc-id scanout)
-                                      handle width height)))
+(defgeneric drm-device-set-cursor-bo (device crtc-id handle width height)
+  (:documentation
+   "Show HANDLE as CRTC-ID's cursor picture through drmModeSetCursor, on the
+device's owner thread.  A generic function so a KMS worker and a recording
+device can answer it without a card."))
+(defmethod drm-device-set-cursor-bo ((device drm-device) crtc-id handle width height)
+  (assert-drm-device-thread device :set-cursor)
+  (let ((result (%drm-mode-set-cursor (device-fd device) crtc-id handle width height)))
     (when (minusp result)
       (drm-failed 'set-cursor :errno (result-errno result)))
     t))
 
-(defmethod drm-scanout-move-cursor ((scanout drm-scanout) x y)
-  (let ((result (%drm-mode-move-cursor (device-fd (drm-scanout-device scanout))
-                                       (drm-scanout-crtc-id scanout)
-                                       x y)))
+(defgeneric drm-device-move-cursor (device crtc-id x y)
+  (:documentation
+   "Move CRTC-ID's cursor plane to (X, Y) through drmModeMoveCursor, on the
+device's owner thread."))
+(defmethod drm-device-move-cursor ((device drm-device) crtc-id x y)
+  (assert-drm-device-thread device :move-cursor)
+  (let ((result (%drm-mode-move-cursor (device-fd device) crtc-id x y)))
     (when (minusp result)
       (drm-failed 'move-cursor :errno (result-errno result)))
     t))
+
+(defmethod drm-scanout-set-cursor-bo ((scanout drm-scanout) handle width height)
+  (drm-device-set-cursor-bo (drm-scanout-device scanout)
+                            (drm-scanout-crtc-id scanout)
+                            handle width height))
+
+(defmethod drm-scanout-move-cursor ((scanout drm-scanout) x y)
+  (drm-device-move-cursor (drm-scanout-device scanout)
+                          (drm-scanout-crtc-id scanout)
+                          x y))
 
 (defun drm-cursor-commit-legacy (scanout buffer width height x y)
   "Show BUFFER as the pointer at (X, Y) through the asynchronous ioctls; true when shown.
@@ -4418,6 +4535,7 @@ back from the mapping before they ever reach a display."
 ;;; ---------------------------------------------------------------------------
 
 (defmethod drm-inventory ((device drm-device) &key (probe t))
+  (assert-drm-device-thread device :inventory)
   (read-inventory device :probe probe))
 
 (defun drm-hotplug-key (device)
@@ -4432,6 +4550,7 @@ moved is a different key, which is the only question a poll asks."
   (drm-inventory-hotplug-key (drm-inventory device :probe nil)))
 
 (defmethod drm-claim-dumb ((device drm-device) width height bits-per-pixel)
+  (assert-drm-device-thread device :create-dumb)
   (cffi:with-foreign-objects ((handle :uint32) (pitch :uint32) (size :uint64))
     (setf (cffi:mem-ref handle :uint32) 0
           (cffi:mem-ref pitch :uint32) 0
@@ -4445,26 +4564,38 @@ moved is a different key, which is the only question a poll asks."
               (cffi:mem-ref pitch :uint32)
               (cffi:mem-ref size :uint64)))))
 
-(defmethod drm-map-dumb-memory ((device drm-device) handle size)
+(defgeneric drm-map-dumb-offset (device handle)
+  (:documentation
+   "Map GEM HANDLE with MAP_DUMB and return the byte offset of its mapping.
+
+This is the ioctl half of DRM-MAP-DUMB-MEMORY.  A KMS worker answers it so the
+main thread maps the returned offset into its own address space and owns the
+mapping (D348)."))
+(defmethod drm-map-dumb-offset ((device drm-device) handle)
+  (assert-drm-device-thread device :map-dumb)
   (cffi:with-foreign-object (offset :uint64)
     (setf (cffi:mem-ref offset :uint64) 0)
     (let ((result (%drm-mode-map-dumb-buffer (device-fd device) handle offset)))
       (when (minusp result)
         (drm-failed 'drm-mode-map-dumb-buffer
                     :errno (result-errno result) :path (drm-device-path device)))
-      (handler-case
-          (ffi:map-file (device-fd device) size
-                        :offset (cffi:mem-ref offset :uint64)
-                        :protection (logior ffi:+prot-read+ ffi:+prot-write+))
-        (ffi:io-error (condition)
-          (drm-failed 'mmap :errno (ffi:io-error-errno condition)
-                            :path (drm-device-path device)))))))
+      (cffi:mem-ref offset :uint64))))
+
+(defmethod drm-map-dumb-memory ((device drm-device) handle size)
+  (handler-case
+      (ffi:map-file (device-fd device) size
+                    :offset (drm-map-dumb-offset device handle)
+                    :protection (logior ffi:+prot-read+ ffi:+prot-write+))
+    (ffi:io-error (condition)
+      (drm-failed 'mmap :errno (ffi:io-error-errno condition)
+                        :path (drm-device-path device)))))
 
 (defmethod drm-unmap-dumb-memory ((device drm-device) (buffer dumb-buffer))
   (declare (ignore device))
   (ffi:unmap-file (dumb-buffer-mapping buffer) (dumb-buffer-size buffer)))
 
 (defmethod drm-allocate-framebuffer ((device drm-device) (buffer dumb-buffer))
+  (assert-drm-device-thread device :add-framebuffer)
   (cffi:with-foreign-object (id :uint32)
     (setf (cffi:mem-ref id :uint32) 0)
     (let ((result (%drm-mode-add-fb (device-fd device)
@@ -4481,6 +4612,7 @@ moved is a different key, which is the only question a poll asks."
       (cffi:mem-ref id :uint32))))
 
 (defmethod drm-release-framebuffer ((device drm-device) id)
+  (assert-drm-device-thread device :remove-framebuffer)
   (let ((result (%drm-mode-remove-fb (device-fd device) id)))
     (when (minusp result)
       (drm-failed 'drm-mode-rmfb
@@ -4488,6 +4620,7 @@ moved is a different key, which is the only question a poll asks."
   (values))
 
 (defmethod drm-release-dumb ((device drm-device) handle)
+  (assert-drm-device-thread device :destroy-dumb)
   (let ((result (%drm-mode-destroy-dumb-buffer (device-fd device) handle)))
     (when (minusp result)
       (drm-failed 'drm-mode-destroy-dumb-buffer
@@ -4505,6 +4638,7 @@ answering, and this project does not take a screen to ask a question about one."
        (drm-device-master-p device)))
 
 (defmethod drm-request-master ((device drm-device))
+  (assert-drm-device-thread device :take-master)
   (let ((result (%drm-set-master (device-fd device))))
     (when (minusp result)
       (drm-failed :take-master
@@ -4512,6 +4646,7 @@ answering, and this project does not take a screen to ask a question about one."
   (values))
 
 (defmethod drm-release-master ((device drm-device))
+  (assert-drm-device-thread device :drop-master)
   (let ((result (%drm-drop-master (device-fd device))))
     (when (minusp result)
       (drm-failed :drop-master
@@ -4521,6 +4656,7 @@ answering, and this project does not take a screen to ask a question about one."
 (defmethod drm-program-crtc ((device drm-device) crtc-id framebuffer-id x y connector-ids mode)
   "SETCRTC.  CONNECTOR-IDS NIL and MODE NIL is the kernel's way of switching a
 CRTC off, which is a state a restore has to be able to ask for."
+  (assert-drm-device-thread device :program-crtc)
   (cffi:with-foreign-object (mode-info '(:struct drm-mode-info))
     (let ((mode-pointer (cffi:null-pointer))
           (connectors (cffi:null-pointer))
@@ -4547,6 +4683,7 @@ CRTC off, which is a state a restore has to be able to ask for."
 
 (defmethod drm-queue-page-flip ((device drm-device) crtc-id framebuffer-id user-data
                                &key async-p)
+  (assert-drm-device-thread device :queue-page-flip)
   (let ((result (%drm-mode-page-flip
                  (device-fd device) crtc-id framebuffer-id
                  (if async-p
@@ -4561,6 +4698,7 @@ CRTC off, which is a state a restore has to be able to ask for."
 (defmethod drm-read-events ((device drm-device) &key (timeout-ms -1))
   "One read(2)'s worth of events, parsed.  Waits at most TIMEOUT-MS for the
 descriptor to be readable; -1 waits until it is."
+  (assert-drm-device-thread device :read-events)
   (let ((wait (ffi:poll-fd (device-fd device) :timeout-ms timeout-ms)))
     (case wait
       (:read
