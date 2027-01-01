@@ -200,6 +200,38 @@
              (ok (not (null (li:input-driver-source driver)))))
         (cf:stop-input driver)))))
 
+(deftest input-driver-statistics-report-worker-liveness-mailboxes-and-latency
+  (with-input-compositor (compositor)
+    (let ((driver (cf:start-input compositor :udev nil :threads t)))
+      (unwind-protect
+           (progn
+             (li:submit-input-script
+              driver
+              (vector (raw :motion :dx 10d0 :dy 5d0)
+                      (raw :keyboard-key :key 30 :key-state :pressed)))
+             (li:drain-input driver)
+             (let ((stats (li:input-driver-statistics driver)))
+               (ok (getf stats :threaded-p))
+               (ok (string= "rattoon-input" (getf stats :worker)))
+               (ok (eq t (getf stats :worker-alive-p)))
+               (ok (numberp (getf stats :worker-liveness)))
+               (ok (and (getf stats :inbox)
+                        (plusp (getf (getf stats :inbox) :capacity))))
+               (ok (and (getf stats :outbox)
+                        (plusp (getf (getf stats :outbox) :high-water))))
+               (ok (numberp (getf stats :event-to-apply-latency)))
+               (ok (>= (getf stats :max-event-to-apply-latency)
+                       (getf stats :event-to-apply-latency)))
+               (ok (member driver (li:list-input-drivers-for-compositor compositor))))
+             (let ((dump (with-output-to-string (stream)
+                           (cf:dump-state compositor stream))))
+               (ok (search "threads:" dump))
+               (ok (search "workers:" dump))
+               (ok (search "input " dump))
+               (ok (search "rattoon-input" dump))))
+        (cf:stop-input driver)))))
+
+
 ;;; ---------------------------------------------------------------------------
 ;;; Differential trace and pointer accumulation
 ;;; ---------------------------------------------------------------------------

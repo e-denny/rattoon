@@ -1415,6 +1415,8 @@ card would have been given.")
    #:kms-card-fd
    #:kms-card-proxy-device
    #:kms-card-direct-device
+   #:kms-card-entry
+   #:kms-card-main-thread
    #:start-kms-card
    #:stop-kms-card
    #:kill-kms-card
@@ -1435,6 +1437,8 @@ card would have been given.")
    #:add-kms-card-source
    #:kms-card-statistics
    #:kms-card-note-stat
+   #:list-kms-cards
+   #:find-kms-card-by-worker-entry
    #:kms-request
    #:kms-request-kind
    #:kms-request-payload
@@ -1716,6 +1720,9 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    #:input-driver-device-added-count
    #:input-driver-device-removed-count
    #:input-driver-config-applied-count
+   #:input-driver-coalesced-count
+   #:input-driver-event-to-apply-latency
+   #:input-driver-max-event-to-apply-latency
    #:input-driver-open-count
    #:input-driver-open-fds
    #:input-driver-suspended-p
@@ -1734,6 +1741,8 @@ SCROLL_* event, so reading both would scroll twice as fast as the finger moved."
    #:resume-input
    #:poll-input
    #:drain-input
+   #:list-input-drivers-for-compositor
+   #:input-driver-statistics
    #:set-input-geometry
    #:submit-input-script
    #:flush-threaded-input
@@ -2352,7 +2361,10 @@ have reported.")
    (:srv :wayland.server)
    (:dbus :cf.dbus)
    (:ffi :wayland.ffi)
-   (:reactor :wayland.reactor)))
+   (:reactor :wayland.reactor)
+   (:thread :wayland.thread)
+   (:drm :cf.backend.drm)
+   (:li :cf.backend.libinput)))
 
 (uiop:define-package #:cf.backend.headless
   (:use #:cl)

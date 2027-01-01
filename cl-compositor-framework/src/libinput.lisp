@@ -1162,6 +1162,11 @@ teleports."
    (added :initform 0 :accessor input-driver-device-added-count)
    (removed :initform 0 :accessor input-driver-device-removed-count)
    (config-applied :initform 0 :accessor input-driver-config-applied-count)
+   (coalesced :initform 0 :accessor input-driver-coalesced-count)
+   (event-to-apply-latency :initform 0d0
+                            :accessor input-driver-event-to-apply-latency)
+   (max-event-to-apply-latency :initform 0d0
+                                :accessor input-driver-max-event-to-apply-latency)
    (callback-errors :initform '() :accessor input-driver-callback-errors)
    ;; Threaded input state (D347).  The main thread keeps the driver object and its
    ;; policy/counters; a worker owns the libinput context and device pointers.  NIL

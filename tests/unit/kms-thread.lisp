@@ -18,6 +18,8 @@
    (:session :cf.session)
    (:ffi :wayland.ffi)
    (:thread :wayland.thread)
+   (:srv :wayland.server)
+   (:harness :wayland.test.thread-harness)
    (:bt :bordeaux-threads)))
 
 (in-package #:wayland.test.kms-thread)
@@ -827,6 +829,246 @@
       (thread:close-mailbox (li::input-worker-inbox worker))
       (thread:close-mailbox (li::input-worker-outbox worker))
       (thread:close-mailbox (li::input-worker-reply-mailbox worker)))))
+
+;;; ---------------------------------------------------------------------------
+;;; Slice 3: diagnostics, stall guard routing and responsiveness (D350)
+;;; ---------------------------------------------------------------------------
+
+(defun test-raw-event (kind &rest arguments)
+  "A decoded raw input snapshot for the responsiveness test."
+  (apply #'li::make-raw-event :kind kind arguments))
+
+(deftest kms-statistics-expose-worker-liveness-mailboxes-and-latencies
+  (let* ((device (new-kms-device))
+         (name (format nil "rattoon-kms-stats-~D-~D"
+                       (get-universal-time) (random 1000000)))
+         (card (drm:start-kms-card :name name :device device :synthetic t)))
+    (unwind-protect
+         (progn
+           (drm:publish-kms-cursor-snapshot
+            card (cursor-snapshot :authority :input :x 100d0 :y 80d0
+                                  :width 800 :height 600))
+           (ok (wait-until (lambda ()
+                             (drm:kms-card-drain card)
+                             (not (null (kd-first device :move-cursor))))
+                           :timeout 0.5))
+           (drm:submit-kms-cursor-position
+            card (drm:make-kms-cursor-position
+                  :output-id "card-test:Virtual-1"
+                  :x 400d0 :y 300d0 :sequence 1
+                  :time (- (ffi:monotonic-seconds) 0.001))
+            :from-input t)
+           (ok (wait-until (lambda ()
+                             (drm:kms-card-drain card)
+                             (eql 399 (kd-cursor-x device)))
+                           :timeout 0.5))
+           (let* ((proxy (drm:kms-card-proxy-device card))
+                  (fb (drm:drm-allocate-framebuffer
+                       proxy (make-instance 'drm::dumb-buffer
+                                            :width 320 :height 240
+                                            :bits-per-pixel 32 :depth 24
+                                            :handle 3 :pitch 1280 :size 10)))
+                  (status nil))
+             (drm:kms-submit-present
+              card :crtc-id 33 :framebuffer-id fb :user-data 901
+              :buffer-index 0 :timeout-ms 500
+              :callback (lambda (completion)
+                          (setf status (drm:kms-completion-status completion))))
+             (ok (wait-until (lambda ()
+                               (drm:kms-card-drain card)
+                               (not (null (kd-first device :flip))))
+                             :timeout 0.5))
+             (drm:kms-card-inject-event
+              card (list :type :flip-complete :length 32 :user-data 901
+                         :tv-sec 1 :tv-usec 0 :sequence 1 :crtc-id 33))
+             (ok (wait-until (lambda ()
+                               (drm:kms-card-drain card)
+                               (not (null status)))
+                             :timeout 0.5)))
+           (let ((stats (drm:kms-card-statistics card)))
+             (ok (eq t (getf stats :worker-alive-p))
+                 "diagnostics see the live worker")
+             (ok (string= name (getf stats :worker)))
+             (ok (numberp (getf stats :worker-liveness)))
+             (ok (listp (getf stats :inbox)))
+             (ok (listp (getf stats :outbox)))
+             (ok (and (getf stats :inbox) (plusp (getf (getf stats :inbox) :capacity))))
+             (ok (numberp (getf stats :mailbox-depth)))
+             (ok (numberp (getf stats :mailbox-high-water)))
+             (ok (numberp (getf stats :coalesced)))
+             (ok (numberp (getf stats :dropped)))
+             (ok (numberp (getf stats :event-to-apply-latency)))
+             (ok (numberp (getf stats :flip-queue-latency)))
+             (ok (>= (getf stats :max-flip-queue-latency)
+                     (getf stats :flip-queue-latency)))
+             (ok (numberp (getf stats :motion-to-cursor-plane-latency)))
+             (ok (plusp (getf stats :motion-to-cursor-plane-latency)))
+             (ok (numberp (getf stats :max-motion-to-cursor-plane-latency)))
+             (ok (member card (drm:list-kms-cards))))
+           (drm:stop-kms-card card)
+           (ok (not (member card (drm:list-kms-cards)))
+               "a stopped card leaves the diagnostics registry"))
+      (drm:stop-kms-card card)
+      (when (member card (drm:list-kms-cards))
+        (drm:kill-kms-card card)))))
+
+(deftest responsiveness-cursor-moves-during-main-stall-and-events-converge
+  (with-kms-card (card device)
+    (let* ((events (coerce
+                    (loop for cycle below 100
+                          append (append (loop repeat 7
+                                               collect (test-raw-event
+                                                        :motion :dx 1d0 :dy 1d0))
+                                         (list (test-raw-event
+                                                :keyboard-key
+                                                :key (+ 30 (mod cycle 2))
+                                                :key-state :pressed)
+                                               (test-raw-event
+                                                :motion :dx 1d0 :dy 1d0)
+                                               (test-raw-event
+                                                :button :button #x110
+                                                :button-state :pressed))))
+                    'vector))
+           (trace '())
+           (driver (li:make-input-driver
+                    :width 800 :height 600 :threads t
+                    :sink (lambda (kind payload)
+                            (when (member kind '(:key :button :unknown-key))
+                              (push (cons kind (copy-list payload)) trace)))))
+           (release (bt:make-semaphore :name "main stall release" :count 0))
+           (entered (bt:make-semaphore :name "main stall entered" :count 0))
+           (cursor-while-stalled nil)
+           (route (drm:make-kms-cursor-route
+                   :card-id (drm:kms-card-name card)
+                   :output-id "card-test:Virtual-1"
+                   :inbox (drm::kms-card-inbox card)
+                   :width 800 :height 600
+                   :x-origin 0 :y-origin 0))
+           (id nil))
+      (unwind-protect
+           (progn
+             (li:open-input driver :udev nil)
+             (li:set-input-cursor-routes driver (list route))
+             (drm:publish-kms-cursor-snapshot
+              card (cursor-snapshot :authority :input :x 10d0 :y 10d0
+                                    :width 800 :height 600
+                                    :hotspot-x 1 :hotspot-y 1))
+             (ok (wait-until (lambda ()
+                               (drm:kms-card-drain card)
+                               (not (null (kd-first device :move-cursor))))
+                             :timeout 0.5))
+             ;; Queue the 1000-event synthetic stream, then block main while the
+             ;; input thread decodes and the KMS thread moves the cursor plane.
+             (setf id (li::send-input-command driver :script (list :events events)
+                                              :timeout 1.0))
+             (let ((releaser
+                     (bt:make-thread
+                      (lambda ()
+                        (bt:wait-on-semaphore entered :timeout 2.0)
+                        (setf cursor-while-stalled
+                              (wait-until
+                               (lambda ()
+                                 (and (eql 798 (kd-cursor-x device))
+                                      (eql 598 (kd-cursor-y device))))
+                               :timeout 3.0))
+                        (bt:signal-semaphore release))
+                      :name "responsiveness-releaser")))
+               (unwind-protect
+                    (harness:stall-main release :entered entered)
+                 (bt:join-thread releaser)))
+             (let ((result (li::wait-for-input-result driver id :timeout 2.0)))
+               (ok (eq :ok (li::input-result-status result))
+                   "the worker finished the script while main was parked"))
+             (li:drain-input driver)
+             (ok cursor-while-stalled
+                 "the cursor plane reached the final position while main was stalled")
+             (ok (eql 798 (kd-cursor-x device)))
+             (ok (eql 598 (kd-cursor-y device)))
+             (ok (= 799 (li:input-driver-pointer-x driver))
+                 "the pointer converges to the clamped final position")
+             (ok (= 599 (li:input-driver-pointer-y driver)))
+             (let* ((ordered (reverse trace))
+                    (keys (loop for (kind . payload) in ordered
+                                when (eq kind :key) collect (getf payload :code)))
+                    (buttons (loop for (kind . payload) in ordered
+                                   when (eq kind :button) collect (getf payload :code))))
+               (ok (= 100 (length keys)) "every key was applied")
+               (ok (= 100 (length buttons)) "every button was applied")
+               (ok (equal keys (loop for cycle below 100
+                                     collect (+ 30 (mod cycle 2))))
+                   "keys kept their order across the stall")
+               (ok (every (lambda (code) (= code #x110)) buttons))
+               (ok (equal (loop for (kind . payload) in ordered
+                                collect (if (eq kind :button) :button :key))
+                          (loop repeat 100 append '(:key :button)))
+                   "a key and its button were never reordered"))
+             (let* ((outbox (li::input-driver-outbox driver))
+                    (stats (li:input-driver-statistics driver)))
+               (ok (zerop (thread:mailbox-depth outbox)))
+               (ok (zerop (thread:mailbox-depth (li::input-driver-inbox driver))))
+               (ok (and (plusp (thread:mailbox-high-water outbox))
+                        (<= (thread:mailbox-high-water outbox)
+                            (thread:mailbox-capacity outbox)))
+                   "the outbox stays bounded under the synthetic stream")
+               (ok (zerop (thread:mailbox-dropped-count outbox)))
+               (ok (getf stats :threaded-p))
+               (ok (eq t (getf stats :worker-alive-p)))
+               (ok (numberp (getf stats :worker-liveness)))
+               (ok (plusp (getf stats :coalesced)))
+               (ok (numberp (getf stats :event-to-apply-latency)))
+               (ok (>= (getf stats :max-event-to-apply-latency)
+                       (getf stats :event-to-apply-latency)))
+               (ok (numberp (getf (drm:kms-card-statistics card)
+                                  :motion-to-cursor-plane-latency))))
+             (let ((pool (li::input-driver-batch-pool driver)))
+               (ok (<= (li::input-batch-pool-count pool)
+                       (li::input-batch-pool-capacity pool))))
+             #+sbcl
+             (progn
+               (sb-ext:gc :full t)
+               (let ((before (sb-kernel:dynamic-usage))
+                     (pool-before (li::input-batch-pool-count
+                                   (li::input-driver-batch-pool driver))))
+                 (li:submit-input-script driver events)
+                 (li:drain-input driver)
+                 (sb-ext:gc :full t)
+                 (ok (= pool-before
+                        (li::input-batch-pool-count
+                         (li::input-driver-batch-pool driver)))
+                     "a repeated burst reuses the same batch pool")
+                 (ok (< (- (sb-kernel:dynamic-usage) before) (* 2 1024 1024))
+                     "memory stays stable after the burst"))))
+      (li:close-input driver)))))
+
+(deftest stalled-worker-entry-posts-the-fallback-on-main
+  (let* ((directory (format nil "/tmp/cl-wayland-kms-thread-test-~D-~D/"
+                            (get-universal-time) (random 1000000)))
+         (device (new-kms-device))
+         (name (format nil "rattoon-kms-stall-~D-~D"
+                       (get-universal-time) (random 1000000)))
+         (card (drm:start-kms-card :name name :device device :synthetic t))
+         (compositor nil))
+    (ensure-directories-exist directory)
+    (ffi:chmod-path (string-right-trim "/" directory) #o700)
+    (unwind-protect
+         (progn
+           (setf compositor (cf:make-compositor :target t :width 320 :height 240
+                                                :display-name name
+                                                :runtime-dir directory))
+           (let* ((session (make-instance 'rattoon:session :mode :headless
+                                          :compositor compositor))
+                  (entry (drm:kms-card-entry card)))
+             (rattoon::handle-worker-stall session entry 2.5)
+             (srv:run-once (cf:compositor-display compositor) :timeout 0)
+             (ok (drm:kms-card-fallback-p card)
+                 "main took the card back after the worker heartbeat missed")))
+      (when compositor
+        (ignore-errors (srv:close-display (cf:compositor-display compositor))))
+      (drm:stop-kms-card card)
+      (when (member card (drm:list-kms-cards))
+        (drm:kill-kms-card card))
+      (ignore-errors (uiop:delete-directory-tree (pathname directory)
+                                                :validate t)))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The main-thread direct-ioctl guard, as a source check

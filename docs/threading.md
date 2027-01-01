@@ -7,9 +7,11 @@ main thread keeps the Wayland protocol, policy, scene state and rendering; a
 dedicated input thread owns libinput; and one KMS thread per card owns that
 card's DRM descriptor.  Slice 0 (D346) landed the substrate, slice 1 (D347)
 moved libinput onto `rattoon-input`, and slice 2 (D348) moved the KMS path onto
-`rattoon-kms-<card>` with asynchronous presentation and the cursor bypass.
-Headless and nested sessions stay on the single-thread path, which remains the
-fallback after the threaded VT path becomes the default.
+`rattoon-kms-<card>` with asynchronous presentation and the cursor bypass, and
+slice 3 (D350) adds worker diagnostics, the heartbeat stall guard, the
+recording-backend responsiveness test and the hardware gate.  Headless and
+nested sessions stay on the single-thread path, which remains the fallback
+after the threaded VT path becomes the default.
 
 All threads and locks here are created through `bordeaux-threads`, not SBCL's
 native threading package.  The only implementation-specific pieces are signals
@@ -60,14 +62,16 @@ The substrate lives in `cl-wayland-core/src/thread.lisp`, package
   joined.  A timed-out worker keeps running and stays joinable; the substrate
   never destroys a thread.
 - **Registry.** `register-main-thread` names the main entry `rattoon-main`;
-  workers use `rattoon-input`, `rattoon-kms-<card>` and `rattoon-stall-guard`.
-  Entries carry kind, start time, last beat, stop time, liveness age and the
-  failure snapshot, and stay registered until the session unregisters them so a
-  dead worker remains visible.  `dump-thread-registry` prints one line per
-  entry for diagnostics and crash reports.  A live duplicate name is refused;
-  an exited entry may be replaced.  The session calls `note-cycle` to touch the
-  main entry each cycle, and `rattoon` registers/unregisters `rattoon-main` for
-  the lifetime of a session.
+  workers use `rattoon-input` (kind `:input`), `rattoon-kms-<card>` (kind `:kms`)
+  and `rattoon-stall-guard`.  Entries carry kind, start time, last beat, stop
+  time, liveness age and the failure snapshot, and stay registered until the
+  session unregisters them so a dead worker remains visible.
+  `dump-thread-registry` prints one line per entry for diagnostics and crash
+  reports.  A live duplicate name is refused; an exited entry may be replaced.
+  The session calls `note-cycle` to touch the main entry each cycle, and
+  `rattoon` registers/unregisters `rattoon-main` for the lifetime of a session.
+  The input worker polls with a 100 ms timeout and the KMS worker with 20 ms so
+  an idle worker still touches its beat for the stall guard.
 - **Mailboxes.** `make-mailbox` builds a locked bounded FIFO with a non-blocking
   eventfd wake source (`mailbox-wake-fd`, close it through `close-mailbox`
   after removing any reactor source).  `mailbox-enqueue` never waits and
@@ -75,8 +79,11 @@ The substrate lives in `cl-wayland-core/src/thread.lisp`, package
   refuses the value and counts it rather than evicting queued events.
   `mailbox-enqueue-wait` is the bounded-wait form for a producer willing to
   wait for space, `mailbox-drain` removes everything oldest first, and
-  `mailbox-receive` waits for one item or close for a worker loop.  Closing
-  refuses new sends, wakes waiters and leaves already-queued items drainable.
+  `mailbox-receive` waits for one item or close for a worker loop.
+  `mailbox-statistics` returns a lock-taken plist of depth, capacity,
+  high-water, enqueued/dequeued, coalesced/dropped and closed state for
+  diagnostics and tests.  Closing refuses new sends, wakes waiters and leaves
+  already-queued items drainable.
 - **Coalescing rule.** A coalescing enqueue names a device or stream key and
   replaces the pending value in its existing slot (latest wins).  A
   non-coalescing enqueue is a barrier that clears all coalescing slots, so
@@ -167,14 +174,31 @@ path.  A `:scene` refusal keeps the existing fallback (main paints the pointer).
   drain pending batches without applying after stop, close the mailboxes and
   release any descriptor the broker still held.  The KMS side restores modes and
   releases framebuffers on its owner thread (slice 2).
-- **Worker failure.** A condition escaping `rattoon-input` is captured by
-  `wayland.thread` with a live backtrace and delivered on the outbox without
-  entering the debugger.  Main logs it, records it in callback-errors and asks a
-  live session loop to stop cleanly rather than run without input.  Per-event
-  decode errors are logged and dropped without stopping the worker.  The KMS
-  fallback (take DRM ownership back on main, hide the hardware cursor, continue
-  on the single-thread presenter) is slice 2; the input single-thread path
-  remains the explicit fallback via `--no-threads`/omitted `set-threads`.
+- **Worker failure and heartbeats.** A condition escaping `rattoon-input` or
+  `rattoon-kms-<card>` is captured by `wayland.thread` with a live backtrace and
+  delivered on the outbox without entering the debugger; main logs it and takes
+  the degradation path.  Per-event decode errors are logged and dropped without
+  stopping the input worker.  The stall guard watches the main beat and every
+  live `:input`/`:kms` worker beat.  A missed main beat keeps the existing
+  policy: log, write a reason-only crash report and exit 70.  A missed worker
+  beat while main is healthy is reported once per entry: a KMS card is fallen
+  back by a fallback command posted to the live reactor (main takes DRM
+  ownership back, hides the hardware cursor and continues on the single-thread
+  presenter), and an input worker asks the session loop to stop cleanly because
+  its libinput context and grabs cannot be handed over from a stuck thread.  No
+  worker ever enters the debugger.
+- **Diagnostics.** `cf.backend.drm:kms-card-statistics` returns a non-blocking
+  plist (never sends a worker request): worker liveness, mailbox depth/high-water,
+  coalesced/dropped counts, event-to-apply, flip-queue and motion-to-cursor-plane
+  latencies, worker-side flip queue depth, buffer references and fallback state.
+  The worker writes its latency/queue counters under a small lock-protected
+  metrics box rather than into main-owned state; `list-kms-cards` is the
+  lock-protected card registry `cf:dump-state` prints.  The input driver exposes
+  `input-driver-statistics` (liveness, mailbox stats, batch coalescing/drops,
+  event-to-apply latency and counters) and `list-input-drivers-for-compositor`.
+  `cf:dump-state` writes the thread registry followed by a `workers:` section,
+  so crash reports, `--eval-socket` queries and bug reports show a stalled or
+  dead worker before the user notices a frozen pointer.
 - **Scheduling.** Ordinary scheduling with explicit thread names.  No
   `SCHED_FIFO`/`SCHED_RR` by default; any tuning is a separate measured change.
 - **GC and foreign memory.** SBCL's GC stops all Lisp threads; hot paths
@@ -226,7 +250,25 @@ named owner thread and direct-ioctl guard, control catalog, proxy scanout and fl
 injection, asynchronous present queueing/timeout/refusal, buffer references and
 deferred destruction, cursor authority/clamping/coalescing, cursor-vs-flip
 serialisation, VT park hook order, input-route delivery, VT output present and
-fallback seams, startup failure and fatal-worker fallback.
+fallback seams, startup failure and fatal-worker fallback.  Slice 3 adds the
+worker statistics/diagnostics assertions, the recording-backend responsiveness
+test (a 1000-event synthetic stream under a parked main thread: cursor commits
+continue on the KMS worker, every key/button is applied in order on main, the
+pointer converges, queues stay bounded and the batch pool/heap stay stable) and
+the stall-guard entry-to-fallback routing; `wayland.test.rattoon` adds the main
+beat/worker beat guards and the diagnostics lines in `cf:dump-state` and crash
+reports, and `wayland.test.input-thread` adds `input-driver-statistics`.
+
+`scripts/threading-gate.sh` (`scripts/threading-gate.lisp`) is the hardware VT
+gate: it starts rattoon in `:drm --threads` mode with the eval socket, blocks
+main in an eval form that sleeps while synthetic input is queued through the
+input worker, and checks the KMS worker's cursor moves and latency; it also
+checks the state dump, optional VT switch away/back
+(`CL_THREADING_GATE_SWITCH_VT`), and clean stop.  It exits 77 with the exact
+missing prerequisite (no allowed card with a connected connector, or a seat
+another compositor owns).  On this machine it skips 77 (no allowed card / no
+free seat); the manual VT switch, hotplug and soak walk is in
+`docs/testing.md` §11.
 
 `docs/architecture.md` §5 records the D346/D347 narrowing: main owns policy,
 protocol and the renderer; the input worker owns libinput, and the KMS worker

@@ -172,6 +172,43 @@ update the scanout when the completion arrives."
   (count 0 :type fixnum)
   (deferred-destroy-p nil))
 
+(defstruct (kms-worker-metrics (:constructor %make-kms-worker-metrics)
+                               (:conc-name %kms-metrics-))
+  "Worker-side counters that diagnostics read on main without a request.
+
+The worker writes under METRICS-LOCK; main copies the plist under the same lock.
+This is the same bounded, lock-protected counter pattern as the mailbox and
+thread-registry statistics, not shared compositor state (D348, D350)."
+  lock
+  (values nil))
+
+(defun make-kms-worker-metrics ()
+  "A fresh lock-protected worker metrics box."
+  (%make-kms-worker-metrics
+   :lock (bordeaux-threads:make-lock "kms worker metrics")))
+
+(defun kms-metrics-note (metrics key value &key max-p)
+  "Record VALUE under KEY in METRICS and return the stored value.
+
+When MAX-P is true the slot keeps the largest value seen; otherwise the latest
+value replaces it.  Called on the worker for cursor/present counters and read on
+main by KMS-CARD-STATISTICS under the same lock."
+  (when metrics
+    (bordeaux-threads:with-lock-held ((%kms-metrics-lock metrics))
+      (let* ((plist (%kms-metrics-values metrics))
+             (current (getf plist key 0))
+             (stored (if max-p (max (or value 0) (or current 0)) value)))
+        (setf (getf plist key) stored
+              (%kms-metrics-values metrics) plist)
+        stored))))
+
+(defun kms-metrics-plist (metrics)
+  "A copy of METRICS' worker-side values, safe to read on main."
+  (if metrics
+      (bordeaux-threads:with-lock-held ((%kms-metrics-lock metrics))
+        (copy-list (%kms-metrics-values metrics)))
+      nil))
+
 ;;; ---------------------------------------------------------------------------
 ;;; The worker object and worker-side state
 ;;; ---------------------------------------------------------------------------
@@ -213,7 +250,8 @@ update the scanout when the completion arrives."
    (cursor-defers :initform 0 :accessor kms-worker-cursor-defers)
    (cursor-sets :initform 0 :accessor kms-worker-cursor-sets)
    (last-motion-latency :initform 0d0 :accessor kms-worker-last-motion-latency)
-   (max-motion-latency :initform 0d0 :accessor kms-worker-max-motion-latency)))
+   (max-motion-latency :initform 0d0 :accessor kms-worker-max-motion-latency)
+   (metrics :initarg :metrics :initform nil :reader kms-worker-metrics)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Main-side card object and proxy device
@@ -258,6 +296,7 @@ update the scanout when the completion arrives."
    (cursor-snapshot :initform nil :accessor kms-card-cursor-snapshot)
    (cursor-authority :initform :main :accessor kms-card-cursor-authority)
    (statistics :initform nil :reader kms-card-stat-values)
+   (metrics :initarg :metrics :initform nil :reader kms-card-metrics)
    (fallback-p :initform nil :accessor kms-card-fallback-p)
    (failure :initform nil :accessor kms-card-failure)
    (suspended-p :initform nil :accessor kms-card-suspended-p)
@@ -268,6 +307,47 @@ update the scanout when the completion arrives."
   (:documentation
    "Main's handle to one card's KMS worker: mailboxes, request bookkeeping,
 buffer references, cursor snapshots and the statistics a stall report reads."))
+
+(defvar *kms-cards-lock* (bordeaux-threads:make-lock "cf.backend.drm kms cards"))
+(defvar *kms-cards* (make-hash-table :test #'equal)
+  "Registration of live and fallen-back KMS cards by name for diagnostics.
+
+Guarded by *KMS-CARDS-LOCK*.  A card stays registered through fallback so a
+crash report shows why the worker is gone; STOP-KMS-CARD and KILL-KMS-CARD
+remove it, and a new card may replace a closed or fallen-back same-name entry.")
+
+(defun register-kms-card (card)
+  "Put CARD in the KMS card diagnostics registry and return CARD."
+  (bordeaux-threads:with-lock-held (*kms-cards-lock*)
+    (let ((existing (gethash (kms-card-name card) *kms-cards*)))
+      (when (and existing (not (eq existing card))
+                 (not (kms-card-closed-p existing))
+                 (not (kms-card-fallback-p existing))
+                 (let ((entry (kms-card-entry existing)))
+                   (and entry (thread:thread-entry-alive-p entry))))
+        (error 'drm-error :operation :kms-register
+                          :path (kms-card-path card)))
+      (setf (gethash (kms-card-name card) *kms-cards*) card)))
+  card)
+
+(defun unregister-kms-card (card)
+  "Remove CARD from the diagnostics registry, leaving a newer entry alone."
+  (when card
+    (bordeaux-threads:with-lock-held (*kms-cards-lock*)
+      (when (eq card (gethash (kms-card-name card) *kms-cards*))
+        (remhash (kms-card-name card) *kms-cards*))))
+  card)
+
+(defun list-kms-cards ()
+  "Every registered KMS card, sorted by name for stable diagnostics."
+  (let ((cards (bordeaux-threads:with-lock-held (*kms-cards-lock*)
+                 (loop for card being the hash-values of *kms-cards* collect card))))
+    (sort cards #'string< :key #'kms-card-name)))
+
+(defun find-kms-card-by-worker-entry (entry)
+  "The registered card whose worker is ENTRY, or NIL."
+  (when entry
+    (find entry (list-kms-cards) :key #'kms-card-entry :test #'eq)))
 
 (defclass kms-proxy-device (drm-device)
   ((card :initarg :card :reader kms-proxy-card)
@@ -550,7 +630,12 @@ deferred behind the flip in flight for its CRTC."
                             (let ((latency (- (wayland.ffi:monotonic-seconds) sent)))
                               (setf (kms-worker-last-motion-latency worker) latency)
                               (when (> latency (kms-worker-max-motion-latency worker))
-                                (setf (kms-worker-max-motion-latency worker) latency)))))
+                                (setf (kms-worker-max-motion-latency worker) latency))
+                              (kms-metrics-note (kms-worker-metrics worker)
+                                                :motion-to-cursor-plane-latency latency)
+                              (kms-metrics-note (kms-worker-metrics worker)
+                                                :max-motion-to-cursor-plane-latency latency
+                                                :max-p t))))
                         :applied)))))))))
   nil)
 
@@ -677,6 +762,11 @@ deferred behind the flip in flight for its CRTC."
                                     :request-id (kms-request-request-id request)
                                     :payload (copy-tree payload)
                                     :submitted-at (wayland.ffi:monotonic-seconds)))))
+               (let ((queued (length (kms-worker-queued-presents worker))))
+                 (kms-metrics-note (kms-worker-metrics worker)
+                                   :flip-queue-depth queued)
+                 (kms-metrics-note (kms-worker-metrics worker)
+                                   :flip-queue-high-water queued :max-p t))
                ;; The completion arrives when the queued frame is issued and retires.
                nil))))
       (t
@@ -1327,7 +1417,10 @@ is retained until the completion arrives (or the card falls back/cancels)."
              (latency (getf value :latency)))
         (setf (getf plist :last-latency) latency
               (getf plist :max-latency)
-              (max latency (getf plist :max-latency 0d0)))
+              (max latency (getf plist :max-latency 0d0))
+              (getf plist :flip-queue-latency) latency
+              (getf plist :max-flip-queue-latency)
+              (max latency (getf plist :max-flip-queue-latency 0d0)))
         (setf (slot-value card 'statistics) plist)))
     (cond
       ((eq kind :flip-event)
@@ -1809,8 +1902,10 @@ failure on the card and returns it with no proxy (the caller continues on the
 single-thread path); :ERROR re-signals the DRM-ERROR."
   (let* ((inbox (thread:make-mailbox :capacity 256 :name (format nil "~A-inbox" name)))
          (outbox (thread:make-mailbox :capacity 256 :name (format nil "~A-outbox" name)))
+         (metrics (make-kms-worker-metrics))
          (worker (make-instance 'kms-worker
                                 :name name :inbox inbox :outbox outbox
+                                :metrics metrics
                                 :preset-device device
                                 :synthetic-events-p (and synthetic t)
                                 :auto-events-p (and auto-events t)))
@@ -1819,10 +1914,12 @@ single-thread path); :ERROR re-signals the DRM-ERROR."
                               :name name :path (or path name)
                               :fd (or fd (and device (drm-device-fd device)) -1)
                               :attributes attributes
+                              :metrics metrics
                               :inbox inbox :outbox outbox :worker worker
                               :preset-device device)))
     (setf (slot-value worker 'device) device)
     (setf (slot-value card 'main-thread) (bordeaux-threads:current-thread))
+    (register-kms-card card)
     (setf (kms-card-entry card)
           (thread:start-thread
            name
@@ -1834,7 +1931,7 @@ single-thread path); :ERROR re-signals the DRM-ERROR."
                  (thread:log-worker-message
                   :error "kms ~A worker failed: ~A" name condition)
                  (error condition))))
-           :kind :worker
+           :kind :kms
            :failure-mailbox outbox))
     (let* ((request (make-kms-request
                      :request-id (kms-card-next-request-id card)
@@ -1866,19 +1963,21 @@ single-thread path); :ERROR re-signals the DRM-ERROR."
 
 (defun kill-kms-card (card)
   "Join CARD's worker bounded and close its mailboxes; never destroys a live thread."
-  (when (and card (not (kms-card-closed-p card)))
-    (let ((entry (kms-card-entry card)))
-      (ignore-errors
-        (thread:mailbox-enqueue (kms-card-inbox card)
-                                (make-kms-request :request-id 0 :kind :close
-                                                  :payload '(:descriptor-revoked t))))
-      (when entry
-        (when (thread:join-thread entry :timeout 2.0)
-          (thread:unregister-thread entry))
-        (setf (kms-card-entry card) nil))
-      (setf (kms-card-closed-p card) t)
-      (ignore-errors (thread:close-mailbox (kms-card-inbox card)))
-      (ignore-errors (thread:close-mailbox (kms-card-outbox card)))))
+  (when card
+    (unless (kms-card-closed-p card)
+      (let ((entry (kms-card-entry card)))
+        (ignore-errors
+          (thread:mailbox-enqueue (kms-card-inbox card)
+                                  (make-kms-request :request-id 0 :kind :close
+                                                    :payload '(:descriptor-revoked t))))
+        (when entry
+          (when (thread:join-thread entry :timeout 2.0)
+            (thread:unregister-thread entry))
+          (setf (kms-card-entry card) nil))
+        (setf (kms-card-closed-p card) t)
+        (ignore-errors (thread:close-mailbox (kms-card-inbox card)))
+        (ignore-errors (thread:close-mailbox (kms-card-outbox card)))))
+    (unregister-kms-card card))
   card)
 
 (defun kms-card-pause (card &key (timeout *kms-pause-timeout*))
@@ -2022,28 +2121,32 @@ cursor so the scene paints it; the single-thread presenter then continues (D348)
 
 (defun stop-kms-card (card &key (timeout *kms-pause-timeout*))
   "Stop CARD's worker cleanly, restoring nothing itself; caller closed the screen."
-  (when (and card (not (kms-card-closed-p card)))
-    (if (kms-card-fallback-p card)
-        (kill-kms-card card)
-        (progn
-          (when (kms-card-source card)
-            (ignore-errors
-              (wayland.reactor:remove-source (kms-card-reactor card)
-                                             (kms-card-source card)))
-            (setf (kms-card-source card) nil))
-          (let ((id (kms-card-send card :close
-                                   (list :descriptor-revoked nil)
-                                   :waitable t :timeout timeout)))
-            (kms-card-wait-request card id :timeout timeout))
-          (let ((entry (kms-card-entry card)))
-            (when entry
-              (when (thread:join-thread entry :timeout timeout)
-                (thread:unregister-thread entry))
-              (setf (kms-card-entry card) nil)))
-          (kms-card-drain card)
-          (setf (kms-card-closed-p card) t)
-          (ignore-errors (thread:close-mailbox (kms-card-inbox card)))
-          (ignore-errors (thread:close-mailbox (kms-card-outbox card))))))
+  (when card
+    (cond
+      ((kms-card-closed-p card)
+       (unregister-kms-card card))
+      ((kms-card-fallback-p card)
+       (kill-kms-card card))
+      (t
+       (when (kms-card-source card)
+         (ignore-errors
+           (wayland.reactor:remove-source (kms-card-reactor card)
+                                          (kms-card-source card)))
+         (setf (kms-card-source card) nil))
+       (let ((id (kms-card-send card :close
+                                (list :descriptor-revoked nil)
+                                :waitable t :timeout timeout)))
+         (kms-card-wait-request card id :timeout timeout))
+       (let ((entry (kms-card-entry card)))
+         (when entry
+           (when (thread:join-thread entry :timeout timeout)
+             (thread:unregister-thread entry))
+           (setf (kms-card-entry card) nil)))
+       (kms-card-drain card)
+       (setf (kms-card-closed-p card) t)
+       (ignore-errors (thread:close-mailbox (kms-card-inbox card)))
+       (ignore-errors (thread:close-mailbox (kms-card-outbox card)))
+       (unregister-kms-card card))))
   card)
 
 (defun add-kms-card-source (card reactor &key on-completion)
@@ -2152,16 +2255,33 @@ output so a motion burst costs one plane move."
   position)
 
 (defun kms-card-statistics (card)
-  "Diagnostic plist for CARD: mailbox high-water marks, coalesced/dropped counts,
-latencies and buffer references."
-  (let ((inbox (kms-card-inbox card))
-        (outbox (kms-card-outbox card))
-        (plist (copy-list (kms-card-stat-values card))))
+  "Diagnostic plist for CARD: worker liveness, mailbox high-water marks,
+coalesced/dropped counts, event-to-apply, flip-queue and cursor-plane latencies,
+worker-side queue depths, buffer references and fallback state."
+  (let* ((inbox (kms-card-inbox card))
+         (outbox (kms-card-outbox card))
+         (entry (kms-card-entry card))
+         (plist (copy-list (kms-card-stat-values card))))
+    (dolist (key '(:motion-to-cursor-plane-latency :max-motion-to-cursor-plane-latency
+                   :flip-queue-depth :flip-queue-high-water))
+      (let ((value (getf (kms-metrics-plist (kms-card-metrics card)) key)))
+        (when value (setf (getf plist key) value))))
     (setf (getf plist :mailbox-depth) (thread:mailbox-depth inbox)
           (getf plist :mailbox-high-water) (thread:mailbox-high-water inbox)
           (getf plist :coalesced) (thread:mailbox-coalesced-count inbox)
           (getf plist :dropped) (thread:mailbox-dropped-count inbox)
+          (getf plist :outbox-depth) (thread:mailbox-depth outbox)
           (getf plist :outbox-high-water) (thread:mailbox-high-water outbox)
+          (getf plist :outbox-coalesced) (thread:mailbox-coalesced-count outbox)
+          (getf plist :outbox-dropped) (thread:mailbox-dropped-count outbox)
+          (getf plist :inbox) (thread:mailbox-statistics inbox)
+          (getf plist :outbox) (thread:mailbox-statistics outbox)
+          (getf plist :worker) (and entry (thread:thread-entry-name entry))
+          (getf plist :worker-alive-p) (and entry (thread:thread-entry-alive-p entry))
+          (getf plist :worker-liveness) (and entry (thread:thread-liveness entry))
+          (getf plist :worker-failure)
+          (let ((failure (and entry (thread:thread-entry-failure entry))))
+            (and failure (thread:condition-snapshot-message failure)))
           (getf plist :buffer-references)
           (let ((total 0))
             (maphash (lambda (key entry)

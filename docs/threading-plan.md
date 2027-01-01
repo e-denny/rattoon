@@ -1,6 +1,6 @@
 # Multi-threaded input and KMS — plan
 
-**Status:** slices 0 (D346), 1 (D347) and 2 (D348) landed; slices 3–4 remain unchecked.
+**Status:** slices 0 (D346), 1 (D347), 2 (D348) and 3 (D350) landed; slice 4 remains unchecked.  The real VT hardware soak in §3 is still open: this machine has no free seat/VT and the new gate skips 77 there; the manual walk is in `docs/testing.md` §11.
 **Scope:** the framework's input and DRM/KMS paths, the reactor seams they need, and
 rattoon's session wiring and configuration.  The model is mutter's split: the main
 thread keeps the Wayland protocol, policy, scene and renderer; a dedicated input
@@ -238,32 +238,37 @@ deviation from the plan's config wording.
 
 ## 3. End-to-end verification and diagnostics
 
-- [ ] Extend diagnostics (`cf.compositor` diagnostics, display state dump, crash
+**Landed as D350.**  Diagnostics, the heartbeat stall guard, the recording-backend
+responsiveness test and `scripts/threading-gate.sh` are covered by tests and the gate
+skips 77 honestly on this machine (no free VT / allowed card).  The physical soak is
+left unchecked until it is walked on hardware.
+
+- [x] Extend diagnostics (`cf.compositor` diagnostics, display state dump, crash
       report, eval channel) with per-worker liveness, mailbox depth and high-water
       mark, coalesced/dropped counters, event-to-apply latency, motion-to-cursor-plane
       latency and flip queue latency; a dead or stalled worker must be visible before
       a user notices a frozen pointer.
-- [ ] Extend the stall guard to watch worker heartbeats as well as the main beat,
+- [x] Extend the stall guard to watch worker heartbeats as well as the main beat,
       keeping the existing policy that a wedged loop exits with a reason-only crash
       report; a worker that misses its heartbeat degrades through the fallback rather
       than killing the session when main is still healthy.
-- [ ] Write the responsiveness test on the recording backend: put a test-only stall
+- [x] Write the responsiveness test on the recording backend: put a test-only stall
       in the main thread, inject a motion burst and keys, and assert cursor commits
       continue at the KMS thread while all keys/buttons are eventually applied in
       order on main and the pointer position converges.  Assert bounded queues under
       a 1000 Hz synthetic stream and stable memory after the burst.
-- [ ] Add `scripts/threading-gate.sh` (skip 77 with the exact missing prerequisite):
+- [x] Add `scripts/threading-gate.sh` (skip 77 with the exact missing prerequisite):
       on a VT machine, start rattoon with the eval socket, block main with an eval
       form that sleeps (a live main stall), drive a synthetic pointer (evemu/uinput or
       an existing test input path) and check the cursor plane moves while main is
       blocked; also check VT switch away/back, hotplug and clean stop.  Document the
       manual walk in `docs/testing.md` for a machine where the synthetic device is
       unavailable.
-- [ ] Soak a real VT session: repeated motion bursts with clients animating, repeated
+- [ ] Soak a real VT session (not run on this machine; no free VT/allowed card): repeated motion bursts with clients animating, repeated
       config reloads, several VT switches, connector hotplug and client
       connect/disconnect; check fd count, RSS, thread count and queue high-water marks
       stay flat, and the stall guard never fires.
-- [ ] Run the whole suite with both `--threads` on (where applicable) and off; report
+- [x] Run the whole suite with both `--threads` on (where applicable) and off; report
       the exact suite/test counts from the summary line, run `make check`,
       `./scripts/gate.sh`, `./scripts/purity-check.sh` and `./scripts/check-loads.sh`,
       and confirm no new linked/loaded libraries.

@@ -10328,6 +10328,107 @@ the point of the fake is that nobody has to remember to pass anything."
                "the report carries how long the loop was silent"))
       (rattoon:stop-stall-guard session))))
 
+(deftest the-stall-guard-reports-a-stalled-worker-once-without-stopping-main
+  (let* ((session (make-instance 'rattoon:session :mode :headless :compositor nil))
+         (fired '())
+         (worker nil))
+    (unwind-protect
+         (progn
+           (setf worker
+                 (wayland.test.thread-harness:start-scripted-worker
+                  "rattoon-input-stall-test"
+                  (lambda (worker)
+                    (wayland.test.thread-harness:scripted-worker-point worker :parked))
+                  :kind :input))
+           (ok (wayland.test.thread-harness:scripted-worker-wait-point worker :parked))
+           (rattoon:start-stall-guard
+            session :seconds 5.0 :worker-seconds 0.3
+            :on-worker-stall
+            (lambda (entry seconds)
+              (push (list (wayland.thread:thread-entry-name entry) seconds) fired)))
+           (let ((deadline (+ (get-internal-real-time)
+                              (* 3 internal-time-units-per-second))))
+             (loop while (and (null fired) (< (get-internal-real-time) deadline))
+                   do (rattoon:note-cycle session)
+                      (sleep 0.05)))
+           (ok (= 1 (length fired))
+               "a worker that misses its heartbeat while main is healthy is reported")
+           (ok (string= "rattoon-input-stall-test" (first (first fired))))
+           (ok (and (second (first fired)) (>= (second (first fired)) 0.3)))
+           (loop repeat 8
+                 do (rattoon:note-cycle session)
+                    (sleep 0.05))
+           (ok (= 1 (length fired)) "one stalled worker is reported once")
+           (ok (not (null (rattoon::session-stall-guard session)))
+               "the guard keeps watching without ending the session"))
+      (rattoon:stop-stall-guard session)
+      (when worker
+        (ignore-errors
+          (wayland.test.thread-harness:scripted-worker-resume worker))
+        (ignore-errors
+          (wayland.test.thread-harness:scripted-worker-join worker :timeout 1.0))
+        (ignore-errors
+          (wayland.thread:unregister-thread
+           (wayland.test.thread-harness:scripted-worker-entry worker)))))))
+
+(deftest the-stall-guard-leaves-a-heartbeating-worker-alone
+  (let* ((session (make-instance 'rattoon:session :mode :headless :compositor nil))
+         (fired '())
+         (stop nil)
+         (entry nil))
+    (unwind-protect
+         (progn
+           (setf entry
+                 (wayland.thread:start-thread
+                  "rattoon-input-live-test"
+                  (lambda (entry)
+                    (loop until stop
+                          do (wayland.thread:touch-thread entry)
+                             (sleep 0.05)))
+                  :kind :input))
+           (rattoon:start-stall-guard
+            session :seconds 5.0 :worker-seconds 0.25
+            :on-worker-stall (lambda (entry seconds)
+                               (declare (ignore entry))
+                               (push seconds fired)))
+           (loop repeat 12
+                 do (rattoon:note-cycle session)
+                    (sleep 0.05))
+           (ok (null fired) "a worker beating inside its limit is left alone"))
+      (rattoon:stop-stall-guard session)
+      (setf stop t)
+      (when entry
+        (ignore-errors (wayland.thread:join-thread entry :timeout 1.0))
+        (ignore-errors (wayland.thread:unregister-thread entry))))))
+
+(deftest a-stalled-input-worker-asks-main-to-stop-cleanly
+  (with-rattoon (compositor :width 320 :height 240)
+    (let ((worker nil))
+      (unwind-protect
+           (progn
+             (setf worker
+                   (wayland.test.thread-harness:start-scripted-worker
+                    "rattoon-input-stop-test"
+                    (lambda (worker)
+                      (wayland.test.thread-harness:scripted-worker-point worker :parked))
+                    :kind :input))
+             (ok (wayland.test.thread-harness:scripted-worker-wait-point worker :parked))
+             (rattoon::handle-worker-stall
+              rattoon:*session*
+              (wayland.test.thread-harness:scripted-worker-entry worker)
+              1.5)
+             (ok (wayland.reactor:stopped-p
+                  (srv:display-reactor (cf:compositor-display compositor)))
+                 "the session loop is asked to stop rather than run without input"))
+        (when worker
+          (ignore-errors
+            (wayland.test.thread-harness:scripted-worker-resume worker))
+          (ignore-errors
+            (wayland.test.thread-harness:scripted-worker-join worker :timeout 1.0))
+          (ignore-errors
+            (wayland.thread:unregister-thread
+             (wayland.test.thread-harness:scripted-worker-entry worker))))))))
+
 ;;; ---------------------------------------------------------------------------
 ;;; A client that does not take the size it was given
 ;;; ---------------------------------------------------------------------------
@@ -11013,7 +11114,11 @@ the point of the fake is that nobody has to remember to pass anything."
                (ok (search "client " text) "and its connected clients")
                (ok (search "output output-1:" text)
                    "and each output with its geometry")
-               (ok (search "surfaces:" text) "and the surface count")))
+               (ok (search "surfaces:" text) "and the surface count")
+               (ok (search "threads:" text)
+                   "and the thread registry")
+               (ok (search "workers:" text)
+                   "and the per-worker diagnostics section")))
         (ignore-errors (wayland.ffi:close-fd peer))
         (srv:run-once display :timeout 0)))))
 
@@ -11039,7 +11144,9 @@ the point of the fake is that nobody has to remember to pass anything."
                  (ok (search "compositor: RATTOON-COMPOSITOR" text)
                      "and the framework state dump")
                  (ok (search "output output-1:" text)
-                     "which includes the outputs")))))
+                     "which includes the outputs")
+                 (ok (search "threads:" text)
+                     "and the thread registry")))))
       (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
 
 (deftest a-session-loop-error-writes-a-crash-report-and-resignals

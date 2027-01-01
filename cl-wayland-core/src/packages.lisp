@@ -384,6 +384,7 @@ failing worker cannot flood the terminal.")
    #:mailbox-capacity
    #:mailbox-depth
    #:mailbox-high-water
+   #:mailbox-statistics
    #:mailbox-enqueued-count
    #:mailbox-dequeued-count
    #:mailbox-coalesced-count

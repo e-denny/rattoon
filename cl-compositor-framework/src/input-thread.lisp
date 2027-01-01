@@ -129,7 +129,15 @@ plist or vector fixed before publication; REQUEST-ID matches the INPUT-RESULT."
 (defconstant +input-poll-nval+ #x20)
 (defconstant +input-etimedout+ 110)
 
-(defun input-worker-poll (inbox-fd context-fd)
+(defparameter *input-worker-poll-timeout-ms* 100
+  "How long the input worker may sleep in poll before touching its heartbeat.
+
+A blocking poll left an idle worker without a liveness beat, which the stall
+guard would read as a frozen worker; a finite timeout keeps the beat fresh at
+almost no cost (D350).")
+
+(defun input-worker-poll (inbox-fd context-fd
+                          &key (timeout-ms *input-worker-poll-timeout-ms*))
   "Wait for INBOX-FD or CONTEXT-FD to become readable.
 
 CONTEXT-FD may be -1 while the worker is suspended or has no context.  Returns
@@ -147,7 +155,7 @@ CONTEXT-FD may be -1 while the worker is suspended or has no context.  Returns
               (input-worker-pollfd-revents second) 0)
         (setf count 2))
       (loop
-        (let ((result (%input-worker-poll fds count -1)))
+        (let ((result (%input-worker-poll fds count timeout-ms)))
           (cond
             ((>= result 0)
              (flet ((ready (pointer)
@@ -1049,7 +1057,14 @@ running on without input.  A test driver with no compositor only records it.
 (defun apply-input-batch (driver batch)
   "Apply BATCH's snapshots on main through APPLY-RAW-EVENT, in order."
   (let ((events (input-event-batch-events batch))
-        (count (input-event-batch-count batch)))
+        (count (input-event-batch-count batch))
+        (latency (max 0d0 (- (ffi:monotonic-seconds)
+                             (input-event-batch-monotonic-time batch)))))
+    (setf (input-driver-event-to-apply-latency driver) latency)
+    (when (> latency (input-driver-max-event-to-apply-latency driver))
+      (setf (input-driver-max-event-to-apply-latency driver) latency))
+    (incf (input-driver-coalesced-count driver)
+          (max 0 (input-event-batch-coalesced batch)))
     (loop for index below count
           do (apply-raw-event driver (aref events index)))
     (when (plusp (input-event-batch-ignored batch))
@@ -1131,6 +1146,50 @@ nothing because the reactor polls libinput's descriptor directly."
   (if (and driver (input-driver-threaded-p driver))
       (drain-threaded-input driver)
       0))
+
+(defun list-input-drivers-for-compositor (compositor)
+  "Every input driver belonging to COMPOSITOR, sorted by driver id."
+  (let ((drivers (bordeaux-threads:with-lock-held (*drivers-lock*)
+                   (loop for driver being the hash-values of *drivers*
+                         when (eq compositor (input-driver-compositor driver))
+                           collect driver))))
+    (sort drivers #'< :key #'input-driver-id)))
+
+(defun input-driver-statistics (driver)
+  "Diagnostic plist for DRIVER: worker liveness, mailboxes, latencies and counters.
+
+Reads only main-owned fields and lock-protected mailbox/registry state, so it
+never blocks on the worker and stays usable for a stalled or dead driver."
+  (let* ((entry (input-driver-worker-thread driver))
+         (inbox (input-driver-inbox driver))
+         (outbox (input-driver-outbox driver))
+         (reply (input-driver-reply-mailbox driver))
+         (drops (+ (if inbox (thread:mailbox-dropped-count inbox) 0)
+                   (if outbox (thread:mailbox-dropped-count outbox) 0)
+                   (if reply (thread:mailbox-dropped-count reply) 0))))
+    (list :id (input-driver-id driver)
+          :threaded-p (input-driver-threaded-p driver)
+          :worker (and entry (thread:thread-entry-name entry))
+          :worker-alive-p (and entry (thread:thread-entry-alive-p entry))
+          :worker-liveness (and entry (thread:thread-liveness entry))
+          :worker-failure
+          (let ((failure (and entry (thread:thread-entry-failure entry))))
+            (and failure (thread:condition-snapshot-message failure)))
+          :suspended (input-driver-suspended-p driver)
+          :inbox (and inbox (thread:mailbox-statistics inbox))
+          :outbox (and outbox (thread:mailbox-statistics outbox))
+          :reply-mailbox (and reply (thread:mailbox-statistics reply))
+          :coalesced (input-driver-coalesced-count driver)
+          :dropped drops
+          :event-to-apply-latency (input-driver-event-to-apply-latency driver)
+          :max-event-to-apply-latency
+          (input-driver-max-event-to-apply-latency driver)
+          :events (input-driver-event-count driver)
+          :keys (input-driver-key-count driver)
+          :motions (input-driver-motion-count driver)
+          :buttons (input-driver-button-count driver)
+          :devices (length (input-driver-device-names driver))
+          :callback-errors (length (input-driver-callback-errors driver)))))
 
 (defun add-threaded-input-source (driver reactor)
   "Register the outbox wake eventfd with REACTOR and return its source.
@@ -1256,6 +1315,7 @@ broker requests and results are handled immediately.  Returns an INPUT-RESULT
                    (thread:log-worker-message :error "input worker failed: ~A" condition)
                    (error condition))))
              :kind :worker
+             :kind :input
              :failure-mailbox outbox))
       (let* ((payload (list :udev (and udev t)
                             :seat-name (if (stringp seat-name) (copy-seq seat-name) seat-name)

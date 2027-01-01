@@ -54,7 +54,15 @@
                (progn (thread:mailbox-enqueue mailbox :c)
                       (thread:mailbox-enqueue mailbox :d)
                       (thread:mailbox-drain mailbox)))
-        "a mailbox remains usable after a drain")))
+        "a mailbox remains usable after a drain")
+    (let ((stats (thread:mailbox-statistics mailbox)))
+      (ok (string= "fifo" (getf stats :name)))
+      (ok (= 8 (getf stats :capacity)))
+      (ok (= 3 (getf stats :high-water)))
+      (ok (= 5 (getf stats :enqueued)))
+      (ok (= 5 (getf stats :dequeued)))
+      (ok (= 0 (getf stats :depth)))
+      (ok (null (getf stats :closed-p))))))
 
 (deftest mailbox-bounds-its-queue-and-wakes-a-waiting-sender
   (with-mailbox (mailbox :capacity 2 :name "bounded")

@@ -314,20 +314,85 @@ vanished was doing, and the number is what tells a wedged frame from a wedged ca
     "VT cannot be left; ending the process, which is what gives the keyboard back")
    seconds))
 
-(defun start-stall-guard (session &key (seconds *stall-seconds*) (on-stall nil))
-  "Watch SESSION's heartbeat and act when the loop stops, and return the guard thread.
+(defun watched-worker-entry-p (entry)
+  "True for the worker entries the stall guard watches with heartbeats.
+
+The input and KMS workers touch their registry entry every loop iteration; the
+main entry has SESSION-BEAT and the guard itself is not watched."
+  (member (thread:thread-entry-kind entry) '(:input :kms)))
+
+(defun handle-worker-stall (session entry seconds)
+  "Act on a worker that has not touched its heartbeat for SECONDS.
+
+A KMS worker degrades through the single-thread fallback: the fallback is posted
+to SESSION's reactor so main, not the guard thread, takes back DRM ownership and
+continues presenting.  An input worker cannot be transparently replaced while its
+libinput context and device grabs sit on the dead thread, so main asks a live
+session loop to stop cleanly instead of running without input (D347).  If main
+is itself stalled the main-beat path in START-STALL-GUARD already exits with the
+reason-only crash report before this runs."
+  (let* ((name (thread:thread-entry-name entry))
+         (kind (thread:thread-entry-kind entry))
+         (compositor (and session (session-compositor session)))
+         (display (and compositor (cf:compositor-display compositor)))
+         (reactor (and display (not (srv:display-closed-p display))
+                       (srv:display-reactor display))))
+    (case kind
+      (:kms
+       (let ((card (drm:find-kms-card-by-worker-entry entry)))
+         (if (and card (not (drm:kms-card-fallback-p card))
+                  (not (drm:kms-card-closed-p card)))
+             (let ((reason (format nil "the KMS worker made no progress for ~,1Fs"
+                                   seconds)))
+               (srv:log-message
+                :error
+                "session: worker ~A made no progress for ~,1Fs; falling back to the single-thread presenter"
+                name seconds)
+               (if reactor
+                   (reactor:post
+                    reactor
+                    (lambda ()
+                      (when (and (eq entry (drm:kms-card-entry card))
+                                 (not (drm:kms-card-fallback-p card))
+                                 (not (drm:kms-card-closed-p card)))
+                        (drm:kms-card-fallback card :reason reason))))
+                   (srv:log-message
+                    :warn
+                    "session: no live reactor to post the KMS fallback for ~A" name)))
+             (srv:log-message
+              :warn "session: stalled KMS worker ~A has no live card to fall back"
+              name))))
+      (:input
+       (srv:log-message
+        :error
+        "session: input worker ~A made no progress for ~,1Fs; asking the session to stop cleanly"
+        name seconds)
+       (when reactor (reactor:request-stop reactor)))
+      (otherwise
+       (srv:log-message :warn "session: worker ~A made no progress for ~,1Fs"
+                        name seconds)))
+    nil))
+
+(defun start-stall-guard (session &key (seconds *stall-seconds*)
+                                      (worker-seconds nil)
+                                      (on-stall nil)
+                                      (on-worker-stall nil))
+  "Watch SESSION's main beat and worker heartbeats, and return the guard thread.
 
 ON-STALL, when given, is called once with (SESSION SECONDS) instead of the default
 action, which is a log line followed by `(SB-EXT:EXIT :code 70 :abort t)`.  A test needs
 to see the guard fire without the test image leaving, and 70 is the code a session that
-ended this way can be recognised by.  The guard answers once and then stops watching: a
-world that has not moved in SECONDS is not going to start moving again under this
-timestamp.
+ended this way can be recognised by.  WORKER-SECONDS defaults to SECONDS; ON-WORKER-STALL,
+when given, is called once with (ENTRY SECONDS) for a worker that missed its heartbeat
+while main is still healthy, instead of HANDLE-WORKER-STALL (KMS fallback, input clean
+stop).  The guard answers once for the loop and once per stalled worker entry.
 
 The beat is set to now rather than trusted, so a session whose loop has not started yet
 is not guilty of not running.  The guard is a named worker joined with a bounded wait at
 shutdown; it is the one thing that cannot be emulated in-process."
-  (let ((guard-stop (bordeaux-threads:make-semaphore :name "rattoon stall guard")))
+  (let ((guard-stop (bordeaux-threads:make-semaphore :name "rattoon stall guard"))
+        (watched (make-hash-table :test #'eq))
+        (worker-limit (or worker-seconds seconds)))
     (setf (session-guard-stop session) guard-stop
           (session-beat session) (ffi:monotonic-seconds)
           (session-stall-guard session)
@@ -352,9 +417,21 @@ shutdown; it is the one thing that cannot be emulated in-process."
                           (format nil "the session loop made no progress for ~,1Fs" age)
                           :reason "session loop stalled")
                          (sb-ext:exit :code 70 :abort t)))
-                   (return)))))
+                   (return))
+                 ;; Main is still healthy: watch the workers' beats too.  A worker
+                 ;; that missed its limit degrades through its own fallback path
+                 ;; once rather than taking the whole session down.
+                 (dolist (worker (thread:list-thread-entries))
+                   (when (and (watched-worker-entry-p worker)
+                              (thread:thread-entry-alive-p worker)
+                              (not (gethash worker watched)))
+                     (let ((liveness (thread:thread-liveness worker)))
+                       (when (and liveness (>= liveness worker-limit))
+                         (setf (gethash worker watched) t)
+                         (if on-worker-stall
+                             (funcall on-worker-stall worker liveness)
+                             (handle-worker-stall session worker liveness)))))))))
            :kind :guard))))
-
 (defun stop-stall-guard (session)
   "Stop SESSION's stall guard and return SESSION.
 
@@ -942,7 +1019,8 @@ one form in seconds.
 THREADS requests the threaded input/KMS path when true and the single-threaded path
 when NIL; its default is the single-threaded path, and an explicit value here overrides
 the loaded configuration while a bare command line leaves SET-THREADS in charge.  The
-threaded workers themselves are not wired yet (docs/threading-plan.md).
+input worker swaps live; the KMS worker's card selection is fixed when a VT output
+opens (docs/threading.md, D348 point 11).
 
 Signals an error, after tearing down anything it had already opened, when the parent
 is missing, the seat is refused, or the screen cannot be programmed."

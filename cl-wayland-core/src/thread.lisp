@@ -485,6 +485,25 @@ MAILBOX-WAKE-FD to register it with a reactor before closing."
   (bordeaux-threads:with-lock-held ((%mailbox-lock mailbox))
     (%mailbox-dropped mailbox)))
 
+(defun mailbox-statistics (mailbox)
+  "Return one plain plist snapshot of MAILBOX's depth, high-water and counters.
+
+The snapshot is taken under the mailbox lock so diagnostics can read depth and
+high-water together without another thread moving the queue between fields.  It
+is safe to call on a closed mailbox: depth and counters remain readable.  Keys
+are :NAME, :CAPACITY, :DEPTH, :HIGH-WATER, :ENQUEUED, :DEQUEUED, :COALESCED,
+:DROPPED and :CLOSED-P."
+  (bordeaux-threads:with-lock-held ((%mailbox-lock mailbox))
+    (list :name (%mailbox-name mailbox)
+          :capacity (%mailbox-capacity mailbox)
+          :depth (%mailbox-count mailbox)
+          :high-water (%mailbox-high-water mailbox)
+          :enqueued (%mailbox-enqueued mailbox)
+          :dequeued (%mailbox-dequeued mailbox)
+          :coalesced (%mailbox-coalesced mailbox)
+          :dropped (%mailbox-dropped mailbox)
+          :closed-p (%mailbox-closed-p mailbox))))
+
 (defun %mailbox-signal-wake (mailbox)
   ;; Called with the mailbox lock held: the fd cannot be closed concurrently by
   ;; CLOSE-MAILBOX while a signal is in flight.

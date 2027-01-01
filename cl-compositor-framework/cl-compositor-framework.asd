@@ -44,8 +44,6 @@ scene graph, seat and focus policy, and the shell protocol state machines."
                ;; tablets, shared by the libinput translation and the touch seam (D334).
                (:file "src/device-map")
                (:file "src/headless")
-               ;; Readable state snapshots for crash reports and debugging.
-               (:file "src/diagnostics")
                ;; The input-method bridge: activates a context on a bound input
                ;; method and translates its preedit and commit requests into the
                ;; text-input events the focused application sees.
@@ -70,5 +68,8 @@ scene graph, seat and focus policy, and the shell protocol state machines."
                (:file "src/presentation-time")
                (:file "src/libinput")
                (:file "src/input-thread")
+               ;; Readable state snapshots for crash reports and debugging; after
+               ;; input-thread so the worker diagnostics can call its statistics.
+               (:file "src/diagnostics")
                (:file "src/switcher")
                (:file "src/nested")))
