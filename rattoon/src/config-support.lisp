@@ -300,6 +300,19 @@ PATTERN is a string; the match may start anywhere unless the pattern anchors it.
               do (return-from regex-matches-p t))
       nil)))
 
+(defun regex-full-matches-p (pattern text &key case-insensitive)
+  "True when the whole of TEXT matches regex PATTERN, not merely a part.
+
+The security-context selectors use whole-value matching, as Umbriel's do, so a
+pattern such as \"org.flatpak\" does not also match \"org.flatpak.extra\".  PATTERN
+is compiled and matched by the same small engine REGEX-MATCHES-P uses."
+  (when (stringp text)
+    (let* ((program (regex-program pattern :case-insensitive case-insensitive))
+           (node (second program))
+           (flag (third program))
+           (subject (if flag (map 'string #'char-downcase text) text)))
+      (member (length subject) (regex-node-ends node subject 0 flag) :test #'=))))
+
 (defun plist-without-keys (plist keys)
   "PLIST without the pairs whose key is in KEYS, in order."
   (loop for (key value) on plist by #'cddr

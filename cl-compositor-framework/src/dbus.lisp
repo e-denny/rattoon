@@ -28,8 +28,9 @@
 ;;;;
 ;;;; This is not a general D-Bus binding.  It speaks little-endian, the EXTERNAL
 ;;;; authentication a local socket needs, the four message types, and the argument types
-;;;; a logind subscription uses: string, object path, signature, uint32, boolean and Unix
-;;;; descriptor.  Any other type raises an error naming it rather than being guessed at.
+;;;; a logind subscription uses: string, object path, signature, uint32, boolean, Unix
+;;;; descriptor, variant, array and the dict entry in PropertiesChanged's a{sv} (D359).
+;;;; Any other type raises an error naming it rather than being guessed at.
 
 (in-package #:cf.dbus)
 
@@ -149,6 +150,69 @@ the bus's way of refusing to guess what was meant."))
           do (vector-push-extend octet target)))
   writer)
 
+;;; ---------------------------------------------------------------------------
+;;; Signatures
+;;;
+;;; A complete type is one signature character, an array with the element type
+;;; after it, or a parenthesised struct / braced dict entry.  Only the forms a
+;;; logind property signal uses are implemented: basic scalars, arrays, and the
+;;; dict entry in PropertiesChanged's a{sv} (D359).
+;;; ---------------------------------------------------------------------------
+
+(defun signature-type-end (signature start)
+  "The index just past the one complete type in SIGNATURE starting at START."
+  (unless (< start (length signature))
+    (error 'dbus-error :operation 'decode :detail "a signature ends where a type was expected"))
+  (let ((character (char signature start)))
+    (cond
+      ((char= character #\a)
+       (signature-type-end signature (1+ start)))
+      ((or (char= character #\( ) (char= character #\{))
+       (let ((closing (if (char= character #\( ) #\) #\})))
+         (loop with index = (1+ start)
+               while (< index (length signature))
+               do (if (char= (char signature index) closing)
+                      (return (1+ index))
+                      (setf index (signature-type-end signature index)))
+               finally (error 'dbus-error :operation 'decode
+                                      :detail "a struct or dict-entry signature is unclosed"))))
+      ((find character "ybnqiuxtdsogvh")
+       (1+ start))
+      (t
+       (error 'dbus-error :operation 'decode
+                          :detail (format nil "signature type ~C is not implemented"
+                                          character))))))
+
+(defun split-single-signature (signature)
+  "Split SIGNATURE into its one complete type; signal DBUS-ERROR for more than one."
+  (let ((end (signature-type-end signature 0)))
+    (unless (= end (length signature))
+      (error 'dbus-error :operation 'decode
+                         :detail (format nil "signature ~S has more than one complete type"
+                                         signature)))
+    signature))
+
+(defun child-signatures (signature)
+  "The complete types inside a struct or dict-entry SIGNATURE, in order."
+  (let ((inner (subseq signature 1 (1- (length signature))))
+        (children '())
+        (index 0))
+    (loop while (< index (length inner))
+          do (let ((end (signature-type-end inner index)))
+               (push (subseq inner index end) children)
+               (setf index end)))
+    (nreverse children)))
+
+(defun type-alignment (signature)
+  "The alignment in octets of the type named by SIGNATURE."
+  (let ((character (char signature 0)))
+    (cond
+      ((member character '(#\y #\g #\v)) 1)
+      ((member character '(#\n #\q)) 2)
+      ((member character '(#\x #\t #\d)) 8)
+      ((or (char= character #\() (char= character #\{)) 8)
+      (t 4))))
+
 (defun writer-string (writer string)
   "Append STRING as a D-Bus string: a uint32 length, the UTF-8 octets and a NUL."
   (writer-pad writer 4)
@@ -179,12 +243,46 @@ SCM_RIGHTS ancillary data, and the peer pairs them up by order."
         (nconc (octet-writer-fds writer) (list fd)))
   writer)
 
+(defun writer-array (writer element-signature values)
+  "Append VALUES as a D-Bus array whose element type is ELEMENT-SIGNATURE.
+
+The uint32 length counts the element bytes after alignment padding to the element
+boundary, which is what the bus's own marshaller writes and what the reader expects."
+  (writer-pad writer 4)
+  (let ((length-position (writer-position writer))
+        (octets (octet-writer-octets writer)))
+    ;; Reserve the length; the contents follow after the element alignment.
+    (loop repeat 4 do (writer-byte writer 0))
+    (writer-pad writer (type-alignment element-signature))
+    (let ((data-start (writer-position writer)))
+      (dolist (value values)
+        (write-argument writer element-signature value))
+      (set-uint32 octets length-position (- (writer-position writer) data-start))))
+  writer)
+
+(defun write-dict-entry (writer signature value)
+  "Append one D-Bus dict entry of SIGNATURE; VALUE is (KEY . VALUE)."
+  (writer-pad writer 8)
+  (destructuring-bind (key-signature value-signature) (child-signatures signature)
+    (write-argument writer key-signature (car value))
+    (write-argument writer value-signature (cdr value)))
+  writer)
+
+(defun write-variant (writer value)
+  "Append the D-Bus variant VALUE, a pair (SIGNATURE . VALUE)."
+  (let ((signature (car value)))
+    (writer-signature writer signature)
+    (write-argument writer signature (cdr value))))
+
 (defun write-argument (writer signature value)
   "Append VALUE to WRITER as the single type named by SIGNATURE.
 
 Supported are \"s\" (string), \"o\" (object path), \"g\" (signature), \"u\" (uint32),
-\"b\" (boolean) and \"h\" (Unix descriptor).  For \"h\", VALUE is the descriptor and
-WRITER collects it for the send; anything else is an error rather than a guess."
+\"b\" (boolean), \"h\" (Unix descriptor), \"v\" (a variant given as (SIGNATURE . VALUE)),
+arrays (\"a\" followed by an element type, including the \"as\" and \"a{sv}\" forms of
+PropertiesChanged), and dict entries (\"{KEY VALUE}\").  For \"h\", VALUE is the
+descriptor and WRITER collects it for the send; anything else is an error rather than a
+guess."
   (cond
     ((string= signature "s") (writer-string writer value))
     ((string= signature "o") (writer-string writer value))
@@ -192,6 +290,11 @@ WRITER collects it for the send; anything else is an error rather than a guess."
     ((string= signature "u") (writer-uint32 writer value))
     ((string= signature "b") (writer-uint32 writer (if value 1 0)))
     ((string= signature "h") (writer-fd writer value))
+    ((string= signature "v") (write-variant writer value))
+    ((and (> (length signature) 1) (char= (char signature 0) #\a))
+     (writer-array writer (subseq signature 1) value))
+    ((char= (char signature 0) #\{)
+     (write-dict-entry writer signature value))
     (t (error 'dbus-error :operation 'encode
                           :detail (format nil "argument type ~S is not implemented"
                                           signature))))
@@ -256,10 +359,14 @@ argument order; the caller sends them with the octets and owns them until it doe
         (when signature (field +field-signature+ "g" signature)))
       (let ((field-length (- (writer-position writer) fields-start)))
         (writer-pad writer 8)
-        (let ((body-start (writer-position writer)))
-          (loop for index from 0 below (length signature)
-                for argument in arguments
-                do (write-argument writer (subseq signature index (1+ index)) argument))
+        (let ((body-start (writer-position writer))
+              (index 0))
+          (dolist (argument arguments)
+            (let ((end (if signature
+                           (signature-type-end signature index)
+                           (1+ index))))
+              (write-argument writer (subseq signature index end) argument)
+              (setf index end)))
           (let ((octets (octet-writer-octets writer)))
             (set-uint32 octets 4 (- (writer-position writer) body-start))
             (set-uint32 octets 12 field-length)))))
@@ -339,16 +446,71 @@ inventing a descriptor number."
   "How many Unix descriptors SIGNATURE names."
   (if signature (count #\h signature) 0))
 
-(defun read-variant-value (reader signature)
-  "Read a variant's value from READER according to its SIGNATURE."
+(defun reader-array (reader element-signature)
+  "Read a D-Bus array of ELEMENT-SIGNATURE from READER as a list."
+  (let* ((length (reader-uint32 reader))
+         (octets (octet-reader-octets reader)))
+    (reader-align reader (type-alignment element-signature))
+    (let ((end (+ (octet-reader-position reader) length)))
+      (unless (<= end (length octets))
+        (error 'dbus-error :operation 'decode :detail "an array runs past the message"))
+      (let ((values '()))
+        (loop while (< (octet-reader-position reader) end)
+              do (push (read-value-by-signature reader element-signature) values))
+        (unless (= end (octet-reader-position reader))
+          (error 'dbus-error :operation 'decode :detail "an array ended inside an element"))
+        (nreverse values)))))
+
+(defun read-dict-entry (reader signature)
+  "Read one D-Bus dict entry of SIGNATURE as (KEY . VALUE)."
+  (reader-align reader 8)
+  (destructuring-bind (key-signature value-signature) (child-signatures signature)
+    (cons (read-value-by-signature reader key-signature)
+          (read-value-by-signature reader value-signature))))
+
+(defun read-value-by-signature (reader signature)
+  "Read one value of SIGNATURE from READER.
+
+Variants are answered as (SIGNATURE . VALUE) so a caller can tell what the value
+is; a dict entry is (KEY . VALUE); an array is a list.  Anything outside the types
+a logind subscription uses signals DBUS-ERROR naming the signature."
   (cond
     ((string= signature "s") (reader-string reader))
     ((string= signature "o") (reader-string reader))
     ((string= signature "g") (reader-signature reader))
     ((string= signature "u") (reader-uint32 reader))
+    ((string= signature "b") (reader-boolean reader))
+    ((string= signature "h") (reader-fd reader))
+    ((string= signature "v")
+     (let ((inner (reader-signature reader)))
+       (cons inner (read-value-by-signature reader inner))))
+    ((and (> (length signature) 1) (char= (char signature 0) #\a))
+     (reader-array reader (subseq signature 1)))
+    ((char= (char signature 0) #\{)
+     (read-dict-entry reader signature))
     (t (error 'dbus-error :operation 'decode
                           :detail (format nil "variant type ~S is not implemented"
                                           signature)))))
+
+(defun read-variant-value (reader signature)
+  "Read a variant's value from READER according to its SIGNATURE."
+  (read-value-by-signature reader signature))
+
+(defun reader-variant (reader)
+  "Read a D-Bus variant from READER and return (SIGNATURE . VALUE)."
+  (read-value-by-signature reader "v"))
+
+(defun reader-variant-dict (reader)
+  "Read a D-Bus a{sv} from READER as an alist of (KEY . VALUE)."
+  (let ((entries (read-value-by-signature reader "a{sv}")))
+    (mapcar (lambda (entry)
+              ;; READ-DICT-ENTRY returns (KEY . (INNER-SIGNATURE . VALUE)).
+              (cons (car entry) (cddr entry)))
+            entries)))
+
+(defun reader-string-array (reader)
+  "Read a D-Bus \"as\" from READER as a list of strings."
+  (read-value-by-signature reader "as"))
 
 ;;; ---------------------------------------------------------------------------
 ;;; Messages

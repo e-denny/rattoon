@@ -3032,3 +3032,97 @@
         "a later reload returns to the VT default")
     (load-text compositor "(set-threads t)")
     (ok (eq t (rattoon:compositor-threads-enabled-p compositor)))))
+
+(deftest set-events-configures-lid-commands-and-resets
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-events :lid-close \"notify-send closed\"
+                            :lid-open '(\"notify-send\" \"open\"))")
+    (ok (equal '("notify-send" "closed")
+               (rattoon:compositor-lid-close-command compositor)))
+    (ok (equal '("notify-send" "open")
+               (rattoon:compositor-lid-open-command compositor)))
+    (let* ((launched '())
+           (rattoon:*spawner* (lambda (&rest arguments)
+                                (push arguments launched) :fake-process)))
+      (ok (eq :fake-process (cf:lid-state-changed compositor t))
+          "a closed lid runs the close command")
+      (ok (equal '("notify-send" "closed")
+                 (member "notify-send" (first (first launched)) :test #'string=))
+          "with the configured words")
+      (ok (eq :fake-process (cf:lid-state-changed compositor nil))
+          "an open lid runs the open command")
+      (ok (= 2 (length launched)) "one command per state"))
+    (load-text compositor "(set-events :lid-close \"only-close\")")
+    (ok (equal '("only-close") (rattoon:compositor-lid-close-command compositor)))
+    (ok (null (rattoon:compositor-lid-open-command compositor))
+        "an omitted key resets to no command")
+    (load-text compositor ";; an empty reload")
+    (ok (null (rattoon:compositor-lid-close-command compositor)))
+    (dolist (entry '(("(set-events :lid-close \"\")" "lid-close")
+                     ("(set-events :lid-close '(\"\"))" "lid-close")
+                     ("(set-events :lid-open :sometimes)" "lid-open")
+                     ("(set-events :bogus t)" "BOGUS")))
+      (let ((condition (load-fails compositor (first entry))))
+        (ok (search (second entry) (rattoon:config-error-detail condition)
+                    :test #'char-equal)
+            (format nil "~A names ~A" (first entry) (second entry)))))))
+
+(deftest security-context-rules-grant-globals-and-reset
+  (with-compositor (compositor)
+    (load-text compositor
+               "(add-security-rule :sandbox-engine \"org.flatpak\"
+                                   :app-id '(:regex \"^org[.]example[.]Clipboard$\")
+                                   :allow-globals '(\"ext_data_control_manager_v1\" \"zwlr_layer_shell_v1\"))
+                (define-security-rule :app-id \"org.example.Other\"
+                                      :allow-globals \"zwlr_screencopy_manager_v1\")")
+    (ok (= 2 (length (rattoon:compositor-security-rules compositor)))
+        "both rule spellings add a rule")
+    (let ((match (srv::%make-security-context-record
+                  :sandbox-engine "org.flatpak"
+                  :app-id "org.example.Clipboard"))
+          (engine-mismatch (srv::%make-security-context-record
+                            :sandbox-engine "org.flatpak.extra"
+                            :app-id "org.example.Clipboard"))
+          (other (srv::%make-security-context-record
+                  :sandbox-engine "org.flatpak"
+                  :app-id "org.example.Other")))
+      (ok (cf:security-context-allowed-global-p compositor match "wl_compositor")
+          "the baseline globals are allowed without a grant")
+      (ok (cf:security-context-allowed-global-p
+           compositor match "ext_data_control_manager_v1")
+          "a matching rule grants its globals")
+      (ok (cf:security-context-allowed-global-p
+           compositor match "zwlr_layer_shell_v1")
+          "and every global in the rule's list")
+      (ok (not (cf:security-context-allowed-global-p
+                compositor match "zwlr_screencopy_manager_v1"))
+          "a global not listed stays hidden")
+      (ok (not (cf:security-context-allowed-global-p
+                compositor engine-mismatch "ext_data_control_manager_v1"))
+          "the whole-value selector does not match a longer engine name")
+      (ok (cf:security-context-allowed-global-p
+           compositor other "zwlr_screencopy_manager_v1")
+          "another rule grants its own global")
+      (ok (not (cf:security-context-allowed-global-p
+                compositor other "ext_data_control_manager_v1"))
+          "and does not inherit a non-matching rule's grant")
+      (ok (cf:security-context-allowed-global-p compositor nil "zwlr_layer_shell_v1")
+          "an ordinary connection is unrestricted"))
+    (load-text compositor ";; an empty reload")
+    (ok (null (rattoon:compositor-security-rules compositor))
+        "a reload clears the rules")
+    (dolist (entry '(("(add-security-rule :sandbox-engine \"org.flatpak\")"
+                      "allow-globals")
+                     ("(add-security-rule :sandbox-engine \"org.flatpak\" :allow-globals '())"
+                      "allow-globals")
+                     ("(add-security-rule :sandbox-engine \"org.flatpak\" :allow-globals 42)"
+                      "allow-globals")
+                     ("(add-security-rule :allow-globals \"ext_data_control_manager_v1\" :bogus t)"
+                      "BOGUS")
+                     ("(add-security-rule :sandbox-engine '(:regex \"[\") :allow-globals \"x\")"
+                      "regular expression")))
+      (let ((condition (load-fails compositor (first entry))))
+        (ok (search (second entry) (rattoon:config-error-detail condition)
+                    :test #'char-equal)
+            (format nil "~A names ~A" (first entry) (second entry)))))))

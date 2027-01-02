@@ -45,15 +45,30 @@ otherwise fail at the client's first request, the worst place to find out."
                              interface version (interface-version schema))))
     schema))
 
+(defun display-allows-global-p (display global client)
+  "True when DISPLAY's global policy permits GLOBAL for CLIENT.
+
+DISPLAY-GLOBAL-FILTER, when set, is a function of (GLOBAL CLIENT) that decides
+whether the client may be told about and bind GLOBAL.  NIL means the display has
+no policy beyond each global's own visible filter.  The bind path consults this
+alongside the announcement path, so a hidden global cannot be bound by guessing
+its numeric name (D359)."
+  (let ((filter (display-global-filter display)))
+    (or (null filter) (funcall filter global client))))
+
 (defun global-visible-to-client-p (global client)
   "True when GLOBAL should be announced to CLIENT's registries.
 
 GLOBAL's visible filter is consulted when it has one; the filter is a function
-of (GLOBAL CLIENT).  A global with no filter is visible to everyone.  This
-decides announcements only; the bind path still validates the client through the
-global's bind function when its policy needs a protocol-specific error."
-  (let ((filter (global-visible-filter global)))
-    (or (null filter) (funcall filter global client))))
+of (GLOBAL CLIENT).  The display's global policy is consulted next, so a
+compositor can restrict what a sandboxed connection sees without changing every
+global's registration (D359).  A global with no filters is visible to everyone.
+This decides announcements only; the bind path checks the display policy and
+still validates the client through the global's bind function when its policy
+needs a protocol-specific error."
+  (and (let ((filter (global-visible-filter global)))
+         (or (null filter) (funcall filter global client)))
+       (display-allows-global-p (client-display client) global client)))
 
 (defun add-global (display &key interface version
                                 (resource-class 'resource) bind data

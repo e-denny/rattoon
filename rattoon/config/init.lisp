@@ -353,6 +353,12 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; parented dialogs attach only when a rule asks.
 ;; (set-session :focus-on-activate t :attach-modal-dialogs nil)
 
+;;; The logind lid state's commands: a string is split on whitespace or a list is run
+;;; through SPAWN with this session's environment, once for the state found when the
+;;; logind monitor opens and again on each change.  No command is the default.
+;; (set-events :lid-close "notify-send 'The laptop lid is closed!'")
+;; (set-events :lid-open '("notify-send" "The laptop lid is open!"))
+
 ;;; Threading.  VT sessions use the threaded input and KMS workers by default
 ;;; (D351); headless and nested sessions stay single-threaded, and --no-threads is
 ;;; the diagnostic fallback.  This is how a configuration names the single-threaded
@@ -787,6 +793,17 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (add-window-rule :app-id "sidebar" :float t :scrolling-extent 0.5
 ;;                  :scrolling-extent-px 400 :scrolling-column "main"
 ;;                  :scrolling-column-order 1 :column-display :tabbed)
+
+;;; Sandboxed connections (wp_security_context_manager_v1) keep the baseline protocols
+;;; for ordinary windows, rendering, focused input, clipboard use, output discovery,
+;;; idle inhibition and activation.  Extend them for a matching sandbox engine and/or
+;;; application id; every matching rule contributes globals, and the manager global is
+;;; never granted.
+;; (add-security-rule :sandbox-engine "org.flatpak"
+;;                    :app-id "org.example.ClipboardManager"
+;;                    :allow-globals '("ext_data_control_manager_v1"))
+;; (define-security-rule :sandbox-engine "org.flatpak"
+;;                       :allow-globals "zwlr_screencopy_manager_v1")
 
 ;; kitty's translucent background comes from background_opacity in kitty.conf; the rule
 ;; frosts the wallpaper more strongly behind it than SET-BLUR's fallback radius does.

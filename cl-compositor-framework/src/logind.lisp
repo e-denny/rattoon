@@ -11,6 +11,7 @@
 ;;;;   PrepareForSleep(true)   the machine is about to sleep
 ;;;;   Session.Lock           the session has been asked to lock
 ;;;;   Session.Unlock         the session has been asked to unlock
+;;;;   PropertiesChanged      Manager.LidClosed changed (the laptop lid's state)
 ;;;;
 ;;;; The monitor is deliberately best-effort.  A container has no system bus, a seatd
 ;;;; session has no logind session, and a headless test has neither; each of those is a
@@ -82,6 +83,21 @@ that client's business, not this hook's.")
     (declare (ignore compositor))
     (srv:log-message :info "logind: the session has been asked to unlock")))
 
+(defgeneric lid-state-changed (compositor closed-p)
+  (:documentation
+   "Tell COMPOSITOR that the combined laptop lid state is now CLOSED-P.
+
+logind reports the state through the Manager's LidClosed property and combines every
+lid switch on the machine, so a machine with more than one lid stays closed while any
+of them is.  The hook is called once when the monitor opens, with the state found
+then, and again whenever the property changes; CLOSED-P is true while the lid is
+closed.  A compositor decides what the event means -- rattoon runs the configured
+lid-close or lid-open command -- and the framework's method only logs (D359).")
+  (:method ((compositor compositor) closed-p)
+    (declare (ignore compositor))
+    (srv:log-message :info "logind: the laptop lid is now ~:[open~;closed~]" closed-p)
+    nil))
+
 ;;; ---------------------------------------------------------------------------
 ;;; The monitor
 ;;; ---------------------------------------------------------------------------
@@ -113,12 +129,17 @@ load, which SBCL refuses to redefine.")
   "type='signal',sender='org.freedesktop.login1',interface='org.freedesktop.login1.Manager',member='PrepareForSleep'"
   "The match rule for the sleep signal, which is the manager's rather than a session's.")
 
+(defparameter *properties-changed-rule*
+  "type='signal',sender='org.freedesktop.login1',path='/org/freedesktop/login1',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'"
+  "The match rule for manager properties, including LidClosed (D359).")
+
 (defclass logind-monitor ()
   ((connection :initarg :connection :reader logind-monitor-connection)
    (compositor :initarg :compositor :reader logind-monitor-compositor)
    (session-path :initarg :session-path :initform nil :reader logind-monitor-session-path)
    (inhibit-fd :initform nil :accessor logind-monitor-inhibit-fd)
    (sleep-held-until :initform nil :accessor logind-monitor-sleep-held-until)
+   (lid-closed :initform :unknown :accessor logind-monitor-lid-closed)
    (disabled-p :initform nil :accessor logind-monitor-disabled-p))
   (:documentation
    "A subscription to the parts of logind a compositor cares about.
@@ -128,8 +149,9 @@ on, and SESSION-PATH the logind session object this process belongs to -- the pa
 Lock and Unlock signals are wanted.  INHIBIT-FD is the delay inhibitor held for the next
 sleep, or NIL when the bus does not pass descriptors.  SLEEP-HELD-UNTIL is the deadline by
 which a locked frame must arrive, and is NIL when no sleep is waiting for this
-compositor.  DISABLED-P is set once the connection has failed or been closed, so an outer
-loop stops asking."))
+compositor.  LID-CLOSED is the last combined lid state seen from logind, initially
+:UNKNOWN until the property is read.  DISABLED-P is set once the connection has failed or
+been closed, so an outer loop stops asking."))
 
 (defun logind-session-object (connection interface member signature arguments)
   "Ask logind for one session object path, or NIL when it knows no such session."
@@ -214,6 +236,40 @@ released."
         (srv:log-message :info "logind: the sleep is no longer held"))
       closed)))
 
+(defun logind-lid-closed (connection)
+  "Query logind's combined lid state; return true when the lid is closed, NIL otherwise.
+
+Returns two values: whether the property was read, and the closed state.  A logind that
+does not have the property -- an older service or a test broker that does not script the
+answer -- answers NIL true, which leaves the monitor without an initial lid event rather
+than reporting a false state.  The property is the Manager's LidClosed, which logind
+combines across every switch on the machine (D359)."
+  (handler-case
+      (let* ((reply (dbus:call connection "/org/freedesktop/login1"
+                               "org.freedesktop.DBus.Properties" "Get"
+                               :destination "org.freedesktop.login1"
+                               :signature "ss"
+                               :arguments (list "org.freedesktop.login1.Manager"
+                                                "LidClosed")))
+             (variant (dbus:reader-variant (dbus:message-reader reply))))
+        (if (and (stringp (car variant)) (string= (car variant) "b"))
+            (values t (and (cdr variant) t))
+            (values nil nil)))
+    (dbus:dbus-error (condition)
+      (srv:log-message :debug "logind: the lid state could not be read (~A)" condition)
+      (values nil nil))))
+
+(defun set-logind-lid-state (monitor closed-p)
+  "Record CLOSED-P on MONITOR and run the lid hook when the state changed; return true then.
+
+The first state learned -- from the initial read or the first property change -- counts
+as a change, so a session started while the lid is already closed hears about it once.
+A repeated value from the bus is ignored, so one event is one hook call."
+  (unless (eq (logind-monitor-lid-closed monitor) closed-p)
+    (setf (logind-monitor-lid-closed monitor) closed-p)
+    (lid-state-changed (logind-monitor-compositor monitor) closed-p)
+    t))
+
 (defun open-logind-monitor (compositor &key (address (dbus:system-bus-address)) connection
                                             (inhibit t))
   "Subscribe COMPOSITOR to logind's sleep and session lock signals, and return a monitor.
@@ -242,15 +298,18 @@ less policy, not a compositor that cannot start."
             (handler-case
                 (progn
                   (dbus:add-match connection *prepare-for-sleep-rule*)
+                  (dbus:add-match connection *properties-changed-rule*)
                   (dolist (member '("Lock" "Unlock"))
                     (dbus:add-match connection
                                     (format nil "type='signal',sender='org.freedesktop.login1',path='~A',interface='org.freedesktop.login1.Session',member='~A'"
                                             session member)))
-                  (srv:log-message :info "logind: watching ~A for sleep and lock signals" session)
+                  (srv:log-message :info "logind: watching ~A for sleep, lock and lid signals" session)
                   (let ((monitor (make-instance 'logind-monitor
                                                 :connection connection
                                                 :compositor compositor
                                                 :session-path session)))
+                    (multiple-value-bind (known closed-p) (logind-lid-closed connection)
+                      (when known (set-logind-lid-state monitor closed-p)))
                     (when inhibit (take-sleep-inhibitor monitor))
                     monitor))
               (dbus:dbus-error (condition)
@@ -286,6 +345,21 @@ closes it at once, and waking takes a descriptor for the next one."
              (progn
                (prepare-for-sleep compositor nil)
                (take-sleep-inhibitor monitor))))
+        ((and (string= interface "org.freedesktop.DBus.Properties")
+              (string= member "PropertiesChanged")
+              (string= (or (dbus:message-path message) "") "/org/freedesktop/login1"))
+         ;; Body sa{sv}as: the interface whose properties changed, the changed values,
+         ;; and invalidated property names.  Only Manager.LidClosed matters here; other
+         ;; properties are read past rather than decoded eagerly and the message is
+         ;; finished by reading the invalidated array.
+         (let ((reader (dbus:message-reader message)))
+           (let ((changed-interface (dbus:reader-string reader))
+                 (changed (dbus:reader-variant-dict reader)))
+             (dbus:reader-string-array reader)
+             (when (string= changed-interface "org.freedesktop.login1.Manager")
+               (let ((entry (assoc "LidClosed" changed :test #'string=)))
+                 (when entry
+                   (set-logind-lid-state monitor (and (cdr entry) t))))))))
         ((string= interface "org.freedesktop.login1.Session")
          (cond
            ((string= member "Lock") (logind-session-lock-requested compositor))

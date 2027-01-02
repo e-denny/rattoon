@@ -108,6 +108,14 @@ Returns the new resource."
       (protocol-error client object-id +error-invalid-object+
                       "cannot bind ~A at version ~D; this server offers 1..~D"
                       interface version (global-version global)))
+    ;; A policy that hides a global must refuse a bind by guessed numeric name
+    ;; too, not merely omit it from the registry (D359).  A global with its own
+    ;; protocol error -- the security-context manager's nested -- is left to its
+    ;; bind function because the display policy lets it through.
+    (unless (display-allows-global-p display global client)
+      (protocol-error client object-id +error-invalid-object+
+                      "global ~D (~A) is not available to this client"
+                      name interface))
     (let ((resource (allocate-resource client
                                        (resolve-interface interface)
                                        :version version

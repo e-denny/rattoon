@@ -224,6 +224,37 @@ long.")
     (ok (eq t (dbus:reader-boolean (dbus:message-reader message))))
     (ok (= (length octets) (dbus:message-body-end message)))))
 
+(deftest arrays-and-variants-round-trip
+  (let* ((octets (dbus:encode-message dbus:+signal-message+ 12
+                                      :path "/org/freedesktop/login1"
+                                      :interface "org.freedesktop.DBus.Properties"
+                                      :member "PropertiesChanged"
+                                      :signature "sa{sv}as"
+                                      :arguments
+                                      (list "org.freedesktop.login1.Manager"
+                                            (list (cons "LidClosed" (cons "b" t)))
+                                            (list "Other"))))
+         (message (dbus:decode-message octets))
+         (reader (dbus:message-reader message)))
+    (ok (string= "sa{sv}as" (dbus:message-signature message)))
+    (ok (string= "org.freedesktop.login1.Manager" (dbus:reader-string reader)))
+    (ok (equal '(("LidClosed" . t)) (dbus:reader-variant-dict reader))
+        "a variant dictionary decodes to key/value pairs")
+    (ok (equal '("Other") (dbus:reader-string-array reader))
+        "and a string array follows it")
+    (ok (= (length octets) (dbus:message-body-end message)))))
+
+(deftest a-variant-property-reply-decodes
+  (let* ((octets (dbus:encode-message dbus:+method-return+ 13
+                                      :reply-serial 1
+                                      :signature "v"
+                                      :arguments (list (cons "b" nil))))
+         (reader (dbus:message-reader (dbus:decode-message octets)))
+         (variant (dbus:reader-variant reader)))
+    (ok (string= "b" (car variant)))
+    (ok (null (cdr variant))
+        "a boolean variant keeps its signature and value")))
+
 (deftest body-alignment-follows-the-message
   (let* ((octets (dbus:encode-message dbus:+method-return+ 3
                                       :reply-serial 1

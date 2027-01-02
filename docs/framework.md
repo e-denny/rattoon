@@ -1583,9 +1583,14 @@ disconnects; `close_fd` hangup or closing the display stops it.  Accepted connec
 pass the same peer-uid check and carry an immutable context record; `GLOBAL`'s
 `visible-filter` hides the manager global from them in registries, and binding it by
 name still gives `nested`.  Client log lines include the sandbox engine and identifiers
-through the server's `client-log`.  Known limits: no out-of-band metadata validation, no
-per-sandbox restriction policy for other globals, no real sandbox engine exercised, and a
-sandboxed client running as another uid is refused.
+through the server's `client-log`.  The display's `global-filter` is consulted on both
+announcement and bind, so a hidden global cannot be reached by guessing its numeric name;
+the framework's `security-context-allowed-global-p` gives a sandboxed client the baseline
+ordinary-window protocol set, and a compositor such as rattoon can grant more globals by
+interface name through its security-context rules (D359).  The framework knows nothing
+about rattoon's config: the baseline is an allowlist so a new protocol stays hidden until
+reviewed.  Known limits: no out-of-band metadata validation, no real sandbox engine
+exercised, and a sandboxed client running as another uid is refused.
 
 **color-management-v1** (D259): a client can query an output's image description, declare
 a surface's colour encoding, and ask for the preferred encoding with `surface_feedback`.
@@ -1723,14 +1728,18 @@ it away and pointer motion shows it again.
 rather than linked: it authenticates on the system bus, calls, and reads signals, with the
 wire's three sharp edges -- header fields aligned within the message, a body length with no
 trailing padding, and replies matched by serial because `NameAcquired` arrives first -- held
-in one place.  `src/logind.lisp` subscribes to `PrepareForSleep` and the session's `Lock`
-and `Unlock`, and turns them into `prepare-for-sleep`, `logind-session-lock-requested` and
-`logind-session-unlock-requested`.  The defaults log; a compositor with a lock program
-answers the sleep and the lock through the idle timeout's own path, and leaves the unlock to
-the lock client, because D173 makes the release the client's.  The monitor is best-effort:
-no system bus and no logind session are a session with fewer signals, said once in the log,
-not a failure to start.  The session is found by `XDG_SESSION_ID`, with `GetSessionByPID` as
-the fallback.
+in one place.  Its reader and writer cover the basic types plus the variants, string arrays
+and `a{sv}` dictionaries a `PropertiesChanged` signal carries (D359).  `src/logind.lisp`
+subscribes to `PrepareForSleep` and the session's `Lock` and `Unlock`, and turns them into
+`prepare-for-sleep`, `logind-session-lock-requested` and
+`logind-session-unlock-requested`.  It also subscribes to the manager's `PropertiesChanged`,
+reads `LidClosed` once when the monitor opens and again whenever it changes, and turns the
+combined lid state into `lid-state-changed` (D359); rattoon answers that with `SET-EVENTS`.
+The defaults log; a compositor with a lock program answers the sleep and the lock through the
+idle timeout's own path, and leaves the unlock to the lock client, because D173 makes the
+release the client's.  The monitor is best-effort: no system bus and no logind session are a
+session with fewer signals, said once in the log, not a failure to start.  The session is
+found by `XDG_SESSION_ID`, with `GetSessionByPID` as the fallback.
 
 **The sleep hold** (D176).  A monitor also asks logind for a *delay inhibitor* for sleep:
 `Inhibit("sleep", …)` answers with a descriptor, and the machine waits while it is open.  The

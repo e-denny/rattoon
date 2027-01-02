@@ -53,6 +53,7 @@ and a control surface that is just the running Lisp image."
                ;; choosing the layout that divides one.
                (:file "src/groups")
                (:file "src/config")
+               (:file "src/security")
                (:file "src/lock")
                (:file "src/spawn")
                ;; Managed Xwayland: the X11 sockets, the satellite child and DISPLAY for

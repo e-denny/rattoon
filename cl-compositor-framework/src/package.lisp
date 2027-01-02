@@ -1954,7 +1954,8 @@ one complete message.  A CONNECTION adds the socket, the EXTERNAL handshake, ser
 matching for replies, and the input buffer that turns reads into whole messages.
 
 Only little-endian, the four message types and the argument types a logind subscription
-uses are implemented; anything else raises DBUS-ERROR naming it.")
+uses -- basic scalars, variants, arrays and a{sv} dictionaries -- are implemented; anything
+else raises DBUS-ERROR naming it.")
   (:export
    ;; conditions
    #:dbus-error
@@ -1999,6 +2000,9 @@ uses are implemented; anything else raises DBUS-ERROR naming it.")
    #:reader-uint32
    #:reader-boolean
    #:reader-fd
+   #:reader-variant
+   #:reader-variant-dict
+   #:reader-string-array
    ;; the connection
    #:dbus-connection
    #:connection-fd
@@ -2212,6 +2216,7 @@ have reported.")
    #:logind-monitor-disabled-p
    #:logind-monitor-inhibit-fd
    #:logind-monitor-sleep-held-until
+   #:logind-monitor-lid-closed
    #:open-logind-monitor
    #:poll-logind-monitor
    #:close-logind-monitor
@@ -2220,7 +2225,10 @@ have reported.")
    #:prepare-for-sleep
    #:logind-session-lock-requested
    #:logind-session-unlock-requested
+   #:lid-state-changed
    #:*logind-connector*
+   #:security-context-allowed-global-p
+   #:+security-context-baseline-globals+
    #:arrange-layer-surfaces
    #:effective-layer
    #:effective-exclusive-zone
@@ -2791,6 +2799,7 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:logind-monitor-disabled-p
                 #:logind-monitor-inhibit-fd
                 #:logind-monitor-sleep-held-until
+                #:logind-monitor-lid-closed
                 #:open-logind-monitor
                 #:poll-logind-monitor
                 #:close-logind-monitor
@@ -2799,7 +2808,9 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:prepare-for-sleep
                 #:logind-session-lock-requested
                 #:logind-session-unlock-requested
+                #:lid-state-changed
                 #:*logind-connector*
+                #:security-context-allowed-global-p
                 #:arrange-layer-surfaces
                 #:effective-layer
                 #:effective-exclusive-zone
@@ -3182,6 +3193,7 @@ defines it.")
                 #:logind-monitor-disabled-p
                 #:logind-monitor-inhibit-fd
                 #:logind-monitor-sleep-held-until
+                #:logind-monitor-lid-closed
                 #:open-logind-monitor
                 #:poll-logind-monitor
                 #:close-logind-monitor
@@ -3190,7 +3202,9 @@ defines it.")
                 #:prepare-for-sleep
                 #:logind-session-lock-requested
                 #:logind-session-unlock-requested
+                #:lid-state-changed
    #:*logind-connector*
+   #:security-context-allowed-global-p
    #:arrange-layer-surfaces
    #:effective-layer
    #:effective-exclusive-zone

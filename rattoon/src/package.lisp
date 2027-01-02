@@ -94,6 +94,9 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:compositor-config-bindings
    #:compositor-rules
    #:compositor-layer-rules
+   #:compositor-security-rules
+   #:compositor-lid-close-command
+   #:compositor-lid-open-command
    #:refresh-layer-layout
    #:layer-rule-layer
    #:sync-usable-area
@@ -205,6 +208,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-idle-policy
    #:set-xwayland
    #:set-session
+   #:set-events
    #:set-threads
    #:set-keyboard
    #:set-pointer
@@ -214,6 +218,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-drag-modifier
    #:set-environment-variables
    #:add-window-rule
+   #:add-security-rule
+   #:define-security-rule
    #:cast-target-window-p
    #:set-window-cast-target
    #:add-layer-rule
@@ -747,6 +753,7 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:set-idle-policy
                 #:set-xwayland
                 #:set-session
+                #:set-events
                 #:set-threads
                 #:set-keyboard
                 #:set-pointer
@@ -757,6 +764,8 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:set-environment-variables
                 #:add-window-rule
                 #:add-layer-rule
+                #:add-security-rule
+                #:define-security-rule
                 #:define-scratchpad
                 #:define-key
                 #:submap)
@@ -781,6 +790,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-idle-policy
    #:set-xwayland
    #:set-session
+   #:set-events
    #:set-threads
    #:set-keyboard
    #:set-pointer
@@ -791,6 +801,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-environment-variables
    #:add-window-rule
    #:add-layer-rule
+   #:add-security-rule
+   #:define-security-rule
    #:define-scratchpad
    #:define-key
    #:submap)

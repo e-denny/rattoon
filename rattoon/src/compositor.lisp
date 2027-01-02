@@ -597,7 +597,15 @@ dynamic by clearing its persistence.  Returns the output."
    (config-watch-timer :initform nil :accessor compositor-config-watch-timer)
    ;; The logind subscription: sleep and lock signals from the session manager, or NIL
    ;; when this session has no system bus or no logind session (LOGIND.lisp).
-   (logind-monitor :initform nil :accessor compositor-logind-monitor))
+   (logind-monitor :initform nil :accessor compositor-logind-monitor)
+   ;; The commands SET-EVENTS configures for logind's laptop lid state, as word lists
+   ;; or NIL to run nothing (LOGIND.lisp, D359).
+   (lid-close-command :initform nil :accessor compositor-lid-close-command)
+   (lid-open-command :initform nil :accessor compositor-lid-open-command)
+   ;; The security-context grant rules ADD-SECURITY-RULE declared, in file order.
+   ;; CF:SECURITY-CONTEXT-ALLOWED-GLOBAL-P consults them on top of the framework's
+   ;; baseline restricted set (SECURITY.lisp, D359).
+   (security-rules :initform nil :accessor compositor-security-rules))
   (:documentation
    "A compositor core whose placement policy is outputs, workspaces and frames.
 

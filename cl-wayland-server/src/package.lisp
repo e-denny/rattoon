@@ -1359,6 +1359,7 @@ transitions and error replies the protocol requires.")
    #:display-reactor
    #:display-clients
    #:display-globals
+   #:display-global-filter
    #:display-closed-p
    #:display-next-serial
    #:display-valid-serial-p
@@ -2216,6 +2217,7 @@ transitions and error replies the protocol requires.")
    #:wp-security-context-v1
    #:wp-security-context-v1-context
    #:global-visible-to-client-p
+   #:display-allows-global-p
    ;; DRM leasing: device records, connector offers, lease requests and leases.
    #:+drm-lease-version+
    #:drm-lease-device-record

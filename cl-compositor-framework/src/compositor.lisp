@@ -1087,6 +1087,71 @@ renders a capture into a scratch target can honour it."
                       (render:target-height target)
                       (* 4 (render:target-width target)))))))))
 
+;;; ---------------------------------------------------------------------------
+;;; Security-context global policy
+;;; ---------------------------------------------------------------------------
+;;
+;; A connection accepted through wp_security_context_manager_v1 is a restricted
+;; client.  It keeps the protocols ordinary windows, rendering, focused input,
+;; clipboard use, output discovery, idle inhibition and activation need, and loses
+;; the compositor-wide authority -- capture, layer shell, session lock, input
+;; method and virtual input ownership, clipboard-manager data-control, output
+;; management and DRM leasing (D359).  A configuration rule can grant an extra
+;; global by interface name on top of that baseline; the manager global itself is
+;; never announced, and its bind function answers the protocol's nested error.
+
+(defparameter +security-context-baseline-globals+
+  '("wl_compositor"
+    "wl_subcompositor"
+    "wl_shm"
+    "wl_seat"
+    "wl_output"
+    "wl_data_device_manager"
+    "zwp_primary_selection_device_manager_v1"
+    "zwp_linux_dmabuf_v1"
+    "xdg_wm_base"
+    "zxdg_decoration_manager_v1"
+    "xdg_toplevel_tag_manager_v1"
+    "wp_content_type_manager_v1"
+    "wp_viewporter"
+    "wp_fractional_scale_manager_v1"
+    "wp_presentation"
+    "wp_tearing_control_manager_v1"
+    "wp_color_manager_v1"
+    "wp_linux_drm_syncobj_manager_v1"
+    "xdg_activation_v1"
+    "zwp_idle_inhibit_manager_v1"
+    "zwp_keyboard_shortcuts_inhibit_manager_v1"
+    "zwp_pointer_constraints_v1"
+    "zwp_relative_pointer_manager_v1"
+    "zwp_pointer_gestures_v1"
+    "zwp_tablet_manager_v2"
+    "zwp_text_input_manager_v3"
+    "wp_cursor_shape_manager_v1"
+    "ext_background_effect_manager_v1")
+  "The globals a restricted security-context client keeps without a grant.
+
+The list is an allowlist rather than a blocklist so a new protocol stays hidden from
+restricted clients until it is reviewed (D359).  It mirrors Umbriel's restricted-client
+capability set: normal windows, rendering, focused input, clipboard use, output
+discovery, idle inhibition and activation.")
+
+(defgeneric security-context-allowed-global-p (compositor context interface)
+  (:documentation
+   "True when COMPOSITOR permits INTERFACE to the security context CONTEXT.
+
+CONTEXT is the client's SECURITY-CONTEXT-RECORD, or NIL for a connection on the
+compositor's own socket.  NIL is always allowed everything, because a host client is
+not sandboxed.  The framework method allows the baseline restricted set and lets
+wp_security_context_manager_v1 through to its bind function, which answers the
+protocol's nested error; a compositor may add grants by specialising this generic and
+calling the next method for the baseline (D359).")
+  (:method ((compositor compositor) context interface)
+    (declare (ignore compositor))
+    (or (null context)
+        (string= interface "wp_security_context_manager_v1")
+        (member interface +security-context-baseline-globals+ :test #'string=))))
+
 (defun make-compositor (&key (width 256) (height 256) (scale 1)
                                       (target nil)
                                       (output-name "output-1")
@@ -1152,6 +1217,16 @@ global stays at version 3 rather than naming a device that does not exist."
                                     :renderer renderer
                                     :scene (scene:make-scene width height :scale scale))))
     (setf (srv:display-compositor display) compositor)
+    ;; A sandboxed connection sees the baseline restricted globals plus whatever
+    ;; policy grants; an ordinary connection is unrestricted.  The display filter is
+    ;; consulted on both registry announcements and binds, so a hidden global cannot
+    ;; be bound by guessing its numeric name (D359).
+    (setf (srv:display-global-filter display)
+          (lambda (global client)
+            (security-context-allowed-global-p
+             compositor
+             (srv:client-security-context client)
+             (srv:global-interface global))))
     ;; The first output, announced through its own wl_output global.  It is the one
     ;; COMPOSITOR-WIDTH, COMPOSITOR-TARGET and the frame readback answer about; more
     ;; outputs are ADD-OUTPUT-GLOBAL's or MAKE-OUTPUT's job.

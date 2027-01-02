@@ -42,9 +42,10 @@
   ((sleeps :initform nil :accessor recording-sleeps)
    (locks :initform 0 :accessor recording-locks)
    (unlocks :initform 0 :accessor recording-unlocks)
-   (prepares :initform nil :accessor recording-prepares))
+   (prepares :initform nil :accessor recording-prepares)
+   (lids :initform nil :accessor recording-lids))
   (:documentation
-   "A compositor whose three logind hooks are recorded instead of performed.
+   "A compositor whose logind hooks are recorded instead of performed.
 
 The display is not needed for these tests, because no hook draws anything, so instances are
 made with a NIL display rather than through CF:MAKE-COMPOSITOR, which would open a
@@ -59,6 +60,9 @@ socket for a subject that never uses one."))
 
 (defmethod cf:logind-session-unlock-requested ((compositor recording-compositor))
   (incf (recording-unlocks compositor)))
+
+(defmethod cf:lid-state-changed ((compositor recording-compositor) closed-p)
+  (push closed-p (recording-lids compositor)))
 
 (defun set-session-id (value)
   "Set the XDG_SESSION_ID environment variable to VALUE, or remove it when VALUE is NIL."
@@ -80,11 +84,13 @@ ID is evaluated first.  Returns the value of the last form in BODY."
 
 (defparameter *session-path* "/org/freedesktop/login1/session/_9")
 
-(defun logind-head (&key unix-fd)
-  "The broker's answers to the handshake, Hello, GetSession and the three AddMatch calls.
+(defun logind-head (&key unix-fd (lid-closed nil))
+  "The broker's answers to the handshake, Hello, GetSession, four AddMatch calls and the
+initial LidClosed property read.
 
 UNIX-FD true adds the reply to NEGOTIATE_UNIX_FD, so the connection can carry descriptors.
-Returns the concatenated octets."
+LID-CLOSED is the boolean the Manager.LidClosed property returns.  Returns the
+concatenated octets."
   (concatenate '(vector (unsigned-byte 8))
                (auth-ok)
                (if unix-fd
@@ -94,7 +100,10 @@ Returns the concatenated octets."
                (reply-message 2 2 :signature "o" :arguments (list *session-path*))
                (reply-message 3 3)
                (reply-message 4 4)
-               (reply-message 5 5)))
+               (reply-message 5 5)
+               (reply-message 6 6)
+               (reply-message 7 7 :signature "v"
+                                      :arguments (list (cons "b" lid-closed)))))
 
 (defun inhibit-reply (serial)
   "The broker's answer to the SERIAL-th Inhibit call, as octets.
@@ -123,7 +132,7 @@ closed on the way out.  Returns the value of the last form in BODY."
          (unwind-protect
               (let ((connection nil) (,monitor nil))
                 (write-octets broker (logind-head :unix-fd t))
-                (write-message-with-fds broker (inhibit-reply 6) (list ,hold))
+                (write-message-with-fds broker (inhibit-reply 8) (list ,hold))
                 ,@(when extra
                     `((write-octets broker
                                     (concatenate '(vector (unsigned-byte 8)) ,@extra))))
@@ -138,8 +147,7 @@ closed on the way out.  Returns the value of the last form in BODY."
            (ignore-errors (ffi:close-fd ,other)))))))
 
 (defun logind-script (&rest extra)
-  "The broker's answers to the handshake, Hello, GetSession and three AddMatch calls,
-followed by EXTRA.
+  "The broker's answers to the subscription and initial lid read, followed by EXTRA.
 
 Returns the concatenated octets."
   (apply #'concatenate '(vector (unsigned-byte 8)) (logind-head) extra))
@@ -253,6 +261,32 @@ the way out.  Returns the value of the last form in BODY."
       (cf:poll-logind-monitor monitor)
       (ok (equal '(nil t) (recording-sleeps compositor))
           "going to sleep is true and waking is false, newest first"))))
+
+(defun lid-signal (serial closed-p)
+  "A PropertiesChanged signal for Manager.LidClosed with value CLOSED-P."
+  (signal-message serial "/org/freedesktop/login1"
+                  "org.freedesktop.DBus.Properties" "PropertiesChanged"
+                  :signature "sa{sv}as"
+                  :arguments (list "org.freedesktop.login1.Manager"
+                                   (list (cons "LidClosed" (cons "b" closed-p)))
+                                   '())))
+
+(deftest the-lid-state-runs-the-hook-on-open-and-on-change
+  (with-session-id ("9")
+    (with-scripted-logind
+        (monitor compositor
+         (lid-signal 8 t)
+         (lid-signal 9 t)
+         (lid-signal 10 nil))
+      (ok (equal '(nil) (recording-lids compositor))
+          "the initial open state is read when the monitor opens")
+      (ok (eq nil (cf:logind-monitor-lid-closed monitor))
+          "and recorded on the monitor")
+      (cf:poll-logind-monitor monitor)
+      (ok (equal '(nil t nil) (recording-lids compositor))
+          "the close, the duplicate close and the open run once each")
+      (ok (eq nil (cf:logind-monitor-lid-closed monitor))
+          "the monitor's last state is the open state"))))
 
 (deftest the-session-lock-signal-asleep-is-the-lock-request
   (with-session-id ("9")
@@ -403,7 +437,7 @@ the way out.  Returns the value of the last form in BODY."
           (unwind-protect
                (let ((connection nil) (monitor nil))
                  (write-octets broker (logind-head :unix-fd t))
-                 (write-message-with-fds broker (inhibit-reply 6) (list first-hold))
+                 (write-message-with-fds broker (inhibit-reply 8) (list first-hold))
                  (write-octets broker
                                (concatenate '(vector (unsigned-byte 8))
                                             (signal-message 7 "/org/freedesktop/login1"
@@ -414,7 +448,7 @@ the way out.  Returns the value of the last form in BODY."
                                                             "org.freedesktop.login1.Manager"
                                                             "PrepareForSleep"
                                                             :signature "b" :arguments '(nil))))
-                 (write-message-with-fds broker (inhibit-reply 7) (list second-hold))
+                 (write-message-with-fds broker (inhibit-reply 9) (list second-hold))
                  (setf connection (dbus:connect-fd client :unix-fd t))
                  (let ((compositor (make-instance 'recording-compositor
                                                   :display nil :width 100 :height 80)))

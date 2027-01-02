@@ -281,7 +281,9 @@ seats) is what the request methods will add, not what the transport changes.
   is queued when the batch ends, a client's next `sync` always completes after the
   announcements it is entitled to see. `remove-global` is the mirror image.
 - **bind** validates: the name exists, the interface string matches the global's, the
-  requested version is between 1 and the global's version inclusive, and (before the method
+  requested version is between 1 and the global's version inclusive, the display's optional
+  global policy allows the client to bind it (a hidden global is refused as
+  `invalid_object`), and (before the method
   runs) the client's `new_id` is in the client range and unused. It then instantiates the
   global's configured resource class, calls the global's bind function for initial events
   (e.g. `wl_output.geometry/mode/scale/name/description/done`), and returns. Each failure is

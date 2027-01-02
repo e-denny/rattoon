@@ -357,3 +357,112 @@ stop accepting, and the fixture removes the directory afterwards."
                           (ignore-errors (ffi:close-fd sandbox)))))
                  (ignore-errors (ffi:close-fd close-other)))))
         (ignore-errors (ffi:close-fd creator))))))
+
+;;; ---------------------------------------------------------------------------
+;;; Display policy and rattoon's security-context grant rules
+;;; ---------------------------------------------------------------------------
+
+(deftest a-display-global-filter-hides-and-refuses-a-guessed-bind
+  (with-security-display (display directory)
+    (declare (ignore directory))
+    (srv:add-global display :interface "zwlr_layer_shell_v1" :version 4)
+    (let ((hidden-name (srv:global-name
+                        (find "zwlr_layer_shell_v1" (srv:display-globals display)
+                              :key #'srv:global-interface :test #'string=))))
+      (setf (srv:display-global-filter display)
+            (lambda (global client)
+              (declare (ignore client))
+              (string/= (srv:global-interface global) "zwlr_layer_shell_v1")))
+      (let ((socket (raw-connect display)))
+        (unwind-protect
+             (progn
+               (send-get-registry socket 2)
+               (run-server display)
+               (let ((entries (registry-entries (read-events socket))))
+                 (ok (global-offered-p entries "wl_compositor")
+                     "a global the filter allows is still announced")
+                 (ok (not (global-offered-p entries "zwlr_layer_shell_v1"))
+                     "the filtered global is hidden from the registry"))
+               (send-bind socket 2 hidden-name "zwlr_layer_shell_v1" 4 7)
+               (run-server display)
+               (destructuring-bind (object-id code message)
+                   (error-reply (read-events socket))
+                 (declare (ignore message))
+                 (ok (= 2 object-id) "the error names the registry")
+                 (ok (= 0 code)
+                     "guessing the hidden global's name is refused as invalid_object")))
+          (ignore-errors (ffi:close-fd socket)))))))
+
+(deftest a-sandboxed-rattoon-client-gets-the-baseline-and-a-rule-grant
+  (let ((directory (make-test-directory))
+        (session nil))
+    (unwind-protect
+         (progn
+           (setf session
+                 (rattoon:start :mode :headless :width 400 :height 300
+                                :display-name "security-rules-test-0"
+                                :runtime-dir directory :config-path nil))
+           (let* ((compositor (rattoon:session-compositor session))
+                  (display (cf:compositor-display compositor)))
+             (let ((rattoon:*compositor* compositor))
+               (rattoon:add-security-rule
+                :sandbox-engine "org.flatpak"
+                :app-id "org.example.App"
+                :allow-globals '("ext_data_control_manager_v1")))
+             (let ((creator (raw-connect display)))
+               (unwind-protect
+                    (progn
+                      (bind-manager display creator)
+                      (multiple-value-bind (path close-other)
+                          (create-context display creator directory)
+                        (unwind-protect
+                             (progn
+                               (set-metadata display creator 10
+                                             :engine "org.flatpak"
+                                             :app-id "org.example.App")
+                               (commit-context display creator)
+                               (let ((sandbox (connect-sandboxed display path)))
+                                 (unwind-protect
+                                      (progn
+                                        (send-get-registry sandbox 2)
+                                        (run-server display)
+                                        (let ((entries (registry-entries
+                                                        (read-events sandbox))))
+                                          (ok (global-offered-p entries "wl_compositor")
+                                              "the baseline keeps ordinary protocol")
+                                          (ok (global-offered-p entries "wl_shm")
+                                              "including shared memory")
+                                          (ok (global-offered-p
+                                               entries "ext_data_control_manager_v1")
+                                              "the rule's grant is offered")
+                                          (ok (not (global-offered-p
+                                                    entries "zwlr_layer_shell_v1"))
+                                              "layer shell is restricted")
+                                          (ok (not (global-offered-p
+                                                    entries "zwlr_screencopy_manager_v1"))
+                                              "capture is restricted")
+                                          (ok (not (global-offered-p
+                                                    entries
+                                                    "wp_security_context_manager_v1"))
+                                              "the manager stays hidden"))
+                                        (let ((layer-name
+                                                (srv:global-name
+                                                 (find "zwlr_layer_shell_v1"
+                                                       (srv:display-globals display)
+                                                       :key #'srv:global-interface
+                                                       :test #'string=))))
+                                          (send-bind sandbox 2 layer-name
+                                                     "zwlr_layer_shell_v1" 4 7)
+                                          (run-server display)
+                                          (destructuring-bind (object-id code message)
+                                              (error-reply (read-events sandbox))
+                                            (declare (ignore message))
+                                            (ok (= 2 object-id)
+                                                "the error names the registry")
+                                            (ok (= 0 code)
+                                                "binding a restricted global by name is refused"))))
+                                 (ignore-errors (ffi:close-fd sandbox)))))
+                          (ignore-errors (ffi:close-fd close-other)))))
+                 (ignore-errors (ffi:close-fd creator))))))
+      (when session (ignore-errors (rattoon:stop session)))
+      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))

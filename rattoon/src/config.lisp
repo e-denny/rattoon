@@ -176,6 +176,9 @@ and the session keeps running."
           (compositor-focus-on-activate compositor) t
           (compositor-attach-modal-dialogs compositor) nil
           (compositor-blank-colour compositor) nil
+          (compositor-lid-close-command compositor) nil
+          (compositor-lid-open-command compositor) nil
+          (compositor-security-rules compositor) nil
           (compositor-configured-outputs compositor) nil
           (compositor-default-layout-spec compositor) nil
           (compositor-workspace-layout-specs compositor) nil

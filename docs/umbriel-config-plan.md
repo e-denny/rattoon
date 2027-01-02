@@ -1,6 +1,13 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2027-01-02; D357).** Phase 8.2 (policy toggles and the palette
+**Status (last updated 2027-01-02; D359).** Phase 8.3 (events and security) is
+implemented and verified in D359
+(`docs/adr/0359-lid-events-from-logind-and-security-context-grant-rules.md`):
+`SET-EVENTS :lid-close/:lid-open` runs configured commands from logind's combined
+`Manager.LidClosed` property (the state found when the monitor opens and then each change),
+and `ADD-SECURITY-RULE` / `DEFINE-SECURITY-RULE` grant extra Wayland globals to matching
+sandboxed security-context clients on top of a baseline restricted allowlist, with hidden
+globals also refused at bind.  Phase 8.2 (policy toggles and the palette
 blank colour) is implemented and verified in D357
 (`docs/adr/0357-session-general-policy-toggles-and-palette-blank-colour.md`): `SET-SESSION`
 wires `:focus-on-activate` and `:attach-modal-dialogs` as session defaults that a window
@@ -342,7 +349,7 @@ rattoon does not have yet.
 | `general.attach_modal_dialogs` | `set-session :attach-modal-dialogs` (D357) plus window rule `:attach-to-parent` (D319, D321) | yes; default nil preserves previous behaviour, attaches parented toplevels to the parent's workspace and later moves, and a rule's explicit key wins; rattoon has no xdg-dialog modal hint so any parented toplevel counts. |
 | `[drm] ignored_devices`, `ignored_pci_addresses` | backend/session seam `vt:choose-cards :excluded-devices/:excluded-pci-addresses` and `start` keywords (D355) | partial: card selection can exclude by path or PCI address, but no configuration setter yet because the configuration file is evaluated after the VT session's cards are chosen; exposing them needs an early-configuration path. |
 | `[environment] NAME = value` | `set-environment-variables` | yes. |
-| `[events] lid_close`, `lid_open` | no lid/event command hook | feature. |
+| `[events] lid_close`, `lid_open` | `set-events :lid-close/:lid-open` (D359) | yes; commands are strings split on whitespace or word lists, run through `spawn` for the logind `LidClosed` state found at monitor open and on each change (logind combines all lid switches), with both omitted keys reset to NIL and a reload clearing them. |
 | `[screencast] disable_dynamic_confirmation` | no screencast actions | feature. |
 | `[screenshot]` (region modifier/border/dim/hints/freeze/confirm/path/save/copy) | no built-in screenshot actions | feature. |
 | `[global_shortcuts."app"]` overrides | no global-shortcut manager | feature. |
@@ -489,7 +496,7 @@ rattoon does not have yet.
 | `[overview]` (`zoom`, `scroll_factor_horizontal`, `scroll_factor_vertical`, `background_blur`, `workspace_wallpaper`, `shortcuts`, `titles`, `close_buttons`, `shortcut_keys`, `right_button_pan`) | `set-overview` owns `:zoom` (preview scale cap 0.1..0.75, default fit), `:titles` and `:close-buttons` (D354) | partial: background blur, wallpaper mirroring, shortcut badges/keys and wheel/pan navigation are refused by name until those behaviours exist; the no-op NIL/1.0 values are accepted |
 | `[overview.spread]` (`all_workspaces`, `all_outputs`, `workspace_strip`) | no spread overview | feature |
 | `[overview.switcher]` (`style`, `mru`, `show_caption`, `show_count`, `show_app_icon`, `colorize_icons`, `show_all_outputs`, `current_workspace_only`) | `set-switcher` owns `:mru`, `:show-caption`, `:show-all-outputs` and `:current-workspace-only` (D354); the framework switcher reads the settings from `compositor-switcher-settings` and rattoon answers the active-workspace seam | partial: `:style` modes, `:show-count`, `:show-app-icon` and `:colorize-icons` are refused by name until those views and icons exist |
-| `[[security_context_rule]]` `match.sandbox_engine`, `match.app_id`, `allow_globals` | framework security-context globals exist; no config in rattoon | no; per-app grant feature |
+| `[[security_context_rule]]` `match.sandbox_engine`, `match.app_id`, `allow_globals` | `add-security-rule` / `define-security-rule` (`:sandbox-engine`, `:app-id`, `:allow-globals`) (D359) | yes; selectors are whole-value matchers (string exact, whole-value regex, or matcher array), rules are additive and cannot expose the manager global, grants apply on registry/bind so restart an app after changing them; the framework's baseline restricted allowlist hides compositor-wide authority including capture, layer shell, session lock, input-method/virtual input, data-control, output management and DRM leasing. |
 
 ---
 
@@ -1114,11 +1121,17 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      window rule's explicit key; reload resets both to rattoon's previous behaviour.
    - [x] Idle policy blank colour (D357): `set-idle-policy :blank-colour` accepts a
      colour or nil, and the blank follows the shared palette's `:background` otherwise.
-3. [ ] **Events and security**
-   - [ ] Lid close/open commands via logind (hook/event seam), tested with a fake event.
-   - [ ] Security-context grant rules: `define-security-rule` / `add-security-rule`
-     (`:sandbox-engine`, `:app-id`, `:allow-globals`) applied to restricted
-     connections; framework already registers the security-context manager.
+3. [x] **Events and security — DONE (D359, verified; ADR 0359).**
+   - [x] Lid close/open commands via logind (`SET-EVENTS` + `CF:LID-STATE-CHANGED`,
+     D359): logind's `Manager.LidClosed` property is read when the monitor opens and
+     followed through `PropertiesChanged`; the configured commands run through `spawn`
+     with this session's environment, and the framework's recording fake event tests
+     cover the initial read and a closed/duplicate/open sequence.
+   - [x] Security-context grant rules (`ADD-SECURITY-RULE` / `DEFINE-SECURITY-RULE`,
+     D359): `:sandbox-engine` and `:app-id` selectors match the whole value, rules are
+     additive and cannot expose the manager, and a framework baseline allowlist plus the
+     display global filter restrict ordinary sandboxed connections on announcement and
+     bind.
 4. [ ] **Animation extras**
    - [ ] `scratchpad :blur-strength`, optional `duration_ms` acceptance if a millisecond
      spelling is wanted (keep seconds as the native unit and document it).
@@ -1156,7 +1169,9 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 ### How to resume in a later session
 
 1. Read `AGENTS.md` and the latest completed ADR
-   (`docs/adr/0358-returning-to-a-workspace-snaps-layout-and-following-hides-the-old-workspace.md`
+   (`docs/adr/0359-lid-events-from-logind-and-security-context-grant-rules.md`
+   for Phase 8.3 lid events and security-context grant rules (D359),
+   `docs/adr/0358-returning-to-a-workspace-snaps-layout-and-following-hides-the-old-workspace.md`
    for the workspace-switch layout snap fix (D358),
    `docs/adr/0357-session-general-policy-toggles-and-palette-blank-colour.md` for
    Phase 8.2 session policy toggles and the palette blank colour (D357),
@@ -1240,12 +1255,13 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    in D355 (Xwayland capability keys and NVIDIA wait policy accepted/refused by name, plus
    the DRM card-exclusion seam; the DRM configuration setter waits on early configuration
    loading); Phase 8.2 landed in D357 (session activation/dialog policy toggles and the
-   palette blank colour); the next unchecked work is Phase 8.3 (events and security) and
-   Phase 8.4 (animation extras), with Phase 9 subsystems still class (c).
+   palette blank colour); Phase 8.3 landed in D359 (logind lid event commands and
+   security-context grant rules); the next unchecked work is Phase 8.4 (animation
+   extras), with Phase 9 subsystems still class (c).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D358 is the latest existing number; the next is
-   D359), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D359 is the latest existing number; the next is
+   D360), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -1266,7 +1282,8 @@ Suggested next slices (small, testable, high value):
    D355 (Xwayland capability keys and NVIDIA wait policy accepted/refused by name, plus
    the DRM card-exclusion seam; the DRM configuration setter waits on early
    configuration loading), and Phase 8.2 landed in D357 (session activation/dialog
-   defaults and the palette blank colour); the spread overview and
+   defaults and the palette blank colour), and Phase 8.3 landed in D359 (lid event
+   commands and security-context grant rules); the spread overview and
    `:overview-spread` gesture remain a feature gap. Layer-rule `:backdrop-effect` and
    `:corner-radius` remain unwired
    (the window-rule effect keys landed in D338); Phase 3.1's stacking `:drop-zones` is a

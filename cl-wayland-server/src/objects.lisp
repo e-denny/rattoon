@@ -272,6 +272,12 @@ it came from.  NIL disables the watchdog log.")
    ;; after the Wayland client that created the context disconnects; each record
    ;; disappears when its close_fd signals hangup or the display closes.
    (security-contexts :initform nil :accessor display-security-contexts)
+   ;; An optional function of (GLOBAL CLIENT) answering whether GLOBAL may be
+   ;; announced to and bound by CLIENT.  NIL means no policy beyond each global's
+   ;; own visible filter; the framework points this at the compositor's
+   ;; security-context policy so a sandboxed client sees only its allowed globals
+   ;; and cannot bind a hidden name by guessing it (D359).
+   (global-filter :initform nil :accessor display-global-filter)
    (closed-p :initform nil :accessor display-closed-p))
   (:documentation
    "The server: a listening socket, the clients connected to it, the globals it

@@ -204,9 +204,18 @@ with the sandbox engine, application id and instance id even after the creating 
 disconnects; `close_fd` hangup ends accepting.  Those clients do not see the
 security-context manager global and cannot create a nested context (the bind request
 answers `nested`).  Their log lines carry `sandbox <engine>, app <id>, instance <id>` beside
-the connection id and pid.  There is no configuration setter for this global and no
-per-sandbox restriction of other globals yet; a compositor can inspect
-`client-sandboxed-p` and the `security-context-*` accessors if it wants a policy.
+the connection id and pid.
+
+A sandboxed connection is restricted to a baseline set of ordinary capabilities -- window
+and rendering protocols, focused input, `wl_data_device_manager` clipboard use, output
+discovery, idle inhibition and activation -- while compositor-wide authority (screen
+capture, layer shell, session lock, input-method and virtual-input ownership, data-control
+clipboard managers, output management, DRM leasing and the security-context manager itself)
+stays hidden.  The baseline is an allowlist, so a protocol added later remains hidden until
+reviewed.  A display's global policy is consulted both when registries are announced and
+when a client guesses a hidden numeric name to bind it (refused as `invalid_object`).
+`ADD-SECURITY-RULE` / `DEFINE-SECURITY-RULE` grants extra globals to matching sandbox
+contexts (D359), as described in §5.6.
 
 **Crash reports and state dumps.**  An unhandled error in the session loop writes a crash
 report to `$XDG_STATE_HOME/rattoon/crashes/` (mode 0600) before the condition is signalled
@@ -252,6 +261,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | the session's workspace behaviour | `(set-workspaces &rest OPTIONS)` |
 | the overview and the window switcher | `(set-overview &rest OPTIONS)`, `(set-switcher &rest OPTIONS)` |
 | the idle policy | `(set-idle-policy &rest OPTIONS)` |
+| the session's lid event commands | `(set-events &rest OPTIONS)` |
 | managed Xwayland | `(set-xwayland &rest OPTIONS)` |
 | the threaded input/KMS path | `(set-threads :enabled t)` / `(set-threads :enabled nil)` (VT default threaded; input swaps live, KMS falls back live or opens threaded) |
 | the keyboard | `(set-keyboard &rest OPTIONS)` |
@@ -263,6 +273,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | the environment of started programs | `(set-environment-variables NAME VALUE ...)` |
 | a window rule | `(add-window-rule &rest OPTIONS)` |
 | a layer rule | `(add-layer-rule &rest OPTIONS)` |
+| a security-context grant rule | `(add-security-rule &rest OPTIONS)`, `(define-security-rule &rest OPTIONS)` |
 | a key | `(define-key KEY &body BODY)` or the table-form plist below |
 
 `SET-THREADS` (or `--threads` / `--no-threads`) selects the threaded input/KMS path
@@ -573,7 +584,7 @@ its setters and the layout protocol.  A plugin's package uses `CL`, `RATTOON.CON
 
 | To | Call | Package |
 |---|---|---|
-| set the session | `set-default-layout`, `set-workspace-layout`, `define-workspace`, `define-scratchpad`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-overview`, `set-switcher`, `set-idle-policy`, `set-session`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-input`, `set-hot-corners`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
+| set the session | `set-default-layout`, `set-workspace-layout`, `define-workspace`, `define-scratchpad`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-overview`, `set-switcher`, `set-idle-policy`, `set-session`, `set-events`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-input`, `set-hot-corners`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `add-security-rule`, `define-security-rule`, `define-key` | `rattoon.config`, `rattoon` |
 | react to an event | `add-hook`, `remove-hook`, `run-hooks`, and the six `*...-hook*` variables | `rattoon.init` |
 | change a function you do not own | `advise`, `unadvise`, `advised-p` | `rattoon.init` |
 | load another file | `load-plugin`, `plugin-unload`, `*plugin-path*` | `rattoon.init` |
@@ -999,6 +1010,22 @@ refusal leaves the previous settings untouched.
 ```lisp
 (set-session :nvidia-sync-workaround t)
 (set-session :focus-on-activate nil :attach-modal-dialogs t)
+```
+
+**`SET-EVENTS` runs lid commands from logind (D359).**  `:LID-CLOSE` and `:LID-OPEN` each
+take a command string split on whitespace, a non-empty list of words, or NIL to run
+nothing; both are started through `SPAWN` in this session's environment and are not
+supervised.  logind reports its combined `Manager.LidClosed` property, so a machine with
+more than one lid switch stays closed while any is closed.  The monitor reads the property
+once when it opens -- running the command for a machine already closed or open at startup
+-- and then again on each change, and a repeated value from the bus is ignored.  An
+omitted key resets to NIL within the call, a reload resets both before the new file runs,
+and an unknown key or bad command is refused by name.  A session with no logind session or
+no system bus has no lid events and says so once in the log.
+
+```lisp
+(set-events :lid-close "notify-send 'The laptop lid is closed!'"
+            :lid-open '("notify-send" "The laptop lid is open!"))
 ```
 
 **The session's own environment is inherited, and it is smaller on a VT (D233, D300).**  A session
@@ -1679,6 +1706,29 @@ acts on, and makes the screen that window is on the focused output (D225).
 it again; `(restore-window-from-scratchpad)` returns a member to where it came from.
 Everything else in the image is still reachable from the REPL, which is the same call
 without the binding in front of it.
+
+**`ADD-SECURITY-RULE` grants globals to sandboxed connections (D359).**  A security-context
+rule selects a sandbox by `:SANDBOX-ENGINE` and/or `:APP-ID` and lists the Wayland global
+interface names in `:ALLOW-GLOBALS`; `DEFINE-SECURITY-RULE` is the same setter under the
+declarative spelling.  The selectors take the window-rule matcher vocabulary -- a string
+matches the whole value exactly, `(:regex PATTERN ...)` matches the whole value with the
+rule engine's regex (honouring `:case-insensitive`), and a list matches any entry -- which
+is stricter than a window rule's substring regex, matching Umbriel's security-context
+selectors.  A rule with neither selector grants to every restricted client, so prefer a
+narrow engine and application id.  Rules are additive: every matching rule contributes its
+globals on top of the framework's baseline restricted set, and a rule cannot expose the
+security-context manager, which stays hidden and refuses a bind with `nested`.  An empty or
+malformed `:ALLOW-GLOBALS`, an unknown key or an invalid regex is refused by name when the
+file loads; a reload clears all rules.  Grants are checked when a client asks for its
+registry or binds a global, so restart a sandboxed application after changing its rules.
+
+```lisp
+(add-security-rule :sandbox-engine "org.flatpak"
+                   :app-id "org.example.ClipboardManager"
+                   :allow-globals '("ext_data_control_manager_v1"))
+(define-security-rule :sandbox-engine "org.flatpak"
+                      :allow-globals "zwlr_screencopy_manager_v1")
+```
 
 ### 5.6.1 Scratchpads: named pads and their options (D187, D345)
 
@@ -2544,7 +2594,10 @@ equivalent to setting the matching table.
 - **A sleep and a lock request are the same lock.**  logind's `PrepareForSleep` and a
   `Session.Lock` request (from `loginctl lock-session`, a lid policy that asks for a lock, or
   anything else that tells the session manager to lock) call `:lock-command` through the
-  same path as `(lock)`, so there is one program and one supervision.  A `Session.Unlock` is
+  same path as `(lock)`, so there is one program and one supervision.  The laptop lid's own
+  `LidClosed` property is separate: it runs `SET-EVENTS`' `:lid-close` and `:lid-open`
+  commands once for the state found when the monitor opens and again on each change, with
+  logind's combined state across every switch (D359).  A `Session.Unlock` is
   noted in the log and left to the lock client, because the session lock is the client's to
   release.  The subscription is best-effort: a container with no system bus, or a session
   with no logind session, starts with no sleep signals and says so once at info level.  The
