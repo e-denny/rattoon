@@ -8227,6 +8227,51 @@ RATTOON:*CURSOR-THEME-DIRECTORIES*."
               (ok (null (rattoon::compositor-transition-groups compositor))
                   "and no outgoing group is left in the transition list"))))))))
 
+(deftest switching-back-after-moving-a-window-out-snaps-the-new-layout
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (let ((now 0d0))
+      (let ((rattoon::*animation-clock* (lambda () now)))
+        (apply-rule-config compositor
+                           "(set-gaps :width 8 :margin 8)
+(set-default-layout :master :master-count 1 :master-ratio 0.6)
+(set-animations :duration 0.2 :curve :linear :workspace-duration 0.2
+                :workspaces '(:enabled t :duration 0.2 :style :slide :curve :linear))")
+        (loop repeat 4 do (fake-window compositor :app-id "term"))
+        (setf now 1d0)
+        (rattoon::tick-animations compositor :now now)
+        (rattoon:move-window-to-workspace "2" :compositor compositor)
+        (setf now 2d0)
+        (rattoon::tick-animations compositor :now now)
+        (let ((left (rattoon:workspace-windows
+                     (rattoon:workspace-named "1" compositor))))
+          (ok (= 3 (length left))
+              "the moved window left three terminals on workspace 1")
+          (ok (notany (lambda (window)
+                        (scene:node-visible-p (cf:surface-scene-node window)))
+                      left)
+              "following the moved window hides the workspace it left"))
+        (rattoon:switch-workspace "1" :compositor compositor)
+        (ok (notany (lambda (animation)
+                      (let ((key (rattoon::animation-key animation)))
+                        (and (consp key) (eq (first key) :layout-frame))))
+                    (rattoon::compositor-animations compositor))
+            "switching back does not start layout animations from hidden-workspace rectangles")
+        (dolist (window (rattoon:workspace-windows
+                         (rattoon:workspace-named "1" compositor)))
+          (let* ((frame (rattoon:window-frame window compositor))
+                 (origin (rattoon::frame-content-origin frame)))
+            (ok (= (second (node-position window)) (second origin))
+                "every returned window starts on its new layout row, not its old one")))
+        ;; Finish the workspace slide and confirm the snap survives the transition finish.
+        (setf now 3d0)
+        (rattoon::tick-animations compositor :now now)
+        (dolist (window (rattoon:workspace-windows
+                         (rattoon:workspace-named "1" compositor)))
+          (let* ((frame (rattoon:window-frame window compositor))
+                 (origin (rattoon::frame-content-origin frame)))
+            (ok (= (second (node-position window)) (second origin))
+                "and keeps the new layout after the workspace transition finishes")))))))
+
 (deftest a-switch-to-an-empty-workspace-skips-the-outgoing-transition
   (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
     (let ((now 0d0))

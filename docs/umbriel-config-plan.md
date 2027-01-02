@@ -1156,7 +1156,9 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 ### How to resume in a later session
 
 1. Read `AGENTS.md` and the latest completed ADR
-   (`docs/adr/0357-session-general-policy-toggles-and-palette-blank-colour.md` for
+   (`docs/adr/0358-returning-to-a-workspace-snaps-layout-and-following-hides-the-old-workspace.md`
+   for the workspace-switch layout snap fix (D358),
+   `docs/adr/0357-session-general-policy-toggles-and-palette-blank-colour.md` for
    Phase 8.2 session policy toggles and the palette blank colour (D357),
    `docs/adr/0355-xwayland-capabilities-session-wait-policy-and-drm-card-exclusion-seam.md`
    for the partial Phase 8.1 Xwayland/DRM slice (D355),
@@ -1242,8 +1244,8 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    Phase 8.4 (animation extras), with Phase 9 subsystems still class (c).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D357 is the latest existing number; the next is
-   D358), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D358 is the latest existing number; the next is
+   D359), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted

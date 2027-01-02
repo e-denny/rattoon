@@ -643,7 +643,10 @@ workspace, the last workspace on an output and the ahead workspace are kept (D34
 Switching to an empty workspace changes instantly with no outgoing transition (D341).
 While a slide, fade or reveal runs, client commits from focus redraws or suspension
 changes keep both workspaces on the animation's path instead of snapping a node back to
-its rest rectangle (D356).
+its rest rectangle (D356).  Returning to a workspace snaps its frames to the layout they
+have now rather than animating from the geometry they were last drawn at before the
+workspace was hidden, and a following `move-window-to-workspace` hides the workspace it
+leaves (D358).
 `DEFINE-WORKSPACE` declarations replace that default; declared workspaces persist when
 empty unless declared `:persistent nil`, and each output always keeps at least one
 workspace (D342).
@@ -2407,7 +2410,10 @@ animating content rectangle, so a terminal's text does not stretch with the wind
 snap back when the animation ends (D253).  A client commit during the animation still
 refreshes its window-geometry clip, even though the animation owns the node's position, so
 a wider buffer is not left clipped to its old width when the motion settles (D254).  A
-pointer grab suppresses layout animation because the drag is the motion.  `:slide` for workspaces moves the old workspace out and the new
+pointer grab suppresses layout animation because the drag is the motion.  A hidden
+workspace's last drawn rectangles are not a layout-animation start; selecting it snaps
+its frames to the current layout so the workspace transition does not fight a stale
+move (D358).  `:slide` for workspaces moves the old workspace out and the new
 one in by one workspace width; `:reveal` wipes the incoming workspace in over the outgoing one with
 a horizontal clip that follows the workspace order (left to right forward, right to left back),
 without blending the two pictures (D253).  Dim and blur stay active with animation off.

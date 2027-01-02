@@ -2434,6 +2434,13 @@ the keyboard.  Returns CLIENT."
                  (workspace-name conflict)
                  (and (workspace-output conflict)
                       (output-name (workspace-output conflict)))))))
+    ;; Changing the selected workspace hides the old one's windows even outside
+    ;; SWITCH-WORKSPACE: a following move or a rule placing a window on another
+    ;; workspace selects that workspace, and the old clients would otherwise stay in
+    ;; the scene underneath it (D358).
+    (let ((previous (and output (output-selection output))))
+      (when (and previous (not (eq previous workspace)))
+        (show-workspace previous nil)))
     (output-select output workspace)
     (dolist (held (client-held-workspaces client compositor))
       (unless (eq held workspace)

@@ -253,7 +253,13 @@ of this layout pass, not its starting point."
       (let* ((frame (getf record :frame))
              (nodes (frame-decoration-nodes frame))
              (drawn (and nodes (frame-decoration-nodes-rect nodes))))
-        (push (cons frame (or (and drawn (copy-list drawn))
+        ;; A frame whose chrome was hidden (a workspace not selected before this pass)
+        ;; was not drawn at its last stored rectangle: that rectangle is stale geometry
+        ;; from the last time its workspace was visible.  Treating it as the starting
+        ;; point starts a layout animation from a picture nobody saw, which then fights
+        ;; the workspace transition's own restore (D358).
+        (push (cons frame (if (and drawn (frame-decoration-nodes-visible nodes))
+                              (copy-list drawn)
                               (copy-list (getf record :rect))))
               captured)))
     (nreverse captured)))
