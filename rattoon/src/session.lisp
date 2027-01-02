@@ -1005,6 +1005,7 @@ how a person asks for the fallback on purpose."
                    parent-path
                    pump
                    (card nil) cards connector crtc-id
+                   ignored-devices ignored-pci-addresses
                    (seat-name "seat0")
                    (renderer nil)
                    (gl nil)
@@ -1062,6 +1063,13 @@ EVAL-SOCKET turns on the eval channel: T takes the default path beside the Wayla
 socket, a string names one, and NIL leaves the channel closed.  EVAL-READ-ONLY refuses
 forms that name a command or a definition, and EVAL-DEADLINE is the wall-clock bound on
 one form in seconds.
+
+IGNORED-DEVICES and IGNORED-PCI-ADDRESSES are handed to VT:CHOOSE-CARDS when no
+CARD or CARDS was given: a card named by path (symlinks resolved) or by its
+`domain:bus:slot.function' PCI address is left out before any screen or fallback choice,
+which is how a machine with a GPU a session must not drive keeps it unopened.  The
+configuration cannot supply them yet because it is evaluated after the VT session's
+cards are chosen (D355).
 
 THREADS requests the threaded input/KMS path when true and the single-threaded path
 when NIL; a VT session defaults to threaded and headless/nested sessions to
@@ -1160,7 +1168,9 @@ is missing, the seat is refused, or the screen cannot be programmed."
                (setf card-paths (remove-duplicates
                                  (cond (cards (copy-list cards))
                                        (card (list card))
-                                       (t (vt:choose-cards)))
+                                       (t (vt:choose-cards
+                                           :excluded-devices ignored-devices
+                                           :excluded-pci-addresses ignored-pci-addresses)))
                                  :test #'equal))
                (unless card-paths
                  (error "a VT session needs a card, and ~A has no card* node: is the driver loaded, and is /dev/dri there?"

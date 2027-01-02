@@ -204,6 +204,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:define-workspace
    #:set-idle-policy
    #:set-xwayland
+   #:set-session
    #:set-threads
    #:set-keyboard
    #:set-pointer
@@ -350,6 +351,10 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:xwayland-terminate-process
    #:compositor-xwayland-enabled
    #:compositor-xwayland-command
+   #:compositor-xwayland-native-resolution
+   #:compositor-xwayland-xsettings
+   #:compositor-xwayland-primary-output
+   #:compositor-nvidia-sync-workaround
    #:compositor-xwayland-launcher
    #:compositor-xwayland-supervisor
    #:compositor-xwayland-display
@@ -738,6 +743,7 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:define-workspace
                 #:set-idle-policy
                 #:set-xwayland
+                #:set-session
                 #:set-threads
                 #:set-keyboard
                 #:set-pointer
@@ -771,6 +777,7 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:define-workspace
    #:set-idle-policy
    #:set-xwayland
+   #:set-session
    #:set-threads
    #:set-keyboard
    #:set-pointer

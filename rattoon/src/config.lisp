@@ -169,6 +169,10 @@ and the session keeps running."
           (compositor-lock-command compositor) nil
           (compositor-xwayland-enabled compositor) nil
           (compositor-xwayland-command compositor) nil
+          (compositor-xwayland-native-resolution compositor) t
+          (compositor-xwayland-xsettings compositor) t
+          (compositor-xwayland-primary-output compositor) nil
+          (compositor-nvidia-sync-workaround compositor) t
           (compositor-configured-outputs compositor) nil
           (compositor-default-layout-spec compositor) nil
           (compositor-workspace-layout-specs compositor) nil
@@ -268,6 +272,37 @@ and the session keeps running."
 
 (defvar *in-config-load* nil
   "True while LOAD-CONFIG is evaluating a file, so SET-THREADS defers driver swap.")
+
+(defun set-session (&rest options)
+  "Set the session's general policy and return the plist now in force.
+
+OPTIONS take :NVIDIA-SYNC-WORKAROUND, a boolean whose default is true.  Rattoon's GPU
+renderer always waits with glFinish before every scanout flip, so true (the wait this
+session already performs) is accepted and NIL is refused by name: skipping the wait
+would need an explicit-sync renderer fence, which the render path does not have yet.
+An omitted key resets to the default because the call owns the section, and
+BEGIN-CONFIGURATION resets it before a reload (D355)."
+  (let ((compositor (config-compositor))
+        (nvidia-sync-workaround t)
+        (unknown '()))
+    (loop for cell on options by #'cddr
+          for key = (first cell)
+          for value = (second cell)
+          do (cond
+               ((null (cdr cell))
+                (error "set-session: ~S needs a value" key))
+               ((eq key :nvidia-sync-workaround)
+                (unless (member value '(t nil))
+                  (error ":nvidia-sync-workaround must be true or false, not ~S" value))
+                (unless value
+                  (error ":nvidia-sync-workaround false is not supported yet: rattoon's GPU renderer waits with glFinish before every scanout flip; skipping the wait would need an explicit-sync renderer fence"))
+                (setf nvidia-sync-workaround t))
+               (t (push key unknown))))
+    (when unknown
+      (error "unknown session option~P ~S; SET-SESSION takes :nvidia-sync-workaround"
+             (length unknown) (nreverse unknown)))
+    (setf (compositor-nvidia-sync-workaround compositor) nvidia-sync-workaround)
+    (list :nvidia-sync-workaround nvidia-sync-workaround)))
 
 (defun set-threads (&rest options)
   "Ask for the threaded input/KMS path, or the single-threaded one; return the setting.

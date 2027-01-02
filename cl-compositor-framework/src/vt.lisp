@@ -996,14 +996,32 @@ real GPU would otherwise hand a session a screen nobody is looking at."
       (drm:drm-virtual-driver-p (drm:drm-driver-at path))
     (drm:drm-error () nil)))
 
+(defun card-path-key (path)
+  "PATH as the identity exclusion lists compare: its real name when it resolves.
+
+A configuration may name a stable /dev/dri/by-path link while the directory walk
+reports /dev/dri/cardN; resolving both sides before comparing is what makes the two
+spellings the same card."
+  (let ((resolved (ignore-errors (truename (pathname path)))))
+    (if resolved
+        (namestring resolved)
+        (string-right-trim "/" (namestring path)))))
+
 (defun choose-cards (&key (directory "/dev/dri")
                           (screen-p #'card-has-a-screen-p)
-                          (virtual-p #'virtual-card-p))
+                          (virtual-p #'virtual-card-p)
+                          (pci-address #'drm:drm-sysfs-pci-address)
+                          excluded-devices excluded-pci-addresses)
   "The paths of the cards a VT session should take when nobody named one, in order.
 
 DIRECTORY is where the card nodes are, SCREEN-P the question "does this card have a
 connector plugged in" and VIRTUAL-P "is this card a test bed", both as function designators
-so a check can answer them without a card.  Every card with a screen is a candidate, but
+so a check can answer them without a card.  A card matching EXCLUDED-DEVICES (card or
+render-node paths, symlinks resolved) or whose PCI address is in
+EXCLUDED-PCI-ADDRESSES is removed before any other choice: an excluded card must not
+return as the fallback when no screen is left.  PCI-ADDRESS is the question "what is
+this card's PCI address", defaulting to the kernel's uevent and replaceable so a check
+needs no card.  Every card with a screen is a candidate, but
 when at least one real card has a screen the virtual cards are left out -- vkms always
 reports a connected connector, and a session that took it beside a real GPU would draw a
 second screen nobody is looking at.  A machine with no real card but a virtual screen
@@ -1011,6 +1029,26 @@ takes the virtual card; one with no screen anywhere answers the first card, a de
 exists so that the seat's own refusal is what a person reads; and one with no card at all
 answers NIL."
   (let* ((paths (drm:drm-device-paths :directory directory))
+         (excluded (mapcar #'card-path-key excluded-devices))
+         (excluded-pci (loop for address in excluded-pci-addresses
+                             when (stringp address)
+                               collect (string-downcase
+                                        (string-trim '(#\Space #\Tab #\Newline #\Return)
+                                                     address))))
+         (paths (if (or excluded excluded-pci)
+                    (remove-if
+                     (lambda (path)
+                       (or (member (card-path-key path) excluded :test #'string=)
+                           (and excluded-pci
+                                (let ((address (funcall pci-address path)))
+                                  (and (stringp address)
+                                       (member (string-downcase
+                                                (string-trim
+                                                 '(#\Space #\Tab #\Newline #\Return)
+                                                 address))
+                                               excluded-pci :test #'string=))))))
+                     paths)
+                    paths))
          (screens (remove-if-not screen-p paths))
          (real (remove-if virtual-p screens)))
     (cond
@@ -1021,14 +1059,20 @@ answers NIL."
 
 (defun choose-card (&key (directory "/dev/dri")
                          (screen-p #'card-has-a-screen-p)
-                         (virtual-p #'virtual-card-p))
+                         (virtual-p #'virtual-card-p)
+                         (pci-address #'drm:drm-sysfs-pci-address)
+                         excluded-devices excluded-pci-addresses)
   "The path of the card a VT session should take when nobody named one, or NIL.
 
 This is the first of CHOOSE-CARDS: the single-card answer a caller that only wants one
-card asks for.  DIRECTORY, SCREEN-P and VIRTUAL-P mean what they mean there."
+card asks for.  DIRECTORY, SCREEN-P, VIRTUAL-P, PCI-ADDRESS, EXCLUDED-DEVICES and
+EXCLUDED-PCI-ADDRESSES mean what they mean there."
   (first (choose-cards :directory directory
                        :screen-p screen-p
-                       :virtual-p virtual-p)))
+                       :virtual-p virtual-p
+                       :pci-address pci-address
+                       :excluded-devices excluded-devices
+                       :excluded-pci-addresses excluded-pci-addresses)))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The object a compositor holds

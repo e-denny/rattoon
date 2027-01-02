@@ -1530,7 +1530,8 @@ card would have been given.")
    ;; The kernel's own view of the card, through sysfs
    #:drm-sysfs-cards
    #:drm-sysfs-state
-   #:drm-sysfs-driver-name)
+   #:drm-sysfs-driver-name
+   #:drm-sysfs-pci-address)
   (:local-nicknames
    (:ffi :wayland.ffi)
    (:render :cf.render)

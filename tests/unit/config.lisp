@@ -2939,6 +2939,47 @@
                               :colorize-icons nil)")
     (ok t "the unimplemented keys accept their default NIL/1.0 values")))
 
+(deftest set-session-and-xwayland-capabilities-validate-and-reset
+  (with-compositor (compositor)
+    (setf (rattoon:compositor-xwayland-native-resolution compositor) nil
+          (rattoon:compositor-xwayland-xsettings compositor) nil
+          (rattoon:compositor-xwayland-primary-output compositor) "DP-1"
+          (rattoon:compositor-nvidia-sync-workaround compositor) nil)
+    (load-text compositor
+               "(set-session :nvidia-sync-workaround t)
+                (set-xwayland :native-resolution t :xsettings t :primary-output nil)")
+    (ok (eq t (rattoon:compositor-nvidia-sync-workaround compositor))
+        "SET-SESSION records the current NVIDIA wait policy")
+    (ok (eq t (rattoon:compositor-xwayland-native-resolution compositor))
+        "SET-XWAYLAND records the native-resolution capability")
+    (ok (eq t (rattoon:compositor-xwayland-xsettings compositor))
+        "and the XSETTINGS capability")
+    (ok (null (rattoon:compositor-xwayland-primary-output compositor))
+        "and the unmanaged primary default")
+    (ok (not (rattoon:compositor-xwayland-enabled compositor))
+        "naming only capabilities leaves managed Xwayland disabled")
+    (setf (rattoon:compositor-xwayland-native-resolution compositor) nil
+          (rattoon:compositor-xwayland-xsettings compositor) nil
+          (rattoon:compositor-xwayland-primary-output compositor) "DP-1"
+          (rattoon:compositor-nvidia-sync-workaround compositor) nil)
+    (load-text compositor ";; empty reload")
+    (ok (eq t (rattoon:compositor-nvidia-sync-workaround compositor))
+        "a reload restores the NVIDIA wait policy")
+    (ok (eq t (rattoon:compositor-xwayland-native-resolution compositor)))
+    (ok (eq t (rattoon:compositor-xwayland-xsettings compositor)))
+    (ok (null (rattoon:compositor-xwayland-primary-output compositor)))
+    (dolist (entry '(("(set-session :nvidia-sync-workaround nil)" "nvidia-sync-workaround")
+                     ("(set-session :nvidia-sync-workaround :sometimes)" "nvidia-sync-workaround")
+                     ("(set-session :bogus t)" "BOGUS")
+                     ("(set-xwayland :native-resolution nil)" "native-resolution")
+                     ("(set-xwayland :xsettings nil)" "xsettings")
+                     ("(set-xwayland :primary-output \"DP-1\")" "primary-output")
+                     ("(set-xwayland :bogus t)" "BOGUS")))
+      (let ((condition (load-fails compositor (first entry))))
+        (ok (search (second entry) (rattoon:config-error-detail condition)
+                    :test #'char-equal)
+            (format nil "~A names ~A" (first entry) (second entry)))))))
+
 (deftest a-vt-threads-default-survives-reload-and-can-be-disabled
   (with-compositor (compositor)
     (setf (rattoon::compositor-threads-default-enabled-p compositor) t

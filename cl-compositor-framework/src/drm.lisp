@@ -4829,6 +4829,20 @@ virtual or leased device may not)."
           when (uiop:string-prefix-p "DRIVER=" line)
             return (subseq line (length "DRIVER=")))))
 
+(defun drm-sysfs-pci-address (card &key (root "/sys/class/drm"))
+  "The PCI address of CARD as `domain:bus:slot.function', or NIL when it is not PCI.
+
+Read from `device/uevent`'s PCI_SLOT_NAME= line, which the kernel writes for a PCI
+card (for example `0000:08:00.0'); a virtual card such as vkms has no PCI address to
+report.  The address is what a configuration's ignored-PCI list matches without
+opening the card or depending on how the node is named in /dev/dri/by-path."
+  (let ((text (read-file-or-nil (format nil "~A/~A/device/uevent"
+                                        (string-right-trim "/" root) card))))
+    (loop for line in (and text (uiop:split-string text :separator '(#\Newline)))
+          when (uiop:string-prefix-p "PCI_SLOT_NAME=" line)
+            return (string-trim '(#\Space #\Tab #\Return)
+                                (subseq line (length "PCI_SLOT_NAME="))))))
+
 (defun drm-driver-at (path)
   "The driver's own name for the card at PATH (`vkms', `amdgpu'), opening and
 closing it.

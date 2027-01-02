@@ -467,6 +467,19 @@ dynamic by clearing its persistence.  Returns the output."
    ;; the supervisor.
    (xwayland-enabled :initform nil :accessor compositor-xwayland-enabled)
    (xwayland-command :initform nil :accessor compositor-xwayland-command)
+   ;; The satellite capabilities CONFIGURE-XWAYLAND can name without changing the
+   ;; bridge: xwayland-satellite always draws X11 at the outputs' physical resolution
+   ;; and always claims the XSETTINGS selection, and its RandR primary follows the
+   ;; focused X11 window, so only those values are accepted (D355).
+   (xwayland-native-resolution :initform t
+                               :accessor compositor-xwayland-native-resolution)
+   (xwayland-xsettings :initform t :accessor compositor-xwayland-xsettings)
+   (xwayland-primary-output :initform nil :accessor compositor-xwayland-primary-output)
+   ;; Whether the session's GPU wait policy is in force.  Rattoon's GPU renderer waits
+   ;; with glFinish before every scanout flip, so SET-SESSION accepts only true here;
+   ;; NIL would need an explicit-sync renderer fence (D355).
+   (nvidia-sync-workaround :initform t
+                           :accessor compositor-nvidia-sync-workaround)
    ;; Whether this session runs the threaded input/KMS path (SET-THREADS,
    ;; --threads/--no-threads, docs/threading.md).  D351 makes the VT session's
    ;; default threaded and keeps headless/nested single-threaded; the default is

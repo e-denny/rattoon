@@ -529,6 +529,20 @@ over ownership, not a loan")))
     (ok (null (drm:drm-sysfs-driver-name "card2" :root (namestring directory)))
         "a card with no uevent answers NIL instead of guessing")))
 
+(deftest sysfs-pci-address-comes-from-the-uevent
+  (with-test-directory (directory)
+    (write-file (merge-pathnames "card1/device/uevent" directory)
+                (format nil "DRIVER=amdgpu~%PCI_SLOT_NAME=0000:08:00.0~%"))
+    (ok (string= "0000:08:00.0"
+                 (drm:drm-sysfs-pci-address "card1" :root (namestring directory)))
+        "the PCI address is the uevent's PCI_SLOT_NAME line")
+    (ok (null (drm:drm-sysfs-pci-address "card2" :root (namestring directory)))
+        "a card with no uevent has no PCI address")
+    (write-file (merge-pathnames "card3/device/uevent" directory)
+                (format nil "DRIVER=vkms~%"))
+    (ok (null (drm:drm-sysfs-pci-address "card3" :root (namestring directory)))
+        "and a virtual card with no PCI_SLOT_NAME line is not guessed")))
+
 (deftest device-paths-lists-only-card-nodes
   (with-test-directory (directory)
     (dolist (name '("card0" "card1" "controlD64" "renderD128" "by-path"))

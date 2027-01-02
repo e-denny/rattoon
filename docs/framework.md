@@ -338,7 +338,12 @@ Four things are worth knowing about it.
   `vt-output` per card and shares it across that card's connectors, so screens on two cards are
   programmed and flipped through their own descriptors (D275). A screen on the first card keeps
   the connector name; a screen on a later card is named `<card>-<connector>` so two cards'
-  `HDMI-A-1` cannot collide.
+  `HDMI-A-1` cannot collide. `choose-cards` and `choose-card` also accept
+  `:excluded-devices` and `:excluded-pci-addresses`: device paths are compared with symlinks
+  resolved so a `/dev/dri/by-path` link matches its `cardN` node, PCI addresses come from
+  `drm-sysfs-pci-address` (`PCI_SLOT_NAME=` in the card's uevent, with a replaceable
+  `:pci-address` question for tests), and exclusions are applied before the virtual-card
+  preference and the no-screen fallback so an excluded card cannot be chosen (D355).
 * **The frame hooks are the compositor seam, and each scanout buffer keeps its own damage.** The
   preparer answers a target over the buffer the next flip will show, at the driver's pitch (D58),
   and the least that buffer may still be trusted to keep: a buffer the card has never been given

@@ -132,6 +132,43 @@ before returning a process, which is how a launcher that cannot exec is simulate
 ;;; The configuration setter
 ;;; ---------------------------------------------------------------------------
 
+(deftest xwayland-settings-name-only-satellite-capabilities
+  ;; xwayland-satellite 0.8.3 always draws X11 at the outputs' physical resolution,
+  ;; always claims XSETTINGS and chooses the RandR primary from the focused X11
+  ;; window's output.  The setter accepts those defaults without pretending a switch
+  ;; exists, and refuses the alternative values by name (D355).
+  (with-xwayland-session (session compositor)
+    (declare (ignore session))
+    (let ((settings (rattoon:set-xwayland :enabled t :native-resolution t
+                                          :xsettings t :primary-output "")))
+      (ok (eq t (getf settings :native-resolution))
+          "true native resolution is the satellite behaviour and is accepted")
+      (ok (eq t (getf settings :xsettings))
+          "true xsettings is the satellite behaviour and is accepted")
+      (ok (null (getf settings :primary-output))
+          "an empty primary output means unmanaged, as the default does")
+      (ok (eq t (rattoon:compositor-xwayland-native-resolution compositor)))
+      (ok (eq t (rattoon:compositor-xwayland-xsettings compositor)))
+      (ok (null (rattoon:compositor-xwayland-primary-output compositor))))
+    (rattoon:set-xwayland :enabled nil)
+    (flet ((refuses (options expected)
+             (let ((condition (handler-case
+                                  (progn (apply #'rattoon:set-xwayland options) nil)
+                                (error (condition) condition))))
+               (and condition
+                    (search expected (princ-to-string condition) :test #'char-equal)))))
+      (dolist (entry '(((:enabled t :native-resolution nil) "native-resolution")
+                       ((:enabled t :xsettings nil) "xsettings")
+                       ((:enabled t :primary-output "DP-1") "primary-output")
+                       ((:enabled t :primary-output 3) "primary-output")
+                       ((:enabled t :native-resolution :yes) "native-resolution")
+                       ((:enabled t :bogus t) "BOGUS")
+                       ((:enabled) "needs a value")))
+        (ok (refuses (first entry) (second entry))
+            (format nil "~S is refused naming ~A" (first entry) (second entry))))
+    (ok (not (rattoon:compositor-xwayland-enabled compositor))
+        "a refused option leaves the previous settings untouched"))))
+
 (deftest the-xwayland-setting-is-kept-and-validated
   (with-xwayland-session (session compositor)
     (let ((settings (rattoon:set-xwayland :enabled t)))

@@ -573,7 +573,7 @@ its setters and the layout protocol.  A plugin's package uses `CL`, `RATTOON.CON
 
 | To | Call | Package |
 |---|---|---|
-| set the session | `set-default-layout`, `set-workspace-layout`, `define-workspace`, `define-scratchpad`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-overview`, `set-switcher`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-input`, `set-hot-corners`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
+| set the session | `set-default-layout`, `set-workspace-layout`, `define-workspace`, `define-scratchpad`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-overview`, `set-switcher`, `set-idle-policy`, `set-session`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-input`, `set-hot-corners`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
 | react to an event | `add-hook`, `remove-hook`, `run-hooks`, and the six `*...-hook*` variables | `rattoon.init` |
 | change a function you do not own | `advise`, `unadvise`, `advised-p` | `rattoon.init` |
 | load another file | `load-plugin`, `plugin-unload`, `*plugin-path*` | `rattoon.init` |
@@ -947,7 +947,7 @@ point a child at the wrong socket by accident; when managed Xwayland is enabled 
 `DISPLAY` is appended after them too.  A program started from another terminal -- not by this
 session -- does not see them.
 
-**`SET-XWAYLAND` runs X11 through `xwayland-satellite` on demand (D12, D262).**  `:ENABLED t`
+**`SET-XWAYLAND` runs X11 through `xwayland-satellite` on demand (D12, D262, D355).**  `:ENABLED t`
 creates the X11 listening socket and display lock, gives every program this session starts
 `DISPLAY=:N`, and starts `xwayland-satellite` only when an X client first connects; the
 satellite receives the listening descriptors as `-listenfd` arguments.  `:COMMAND` replaces the
@@ -958,9 +958,31 @@ session terminates the child and removes the socket and lock.  The built-in defa
 off; the shipped configuration enables it when `xwayland-satellite` is found on `PATH`.  A
 configuration check evaluates the setter without opening a socket or claiming a display.
 
+`:NATIVE-RESOLUTION`, `:XSETTINGS` and `:PRIMARY-OUTPUT` mirror Umbriel's `[general]` X11
+keys as capabilities of the satellite bridge.  xwayland-satellite 0.8.3 always draws X11 at
+the outputs' physical resolution, always claims the XSETTINGS selection and reacquires it,
+and chooses the RandR primary from the focused X11 window's output; rattoon has no built-in
+Xwayland to offer the alternatives.  The defaults `:native-resolution t`, `:xsettings t` and
+`:primary-output nil` (or `""`) are therefore accepted, while `:native-resolution nil`,
+`:xsettings nil` or a named `:primary-output` are refused by name until those behaviours can
+be configured.  An omitted key keeps its default within a load and a reload resets all three;
+a refusal leaves the previous settings untouched.
+
 ```lisp
 (set-xwayland :enabled t)                     ; or :enabled nil to turn it off
 (set-xwayland :enabled t :command '("/usr/local/bin/xwayland-satellite"))
+(set-xwayland :enabled t :native-resolution t :xsettings t :primary-output nil)
+```
+
+**`SET-SESSION` sets the session's general policy (D355).**  `:NVIDIA-SYNC-WORKAROUND`
+accepted as true describes what rattoon's GPU renderer already does: it waits with `glFinish`
+before every scanout flip, including on NVIDIA outputs without an explicit-sync timeline.
+`:nvidia-sync-workaround nil` is refused by name because skipping that wait would need an
+explicit-sync renderer fence, which the render path does not have yet.  A reload restores the
+default true.
+
+```lisp
+(set-session :nvidia-sync-workaround t)
 ```
 
 **The session's own environment is inherited, and it is smaller on a VT (D233, D300).**  A session

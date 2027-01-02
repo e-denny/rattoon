@@ -197,8 +197,12 @@ The per-output features a configuration names for an **Output**: its VRR policy 
 _Avoid_: display features (unqualified), VRR toggle
 
 **Card**:
-A DRM device node representing one GPU and its display pipeline.
+A DRM device node representing one GPU and its display pipeline. Card selection takes every card with a connected connector, prefers real cards over virtual ones, and can exclude a card by device path or PCI address in `vt:choose-cards`/`start` before the no-screen fallback (D275, D355).
 _Avoid_: device (unqualified)
+
+**Xwayland capabilities**:
+The fixed behaviours of the `xwayland-satellite` bridge `SET-XWAYLAND` names: X11 at the outputs' physical resolution, its XSETTINGS ownership, and a RandR primary chosen from the focused X11 window's output. `:native-resolution t`, `:xsettings t` and `:primary-output nil` accept those defaults; the alternative values are refused by name because rattoon has no built-in Xwayland to provide them (D355). The session's NVIDIA wait policy is likewise `SET-SESSION :nvidia-sync-workaround t`, matching the GPU renderer's `glFinish` before each scanout flip (D355).
+_Avoid_: Xwayland switches, GPU sync flag
 
 **Connector**:
 A physical or virtual output port on a **Card**, such as `HDMI-A-1`, which a **CRTC** drives with a **Mode**.

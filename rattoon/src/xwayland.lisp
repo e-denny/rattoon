@@ -523,6 +523,12 @@ handing children a DISPLAY nothing is listening on."
                    (xwayland-supervisor-display new)))
            new))))))
 
+(defun xwayland-boolean (key value)
+  "VALUE as a boolean for set-xwayland option KEY, refusing anything else."
+  (unless (member value '(t nil))
+    (error "~S must be true or false, not ~S" key value))
+  value)
+
 (defun set-xwayland (&rest options)
   "Enable or disable managed Xwayland for this session and return the settings.
 
@@ -531,18 +537,65 @@ to leave X11 to the session's environment, and :COMMAND, the program and argumen
 list of words -- `(\"xwayland-satellite\")` when omitted.  The compositor creates the
 X11 listening sockets and display lock at once, exports DISPLAY to children started
 afterwards, and starts the satellite only when an X client first connects.  A reload
-that omits this setter disables it."
+that omits this setter disables it.
+
+:PRIMARY-OUTPUT is accepted only as NIL (or the empty string), the unmanaged default:
+xwayland-satellite 0.8.3 chooses the RandR primary from the focused X11 window's output
+and has no control channel for the compositor to pin another one.
+
+:NATIVE-RESOLUTION and :XSETTINGS describe capabilities of the satellite bridge rather
+than switches rattoon can flip: the satellite always draws X11 at the outputs' physical
+resolution and always claims the XSETTINGS selection, so true (their defaults) is accepted
+and false is refused by name until rattoon has built-in Xwayland semantics or a satellite
+that can disable either.  A refusal leaves the previous settings untouched."
   (let* ((compositor (config-compositor))
-         (plist (copy-list options))
-         (enabled (and (getf plist :enabled) t))
-         (command (if (member :command plist)
-                      (getf plist :command)
-                      *xwayland-default-command*)))
+         (enabled nil)
+         (command *xwayland-default-command*)
+        (native-resolution (compositor-xwayland-native-resolution compositor))
+        (xsettings (compositor-xwayland-xsettings compositor))
+        (primary-output (compositor-xwayland-primary-output compositor))
+        (unknown '()))
+    (loop for cell on options by #'cddr
+          for key = (first cell)
+          for value = (second cell)
+          do (cond
+               ((null (cdr cell))
+                (error "set-xwayland: ~S needs a value" key))
+               (t
+                (case key
+                  (:enabled (setf enabled (and value t)))
+                  (:command (setf command value))
+                  (:native-resolution
+                   (xwayland-boolean :native-resolution value)
+                   (unless value
+                     (error ":native-resolution false is not supported yet: xwayland-satellite draws X11 at the outputs' physical resolution; logical-resolution X11 would need built-in Xwayland semantics, which rattoon does not implement"))
+                   (setf native-resolution t))
+                  (:xsettings
+                   (xwayland-boolean :xsettings value)
+                   (unless value
+                     (error ":xsettings false is not supported yet: xwayland-satellite always claims the XSETTINGS selection and reacquires it; running your own XSETTINGS manager needs a satellite that can disable its manager or built-in Xwayland"))
+                   (setf xsettings t))
+                  (:primary-output
+                   (unless (or (null value) (stringp value))
+                     (error ":primary-output must be an output name string or NIL, not ~S"
+                            value))
+                   (when (and (stringp value) (plusp (length value)))
+                     (error ":primary-output ~S is not supported yet: xwayland-satellite chooses the RandR primary from the focused X11 window's output and has no control channel for the compositor to pin another one" value))
+                   (setf primary-output nil))
+                  (otherwise (push key unknown))))))
+    (when unknown
+      (error "unknown xwayland option~P ~S; SET-XWAYLAND takes :enabled, :command, :native-resolution, :xsettings and :primary-output"
+             (length unknown) (nreverse unknown)))
     (unless (and (consp command) (plusp (length command))
                  (every (lambda (word) (and (stringp word) (plusp (length word))))
                         command))
       (error ":command must be a non-empty list of program words, not ~S" command))
     (setf (compositor-xwayland-enabled compositor) enabled
-          (compositor-xwayland-command compositor) command)
+          (compositor-xwayland-command compositor) command
+          (compositor-xwayland-native-resolution compositor) native-resolution
+          (compositor-xwayland-xsettings compositor) xsettings
+          (compositor-xwayland-primary-output compositor) primary-output)
     (sync-xwayland compositor)
-    (list :enabled enabled :command command)))
+    (list :enabled enabled :command command
+          :native-resolution native-resolution :xsettings xsettings
+          :primary-output primary-output)))

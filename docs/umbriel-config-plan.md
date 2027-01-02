@@ -1,7 +1,16 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2027-01-01; D354).** Phase 7.2 (overview and switcher
-settings) is implemented and verified in D354
+**Status (last updated 2027-01-01; D355).** Phase 8.1 (Xwayland and DRM) is partially
+implemented and verified in D355
+(`docs/adr/0355-xwayland-capabilities-session-wait-policy-and-drm-card-exclusion-seam.md`):
+`SET-XWAYLAND` accepts the satellite bridge's native-resolution and XSETTINGS capabilities
+and an unmanaged primary output while refusing the unsupported alternatives by name;
+`SET-SESSION :nvidia-sync-workaround` accepts the current GPU wait policy and refuses
+disabling it by name; and `VT:CHOOSE-CARDS` / `START` accept ignored device paths and PCI
+addresses, with `drm-sysfs-pci-address` reading the card's uevent. Exposing the DRM
+exclusions as configuration is blocked by the configuration load order (the file is
+evaluated after the VT session's cards are chosen) and remains unchecked. Phase 7.2
+(overview and switcher settings) is implemented and verified in D354
 (`docs/adr/0354-overview-and-switcher-settings.md`): `SET-OVERVIEW` wires `:zoom`,
 `:titles` and `:close-buttons` and refuses the unimplemented blur/wallpaper/shortcut/pan
 keys by name; `SET-SWITCHER` wires `:mru`, `:show-caption`, `:show-all-outputs` and
@@ -318,14 +327,14 @@ rattoon does not have yet.
 | `general.autostart` | `*startup-hook*` + `spawn` | yes (different idiom). |
 | `general.mod_key` | literal chords; shipped `*prefix*` recipe | partial; no setter/alias for `Mod`. |
 | `general.xwayland` | `set-xwayland :enabled` | yes. |
-| `general.xwayland_native_resolution` | — | no; feature/backend option. |
-| `general.xwayland_xsettings` | — | no. |
-| `general.xwayland_primary_output` | — | no. |
-| `general.nvidia_sync_workaround` | — | no; backend/renderer feature. |
+| `general.xwayland_native_resolution` | `set-xwayland :native-resolution` (D355) | partial: xwayland-satellite always shows physical resolution, so true is accepted and false is refused by name; logical resolution needs built-in Xwayland semantics. |
+| `general.xwayland_xsettings` | `set-xwayland :xsettings` (D355) | partial: the satellite always owns XSETTINGS, so true is accepted and false is refused by name. |
+| `general.xwayland_primary_output` | `set-xwayland :primary-output` (D355) | partial: NIL/empty (unmanaged) is accepted; a named output is refused by name because the satellite chooses the RandR primary from the focused X11 window. |
+| `general.nvidia_sync_workaround` | `set-session :nvidia-sync-workaround` (D355) | partial: true (rattoon's GPU renderer always waits with glFinish before scanout) is accepted; false is refused by name until an explicit-sync renderer fence exists. |
 | `general.show_cheatsheet` | no cheatsheet | feature. |
 | `general.focus_on_activate` | window rule `:focus-on-activate` (D327) | partial: no session-wide setter yet; rule-level refusal works. |
 | `general.attach_modal_dialogs` | dialog shades exist but no toggle | no; policy missing. |
-| `[drm] ignored_devices`, `ignored_pci_addresses` | no config | feature; card selection is automatic (D231). |
+| `[drm] ignored_devices`, `ignored_pci_addresses` | backend/session seam `vt:choose-cards :excluded-devices/:excluded-pci-addresses` and `start` keywords (D355) | partial: card selection can exclude by path or PCI address, but no configuration setter yet because the configuration file is evaluated after the VT session's cards are chosen; exposing them needs an early-configuration path. |
 | `[environment] NAME = value` | `set-environment-variables` | yes. |
 | `[events] lid_close`, `lid_open` | no lid/event command hook | feature. |
 | `[screencast] disable_dynamic_confirmation` | no screencast actions | feature. |
@@ -1078,13 +1087,21 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
 
 ### Phase 8 — General, session, animation extras
 
-1. [ ] **Xwayland and DRM**
-   - [ ] Extend `set-xwayland` with `:native-resolution`, `:xsettings`,
-     `:primary-output`; decide whether rattoon keeps xwayland-satellite only or adds
-     built-in Xwayland semantics (current config is satellite-based).
-   - [ ] `:nvidia-sync-workaround` if the renderer/DRM path supports it.
-   - [ ] DRM exclusions (`ignored-devices`, `ignored-pci-addresses`) in the session/backend
-     card-selection seam (D231 currently picks a card with a connected connector).
+1. [ ] **Xwayland and DRM — PARTIAL (D355; ADR 0355).**
+   - [x] Extend `set-xwayland` with `:native-resolution`, `:xsettings` and
+     `:primary-output` (D355): rattoon keeps the satellite-only bridge; true/true/NIL
+     match its fixed behaviour and are accepted, while false/named-output request
+     behaviours the satellite cannot provide and are refused by name with a clear
+     message. A reload resets them.
+   - [x] `set-session :nvidia-sync-workaround` (D355): true is accepted as the GPU
+     renderer's existing `glFinish` wait before every scanout flip; false is refused by
+     name until an explicit-sync renderer fence can replace it.
+   - [ ] DRM exclusions (`ignored-devices`, `ignored-pci-addresses`): the backend
+     card-selection seam is implemented (D355) — `vt:choose-cards`/`choose-card` accept
+     `:excluded-devices` (symlinks resolved) and `:excluded-pci-addresses`, PCI addresses
+     come from `drm-sysfs-pci-address`, and `rattoon:start` accepts the matching keywords.
+     A configuration setter is still unchecked because the configuration file loads after
+     the VT session's cards are chosen; exposing them needs an early-configuration path.
 2. [ ] **Policy toggles**
    - [ ] `:focus-on-activate` and `:attach-modal-dialogs` in general/session settings;
      attach/detach and shading hooks already exist for dialogs.
@@ -1131,7 +1148,9 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 ### How to resume in a later session
 
 1. Read `AGENTS.md` and the latest completed ADR
-   (`docs/adr/0354-overview-and-switcher-settings.md` for Phase 7.2 overview and
+   (`docs/adr/0355-xwayland-capabilities-session-wait-policy-and-drm-card-exclusion-seam.md`
+   for the partial Phase 8.1 Xwayland/DRM slice (D355),
+   `docs/adr/0354-overview-and-switcher-settings.md` for Phase 7.2 overview and
    switcher settings (D354), and `docs/adr/0353-threaded-vt-soak-fixes-and-walk.md` for
    the threading soak record; `docs/umbriel-config-plan.md` carries the checklist),
    then the relevant earlier slices:
@@ -1205,13 +1224,15 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    classes, rule combination, workspace model, `Mod` alias): classes (a) and (b) have
    standing approval, while a class (c) slice needs explicit user approval before it
    starts. Phases 1–6 are complete; Phase 7.2 landed in D354 with the missing
-   overview/switcher behaviours split off and refused by name; the next unchecked work is
-   Phase 8 (Xwayland/DRM, policy toggles, events/security and animation extras), with
-   Phase 9 subsystems still class (c).
+   overview/switcher behaviours split off and refused by name; Phase 8.1 landed partially
+   in D355 (Xwayland capability keys and NVIDIA wait policy accepted/refused by name, plus
+   the DRM card-exclusion seam; the DRM configuration setter waits on early configuration
+   loading); the next unchecked work is Phase 8 (policy toggles,
+   events/security and animation extras), with Phase 9 subsystems still class (c).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D354 is the latest existing number; the next is
-   D355), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D355 is the latest existing number; the next is
+   D356), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -1228,7 +1249,10 @@ Suggested next slices (small, testable, high value):
    D345 (named scratchpads with options, per-output visibility and restore metadata), and
    Phase 7.2 landed in D354 (overview zoom/titles/close-buttons and switcher
    MRU/captions/output scope/current-workspace filter, with the missing rendering and
-   navigation behaviours split off and refused by name); the spread overview and
+   navigation behaviours split off and refused by name); Phase 8.1 landed partially in
+   D355 (Xwayland capability keys and NVIDIA wait policy accepted/refused by name, plus
+   the DRM card-exclusion seam; the DRM configuration setter waits on early
+   configuration loading); the spread overview and
    `:overview-spread` gesture remain a feature gap. Layer-rule `:backdrop-effect` and
    `:corner-radius` remain unwired
    (the window-rule effect keys landed in D338); Phase 3.1's stacking `:drop-zones` is a

@@ -1275,6 +1275,62 @@ to go out."
                  "and a machine with no card at all answers NIL rather than a path")))
       (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
 
+(deftest card-choice-honours-excluded-devices-and-pci-addresses
+  ;; DRM exclusions are a filter on the card-selection seam before any fallback: an
+  ;; excluded card is not merely ranked lower, it must not come back as the "no screen
+  ;; anywhere" choice either (D355).
+  (let* ((directory (make-test-directory))
+         (name #'file-namestring)
+         (card0 (namestring (merge-pathnames "card0" directory)))
+         (card1 (namestring (merge-pathnames "card1" directory)))
+         (card2 (namestring (merge-pathnames "card2" directory))))
+    (unwind-protect
+         (progn
+           (dolist (card '("card0" "card1" "card2"))
+             (with-open-file (stream (merge-pathnames card directory)
+                                     :direction :output :if-exists :supersede
+                                     :if-does-not-exist :create)
+               (declare (ignore stream))))
+           (let ((alias (namestring (merge-pathnames "by-path-card1" directory))))
+             (sb-posix:symlink card1 alias)
+             (flet ((choose (&rest options)
+                      (mapcar name
+                              (apply #'cf.backend.vt:choose-cards
+                                     :directory (namestring directory)
+                                     :screen-p (constantly t)
+                                     :virtual-p (constantly nil)
+                                     :pci-address
+                                     (lambda (path)
+                                       (cond ((string= (funcall name path) "card0")
+                                              "0000:00:02.0")
+                                             ((string= (funcall name path) "card1")
+                                              "0000:01:00.0")
+                                             ((string= (funcall name path) "card2")
+                                              "0000:02:00.0")))
+                                     options))))
+               (ok (equal '("card0" "card2") (choose :excluded-devices (list card1)))
+                   "an excluded device path is left out")
+               (ok (equal '("card0" "card2") (choose :excluded-devices (list alias)))
+                   "and a by-path symlink names the same card")
+               (ok (equal '("card0" "card2")
+                          (choose :excluded-pci-addresses '("0000:01:00.0")))
+                   "an excluded PCI address is left out")
+               (ok (equal '("card2") (choose :excluded-devices (list card0 card1)))
+                   "both forms combine in the remaining order")
+               (ok (null (choose :excluded-devices (list card0 card1 card2)))
+                   "excluding every card answers NIL, not a fallback")
+               (ok (equal "card1"
+                          (funcall name
+                                   (cf.backend.vt:choose-card
+                                    :directory (namestring directory)
+                                    :screen-p (constantly t) :virtual-p (constantly nil)
+                                    :pci-address (lambda (path)
+                                                   (and (string= (funcall name path) "card0")
+                                                        "0000:00:02.0"))
+                                    :excluded-pci-addresses '("0000:00:02.0"))))
+                   "and choose-card passes the exclusion through"))))
+      (ignore-errors (uiop:delete-directory-tree (pathname directory) :validate t)))))
+
 (deftest a-session-with-two-cards-takes-both-with-a-screen
   ;; A machine with two GPUs has a screen on each, and a session that took only the
   ;; first would leave the second dark.  CHOOSE-CARDS returns every card with a

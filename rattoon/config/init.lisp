@@ -341,6 +341,12 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
   (set-xwayland :enabled t))
 ;; :command replaces the satellite program and its arguments.
 ;; (set-xwayland :enabled t :command '("/usr/local/bin/xwayland-satellite"))
+;; The satellite bridge always draws X11 at physical resolution and owns XSETTINGS, so
+;; true is the only supported spelling; false and a named primary output are refused by name.
+;; (set-xwayland :enabled t :native-resolution t :xsettings t :primary-output nil)
+;; The GPU renderer waits with glFinish before every scanout flip; true describes that
+;; policy and false is refused until an explicit-sync renderer fence exists.
+;; (set-session :nvidia-sync-workaround t)
 
 ;;; Threading.  VT sessions use the threaded input and KMS workers by default
 ;;; (D351); headless and nested sessions stay single-threaded, and --no-threads is
