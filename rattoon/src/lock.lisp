@@ -216,13 +216,20 @@ is not locked, the attempt failed and the next idle period tries again."
 ;;; ---------------------------------------------------------------------------
 
 (defun set-idle-policy (&rest options)
-  "Set the idle policy: :timeout, :blank and :lock-command.
+  "Set the idle policy: :timeout, :blank, :blank-colour and :lock-command.
 
 :TIMEOUT is how long the session may go untouched before a lock is asked for, :BLANK
-how long before the screen goes black, and :LOCK-COMMAND the program that holds the
-session, as a list of words.  A key left out leaves that part of the policy alone."
+how long before the screen goes black, :LOCK-COMMAND the program that holds the
+session, as a list of words, and :BLANK-COLOUR the opaque colour a blank paints -- a
+colour string such as \"#141419\" or a premultiplied integer, with NIL using the shared
+palette's :BACKGROUND and following later SET-COLORS changes.  A key left out leaves
+that part of the policy alone; a reload resets all of it before the new file runs."
   (let* ((compositor (config-compositor))
          (plist (copy-list options)))
+    (when (option-present-p plist :blank-colour)
+      (setf (compositor-blank-colour compositor)
+            (config-colour-value (getf plist :blank-colour) :blank-colour :optional t))
+      (sync-blank-background compositor))
     (cf:set-idle-policy compositor
                         :timeout (getf plist :timeout)
                         :blank (getf plist :blank))

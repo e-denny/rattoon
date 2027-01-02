@@ -355,6 +355,9 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:compositor-xwayland-xsettings
    #:compositor-xwayland-primary-output
    #:compositor-nvidia-sync-workaround
+   #:compositor-focus-on-activate
+   #:compositor-attach-modal-dialogs
+   #:compositor-blank-colour
    #:compositor-xwayland-launcher
    #:compositor-xwayland-supervisor
    #:compositor-xwayland-display

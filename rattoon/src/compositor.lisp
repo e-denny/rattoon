@@ -481,6 +481,16 @@ dynamic by clearing its persistence.  Returns the output."
    ;; NIL would need an explicit-sync renderer fence (D355).
    (nvidia-sync-workaround :initform t
                            :accessor compositor-nvidia-sync-workaround)
+   ;; The general session policy for activation requests and parented dialogs.  A
+   ;; window rule's explicit key still wins; these are the defaults when no rule speaks.
+   ;; Both preserve rattoon's previous behaviour: activation requests focus the window
+   ;; and dialogs only attach when a rule asks (D327, D319; D357).
+   (focus-on-activate :initform t :accessor compositor-focus-on-activate)
+   (attach-modal-dialogs :initform nil :accessor compositor-attach-modal-dialogs)
+   ;; The optional colour a blanked screen clears to, from SET-IDLE-POLICY
+   ;; :BLANK-COLOUR.  NIL follows the shared palette's :BACKGROUND so SET-COLORS
+   ;; stays the one place the session's background is named (D357).
+   (blank-colour :initform nil :accessor compositor-blank-colour)
    ;; Whether this session runs the threaded input/KMS path (SET-THREADS,
    ;; --threads/--no-threads, docs/threading.md).  D351 makes the VT session's
    ;; default threaded and keeps headless/nested single-threaded; the default is
@@ -597,6 +607,17 @@ output, workspace and frame so that a second output is another object, not a rew
 
 ;;; Scratchpad collection queries and the docstrings the exported structure accessors
 ;;; carry (a DEFSTRUCT has no per-slot documentation).
+
+(defun sync-blank-background (compositor)
+  "Put COMPOSITOR's blank background in step with its configured colour or palette.
+
+An explicit SET-IDLE-POLICY :BLANK-COLOUR wins; otherwise the shared palette's
+:BACKGROUND is the blank, so SET-COLORS keeps owning the session background and a
+reload that omits the idle colour returns to it (D357)."
+  (setf (cf:compositor-blank-background compositor)
+        (or (compositor-blank-colour compositor)
+            (colour-palette-background (colour-palette-of compositor))))
+  compositor)
 
 (defun scratchpad-named (name &optional (compositor *compositor*) (errorp t))
   "The scratchpad called NAME in COMPOSITOR, or NIL when there is none.
@@ -778,6 +799,20 @@ to when a window has no title."
          (parent-shell (and parent (srv:xdg-toplevel-shell-surface parent))))
     (and parent-shell (srv:xdg-surface-surface parent-shell))))
 
+(defun window-attaches-to-parent-p (surface rule compositor)
+  "Whether SURFACE attaches to its parent toplevel using RULE and COMPOSITOR's policy.
+
+A rule that explicitly names :ATTACH-TO-PARENT answers for a child, so NIL opts out
+even when the session asks for attachment.  With no explicit rule key, the session's
+:ATTACH-MODAL-DIALOGS decides for a parented toplevel; a window with no parent never
+attaches.  Rattoon has no xdg-dialog modal hint, so a parented toplevel is what counts
+as a dialog here (D319, D321, D357)."
+  (let ((parent (and surface (surface-parent-window surface))))
+    (and parent
+         (if (and rule (option-present-p rule :attach-to-parent))
+             (and (getf rule :attach-to-parent) t)
+             (and (compositor-attach-modal-dialogs compositor) t)))))
+
 (defun cast-target-window-p (window &optional (compositor *compositor*))
   "True when WINDOW is currently a cast target in COMPOSITOR.
 
@@ -867,7 +902,7 @@ regex carries its own :CASE-INSENSITIVE option."
 This is a preview for matching :OUTPUT, :WORKSPACE and :LAYOUT as Umbriel
 documents (a placement rule is matched against where the window lands), without
 creating a declared workspace or moving anything."
-  (let* ((parent (and rule (getf rule :attach-to-parent)
+  (let* ((parent (and (window-attaches-to-parent-p surface rule compositor)
                       (surface-parent-window surface))))
     (if parent
         (let ((parent-context (window-membership-context parent compositor)))
@@ -1407,7 +1442,7 @@ output is the destination.  A name the session does not have is ignored, so a ru
 outlives a configuration change places the window where it would have gone anyway rather
 than failing the launch.  A rule with :ATTACH-TO-PARENT t puts a window whose parent is
 live in the parent's workspace, ignoring the placement destination keys."
-  (let ((parent (and rule surface (getf rule :attach-to-parent)
+  (let ((parent (and (window-attaches-to-parent-p surface rule compositor)
                     (surface-parent-window surface))))
     (if parent
         (let ((parent-workspace (window-context parent compositor)))
@@ -2303,15 +2338,17 @@ fullscreen window was exited."
                   t)))))))))
 
 (defun attached-child-windows (parent compositor)
-  "The live windows whose rule attaches them to PARENT in COMPOSITOR.
+  "The live windows attached to PARENT in COMPOSITOR.
 
-A child follows when its own matching rule has :ATTACH-TO-PARENT true; the parent's
-rule is not inherited, preserving first-match-wins (D319, D321)."
+A child follows when its own matching rule sets :ATTACH-TO-PARENT true, or when the
+rule omits the key and the session's :ATTACH-MODAL-DIALOGS is true; a rule that sets
+:ATTACH-TO-PARENT nil opts out.  The parent's rule is not inherited, preserving
+first-match-wins (D319, D321, D357)."
   (loop for window in (compositor-windows compositor)
         when (and (not (eq window parent))
                   (eq (surface-parent-window window) parent)
-                  (let ((rule (matching-rule window compositor)))
-                    (and rule (getf rule :attach-to-parent))))
+                  (window-attaches-to-parent-p
+                   window (matching-rule window compositor) compositor))
           collect window))
 
 (defun move-attached-children (parent workspace compositor)
@@ -2992,11 +3029,13 @@ window where it is: the client is not focused and its group is not shown.  Only 
 toplevel takes the rule; a taskbar's activate is a user action and does not ask
 this policy.  The rule is resolved live, so a selector change or a reload changes
 the next activation request (D327)."
-  (let ((rule (and (surface-toplevel surface)
-                   (matching-rule surface compositor))))
+  (let* ((toplevel (surface-toplevel surface))
+         (rule (and toplevel (matching-rule surface compositor))))
     (if (and rule (option-present-p rule :focus-on-activate))
         (and (getf rule :focus-on-activate) t)
-        t)))
+        (if toplevel
+            (and (compositor-focus-on-activate compositor) t)
+            t))))
 
 (defmethod cf:window-surface-confinement-rect
     ((compositor rattoon-compositor) (surface cf:cf-surface))

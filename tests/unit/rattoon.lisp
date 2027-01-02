@@ -9939,6 +9939,66 @@ would have committed."
         (ok (cf:window-surface-focus-on-activate-p compositor popup)
             "a reload without the rule restores the default")))))
 
+(deftest session-focus-on-activate-and-attach-modal-dialogs-policy
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 4)
+    (apply-rule-config compositor
+                       "(set-session :focus-on-activate nil :attach-modal-dialogs t)
+(add-window-rule :app-id \"parent\" :workspace \"2\")
+(add-window-rule :app-id \"rule-allows\" :focus-on-activate t)
+(add-window-rule :app-id \"opted-out\" :attach-to-parent nil)")
+    (multiple-value-bind (blocked) (fake-window compositor :app-id "popup")
+      (multiple-value-bind (allowed) (fake-window compositor :app-id "rule-allows")
+        (ok (not (cf:window-surface-focus-on-activate-p compositor blocked))
+            "the session default refuses an activation request")
+        (ok (cf:window-surface-focus-on-activate-p compositor allowed)
+            "a matching rule's explicit true still allows the request")))
+    (multiple-value-bind (parent parent-node parent-toplevel)
+        (fake-window compositor :app-id "parent")
+      (declare (ignore parent-node))
+      (ok (string= "2" (rattoon:workspace-name
+                        (rattoon::window-context parent compositor)))
+          "the parent opens on the workspace its rule names")
+      (multiple-value-bind (surface shell toplevel)
+          (pending-window compositor :app-id "dialog")
+        (setf (srv:xdg-toplevel-parent toplevel) parent-toplevel)
+        (srv:initial-toplevel-size shell surface)
+        (ok (string= "2" (rattoon:workspace-name
+                          (rattoon::window-context surface compositor)))
+            "a parented toplevel opens in the parent's workspace under the session policy"))
+      (multiple-value-bind (child child-node child-toplevel)
+          (fake-window compositor :app-id "dialog-follow")
+        (declare (ignore child-node))
+        (setf (srv:xdg-toplevel-parent child-toplevel) parent-toplevel)
+        (let ((four (rattoon:workspace-named "4" compositor)))
+          (rattoon:assign-client :client parent :workspace four
+                                 :focus nil :compositor compositor)
+          (ok (string= "4" (rattoon:workspace-name
+                            (rattoon::window-context child compositor)))
+              "a session-attached dialog follows the parent's later workspace move")))
+      (rattoon:switch-workspace "1" :compositor compositor)
+      (multiple-value-bind (surface shell toplevel)
+          (pending-window compositor :app-id "opted-out")
+        (setf (srv:xdg-toplevel-parent toplevel) parent-toplevel)
+        (srv:initial-toplevel-size shell surface)
+        (ok (string= "1" (rattoon:workspace-name
+                          (rattoon::window-context surface compositor)))
+            "a rule's explicit :attach-to-parent nil opts out of the session policy"))))
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (apply-rule-config compositor
+                       "(add-window-rule :app-id \"parent\" :workspace \"2\")
+(add-window-rule :app-id \"rule-attaches\" :attach-to-parent t)")
+    (multiple-value-bind (parent parent-node parent-toplevel)
+        (fake-window compositor :app-id "parent")
+      (declare (ignore parent-node))
+      (rattoon:switch-workspace "1" :compositor compositor)
+      (multiple-value-bind (surface shell toplevel)
+          (pending-window compositor :app-id "rule-attaches")
+        (setf (srv:xdg-toplevel-parent toplevel) parent-toplevel)
+        (srv:initial-toplevel-size shell surface)
+        (ok (string= "2" (rattoon:workspace-name
+                          (rattoon::window-context surface compositor)))
+            "an explicit rule attaches even when the session policy is off")))))
+
 (deftest window-rule-tearing-controls-presentation-hint
   (with-rattoon (compositor :width 400 :height 300 :workspace-count 1)
     (apply-rule-config compositor

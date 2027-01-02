@@ -347,6 +347,11 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; The GPU renderer waits with glFinish before every scanout flip; true describes that
 ;; policy and false is refused until an explicit-sync renderer fence exists.
 ;; (set-session :nvidia-sync-workaround t)
+;; The session defaults for activation requests and parented dialogs.  A window rule's
+;; :focus-on-activate or :attach-to-parent still wins for the window it matches, and
+;; these defaults keep rattoon's previous behaviour: activation focuses the window and
+;; parented dialogs attach only when a rule asks.
+;; (set-session :focus-on-activate t :attach-modal-dialogs nil)
 
 ;;; Threading.  VT sessions use the threaded input and KMS workers by default
 ;;; (D351); headless and nested sessions stay single-threaded, and --no-threads is
@@ -826,6 +831,10 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; the delays measured from the last input.  The lock program is an ext-session-lock
 ;;; client of your choosing; swaylock is the one this tree's documentation walks through.
 (set-idle-policy :timeout 300 :blank 600 :lock-command '("swaylock" "-c" "101010"))
+;; :blank-colour nil uses the shared palette's :background, and a colour string overrides
+;; it; the screen blank still follows the palette when neither names one.
+;; (set-idle-policy :timeout 300 :blank 600 :blank-colour "#141419"
+;;                  :lock-command '("swaylock" "-c" "101010"))
 
 ;;; A plugin is a file in ~/.config/rattoon/plugins/, loaded into its own package.  The
 ;;; tree ships an example at rattoon/config/plugins/example.lisp; copy it there and:

@@ -2944,12 +2944,19 @@
     (setf (rattoon:compositor-xwayland-native-resolution compositor) nil
           (rattoon:compositor-xwayland-xsettings compositor) nil
           (rattoon:compositor-xwayland-primary-output compositor) "DP-1"
-          (rattoon:compositor-nvidia-sync-workaround compositor) nil)
+          (rattoon:compositor-nvidia-sync-workaround compositor) nil
+          (rattoon:compositor-focus-on-activate compositor) nil
+          (rattoon:compositor-attach-modal-dialogs compositor) t)
     (load-text compositor
-               "(set-session :nvidia-sync-workaround t)
+               "(set-session :nvidia-sync-workaround t :focus-on-activate nil
+                             :attach-modal-dialogs t)
                 (set-xwayland :native-resolution t :xsettings t :primary-output nil)")
     (ok (eq t (rattoon:compositor-nvidia-sync-workaround compositor))
         "SET-SESSION records the current NVIDIA wait policy")
+    (ok (null (rattoon:compositor-focus-on-activate compositor))
+        "SET-SESSION records the activation-request default")
+    (ok (eq t (rattoon:compositor-attach-modal-dialogs compositor))
+        "and the parented-dialog attachment default")
     (ok (eq t (rattoon:compositor-xwayland-native-resolution compositor))
         "SET-XWAYLAND records the native-resolution capability")
     (ok (eq t (rattoon:compositor-xwayland-xsettings compositor))
@@ -2961,15 +2968,23 @@
     (setf (rattoon:compositor-xwayland-native-resolution compositor) nil
           (rattoon:compositor-xwayland-xsettings compositor) nil
           (rattoon:compositor-xwayland-primary-output compositor) "DP-1"
-          (rattoon:compositor-nvidia-sync-workaround compositor) nil)
+          (rattoon:compositor-nvidia-sync-workaround compositor) nil
+          (rattoon:compositor-focus-on-activate compositor) nil
+          (rattoon:compositor-attach-modal-dialogs compositor) t)
     (load-text compositor ";; empty reload")
     (ok (eq t (rattoon:compositor-nvidia-sync-workaround compositor))
         "a reload restores the NVIDIA wait policy")
+    (ok (eq t (rattoon:compositor-focus-on-activate compositor))
+        "a reload restores the activation-request default")
+    (ok (null (rattoon:compositor-attach-modal-dialogs compositor))
+        "and the parented-dialog attachment default")
     (ok (eq t (rattoon:compositor-xwayland-native-resolution compositor)))
     (ok (eq t (rattoon:compositor-xwayland-xsettings compositor)))
     (ok (null (rattoon:compositor-xwayland-primary-output compositor)))
     (dolist (entry '(("(set-session :nvidia-sync-workaround nil)" "nvidia-sync-workaround")
                      ("(set-session :nvidia-sync-workaround :sometimes)" "nvidia-sync-workaround")
+                     ("(set-session :focus-on-activate :sometimes)" "focus-on-activate")
+                     ("(set-session :attach-modal-dialogs :sometimes)" "attach-modal-dialogs")
                      ("(set-session :bogus t)" "BOGUS")
                      ("(set-xwayland :native-resolution nil)" "native-resolution")
                      ("(set-xwayland :xsettings nil)" "xsettings")
@@ -2979,6 +2994,28 @@
         (ok (search (second entry) (rattoon:config-error-detail condition)
                     :test #'char-equal)
             (format nil "~A names ~A" (first entry) (second entry)))))))
+
+(deftest idle-blank-colour-follows-palette-or-explicit-colour
+  (with-compositor (compositor)
+    (load-text compositor "(set-colors :background \"#101014\")")
+    (ok (= #xFF101014 (cf:compositor-blank-background compositor))
+        "the blank follows the palette background when no colour is named")
+    (load-text compositor "(set-idle-policy :timeout 300 :blank 600
+                                           :blank-colour \"#223344\")")
+    (ok (= #xFF223344 (cf:compositor-blank-background compositor))
+        "an explicit blank colour wins over the palette")
+    (load-text compositor "(set-colors :background \"#101014\")
+                            (set-idle-policy :blank-colour nil)")
+    (ok (= #xFF101014 (cf:compositor-blank-background compositor))
+        "a nil blank colour returns to the palette background")
+    (load-text compositor ";; an empty reload")
+    (ok (= #xFF141419 (cf:compositor-blank-background compositor))
+        "a reload that omits the idle colour returns to the default palette background")
+    (let ((condition
+            (load-fails compositor "(set-idle-policy :blank-colour \"#12345\")")))
+      (ok (search "blank-colour" (rattoon:config-error-detail condition)
+                  :test #'char-equal)
+          "a malformed blank colour is refused naming the option"))))
 
 (deftest a-vt-threads-default-survives-reload-and-can-be-disabled
   (with-compositor (compositor)

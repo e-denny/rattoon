@@ -2673,6 +2673,11 @@ urgency for hidden tabs.
           (:tab-bar-active-unfocused-text
            (setf (colour-palette-tab-bar-active-unfocused-text palette) value))
           (:tab-bar-gap (setf (colour-palette-tab-bar-gap palette) value)))))
+    ;; A blanked screen cleared to the palette's :BACKGROUND follows a palette change
+    ;; unless SET-IDLE-POLICY named an explicit :BLANK-COLOUR (D357).  The helper lives
+    ;; in COMPOSITOR, which is loaded after this file.
+    (when (fboundp 'sync-blank-background)
+      (funcall 'sync-blank-background compositor))
     (when (compositor-decoration-options compositor)
       (setf (compositor-decoration compositor)
             (decoration-from-options compositor

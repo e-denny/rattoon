@@ -173,6 +173,9 @@ and the session keeps running."
           (compositor-xwayland-xsettings compositor) t
           (compositor-xwayland-primary-output compositor) nil
           (compositor-nvidia-sync-workaround compositor) t
+          (compositor-focus-on-activate compositor) t
+          (compositor-attach-modal-dialogs compositor) nil
+          (compositor-blank-colour compositor) nil
           (compositor-configured-outputs compositor) nil
           (compositor-default-layout-spec compositor) nil
           (compositor-workspace-layout-specs compositor) nil
@@ -220,6 +223,10 @@ and the session keeps running."
         (compositor-scratchpad-dim compositor) nil
         (compositor-dialog-shades compositor) nil)
   (cf:set-idle-policy compositor :timeout nil :blank nil)
+  ;; The idle blank's colour belongs to the file too: a reload that omits :BLANK-COLOUR
+  ;; returns to the palette's :BACKGROUND, and SET-COLORS below may change it again
+  ;; (D357).
+  (sync-blank-background compositor)
   (cf:set-pointer-settings compositor nil)
   ;; The pointer sections include gestures and hot corners, so their runtime state
   ;; goes with the settings before the new file runs (D334, D335).
@@ -276,14 +283,28 @@ and the session keeps running."
 (defun set-session (&rest options)
   "Set the session's general policy and return the plist now in force.
 
-OPTIONS take :NVIDIA-SYNC-WORKAROUND, a boolean whose default is true.  Rattoon's GPU
-renderer always waits with glFinish before every scanout flip, so true (the wait this
-session already performs) is accepted and NIL is refused by name: skipping the wait
-would need an explicit-sync renderer fence, which the render path does not have yet.
+OPTIONS take three boolean keys that default to rattoon's previous behaviour.  A
+:window-rule key still wins for the window it matches; these are the session defaults
+when a rule does not speak.
+
+:NVIDIA-SYNC-WORKAROUND (default true) describes the GPU renderer's wait: it always
+waits with glFinish before every scanout flip, so true is accepted and NIL is refused
+by name because skipping the wait would need an explicit-sync renderer fence (D355).
+:FOCUS-ON-ACTIVATE (default true) is the session policy for xdg_activation_v1 requests
+when no matching rule sets the key; NIL keeps application activation requests from
+taking the keyboard and reveal, while a taskbar's explicit activate still works
+(D327, D357).  :ATTACH-MODAL-DIALOGS (default NIL) attaches parented toplevels to their
+parent's workspace and moves them with the parent when no matching rule sets
+:ATTACH-TO-PARENT; a tooltip-like parented toplevel follows too because rattoon has no
+xdg-dialog modal hint (D357).
+
 An omitted key resets to the default because the call owns the section, and
-BEGIN-CONFIGURATION resets it before a reload (D355)."
+BEGIN-CONFIGURATION resets all three before a reload; a refusal leaves the previous
+settings untouched."
   (let ((compositor (config-compositor))
         (nvidia-sync-workaround t)
+        (focus-on-activate t)
+        (attach-modal-dialogs nil)
         (unknown '()))
     (loop for cell on options by #'cddr
           for key = (first cell)
@@ -297,12 +318,24 @@ BEGIN-CONFIGURATION resets it before a reload (D355)."
                 (unless value
                   (error ":nvidia-sync-workaround false is not supported yet: rattoon's GPU renderer waits with glFinish before every scanout flip; skipping the wait would need an explicit-sync renderer fence"))
                 (setf nvidia-sync-workaround t))
+               ((eq key :focus-on-activate)
+                (unless (member value '(t nil))
+                  (error ":focus-on-activate must be true or false, not ~S" value))
+                (setf focus-on-activate (and value t)))
+               ((eq key :attach-modal-dialogs)
+                (unless (member value '(t nil))
+                  (error ":attach-modal-dialogs must be true or false, not ~S" value))
+                (setf attach-modal-dialogs (and value t)))
                (t (push key unknown))))
     (when unknown
-      (error "unknown session option~P ~S; SET-SESSION takes :nvidia-sync-workaround"
+      (error "unknown session option~P ~S; SET-SESSION takes :nvidia-sync-workaround, :focus-on-activate and :attach-modal-dialogs"
              (length unknown) (nreverse unknown)))
-    (setf (compositor-nvidia-sync-workaround compositor) nvidia-sync-workaround)
-    (list :nvidia-sync-workaround nvidia-sync-workaround)))
+    (setf (compositor-nvidia-sync-workaround compositor) nvidia-sync-workaround
+          (compositor-focus-on-activate compositor) focus-on-activate
+          (compositor-attach-modal-dialogs compositor) attach-modal-dialogs)
+    (list :nvidia-sync-workaround nvidia-sync-workaround
+          :focus-on-activate focus-on-activate
+          :attach-modal-dialogs attach-modal-dialogs)))
 
 (defun set-threads (&rest options)
   "Ask for the threaded input/KMS path, or the single-threaded one; return the setting.

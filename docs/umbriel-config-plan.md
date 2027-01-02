@@ -1,6 +1,12 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2027-01-01; D355).** Phase 8.1 (Xwayland and DRM) is partially
+**Status (last updated 2027-01-02; D357).** Phase 8.2 (policy toggles and the palette
+blank colour) is implemented and verified in D357
+(`docs/adr/0357-session-general-policy-toggles-and-palette-blank-colour.md`): `SET-SESSION`
+wires `:focus-on-activate` and `:attach-modal-dialogs` as session defaults that a window
+rule still overrides, with rattoon's previous behaviour as the defaults; `SET-IDLE-POLICY`
+accepts `:blank-colour` and a blank otherwise follows the shared palette's `:background`.
+Phase 8.1 (Xwayland and DRM) is partially
 implemented and verified in D355
 (`docs/adr/0355-xwayland-capabilities-session-wait-policy-and-drm-card-exclusion-seam.md`):
 `SET-XWAYLAND` accepts the satellite bridge's native-resolution and XSETTINGS capabilities
@@ -303,7 +309,7 @@ Rat-toon's current config surface (for reference):
   wins (D322).
 - `set-animations` (all event tables, curves, drag physics, custom effects),
   `define-curve`, `define-effect`.
-- `set-idle-policy` `:timeout :blank :lock-command`.
+- `set-idle-policy` `:timeout :blank :blank-colour :lock-command` (D357).
 - `set-xwayland` `:enabled :command` (xwayland-satellite).
 - `set-environment-variables`; `define-key` (keyboard chord + Lisp body, or table form
   `:action :release :repeat :cooldown-ms :allow-when-locked :allow-when-inhibited` and
@@ -332,8 +338,8 @@ rattoon does not have yet.
 | `general.xwayland_primary_output` | `set-xwayland :primary-output` (D355) | partial: NIL/empty (unmanaged) is accepted; a named output is refused by name because the satellite chooses the RandR primary from the focused X11 window. |
 | `general.nvidia_sync_workaround` | `set-session :nvidia-sync-workaround` (D355) | partial: true (rattoon's GPU renderer always waits with glFinish before scanout) is accepted; false is refused by name until an explicit-sync renderer fence exists. |
 | `general.show_cheatsheet` | no cheatsheet | feature. |
-| `general.focus_on_activate` | window rule `:focus-on-activate` (D327) | partial: no session-wide setter yet; rule-level refusal works. |
-| `general.attach_modal_dialogs` | dialog shades exist but no toggle | no; policy missing. |
+| `general.focus_on_activate` | `set-session :focus-on-activate` (D357) plus window rule `:focus-on-activate` (D327) | yes; the session default is true (unlike Umbriel's false, preserving previous behaviour) and a rule's explicit key still wins. |
+| `general.attach_modal_dialogs` | `set-session :attach-modal-dialogs` (D357) plus window rule `:attach-to-parent` (D319, D321) | yes; default nil preserves previous behaviour, attaches parented toplevels to the parent's workspace and later moves, and a rule's explicit key wins; rattoon has no xdg-dialog modal hint so any parented toplevel counts. |
 | `[drm] ignored_devices`, `ignored_pci_addresses` | backend/session seam `vt:choose-cards :excluded-devices/:excluded-pci-addresses` and `start` keywords (D355) | partial: card selection can exclude by path or PCI address, but no configuration setter yet because the configuration file is evaluated after the VT session's cards are chosen; exposing them needs an early-configuration path. |
 | `[environment] NAME = value` | `set-environment-variables` | yes. |
 | `[events] lid_close`, `lid_open` | no lid/event command hook | feature. |
@@ -1102,10 +1108,12 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      come from `drm-sysfs-pci-address`, and `rattoon:start` accepts the matching keywords.
      A configuration setter is still unchecked because the configuration file loads after
      the VT session's cards are chosen; exposing them needs an early-configuration path.
-2. [ ] **Policy toggles**
-   - [ ] `:focus-on-activate` and `:attach-modal-dialogs` in general/session settings;
-     attach/detach and shading hooks already exist for dialogs.
-   - [ ] Idle policy additions if needed: lock blank colour from the palette.
+2. [x] **Policy toggles — DONE (D357, verified; ADR 0357).**
+   - [x] `:focus-on-activate` and `:attach-modal-dialogs` on `SET-SESSION` (D357):
+     session defaults for activation requests and parented dialogs, overridden by a
+     window rule's explicit key; reload resets both to rattoon's previous behaviour.
+   - [x] Idle policy blank colour (D357): `set-idle-policy :blank-colour` accepts a
+     colour or nil, and the blank follows the shared palette's `:background` otherwise.
 3. [ ] **Events and security**
    - [ ] Lid close/open commands via logind (hook/event seam), tested with a fake event.
    - [ ] Security-context grant rules: `define-security-rule` / `add-security-rule`
@@ -1148,7 +1156,9 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 ### How to resume in a later session
 
 1. Read `AGENTS.md` and the latest completed ADR
-   (`docs/adr/0355-xwayland-capabilities-session-wait-policy-and-drm-card-exclusion-seam.md`
+   (`docs/adr/0357-session-general-policy-toggles-and-palette-blank-colour.md` for
+   Phase 8.2 session policy toggles and the palette blank colour (D357),
+   `docs/adr/0355-xwayland-capabilities-session-wait-policy-and-drm-card-exclusion-seam.md`
    for the partial Phase 8.1 Xwayland/DRM slice (D355),
    `docs/adr/0354-overview-and-switcher-settings.md` for Phase 7.2 overview and
    switcher settings (D354), and `docs/adr/0353-threaded-vt-soak-fixes-and-walk.md` for
@@ -1227,12 +1237,13 @@ Do not start these as part of a configuration-only push; each is a subsystem:
    overview/switcher behaviours split off and refused by name; Phase 8.1 landed partially
    in D355 (Xwayland capability keys and NVIDIA wait policy accepted/refused by name, plus
    the DRM card-exclusion seam; the DRM configuration setter waits on early configuration
-   loading); the next unchecked work is Phase 8 (policy toggles,
-   events/security and animation extras), with Phase 9 subsystems still class (c).
+   loading); Phase 8.2 landed in D357 (session activation/dialog policy toggles and the
+   palette blank colour); the next unchecked work is Phase 8.3 (events and security) and
+   Phase 8.4 (animation extras), with Phase 9 subsystems still class (c).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D355 is the latest existing number; the next is
-   D356), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D357 is the latest existing number; the next is
+   D358), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -1252,7 +1263,8 @@ Suggested next slices (small, testable, high value):
    navigation behaviours split off and refused by name); Phase 8.1 landed partially in
    D355 (Xwayland capability keys and NVIDIA wait policy accepted/refused by name, plus
    the DRM card-exclusion seam; the DRM configuration setter waits on early
-   configuration loading); the spread overview and
+   configuration loading), and Phase 8.2 landed in D357 (session activation/dialog
+   defaults and the palette blank colour); the spread overview and
    `:overview-spread` gesture remain a feature gap. Layer-rule `:backdrop-effect` and
    `:corner-radius` remain unwired
    (the window-rule effect keys landed in D338); Phase 3.1's stacking `:drop-zones` is a

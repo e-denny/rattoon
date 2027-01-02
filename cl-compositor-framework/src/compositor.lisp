@@ -327,7 +327,7 @@ are what COMPOSITOR-OUTPUTS holds."))
    ;; different; opaque black is the default for both.
    (blank-background :initarg :blank-background
                      :initform #xFF000000
-                     :reader compositor-blank-background)
+                     :accessor compositor-blank-background)
    ;; The window that had the keyboard when the session was locked, so that unlocking
    ;; can give it back.  A slot rather than a second focus stack: one lock is in force
    ;; at a time, and the answer is a single surface.

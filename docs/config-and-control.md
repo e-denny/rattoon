@@ -977,15 +977,25 @@ a refusal leaves the previous settings untouched.
 (set-xwayland :enabled t :native-resolution t :xsettings t :primary-output nil)
 ```
 
-**`SET-SESSION` sets the session's general policy (D355).**  `:NVIDIA-SYNC-WORKAROUND`
+**`SET-SESSION` sets the session's general policy (D355, D357).**  `:NVIDIA-SYNC-WORKAROUND`
 accepted as true describes what rattoon's GPU renderer already does: it waits with `glFinish`
 before every scanout flip, including on NVIDIA outputs without an explicit-sync timeline.
 `:nvidia-sync-workaround nil` is refused by name because skipping that wait would need an
-explicit-sync renderer fence, which the render path does not have yet.  A reload restores the
-default true.
+explicit-sync renderer fence, which the render path does not have yet.  `:FOCUS-ON-ACTIVATE`
+is the session default for `xdg_activation_v1` requests when no matching window rule sets
+`:focus-on-activate`; true (the default) honours an application's activation request, while
+nil focuses nothing and reveals nothing, although a taskbar's explicit `activate` still
+works.  `:ATTACH-MODAL-DIALOGS` attaches parented toplevels to their parent's workspace when
+no matching window rule sets `:attach-to-parent`: true opens a parented dialog in its
+parent's workspace and moves it with the parent later, and nil (the default) keeps the
+previous behaviour; a rule's explicit `:attach-to-parent t` or `nil` still wins for its
+window.  Rattoon has no xdg-dialog modal hint, so every parented toplevel counts as a
+dialog.  An omitted key resets to its default, a reload restores all three defaults, and a
+refusal leaves the previous settings untouched.
 
 ```lisp
 (set-session :nvidia-sync-workaround t)
+(set-session :focus-on-activate nil :attach-modal-dialogs t)
 ```
 
 **The session's own environment is inherited, and it is smaller on a VT (D233, D300).**  A session
@@ -1327,9 +1337,10 @@ moves the window matches where it lands.  Placement keys are:
 - `:fullscreen t`, `:maximize t` and `:maximize-to-edges t` open the window in that state;
   `:focused nil` leaves the keyboard where it was; `:attach-to-parent t` puts a child
   with a live parent toplevel in its parent's workspace instead of the rule's destination
-  and moves the child with the parent when the parent later changes workspace or output
-  (rattoon's default is nil, preserving previous behaviour; modal/Xwayland tool
-  attachment is still not distinguished).  `:pinned t` opens the window floating and
+  and moves the child with the parent when the parent later changes workspace or output.
+  A rule's explicit key wins over `SET-SESSION :attach-modal-dialogs`, whose default nil
+  keeps the previous behaviour (no attachment unless the rule asks); rattoon has no
+  xdg-dialog modal hint, so a parented toplevel counts as a dialog (D319, D321, D357).  `:pinned t` opens the window floating and
   pinned above normal windows in a frame of its own; `:pinned nil` clears a pinned frame
   on `:reapply` (D321).
 - `:reapply t` re-applies every placement key to the windows already on screen with the
@@ -2484,7 +2495,8 @@ equivalent to setting the matching table.
 
 ```lisp
 (set-idle-policy :timeout 300  ; five minutes: ask for a lock
-                  :blank 600   ; ten minutes: screen black
+                  :blank 600   ; ten minutes: screen blank
+                  :blank-colour nil ; nil follows the palette :background, or "#141419"
                   :lock-command '("swaylock" "-c" "101010"))
 ```
 
@@ -2510,13 +2522,16 @@ equivalent to setting the matching table.
   daemonizes after locking -- swaylock's `-f` -- leaves the supervised child having
   exited while the lock is held, which the compositor cannot tell from a lock screen that
   died, so the examples have no `-f`.
-- **A blank** paints the screen the blank's own opaque colour (black), hides the pointer and
-  gives every mapped client its buffer and frame callback back, so nothing stalls.  Input
+- **A blank** paints the screen the blank's own opaque colour, hides the pointer and
+  gives every mapped client its buffer and frame callback back, so nothing stalls.  The
+  colour is the shared palette's `:background` by default (so `set-colors :background`
+  changes it) or an explicit `:blank-colour` on `set-idle-policy` (a colour string or
+  premultiplied integer; nil returns to the palette) (D357).  Input
   wakes it with one full frame.  A backend that can also stop driving the connector does so
-  -- the VT backend sets the CRTC's ACTIVE property to 0 after the black frame is on the
+  -- the VT backend sets the CRTC's ACTIVE property to 0 after the blank frame is on the
   screen and to 1 before the waking frame, which is DPMS in atomic form: the mode, the
   framebuffer and the plane stay programmed (D182, corrected by D185); headless and nested
-  sessions keep the black frame, which is the whole blank there.
+  sessions keep the blank frame, which is the whole blank there.
 - **An idle inhibitor** — a client such as a video player that asked the output not to blank
   or lock — keeps the session awake and wakes a blanked screen; the countdown restarts from
   the moment the last inhibitor went away.
