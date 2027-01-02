@@ -666,6 +666,103 @@
       (ok (not (vt:vt-output-threaded-p output)))
       (ok (vt::vt-output-kms-fallback-recorded-p output)))))
 
+(deftest stale-present-completion-after-blank-is-ignored
+  (with-kms-card (card device)
+    (let* ((proxy (drm:kms-card-proxy-device card))
+           (output (make-instance 'vt:vt-output
+                                  :session nil :path "fake-card" :threads t
+                                  :buffer-count 2))
+           (scanout (drm:drm-open-scanout proxy :buffer-count 2))
+           (buffer (drm:drm-scanout-buffer scanout 1))
+           (user-data nil))
+      (unwind-protect
+           (progn
+             (setf (vt::vt-output-kms-card output) card
+                   (vt::vt-output-device output) proxy
+                   (vt::vt-output-width output) 1024
+                   (vt::vt-output-height output) 768
+                   (vt::vt-output-scanout output) scanout
+                   (vt::vt-output-current-buffer output) buffer)
+             (thread:clear-worker-log-ring)
+             (ok (eq :queued (vt:vt-output-present-composited output :queue-p t)))
+             (setf user-data (drm::drm-pending-flip-user-data
+                              (drm::drm-scanout-pending scanout)))
+             (ok (integerp (vt::vt-output-kms-pending-request output)))
+             (vt:blank-vt-output output)
+             (ok (null (vt::vt-output-scanout output)))
+             (ok (null (vt::vt-output-kms-pending-request output))
+                 "blanking clears the in-flight request with the scanout")
+             ;; The flip was already in flight on the worker; its completion
+             ;; arrives after the scanout is closed.
+             (drm:kms-card-inject-event
+              card (list :type :flip-complete :length 32 :user-data user-data
+                         :tv-sec 1 :tv-usec 0 :sequence 9 :crtc-id 33))
+             (ok (wait-until (lambda ()
+                               (drm:kms-card-drain card)
+                               (zerop (getf (drm:kms-card-test-status card)
+                                            :pending-flips)))
+                             :timeout 0.5)
+                 "the worker retired the flip after the scanout was gone")
+             (drm:kms-card-drain card)
+             (let ((records (thread:drain-worker-log-ring)))
+               (ok (notany (lambda (record)
+                             (search "completion callback failed"
+                                     (thread:log-record-text record)))
+                           records)
+                   "the late completion is ignored rather than failing a callback")))
+        (when (drm:drm-scanout-open-p scanout)
+          (ignore-errors (drm:drm-close-scanout scanout)))))))
+
+(deftest failed-present-completion-records-its-condition
+  (with-kms-card (card device)
+    (let* ((proxy (drm:kms-card-proxy-device card))
+           (output (make-instance 'vt:vt-output
+                                  :session nil :path "fake-card" :threads t
+                                  :buffer-count 2))
+           (scanout (drm:drm-open-scanout proxy :buffer-count 2))
+           (completion
+             (drm::make-kms-completion
+              :request-id 77 :kind :present :status :error
+              :operation :await-flip :errno ffi:+eacces+)))
+      (unwind-protect
+           (progn
+             (setf (vt::vt-output-kms-card output) card
+                   (vt::vt-output-device output) proxy
+                   (vt::vt-output-width output) 1024
+                   (vt::vt-output-height output) 768
+                   (vt::vt-output-scanout output) scanout
+                   (vt::vt-output-kms-pending-request output) 77)
+             (ok (eq completion
+                     (vt::vt-output-kms-present-completion
+                      output scanout completion)))
+             (ok (null (vt::vt-output-kms-pending-request output)))
+             (let ((result (vt::vt-output-kms-last-result output)))
+               (ok (eq :error (getf result :status)))
+               (ok (eq :lost (getf result :event)))
+               (ok (typep (getf result :condition) 'drm:drm-error)
+                   "a refused present records the condition it built")))
+        (when (drm:drm-scanout-open-p scanout)
+          (ignore-errors (drm:drm-close-scanout scanout)))))))
+
+(deftest drm-warning-from-a-worker-goes-through-the-worker-log-ring
+  (thread:clear-worker-log-ring)
+  (let ((entry nil))
+    (unwind-protect
+         (progn
+           (setf entry
+                 (thread:start-thread
+                  "drm-log-warning-worker"
+                  (lambda (entry)
+                    (declare (ignore entry))
+                    (drm::drm-log-warning "from a worker ~D" 7))
+                  :kind :test))
+           (ok (thread:join-thread entry :timeout 1.0))
+           (let ((records (thread:drain-worker-log-ring)))
+             (ok (= 1 (length records)))
+             (ok (string= "from a worker 7"
+                          (thread:log-record-text (first records))))))
+      (ignore-errors (thread:unregister-thread entry)))))
+
 (deftest kms-park-hook-runs-last-after-the-input-hook
   (with-kms-card (card device)
     (let* ((seat (make-instance 'session:session :id 999 :name "seat0"))
@@ -1191,3 +1288,39 @@
                       name))))))
   #-sbcl
   (ok t "source scan is SBCL/ASDF-specific"))
+
+(deftest kms-resume-forgets-the-proxys-atomic-capability-and-caches
+  (with-kms-card (card device)
+    (let ((proxy (drm:kms-card-proxy-device card)))
+      (setf (drm::drm-device-atomic-p proxy) t)
+      (setf (gethash (cons 138 cf.backend.drm::+drm-mode-object-connector+)
+                     (drm::drm-device-property-cache proxy))
+            t)
+      (ok (drm:kms-card-resume card :descriptor-revoked t))
+      (ok (eq :unknown (drm::drm-device-atomic-p proxy))
+          "resume makes the proxy ask DRM_CLIENT_CAP_ATOMIC on the new descriptor")
+      (ok (zerop (hash-table-count (drm::drm-device-property-cache proxy)))
+          "resume forgets the properties read from the old descriptor"))))
+
+(deftest descriptor-closed-close-scanout-releases-the-exported-dmabuf-fds
+  (with-kms-card (card device)
+    (let* ((proxy (drm:kms-card-proxy-device card))
+           (scanout (drm:drm-open-scanout proxy :buffer-count 2))
+           (buffers (coerce (drm:drm-scanout-buffers scanout) 'list))
+           (fds (loop for buffer in buffers
+                      collect (let ((fd (wayland.ffi:memfd-create "soak-dmabuf")))
+                                (setf (drm:dumb-buffer-dmabuf-fd buffer) fd)
+                                fd))))
+      (setf (drm::kms-proxy-open-p proxy) nil)
+      (unwind-protect
+           (progn
+             (drm:drm-close-scanout scanout)
+             (ok (drm:drm-scanout-descriptor-closed scanout))
+             (ok (every (lambda (buffer) (null (drm:dumb-buffer-dmabuf-fd buffer)))
+                        buffers)
+                 "the exported dma-buf descriptors are closed without the card")
+             (ok (every (lambda (fd) (not (wayland.ffi:fd-open-p fd))) fds)
+                 "and none of the descriptors is left open"))
+        (dolist (fd fds)
+          (when (wayland.ffi:fd-open-p fd)
+            (wayland.ffi:close-fd fd)))))))

@@ -1276,10 +1276,12 @@ for children and SIGTERM/SIGUSR1 for shutdown go here, not into handlers."
 (defun block-signals (&rest signal-numbers)
   "Block SIGNAL-NUMBERS in the calling thread and return NIL.
 
-A worker thread calls this before any work so a process-directed termination
-or child signal cannot land on it and miss the main thread's signalfd.  The
-mask is inherited by threads created afterwards, but a worker sets it itself
-rather than relying on the creator's order."
+A worker thread calls this for signals outside the implementation's deferrable
+set (see WAYLAND.THREAD:+WORKER-SIGNALS+): on SBCL blocking a subset of the
+runtime's deferrable signals makes its SIGURG stop-for-GC handler fail with
+\"deferrable signals partially blocked\" when a worker is inside a foreign call.
+The mask is inherited by threads created afterwards, but a worker sets it
+itself rather than relying on the creator's order."
   (when signal-numbers
     (cffi:with-foreign-object (mask :char +sigmask-size+)
       (fill-signal-mask mask signal-numbers)

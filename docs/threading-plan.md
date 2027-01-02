@@ -1,6 +1,6 @@
 # Multi-threaded input and KMS — plan
 
-**Status:** slices 0–4 landed as D346, D347, D348, D350 and D351.  The hardware gate `scripts/threading-gate.sh` now passes on a real VT (D352: **24 checks, 0 failed** on TTY2/card1/HDMI-A-1, including the main-stall cursor bypass, diagnostics and a VT switch away to VT3 and back).  One §3 box, the physical hotplug and real-VT soak walk, remains open; the manual walk is in `docs/testing.md` §11.  D351 records the deviation that VT sessions were switched to the threaded default by explicit user decision before that hardware walk, with `--no-threads` as the diagnostic fallback.
+**Status:** slices 0–4 landed as D346, D347, D348, D350 and D351.  The hardware gate `scripts/threading-gate.sh` passes on a real VT (D352: **24 checks, 0 failed** on TTY2/card1/HDMI-A-1, including the main-stall cursor bypass, diagnostics and a VT switch away to VT3 and back).  The §3 physical hotplug and real-VT soak walk is closed by D353: 75 cycles, 3 VT switch round trips, 75 config reloads, 1 physical HDMI unplug/replug, fd count 53 → 52, 14 threads constant, all 76 samples `:input` authority, no error or stall-guard line; the walk also found and fixed six defects on the way.  D351 records the deviation that VT sessions were switched to the threaded default by explicit user decision before that hardware walk, with `--no-threads` as the diagnostic fallback; D353 is the hardware soak walk record.
 **Scope:** the framework's input and DRM/KMS paths, the reactor seams they need, and
 rattoon's session wiring and configuration.  The model is mutter's split: the main
 thread keeps the Wayland protocol, policy, scene and renderer; a dedicated input
@@ -240,8 +240,8 @@ deviation from the plan's config wording.
 
 **Landed as D350.**  Diagnostics, the heartbeat stall guard, the recording-backend
 responsiveness test and `scripts/threading-gate.sh` are covered by tests; the gate
-was then walked on hardware and passed (D352, 24 checks, 0 failed).  The physical
-hotplug/soak box is left unchecked until it is walked on hardware.
+was walked on hardware and passed (D352, 24 checks, 0 failed), and the physical
+hotplug/soak walk was walked on hardware in D353 and closed the last box.
 
 - [x] Extend diagnostics (`cf.compositor` diagnostics, display state dump, crash
       report, eval channel) with per-worker liveness, mailbox depth and high-water
@@ -264,10 +264,18 @@ hotplug/soak box is left unchecked until it is walked on hardware.
       blocked; also check VT switch away/back, hotplug and clean stop.  Document the
       manual walk in `docs/testing.md` for a machine where the synthetic device is
       unavailable.
-- [ ] Soak a real VT session (hardware gate walked and passed in D352; the longer soak/hotplug walk is still owed): repeated motion bursts with clients animating, repeated
+- [x] Soak a real VT session (hardware gate walked and passed in D352; this walk
+      in D353): repeated motion bursts with clients animating, repeated
       config reloads, several VT switches, connector hotplug and client
       connect/disconnect; check fd count, RSS, thread count and queue high-water marks
-      stay flat, and the stall guard never fires.
+      stay flat, and the stall guard never fires.  **Walked 2027-01-01** on
+      TTY2/card1/HDMI-A-1 with the default threaded session: 303.9 s, 75 cycles,
+      3 VT switch round trips, 75 config reloads (38 watcher + 37 SIGHUP), one
+      physical HDMI unplug/replug, 75 client churn cycles; fd 53 → 52 (range
+      51..55), RSS 451,768 → 460,884 kB (range 307,304–507,072), 14 threads
+      constant, mailbox high-water input 1/64 inbox and 3/128 outbox, KMS 2/256
+      inbox and 46/256 outbox, all 76 samples `:input` authority, no error or
+      stall-guard line, clean stop.  The walk's fixes are D353.
 - [x] Run the whole suite with both `--threads` on (where applicable) and off; report
       the exact suite/test counts from the summary line, run `make check`,
       `./scripts/gate.sh`, `./scripts/purity-check.sh` and `./scripts/check-loads.sh`,
@@ -296,6 +304,6 @@ hotplug/soak box is left unchecked until it is walked on hardware.
       remain the fallbacks.
 - [x] Close the plan: re-read it against the implementation, tick the last boxes,
       report what was verified on hardware and what was only headless, and leave the
-      tree clean (no scratch logs, PNGs or experiment files in the repo).  The §3
-      hardware soak box stays open and is reported as not walked on this machine;
-      D351 is the closing record.
+      tree clean (no scratch logs, PNGs or experiment files in the repo).  D351 is
+      the closing record for the plan; D353 records the real-VT soak/hotplug walk
+      that closed §3's last box.

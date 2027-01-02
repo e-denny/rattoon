@@ -18,17 +18,25 @@
 (in-package #:wayland.thread)
 
 (defparameter +worker-signals+
-  (list wayland.ffi:+sigint+
-        wayland.ffi:+sigterm+
-        wayland.ffi:+sighup+
-        wayland.ffi:+sigchld+
-        wayland.ffi:+sigusr1+)
+  #+sbcl (list wayland.ffi:+sigusr1+)
+  #-sbcl (list wayland.ffi:+sigint+
+                wayland.ffi:+sigterm+
+                wayland.ffi:+sighup+
+                wayland.ffi:+sigchld+
+                wayland.ffi:+sigusr1+)
   "The signals every worker thread blocks before running its own code.
 
-Each of them is delivered through the main thread's signalfd or interrupt
-handler.  A process-directed signal is delivered to a thread that does not block
-it, so a worker that left one unblocked could take a stop or reload signal away
-from the loop that knows what to do with it.")
+On SBCL only SIGUSR1 is blocked.  SBCL's runtime owns its deferrable signal set
+(SIGHUP, SIGINT, SIGTERM, SIGCHLD, SIGURG, SIGALRM and the rest) and raises a
+fatal error when its SIGURG stop-for-GC handler runs while only part of that set
+is blocked -- exactly what a worker inside a foreign call looks like when the
+termination and child signals are blocked by hand.  SBCL's interrupt handler is
+process-wide, and the reactor's SBCL handler only posts a command, so it is safe
+for a worker to receive a termination or reload signal; the main loop applies
+it.  SIGUSR1 is outside the deferrable set and stays blocked so the reactor's
+signalfd path cannot lose it to a worker.  Other implementations use
+ADD-SIGNAL-SOURCE and need all five blocked so a process-directed signal reaches
+the descriptor rather than a worker.")
 
 ;; The clock is a function so tests can bind a fake one and step liveness and
 ;; log rate windows without sleeping.  Production always reads the monotonic
@@ -311,8 +319,9 @@ stopped a failed worker."
   "Start a named worker thread running FUNCTION with its entry and return the entry.
 
 NAME is the thread's name in the registry and the native thread name.  Before
-FUNCTION runs, the thread blocks BLOCK-SIGNALS (the worker signals by default)
-and records its start time.  A condition that escapes FUNCTION is captured with
+FUNCTION runs, the thread blocks BLOCK-SIGNALS (see +WORKER-SIGNALS+, which on
+SBCL is only SIGUSR1 so the runtime's deferrable signals are left alone) and
+records its start time.  A condition that escapes FUNCTION is captured with
 a live backtrace into THREAD-ENTRY-FAILURE and, when FAILURE-MAILBOX is given,
 offered to that mailbox as one plain CONDITION-SNAPSHOT; the worker then exits
 normally instead of entering a debugger.  CLOCK supplies all timestamps taken

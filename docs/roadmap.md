@@ -623,15 +623,17 @@ Core
       is the live walk -- away for a minute and back, away for ten (the idle policy's
       `blank`) and back -- with the switch's two new log lines read against the idle
       policy's, and with the pointer and a key pressed after each return
-- [x] threaded input and KMS (D346-D351, `docs/threading-plan.md`): the substrate and
+- [x] threaded input and KMS (D346-D353, `docs/threading-plan.md`): the substrate and
       mailbox/registry/log-ring layer, the `rattoon-input` worker with the libseat broker
       and immutable input batches, one `rattoon-kms-<card>` worker per card with
       asynchronous presentation, cursor bypass and fallback, worker diagnostics and the
       heartbeat stall guard, the recording-backend responsiveness test, the hardware gate
       `scripts/threading-gate.sh`, and VT sessions threading by default with `--no-threads`
-      as the diagnostic fallback.  The real-hardware VT soak/hotplug walk is still owed
-      (`docs/testing.md` §11), and `make check`/`gate.sh` currently stop on pre-existing
-      non-threading gates (D351 records what was verified).
+      as the diagnostic fallback.  The real-hardware VT soak/hotplug walk was walked on
+      TTY2/card1/HDMI-A-1 (D353: 75 cycles, 3 VT switches, 75 config reloads, physical
+      hotplug, fd 53 → 52, 14 threads, all samples `:input` authority, no error or
+      stall-guard line); `make check`/`gate.sh` still stop on pre-existing non-threading
+      gates (D351 records what was verified).
 - [x] a window that does not take the size it was given at map is asked again on the commit
       that disagrees, once per size: a client that clamps is not fought over every frame
       (D241).  What is owed is the walk: launch Firefox onto workspace 2 and read whether

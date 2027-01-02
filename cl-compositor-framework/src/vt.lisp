@@ -630,7 +630,8 @@ why the device is closed even if the restore signalled."
       ;; Nothing will flip again, so there is nothing to wait for: the framebuffer that
       ;; named a client's buffer goes back now, and the one it replaced with it.
       (release-vt-direct-framebuffer output :defer nil)
-      (setf (vt-output-scanout output) nil)
+      (setf (vt-output-scanout output) nil
+            (vt-output-kms-pending-request output) nil)
       (discard-frame-targets output)
       (forget-vt-frame-history output)
       (unwind-protect
@@ -666,7 +667,8 @@ Returns no values."
     (when scanout
       (vt-output-unwatch-flips output)
       (vt-output-complete-presentation output)
-      (setf (vt-output-scanout output) nil)
+      (setf (vt-output-scanout output) nil
+            (vt-output-kms-pending-request output) nil)
       (discard-frame-targets output)
       (forget-vt-frame-history output)
       (drm:drm-close-scanout scanout))
@@ -1843,12 +1845,20 @@ asynchronously on the main thread through VT-OUTPUT-KMS-PRESENT-COMPLETION (D348
 
 Updates the scanout's front/frame counters, releases replaced client
 framebuffers, fires presentation callbacks, and on a timeout or refusal forgets
-the screen contents and runs the existing recovery path (D348)."
+the screen contents and runs the existing recovery path (D348).  A completion
+whose scanout has been closed or replaced -- a flip that was in flight when a
+cable went away, the seat was disabled, or the output was disabled -- is
+ignored: DRM-CLOSE-SCANOUT already cleared the pending flip and completed the
+presentation, and the late completion must not touch the dead scanout or a
+replacement."
   (let* ((id (drm:kms-completion-request-id completion))
          (status (drm:kms-completion-status completion))
          (value (drm:kms-completion-value completion)))
     (when (eql id (vt-output-kms-pending-request output))
       (setf (vt-output-kms-pending-request output) nil))
+    (when (or (not (eq scanout (vt-output-scanout output)))
+              (not (drm:drm-scanout-open-p scanout)))
+      (return-from vt-output-kms-present-completion completion))
     (case status
       (:ok
        (let* ((event (getf value :event))
@@ -1893,10 +1903,10 @@ the screen contents and runs the existing recovery path (D348)."
             (vt-note-screen-loss output condition))
            ((vt-recover-screen output condition)
             (srv:log-message :info "vt: the screen was repaired after a refused flip"))
-           (t (vt-note-screen-loss output condition))))
-       (setf (vt-output-kms-last-result output)
-             (list :request-id id :status status :event :lost
-                   :condition condition)))))
+           (t (vt-note-screen-loss output condition)))
+         (setf (vt-output-kms-last-result output)
+               (list :request-id id :status status :event :lost
+                     :condition condition))))))
   completion)
 
 (defun vt-output-settle-flip (output &key (timeout-ms 1000))

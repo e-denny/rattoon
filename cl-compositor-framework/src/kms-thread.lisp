@@ -2047,8 +2047,15 @@ letting libseat take a card whose worker is still committing (D348)."
                     (slot-value proxy 'capabilities)
                     (copy-list (or (getf result :capabilities) '())))
               ;; The descriptor changed under the proxy: properties and planes
-              ;; from the previous activation are stale.
-              (drm-forget-properties proxy))))
+              ;; from the previous activation are stale, and so is the remembered
+              ;; answer to "does this driver do atomic commits?" -- DRM_CLIENT_CAP_ATOMIC
+              ;; is per-file and the worker's new descriptor starts with atomic and
+              ;; universal-planes caps off.  Leaving the proxy's cache at T skipped
+              ;; the client-cap call, and the kernel then omitted the connector's
+              ;; CRTC_ID property, so the resumed screen opened on the legacy path
+              ;; with no cursor plane (found on hardware by the soak walk, D353).
+              (drm-forget-properties proxy)
+              (setf (drm-device-atomic-p proxy) :unknown))))
         (setf (kms-card-suspended-p card) nil)
         t)
     (error (condition)

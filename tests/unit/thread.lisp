@@ -200,8 +200,8 @@
 ;;; Threads, signals and failures
 ;;; ---------------------------------------------------------------------------
 
-(deftest worker-blocks-termination-signals-before-any-work
-  (let ((blocked nil) (thread-name nil) (entry nil))
+(deftest worker-keeps-sbcl-deferrable-signals-out-of-its-mask
+  (let ((blocked nil) (deferrable nil) (thread-name nil) (entry nil))
     (unwind-protect
          (progn
            (setf entry
@@ -213,15 +213,54 @@
                     (setf blocked
                           (mapcar (lambda (signal)
                                     (list signal (ffi:blocked-signal-p signal)))
-                                  thread:+worker-signals+)))
+                                  thread:+worker-signals+))
+                    (setf deferrable
+                          (mapcar (lambda (signal)
+                                    (list signal (ffi:blocked-signal-p signal)))
+                                  (list ffi:+sighup+ ffi:+sigint+
+                                        ffi:+sigterm+ ffi:+sigchld+))))
                   :kind :test))
            (ok (thread:join-thread entry :timeout 1.0))
            (ok (string= "signal-mask-worker" thread-name)
                "the registry name is also the native thread name")
-           (ok (= 5 (length thread:+worker-signals+)))
-           (ok (every #'second blocked)
-               "every worker signal is blocked on the worker thread"))
+           #+sbcl
+           (progn
+             (ok (equal (list ffi:+sigusr1+) thread:+worker-signals+)
+                 "an SBCL worker blocks only SIGUSR1, outside the deferrable set")
+             (ok (every #'second blocked)
+                 "the worker's own signal is blocked on the worker thread")
+             (ok (notany #'second deferrable)
+                 "SBCL's deferrable signals are left to its stop-for-GC handler"))
+           #-sbcl
+           (progn
+             (ok (= 5 (length thread:+worker-signals+)))
+             (ok (every #'second blocked)
+                 "every worker signal is blocked on the worker thread")))
       (cleanup-thread entry))))
+
+(deftest worker-survives-full-gc-while-in-a-foreign-call
+  #+sbcl
+  (let ((stop nil) (entry nil))
+    (unwind-protect
+         (progn
+           (setf entry
+                 (thread:start-thread
+                  "gc-foreign-worker"
+                  (lambda (entry)
+                    (declare (ignore entry))
+                    (loop until stop
+                          do (ffi:monotonic-seconds)))
+                  :kind :test))
+           (dotimes (index 10)
+             (declare (ignore index))
+             (sb-ext:gc :full t))
+           (setf stop t)
+           (ok (thread:join-thread entry :timeout 5.0)
+               "a worker inside a foreign call survives stop-for-GC"))
+      (setf stop t)
+      (cleanup-thread entry)))
+  #-sbcl
+  (ok t))
 
 (deftest worker-captures-errors-and-delivers-them-to-main
   (let ((failures (thread:make-mailbox :capacity 2 :name "failures"))

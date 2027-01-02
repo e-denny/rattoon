@@ -1817,6 +1817,18 @@ names nothing else.  Signals DRM-ERROR when the card refuses."
       (atomic-commit device request +atomic-allow-modeset+))
     value))
 
+(defun drm-log-warning (control &rest arguments)
+  "Log a DRM warning from main, or queue it for the main log from a worker.
+
+WAYLAND.SERVER:LOG-MESSAGE formats and flushes the shared log stream and is main-thread
+work; CURSOR commits and atomic commits run on the KMS worker in threaded mode, so a
+warning there has to go through WAYLAND.THREAD's non-blocking log ring.  The session
+drains that ring on main with the worker's name in front of the line."
+  (let ((entry (wayland.thread:current-thread-entry)))
+    (if (and entry (not (eq :main (wayland.thread:thread-entry-kind entry))))
+        (apply #'wayland.thread:log-worker-message :warn control arguments)
+        (apply #'wayland.server:log-message :warn control arguments))))
+
 (defun atomic-commit (device request flags &key user-data)
   "Commit REQUEST.  Signals DRM-ERROR carrying the kernel's errno when it refuses.
 
@@ -1835,10 +1847,10 @@ thread against the worker's property table (D348)."
       ;; EINVAL names nothing.  The trail names everything the request asked for, which
       ;; is the only evidence a refusal of this kind leaves.
       (when *atomic-commit-trail*
-        (wayland.server:log-message
-                         :warn "vt: the card refused an atomic commit (errno ~D); it named: ~A"
-                         (result-errno result)
-                         (format-atomic-commit-trail *atomic-commit-trail*)))
+        (drm-log-warning
+         "vt: the card refused an atomic commit (errno ~D); it named: ~A"
+         (result-errno result)
+         (format-atomic-commit-trail *atomic-commit-trail*)))
       (drm-failed 'drm-mode-atomic-commit
                   :errno (result-errno result) :path (drm-device-path device))))
   (values))
@@ -2580,6 +2592,22 @@ recorded on the buffer so that DRM-DESTROY-DUMB can release it first."
   "Drop BUFFER's framebuffer id if it has one.  Idempotent."
   (when (dumb-buffer-framebuffer-p buffer)
     (drm-release-framebuffer device (dumb-buffer-framebuffer-id buffer))
+    (setf (dumb-buffer-framebuffer-id buffer) nil))
+  buffer)
+
+(defun drm-release-dumb-userspace (device buffer)
+  "Release BUFFER's process-owned resources without asking the card.
+
+A descriptor that the seat has already closed cannot remove framebuffers or free GEM
+handles -- the kernel did that with the descriptor -- but the mapping and the exported
+dma-buf descriptor belong to this process and have to be released by hand.  This is
+the userspace half of DRM-DESTROY-DUMB, for the VT-switch teardown where the kernel
+half is already gone."
+  (when buffer
+    (drm-unexport-dmabuf buffer)
+    (when (dumb-buffer-mapped-p buffer)
+      (ignore-errors (drm-unmap-dumb-memory device buffer))
+      (setf (dumb-buffer-mapping buffer) nil))
     (setf (dumb-buffer-framebuffer-id buffer) nil))
   buffer)
 
@@ -3969,21 +3997,21 @@ the caller ignores: a probe that cannot ask must not cost the frame it was asked
                  (drm-error () :unknown)))))
       (let ((bare (probe nil))
             (full (probe t)))
-        (wayland.server:log-message :warn "~A"
-                                    (format-cursor-bisection plane-id framebuffer bare full))
-        (wayland.server:log-message :warn "~A"
-                                    (format-cursor-sweep plane-id
-                                                         (show-whole cursor-plane)
-                                                         (show-whole primary-plane)))
-        (wayland.server:log-message :warn "~A"
-                                    (format-cursor-size-sweep plane-id (sweep-sizes)))
-        (wayland.server:log-message :warn "~A"
-                                    (format-cursor-scale-probe plane-id
-                                                               framebuffer-width
-                                                               framebuffer-height
-                                                               (max 1 (floor framebuffer-width 2))
-                                                               (max 1 (floor framebuffer-height 2))
-                                                               (show-scaled)))
+        (drm-log-warning "~A"
+                         (format-cursor-bisection plane-id framebuffer bare full))
+        (drm-log-warning "~A"
+                         (format-cursor-sweep plane-id
+                                              (show-whole cursor-plane)
+                                              (show-whole primary-plane)))
+        (drm-log-warning "~A"
+                         (format-cursor-size-sweep plane-id (sweep-sizes)))
+        (drm-log-warning "~A"
+                         (format-cursor-scale-probe plane-id
+                                                    framebuffer-width
+                                                    framebuffer-height
+                                                    (max 1 (floor framebuffer-width 2))
+                                                    (max 1 (floor framebuffer-height 2))
+                                                    (show-scaled)))
         (values bare full)))))
 
 (defconstant +cursor-commit-slow-seconds+ 0.004
@@ -4015,7 +4043,7 @@ once per frame is the cadence (D128, D129)"
   (when (> seconds +cursor-commit-slow-seconds+)
     (incf (drm-scanout-cursor-slow-commits scanout))
     (when (= 1 (drm-scanout-cursor-slow-commits scanout))
-      (wayland.server:log-message :warn "~A" (format-cursor-commit-wait seconds))))
+      (drm-log-warning "~A" (format-cursor-commit-wait seconds))))
   (values seconds))
 
 (defun format-cursor-legacy-refusal (condition)
@@ -4120,7 +4148,7 @@ so a slow legacy update is visible in `cursorwait=` too."
     (drm-error (condition)
       (setf (drm-scanout-cursor-legacy-failed-p scanout) t
             (drm-scanout-cursor-legacy-failure scanout) condition)
-      (wayland.server:log-message :warn "~A" (format-cursor-legacy-refusal condition))
+      (drm-log-warning "~A" (format-cursor-legacy-refusal condition))
       nil)))
 
 (defun drm-scanout-forget-cursor-screen (scanout)
@@ -4344,8 +4372,8 @@ wait for a vblank."
                    (drm-error (condition)
                      (setf (drm-scanout-cursor-legacy-failed-p scanout) t
                            (drm-scanout-cursor-legacy-failure scanout) condition)
-                     (wayland.server:log-message :warn "~A"
-                                                 (format-cursor-legacy-refusal condition))
+                     (drm-log-warning "~A"
+                                      (format-cursor-legacy-refusal condition))
                      nil)))
       (drm-cursor-hide-atomic scanout))
     (setf (drm-scanout-cursor-shown-p scanout) nil))
@@ -4474,7 +4502,16 @@ Idempotent: a second call does nothing."
       (when failures
         (if (drm-scanout-master-loss scanout)
             (setf (drm-scanout-release-refusals scanout) (nreverse failures))
-            (error (first (last failures)))))))
+            (error (first (last failures)))))
+      ;; A descriptor that is already closed could not run DRM-DESTROY-DUMB, so the
+      ;; process-owned half still has to go: a dma-buf descriptor exported for the GPU
+      ;; renderer would otherwise leak one descriptor per scanout buffer on every VT
+      ;; switch (three per switch on the soak walk, D353).
+      (when (drm-scanout-descriptor-closed scanout)
+        (when (drm-scanout-cursor-buffer scanout)
+          (drm-release-dumb-userspace device (drm-scanout-cursor-buffer scanout)))
+        (loop for buffer across (drm-scanout-buffers scanout)
+              do (drm-release-dumb-userspace device buffer)))))
   (values))
 
 ;;; ---------------------------------------------------------------------------

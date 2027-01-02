@@ -72,13 +72,13 @@ letting Rove find them from the system. Rove's lookup maps each fasl back to its
 only holds when the fasl is in ASDF's user cache; a build with a different output translation
 (a cold-cache check, a packager) would otherwise run zero suites and report success. The runner
 also fails when a named suite is missing or empty, so "green" always means the whole suite --
-1,961 tests at the time of writing -- ran.
+1,967 tests at the time of writing -- ran.
 
 `wayland.test.input-thread` (`tests/unit/input-thread.lisp`, D347) covers the threaded input worker: immutable device/event/batch snapshots, the named worker lifecycle, the single-thread vs threaded differential trace, motion coalescing and barriers, sequence/stream/timestamp tags, geometry re-clamping, main-thread assertions, settings-command completion, the libseat broker's open/close/disable refusal/stall/timeout paths, VT park/resume ordering, drain before timers/idles, and the zero-consing motion measurement.  It is part of the slice-1 gate alongside `libinput`, `input`, `session`, `touch`, `tablet` and `react`; the nested gate stays single-threaded.
 
-Slice 4 (D351) adds the session-mode threading default and reload-reset tests (`wayland.test.config`, `wayland.test.rattoon`), the updated command-line wording, and the multi-screen live card fallback test (`wayland.test.kms-thread`).  VT sessions now start threaded by default with `--no-threads` as the fallback; the hardware gate and soak walk are unchanged and still skip 77 on this machine.
+Slice 4 (D351) adds the session-mode threading default and reload-reset tests (`wayland.test.config`, `wayland.test.rattoon`), the updated command-line wording, and the multi-screen live card fallback test (`wayland.test.kms-thread`).  VT sessions now start threaded by default with `--no-threads` as the fallback.  D353 adds the soak-walk regressions (SBCL worker signal mask and GC survival in `wayland.test.thread`; stale/refused present completions, resume's atomic-capability cache reset, descriptor-closed dma-buf release and worker log routing in `wayland.test.kms-thread`) and records the real-VT soak walk that closed §3.
 
-`wayland.test.kms-thread` (`tests/unit/kms-thread.lisp`, D348/D350/D351) covers the per-card KMS worker: named thread and owner-thread/direct-ioctl guard, control round-trips (inventory, master, syncobj, lease), proxy scanout with injected flip completion, asynchronous present queueing/timeout/refusal, deferred buffer destruction, cursor authority/clamping/coalescing, cursor-vs-flip serialisation, VT park hook order, input-route delivery, VT output present/fallback seams, startup failure and fatal-worker fallback.  Slice 3 adds the worker statistics/diagnostics assertions, the recording-backend responsiveness test (a 1000-event synthetic stream under a parked main thread: cursor commits continue on the KMS worker, every key/button is applied in order on main, the pointer converges, queues stay bounded and the batch pool/heap stay stable) and the stall-guard entry-to-fallback routing; `wayland.test.rattoon` adds the main-beat/worker-beat guards and the `threads:`/`workers:` diagnostics in `cf:dump-state` and crash reports, and `wayland.test.input-thread` adds `input-driver-statistics`.  `wayland.test.thread` also checks `mailbox-statistics`.  It joins the slice-2/3 gate with the existing `drm`, `drm-modeset`, `drm-frame`, `session`, `input-thread` and `rattoon` suites; the nested gate stays single-threaded, and a real VT `--threads` run is manual (the walk is in §11).
+`wayland.test.kms-thread` (`tests/unit/kms-thread.lisp`, D348/D350/D351/D353) covers the per-card KMS worker: named thread and owner-thread/direct-ioctl guard, control round-trips (inventory, master, syncobj, lease), proxy scanout with injected flip completion, asynchronous present queueing/timeout/refusal, deferred buffer destruction, cursor authority/clamping/coalescing, cursor-vs-flip serialisation, VT park hook order, input-route delivery, VT output present/fallback seams, startup failure and fatal-worker fallback.  Slice 3 adds the worker statistics/diagnostics assertions, the recording-backend responsiveness test (a 1000-event synthetic stream under a parked main thread: cursor commits continue on the KMS worker, every key/button is applied in order on main, the pointer converges, queues stay bounded and the batch pool/heap stay stable) and the stall-guard entry-to-fallback routing; `wayland.test.rattoon` adds the main-beat/worker-beat guards and the `threads:`/`workers:` diagnostics in `cf:dump-state` and crash reports, and `wayland.test.input-thread` adds `input-driver-statistics`.  `wayland.test.thread` also checks `mailbox-statistics`.  It joins the slice-2/3 gate with the existing `drm`, `drm-modeset`, `drm-frame`, `session`, `input-thread` and `rattoon` suites; the nested gate stays single-threaded, and a real VT `--threads` run is manual (the walk is in §11).
 
 `scripts/threading-gate.sh` (`scripts/threading-gate.lisp`, D350) is the slice-3 hardware VT gate.  It starts rattoon in `:drm --threads` mode with the eval socket, blocks main inside an eval form that sleeps while synthetic input is queued through the input worker, and checks the KMS worker's cursor moves and latency; it also checks `cf:dump-state` shows threads/workers/the card, an optional VT switch away/back (`CL_THREADING_GATE_SWITCH_VT=N`), and clean stop.  It applies the two-setting rule for a real card (`CL_DRM_MODESET_CARD` + `CL_DRM_MODESET_ALLOW=1`) or takes a virtual card; a seat another compositor owns or no allowed card is exit 77 with the exact reason.  On this machine it skips 77 (no allowed card with a connected connector; the live session owns the seat).
 
@@ -1366,21 +1366,28 @@ Preconditions the automated clauses cannot arrange for themselves:
 - [x] `CL_DRM_SWITCH_VT=1 ./scripts/drm-tinywl-gate.sh` from the console: the probe switches
       away, sees the seat disabled, switches back and sees the output enabled again.
       **Walked 2026-11-27**, 19 checks, 0 failed
-- [ ] the threaded VT path (D350/D352, `docs/threading-plan.md` §3) from a free console:
+- [x] the threaded VT path (D350/D352/D353, `docs/threading-plan.md` §3) from a free console:
       `CL_DRM_MODESET_CARD=/dev/dri/card1 CL_DRM_MODESET_ALLOW=1
       CL_THREADING_GATE_SWITCH_VT=3 ./scripts/threading-gate.sh` -- expects every check
       to print `ok`, including cursor moves/latency while main is blocked in the eval
       sleep, the VT switch away/back and clean thread teardown.  **Gate walked
       2027-01-01 on TTY2/card1/HDMI-A-1: 24 checks, 0 failed** (D352; three earlier
       runs found and fixed the resume fd, lease hook, cursor authority and deferred
-      motion-latency bugs).  Still owed: plug/unplug a connector while a client
-      animates (hotplug keeps the session and reconnects the screen), and soak with
-      repeated motion bursts, several config reloads, VT switches and client
-      connect/disconnect; read `cf.backend.drm:kms-card-statistics` /
-      `cf.backend.libinput:input-driver-statistics` (or `cf:dump-state` over the eval
-      socket) and check fd count, RSS, thread count and mailbox high-water marks stay
-      flat, with no stall-guard line in the log.  The physical hotplug/soak walk is
-      section 3's remaining unchecked box.
+      motion-latency bugs).  **Soak/hotplug walk 2027-01-01** on the same TTY2/card1/
+      HDMI-A-1 with the default threaded session (D353): 303.9 s, 75 cycles, 3 VT
+      switch round trips, 75 config reloads (38 watcher + 37 SIGHUP), one physical
+      HDMI unplug/replug with the session surviving and the screen reconnecting,
+      75 client churn cycles with `weston-simple-shm`/`weston-simple-egl`; fd 53 → 52
+      (range 51..55), RSS 451,768 → 460,884 kB (range 307,304–507,072), 14 threads
+      constant, mailbox high-water input 1/64 inbox and 3/128 outbox, KMS 2/256
+      inbox and 46/256 outbox, all 76 samples `:input` cursor authority, no `[error]`
+      or stall-guard line, clean SIGTERM stop.  The walk found and fixed six defects
+      (D353): SBCL deferrable-signal mask on workers during GC, stale present
+      completion after blank, unbound condition in refused present completion,
+      worker DRM warnings logged directly, cached atomic capability reset on resume,
+      and descriptor-closed scanout dma-buf descriptor leak per VT switch.  Evidence:
+      `/tmp/threading-soak-final.log`, `/tmp/threading-soak-final-summary.json`,
+      `/tmp/threading-soak-final-samples.jsonl`.
 - [x] the damage history on a card (D61):
       `CL_DRM_MODESET_CARD=/dev/dri/card1 CL_DRM_MODESET_ALLOW=1 ./scripts/damage-probe.sh`
       from the console. **Walked 2026-11-27**: 30 checks, 0 failed -- two full frames, then a

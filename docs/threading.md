@@ -12,7 +12,8 @@ slice 3 (D350) adds worker diagnostics, the heartbeat stall guard, the
 recording-backend responsiveness test and the hardware gate, and slice 4 (D351)
 makes the threaded input and KMS path the default for VT sessions with
 `--no-threads` as the diagnostic fallback.  Headless and nested sessions stay on
-the single-thread path.
+the single-thread path, and D353 records the real-VT soak walk that closed the
+plan's §3 box together with the six defects it found and fixed.
 
 ```
 ┌──────────────────────────── main thread (rattoon-main) ───────────────────────────┐
@@ -63,12 +64,19 @@ The substrate lives in `cl-wayland-core/src/thread.lisp`, package
 `wayland.thread`, and depends on `bordeaux-threads`.
 
 - **Named start and signal mask.** `start-thread` creates a worker with a
-  registry name and blocks `+worker-signals+` (`SIGINT`, `SIGTERM`, `SIGHUP`,
-  `SIGCHLD`, `SIGUSR1`) before any worker code runs.  The main thread's
-  signalfd or interrupt handler therefore remains the single delivery path for
-  process-directed termination, reload and child signals.  `start-thread`
-  returns a `thread-entry`; the worker function receives its entry so it can
-  call `touch-thread` at its own checkpoints.
+  registry name and blocks `+worker-signals+` before any worker code runs.  On
+  SBCL `+worker-signals+` is only `SIGUSR1`: the runtime owns its deferrable
+  signal set (`SIGHUP`, `SIGINT`, `SIGTERM`, `SIGCHLD`, `SIGURG`, `SIGALRM` and
+  the rest), and a worker that blocks a subset of it makes SBCL's stop-for-GC
+  `SIGURG` handler abort with `deferrable signals partially blocked` when GC
+  lands while the worker is inside a foreign call.  SBCL's interrupt handlers
+  are process-wide and the reactor's handler only posts a command, so
+  termination and reload signals are safe on any thread; `SIGUSR1` is outside
+  the deferrable set and stays blocked for the signalfd path.  Other
+  implementations block all five (`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGCHLD`,
+  `SIGUSR1`) for their signalfd delivery path.  `start-thread` returns a
+  `thread-entry`; the worker function receives its entry so it can call
+  `touch-thread` at its own checkpoints.
 - **Condition capture.** Any condition escaping a worker body is caught while
   the stack is live and stored in `thread-entry-failure` as a
   `condition-snapshot` holding only strings, symbols and numbers (thread name,
@@ -114,7 +122,8 @@ The substrate lives in `cl-wayland-core/src/thread.lisp`, package
   capacity (`*worker-log-capacity*`) bound a failing worker's output.
   `drain-worker-log-ring` empties the ring on the main thread (with an optional
   `:emit` callback); `rattoon` drains it in `advance` and writes through
-  `wayland.server:log-message`.  Existing logging is unchanged.
+  `wayland.server:log-message`.  DRM warnings raised by the KMS worker
+  (`drm-log-warning`) take this path instead of writing the shared stream.
 - **Deterministic test seam.** `wayland.thread::*clock-function*` defaults to
   the monotonic clock; the test harness (`tests/support/thread-harness.lisp`)
   binds a fake clock, provides a scripted worker with named pause/resume points
@@ -253,6 +262,13 @@ asserts the counters and bounded queues without claiming a production latency.
   then closes any remainder and acknowledges; the old on-disabled hooks still
   run after.  On enable the input hook resumes the worker, whose open requests
   main answers through the enabled seat.  Then each KMS worker parks (slice 2).
+  On resume the worker adopts the seat's new descriptor and `kms-card-resume`
+  refreshes the proxy's fd and metadata and forgets its cached properties,
+  planes and atomic capability, so `drm-open-scanout` asks for
+  `DRM_CLIENT_CAP_ATOMIC` on the new descriptor again and the screen returns on
+  the atomic path with its cursor plane.  A scanout torn down after the seat
+  already closed its descriptor skips the kernel ioctls but still releases the
+  process-owned mapping and exported dma-buf descriptors (D353).
 - **Shutdown.** Stop seat hooks and the reactor source, send `CLOSE`, keep
   answering broker requests while joining the worker with a bounded timeout,
   drain pending batches without applying after stop, close the mailboxes and
@@ -327,7 +343,9 @@ ordering, bounded backpressure, coalescing and barriers, reactor wakeup with no
 other work, drain during shutdown, the worker signal mask, condition capture
 and delivery, no debugger entry, bounded join timeout, registry names/liveness
 on the fake clock, the log ring's capacity and rate limit, and the deterministic
-harness.  `wayland.test.input-thread` (`tests/unit/input-thread.lisp`) covers
+harness; it also checks that SBCL workers leave the runtime's deferrable
+signals unblocked while `SIGUSR1` stays blocked, and that a worker inside a
+foreign call survives full GC.  `wayland.test.input-thread` (`tests/unit/input-thread.lisp`) covers
 immutable device/event/batch snapshots, the named worker lifecycle, the
 single-thread/threaded differential trace, motion coalescing and barriers,
 sequence/stream/timestamp tagging, geometry re-clamping, main-thread
@@ -354,7 +372,11 @@ beat/worker beat guards and the diagnostics lines in `cf:dump-state` and crash
 reports, and `wayland.test.input-thread` adds `input-driver-statistics`.
 Slice 4 adds the session-mode threading default and reload behaviour in
 `wayland.test.config`/`wayland.test.rattoon`, the CLI wording, and the
-multi-screen card fallback test in `wayland.test.kms-thread`.
+multi-screen card fallback test in `wayland.test.kms-thread`.  D353 adds
+regressions for stale and refused present completions, resume forgetting the
+proxy's cached atomic capability and properties, descriptor-closed scanout
+userspace release of exported dma-buf fds, and DRM warnings routed through the
+worker log ring.
 
 `scripts/threading-gate.sh` (`scripts/threading-gate.lisp`) is the hardware VT
 gate: it starts rattoon in `:drm --threads` mode with the eval socket, blocks

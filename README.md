@@ -78,7 +78,9 @@ Threaded input and KMS (D346-D351) is the default for VT sessions now: `rattoon-
 owns libinput and `rattoon-kms-<card>` owns each card's DRM descriptor, flips and cursor
 plane, with bounded mailboxes, a cursor bypass, diagnostics in `cf:dump-state`, a heartbeat
 stall guard and `--no-threads` as the single-threaded fallback; headless and nested
-sessions remain single-threaded.  The real-hardware VT soak/hotplug walk is still owed.
+sessions remain single-threaded.  The real-hardware VT soak/hotplug walk was walked on
+TTY2/card1/HDMI-A-1 (D353: 75 cycles, 3 VT switches, 75 config reloads, physical
+unplug/replug, fd 53 → 52, 14 threads constant, no error or stall-guard line).
 
 Surplus-descriptor detection landed in D278 and shm pools are opportunistically sealed
 against shrinking in D279.  Touch input landed in D281 (per-point `wl_touch` seat state,
