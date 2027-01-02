@@ -381,7 +381,8 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; RESTORE-WINDOW-FROM-SCRATCHPAD returns to the output, workspace and floating state it
 ;;; left.  A reload that drops a named pad restores its windows.
 ;; (define-scratchpad "music" :spawn-when-empty "spotify" :hide-when-empty t
-;;                    :proportional-size t)
+;;                    :proportional-size t :modal nil :sticky t)
+;; (define-scratchpad :name "notes" :spawn-when-empty '("notesapp" "-e"))
 ;; (define-key (key "F12") (scratchpad-toggle "music"))
 ;; (define-key (key "Shift+F12") (move-window-to-scratchpad "music"))
 (define-key (key "o") (overview-toggle))
@@ -481,6 +482,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;                   :layout :master :master-count 2
 ;;                   :tabs '(:default-display :tabbed :wrap-focus nil))
 ;; (define-workspace :number 4 :output "eDP-1" :layout :master :gaps 0)
+;; (define-workspace :name "notes" :number 5 :output "eDP-1" :layout :dwindle)
 ;;; Tab behaviour: :default-display :normal (the default) opens each window in its own
 ;;; frame, :tabbed joins the focused frame as a tab; :new-tab-position :end (the default)
 ;;; or :after-active places a joined tab in the stack; :wrap-focus defaults t and nil
@@ -494,7 +496,8 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; front, :skip-empty skips empty ones when stepping, and :cross-output-switch is
 ;;; :focus (show the other monitor) or :pull (bring the workspace here).  Workspace
 ;;; selectors take either the name or the positive number.
-;; (set-workspaces :back-and-forth t :skip-empty t :cross-output-switch :focus)
+;; (set-workspaces :back-and-forth t :empty-above t :skip-empty t
+;;                 :cross-output-switch :focus)
 ;;; Per output: :cyclic-workspaces wraps or clamps stepping, :workspace-axis orders the
 ;;; overview; the workspace set itself comes from DEFINE-WORKSPACE declarations.
 ;;; :default-layout names the layout workspaces on that output start with, ahead of
@@ -635,6 +638,9 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;; presets are :pixelate, :wave, :ripple and :swirl; a custom one is a GLES2
 ;;; fragment shader, optionally with the matching CPU warp for the reference renderer:
 ;;;
+;;; Named curves can be registered for :curve (a cubic Bézier or a spring):
+;; (define-curve :my-bezier '(0.05 0.9 0.1 1.0))
+;; (define-curve :my-spring '(:spring 0.5 200))
 ;; (define-effect :mirror
 ;;   :glsl "precision mediump float; varying vec2 v_texcoord;
 ;;          uniform sampler2D texture_sampler; uniform vec2 uv_origin;
@@ -643,6 +649,7 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;;              vec2 uv = vec2(1.0 - v_texcoord.x, v_texcoord.y);
 ;;              gl_FragColor = texture2D(texture_sampler, uv_origin + uv * uv_scale);
 ;;          }"
+;;   :description "mirror the picture horizontally"
 ;;   :pixel (lambda (u v progress width height)
 ;;            (declare (ignore progress width height))
 ;;            (values (- 1d0 u) v)))
@@ -759,6 +766,16 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (add-window-rule :match '(:is-cast-target t) :decoration '(:border-width 5))
 ;; (add-window-rule :app-id "wide" :scrolling-extent 2)
 ;; (add-window-rule :match '(:is-dialog t) :attach-to-parent t)
+;; Live state selectors and a regex matcher with :case-insensitive t:
+;; (add-window-rule :match '(:is-focused t :is-floating t :is-only-window t) :float t)
+;; (add-window-rule :match '(:is-fullscreen t :is-maximized t
+;;                          :is-maximized-to-edges t) :opacity 1)
+;; (add-window-rule :match '(:is-scratchpad t) :float t)
+;; (add-window-rule :app-id '(:regex "^mpv$" :case-insensitive t) :float t)
+;; Placement keys only in prose above, with their accepted shapes:
+;; (add-window-rule :app-id "sidebar" :float t :scrolling-extent 0.5
+;;                  :scrolling-extent-px 400 :scrolling-column "main"
+;;                  :scrolling-column-order 1 :column-display :tabbed)
 
 ;; kitty's translucent background comes from background_opacity in kitty.conf; the rule
 ;; frosts the wallpaper more strongly behind it than SET-BLUR's fallback radius does.
