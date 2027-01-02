@@ -1060,8 +1060,9 @@ whose timing is not active does nothing."
                      ;; Hide the outgoing workspace before restoring its node state so
                      ;; it cannot be seen at its rest geometry after the motion ends.
                      (setf (compositor-transition-groups compositor)
-                           (remove old (compositor-transition-groups compositor)
-                                   :test #'eq))
+                           (remove-if (lambda (group)
+                                        (or (eq group old) (eq group new)))
+                                      (compositor-transition-groups compositor)))
                      (when old
                        (show-workspace old nil)
                        (hide-group-chrome old))

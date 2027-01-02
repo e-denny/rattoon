@@ -641,6 +641,9 @@ if a lower number was freed; emptying a dynamic workspace removes the empty dyna
 workspace immediately after it; empty dynamic workspaces are pruned while the selected
 workspace, the last workspace on an output and the ahead workspace are kept (D340).
 Switching to an empty workspace changes instantly with no outgoing transition (D341).
+While a slide, fade or reveal runs, client commits from focus redraws or suspension
+changes keep both workspaces on the animation's path instead of snapping a node back to
+its rest rectangle (D356).
 `DEFINE-WORKSPACE` declarations replace that default; declared workspaces persist when
 empty unless declared `:persistent nil`, and each output always keeps at least one
 workspace (D342).

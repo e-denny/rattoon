@@ -445,8 +445,9 @@ dynamic by clearing its persistence.  Returns the output."
    (overview-settings :initform nil :accessor compositor-overview-settings)
    ;; Motion: the session's animation settings (the master switch, the default
    ;; duration and curve, and one table per event), the animations in flight, and the
-   ;; reactor timer that ticks them.  TRANSITION-GROUPS are groups fading out whose
-   ;; windows and chrome are kept visible until the transition finishes; the dim node
+   ;; reactor timer that ticks them.  TRANSITION-GROUPS are the workspaces a workspace
+   ;; transition owns -- the outgoing one whose windows and chrome stay visible and the
+   ;; incoming one whose nodes are moving -- until the transition finishes; the dim node
    ;; is the scratchpad's backdrop and SHADES are dialog shades attached to windows
    ;; (ANIMATION.lisp).
    (animation-settings :initform nil :accessor compositor-animation-settings)
@@ -3524,11 +3525,16 @@ Returns WORKSPACE."
                             ;; over the blank workspace, so hide it at once.
                             (not (null (workspace-visible-clients workspace))))))
         ;; A crossfade keeps the outgoing workspace's nodes visible until the transition
-        ;; ends; an instant switch hides them first, as it always did.
+        ;; ends; an instant switch hides them first, as it always did.  Both workspaces
+        ;; are marked as owned by the motion, so a client commit arriving while the slide
+        ;; runs does not snap either one's nodes back to its rest rectangle (D356).
         (when (and old (not animate-p)) (show-workspace old nil))
         (when (and old animate-p)
           (setf (compositor-transition-groups compositor)
-                (adjoin old (compositor-transition-groups compositor) :test #'eq)))
+                (adjoin old (adjoin workspace
+                                    (compositor-transition-groups compositor)
+                                    :test #'eq)
+                        :test #'eq)))
         (when output (output-select output workspace))
         (show-workspace workspace t)
         (when output
@@ -4006,16 +4012,23 @@ wears the active colours and, in a scrolling strip, the columns are laid out aro
          (nodes (and frame (frame-decoration-nodes frame)))
          (drawn-active (and nodes (frame-decoration-nodes-active nodes))))
     (when frame
-      ;; An in-flight layout animation owns the frame's geometry; re-syncing it to
-      ;; the layout's final rectangle on every client commit would jump the window
-      ;; for one refresh in the middle of the motion.  The client's window-geometry
-      ;; clip is not part of that motion: the commit answering the resize configure
-      ;; carries the new geometry, and the node must follow it or the wider buffer is
-      ;; clipped to the old width for good after the animation ends (D254).
-      (if (find-if (lambda (animation)
-                     (equal (slot-value animation 'key)
-                            (list :layout-frame frame)))
-                   (compositor-animations compositor))
+      ;; An in-flight layout or workspace animation owns the frame's geometry;
+      ;; re-syncing it to the layout's final rectangle on every client commit would jump
+      ;; the window for one refresh in the middle of the motion (D254, D356).  A
+      ;; workspace transition owns both the outgoing and incoming workspaces' nodes and
+      ;; chrome until its finish, so a commit from a terminal redrawing on focus or on a
+      ;; suspension change cannot snap the old workspace back to its rest rectangle and
+      ;; flash it over the new one.  The client's window-geometry clip is not part of
+      ;; that motion: the commit answering the resize configure carries the new
+      ;; geometry, and the node must follow it or the wider buffer is clipped to the old
+      ;; width for good after the animation ends (D254).
+      (if (or (and group
+                   (member group (compositor-transition-groups compositor)
+                           :test #'eq))
+              (find-if (lambda (animation)
+                         (equal (slot-value animation 'key)
+                                (list :layout-frame frame)))
+                       (compositor-animations compositor)))
           (sync-window-geometry-clip surface frame)
           (progn
             (resync-frame-decoration frame compositor)
