@@ -459,6 +459,11 @@ are what COMPOSITOR-OUTPUTS holds."))
    ;; than a flag because it owns the nodes it added to the scene's overlay, and a
    ;; compositor that never binds START-SWITCHER never allocates one.
    (switcher :initform nil :accessor compositor-switcher)
+   ;; The switcher's configuration from a compositor's SET-SWITCHER, as a plist of
+   ;; :MRU, :SHOW-CAPTION, :SHOW-ALL-OUTPUTS and :CURRENT-WORKSPACE-ONLY (D354).  NIL
+   ;; means the defaults, which preserve the switcher a session had before the keys
+   ;; existed; the setter lives in the compositor that knows workspaces and outputs.
+   (switcher-settings :initform nil :accessor compositor-switcher-settings)
    ;; The input-method contexts this compositor activated, as (CONTEXT . TEXT-INPUT)
    ;; pairs.  The server owns each context's protocol state; this list is how the
    ;; bridge finds the one linked to a text input and tears it down with the
@@ -2756,6 +2761,18 @@ would leave two things believing they are choosing the window at once.")
   (:method (compositor)
     (declare (ignore compositor))
     nil))
+
+(defgeneric switcher-window-in-current-workspace-p (compositor surface)
+  (:documentation
+   "Whether SURFACE belongs to a workspace COMPOSITOR currently shows.
+
+Asked only when the switcher is configured with :CURRENT-WORKSPACE-ONLY and is filtering
+its entries to the active workspace of each output (D354).  The framework has no
+workspaces and answers true; a compositor with workspaces supplies its own membership
+rule.")
+  (:method (compositor surface)
+    (declare (ignore compositor surface))
+    t))
 
 (defun window-surface-p (surface)
   "Whether SURFACE is a window: a wl_surface with the *toplevel* role.

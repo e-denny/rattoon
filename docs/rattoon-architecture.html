@@ -2554,8 +2554,9 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <code>:unbind</code> and clears the active-submap stack (D344), clears rules/layer
       rules/decoration/blur policy/settings/cursor
       policy/lock/
-      Xwayland/workspace declarations/group-layout templates, resets scratchpad
-      declarations and options while keeping pad members (D345), cancels animations and
+      Xwayland/workspace declarations/group-layout templates, resets overview and
+      switcher settings (D354), resets scratchpad declarations and options while keeping
+      pad members (D345), cancels animations and
       clears custom curves/effects, resets workspace layouts to master, re-answers
       decoration modes, syncs cursor/layers/usable area and calls
       <code>apply-layout</code>. It does <em>not</em> replace existing workspace objects
@@ -2595,6 +2596,12 @@ details.slot-more[open] summary { margin-bottom: 4px; }
       <code>compositor-default-display</code>, <code>compositor-new-tab-position</code>,
       <code>compositor-wrap-focus</code>, <code>compositor-scroll-switches-tabs</code> and
       <code>compositor-middle-click-closes</code> (D314);
+      <code>set-overview</code> sets the overview zoom cap, titles and close boxes on
+      <code>compositor-overview-settings</code> and refreshes an open overview, refusing
+      the unimplemented blur/wallpaper/shortcut/scroll/pan keys by name; and
+      <code>set-switcher</code> writes the framework switcher's MRU, caption, output-scope
+      and current-workspace options on <code>cf:compositor-switcher-settings</code>
+      (D354);
       <code>configure-output</code> records options and applies
       enabled/position/mode-refresh/scale/VRR-policy/tearing/direct-scanout to matching
       outputs, the session applies <code>:focus-at-startup</code> once at startup, and a

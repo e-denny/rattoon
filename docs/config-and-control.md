@@ -250,6 +250,7 @@ There is no schema, no reader and no checker.  Each component has a setter, and 
 | the session's spacing | `(set-gaps &rest OPTIONS)` |
 | the session's tab behaviour | `(set-tabs &rest OPTIONS)` |
 | the session's workspace behaviour | `(set-workspaces &rest OPTIONS)` |
+| the overview and the window switcher | `(set-overview &rest OPTIONS)`, `(set-switcher &rest OPTIONS)` |
 | the idle policy | `(set-idle-policy &rest OPTIONS)` |
 | managed Xwayland | `(set-xwayland &rest OPTIONS)` |
 | the threaded input/KMS path | `(set-threads :enabled t)` / `(set-threads :enabled nil)` (VT default threaded; input swaps live, KMS falls back live or opens threaded) |
@@ -572,7 +573,7 @@ its setters and the layout protocol.  A plugin's package uses `CL`, `RATTOON.CON
 
 | To | Call | Package |
 |---|---|---|
-| set the session | `set-default-layout`, `set-workspace-layout`, `define-workspace`, `define-scratchpad`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-input`, `set-hot-corners`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
+| set the session | `set-default-layout`, `set-workspace-layout`, `define-workspace`, `define-scratchpad`, `configure-output`, `add-virtual-output`, `remove-virtual-output`, `set-decoration`, `set-colors`, `set-blur`, `set-animations`, `define-curve`, `define-effect`, `set-gaps`, `set-tabs`, `set-workspaces`, `set-overview`, `set-switcher`, `set-idle-policy`, `set-xwayland`, `set-keyboard`, `set-pointer`, `set-input`, `set-hot-corners`, `set-cursor`, `set-drag-modifier`, `set-environment-variables`, `add-window-rule`, `add-layer-rule`, `define-key` | `rattoon.config`, `rattoon` |
 | react to an event | `add-hook`, `remove-hook`, `run-hooks`, and the six `*...-hook*` variables | `rattoon.init` |
 | change a function you do not own | `advise`, `unadvise`, `advised-p` | `rattoon.init` |
 | load another file | `load-plugin`, `plugin-unload`, `*plugin-path*` | `rattoon.init` |
@@ -745,6 +746,27 @@ screen, and the pictures are snapshots taken then -- a window dragged to another
 picture the person picked up.  A window that closes while the overview is up rebuilds it
 instead of taking it away: the picture of the window that has gone is removed, and the ring
 stays on the window it was on or on the same position when that one has gone (D161, D206).
+
+**Overview and switcher settings.**  `SET-OVERVIEW` names the overview's look: `:zoom`
+(NIL, the default, fits each workspace into its tile as large as the tile allows; a
+number from 0.1 to 0.75 caps the preview scale), `:titles` (default true; window titles
+and tab labels in the tiles, while workspace labels remain) and `:close-buttons` (default
+true; the close box drawn and hit-tested on each frame).  A setting updates an overview
+already on screen, an omitted key keeps its previous value within a load, and a reload
+restores the defaults.  Umbriel's `:background-blur`, `:workspace-wallpaper`,
+`:shortcuts` and `:shortcut-keys`, nonzero scroll factors and `:right-button-pan` are
+refused by name until the overview has a blurred backdrop, wallpaper mirroring, shortcut
+badges or wheel/touchpad/pan navigation; the no-op values (NIL and 1.0) are accepted and
+the refusal says which behaviour is missing (D354).  `SET-SWITCHER` configures the
+framework's window switcher: `:mru` (default NIL, the focus-stack cycle order so one tab
+chooses the next window; true lists the most recently focused first), `:show-caption`
+(default true; each row's title), `:show-all-outputs` (default true; NIL limits the list
+to the output under the pointer, falling back to the primary one) and
+`:current-workspace-only` (default NIL; true limits it to each output's active workspace
+through the framework's workspace seam, which rattoon answers from its model).  Its
+`:style` modes, `:show-count`, `:show-app-icon` and `:colorize-icons` are refused by name
+until those presentations and icons exist, their default NIL values accepted; a reload
+restores the switcher defaults (D354).
 
 A configuration describes the workspace set with `DEFINE-WORKSPACE`, and gives one
 workspace its own layout with `SET-WORKSPACE-LAYOUT` (which takes an object, name, positive

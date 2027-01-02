@@ -4565,6 +4565,69 @@ with one window wants; a test with a neighbour needs the frame the new window go
                    (+ (second bar) (fourth bar))))
           "drawn inside the bar, where a title bar's own control is"))))
 
+(deftest set-overview-toggles-overview-titles-and-close-boxes
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (apply-rule-config compositor
+                       "(set-decoration :bar :always :bar-height 26 :border-width 0)
+                        (set-overview :titles nil :close-buttons nil)")
+    (fake-window compositor :title "hidden title" :width 200 :height 150)
+    (let* ((view (rattoon:overview-show compositor))
+           (tile (first (getf (rattoon:overview-view-layout view) :tiles)))
+           (frame (first (getf tile :frames))))
+      (ok (not (member "hidden title" (overlay-texts compositor) :test #'string=))
+          "titles off removes window titles from the overview")
+      (ok (member "1" (overlay-texts compositor) :test #'string=)
+          "but the workspace label remains")
+      (ok (null (getf frame :close))
+          "close buttons off removes the frame's close box")
+      ;; A live setter refreshes an overview that is already open.
+      (rattoon.config:set-overview :titles t :close-buttons t)
+      (let* ((fresh (rattoon:compositor-overview compositor))
+             (new-frame (first (getf (first (getf (rattoon:overview-view-layout fresh)
+                                                 :tiles))
+                                     :frames))))
+        (ok (member "hidden title" (overlay-texts compositor) :test #'string=)
+            "turning titles back on refreshes the open overview")
+        (ok (getf new-frame :close)
+            "and gives the frame its close box back")))
+    (rattoon:overview-hide compositor)))
+
+(deftest set-overview-zoom-caps-the-preview-scale
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 1)
+    (fake-window compositor :width 800 :height 600)
+    (let* ((default-view (rattoon:overview-show compositor))
+           (default-frame (first (getf (first (getf (rattoon:overview-view-layout
+                                                     default-view)
+                                                    :tiles))
+                                       :frames)))
+           (default-width (third (getf default-frame :rect))))
+      (rattoon:overview-hide compositor)
+      (apply-rule-config compositor "(set-overview :zoom 0.5)")
+      (let* ((view (rattoon:overview-show compositor))
+             (frame (first (getf (first (getf (rattoon:overview-view-layout view)
+                                              :tiles))
+                                 :frames)))
+             (zoomed-width (third (getf frame :rect))))
+        (ok (< zoomed-width default-width)
+            "a zoom cap makes the workspace preview smaller")
+        (ok (< (abs (- (/ zoomed-width default-width) 0.5)) 0.1)
+            "a 0.5 zoom roughly halves the preview"))
+      (rattoon:overview-hide compositor))))
+
+(deftest set-switcher-current-workspace-only-filters-the-list
+  (with-rattoon (compositor :width 800 :height 600 :workspace-count 2)
+    (multiple-value-bind (elsewhere) (fake-window compositor :title "elsewhere")
+      (rattoon:switch-workspace "2" :compositor compositor)
+      (multiple-value-bind (one) (fake-window compositor :title "one")
+        (multiple-value-bind (two) (fake-window compositor :title "two")
+          (declare (ignore elsewhere))
+          (apply-rule-config compositor "(set-switcher :current-workspace-only t)")
+          (let ((switcher (cf:start-switcher compositor)))
+            (ok switcher "the current workspace has two windows to choose between")
+            (ok (equal (list one two) (cf:switcher-entries switcher))
+                "only the active workspace's windows are listed"))
+          (cf:cancel-switcher compositor))))))
+
 (deftest a-bound-key-still-runs-behind-the-overview
   ;; The overlay covers the screen, and the configuration's own keys are not its to eat:
   ;; the console chord is the way out of a session whose keyboard is grabbed (D240), and

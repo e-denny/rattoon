@@ -2883,6 +2883,62 @@
                     :test #'char-equal)
             (format nil "~A is refused with a SET-THREADS message" text))))))
 
+(deftest set-overview-and-switcher-apply-validate-and-reset
+  (with-compositor (compositor)
+    (load-text compositor
+               "(set-overview :zoom 1/2 :titles nil :close-buttons nil)
+                (set-overview :titles t)
+                (set-switcher :mru t :show-caption nil :show-all-outputs nil
+                              :current-workspace-only t)")
+    (let ((overview (rattoon::overview-settings-of compositor))
+          (switcher (cf:compositor-switcher-settings compositor)))
+      (ok (= 0.5d0 (rattoon::overview-settings-zoom overview))
+          "SET-OVERVIEW records the zoom cap")
+      (ok (eq t (rattoon::overview-settings-titles overview))
+          "a later call in the same load updates only the keys it names")
+      (ok (null (rattoon::overview-settings-close-buttons overview))
+          "and leaves the keys it omits alone")
+      (ok (eq t (getf switcher :mru)))
+      (ok (null (getf switcher :show-caption)))
+      (ok (null (getf switcher :show-all-outputs)))
+      (ok (eq t (getf switcher :current-workspace-only))))
+    (load-text compositor ";; empty reload")
+    (let ((overview (rattoon::overview-settings-of compositor)))
+      (ok (null (rattoon::overview-settings-zoom overview))
+          "a reload restores the overview zoom default")
+      (ok (eq t (rattoon::overview-settings-titles overview)) "and its titles")
+      (ok (eq t (rattoon::overview-settings-close-buttons overview))
+          "and its close boxes"))
+    (ok (null (cf:compositor-switcher-settings compositor))
+        "a reload restores the switcher defaults")
+    (dolist (entry '(("(set-overview :zoom 0.05)" ":zoom")
+                     ("(set-overview :zoom 0.9)" ":zoom")
+                     ("(set-overview :background-blur t)" "background-blur")
+                     ("(set-overview :workspace-wallpaper t)" "workspace-wallpaper")
+                     ("(set-overview :shortcuts t)" ":shortcuts")
+                     ("(set-overview :shortcut-keys \"123\")" "shortcut-keys")
+                     ("(set-overview :scroll-factor-horizontal 2)" "scroll-factor-horizontal")
+                     ("(set-overview :scroll-factor-vertical 0.5)" "scroll-factor-vertical")
+                     ("(set-overview :right-button-pan t)" "right-button-pan")
+                     ("(set-overview :bogus t)" "BOGUS")
+                     ("(set-switcher :style :grid)" ":style")
+                     ("(set-switcher :show-count t)" "show-count")
+                     ("(set-switcher :show-app-icon t)" "show-app-icon")
+                     ("(set-switcher :colorize-icons t)" "colorize-icons")
+                     ("(set-switcher :bogus t)" "BOGUS")))
+      (let ((condition (load-fails compositor (first entry))))
+        (ok (search (second entry) (rattoon:config-error-detail condition)
+                    :test #'char-equal)
+            (format nil "~A names ~A" (first entry) (second entry)))))
+    (load-text compositor
+               "(set-overview :background-blur nil :workspace-wallpaper nil
+                              :shortcuts nil :shortcut-keys nil
+                              :scroll-factor-horizontal 1.0
+                              :scroll-factor-vertical 1 :right-button-pan nil)
+                (set-switcher :style nil :show-count nil :show-app-icon nil
+                              :colorize-icons nil)")
+    (ok t "the unimplemented keys accept their default NIL/1.0 values")))
+
 (deftest a-vt-threads-default-survives-reload-and-can-be-disabled
   (with-compositor (compositor)
     (setf (rattoon::compositor-threads-default-enabled-p compositor) t

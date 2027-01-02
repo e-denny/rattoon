@@ -1,6 +1,12 @@
 # Umbriel configuration vs rattoon: gap analysis and implementation plan
 
-**Status (last updated 2026-12-31; D345).** Phase 1.1 (output geometry, position,
+**Status (last updated 2027-01-01; D354).** Phase 7.2 (overview and switcher
+settings) is implemented and verified in D354
+(`docs/adr/0354-overview-and-switcher-settings.md`): `SET-OVERVIEW` wires `:zoom`,
+`:titles` and `:close-buttons` and refuses the unimplemented blur/wallpaper/shortcut/pan
+keys by name; `SET-SWITCHER` wires `:mru`, `:show-caption`, `:show-all-outputs` and
+`:current-workspace-only` and refuses the unimplemented style/count/icon keys by name.
+Phase 1.1 (output geometry, position,
 enabled state, startup focus and mode refresh/keywords) is implemented and verified in
 D296 (`docs/adr/0296-a-file-places-enables-and-focuses-outputs.md`); Phase 1.2 (output
 VRR policy, tearing gate and direct-scanout gate) is implemented and verified in D297
@@ -465,9 +471,9 @@ rattoon does not have yet.
 |---|---|---|
 | `[animation] enabled`, `duration_ms`, `curve`; event tables (windows_in/out/minimize/move/resize/opacity, workspaces, overview, scratchpad, dialogs, border, dim_unfocused, layers); styles; scale; dim; blur; workspace_curve; drag physics tuning; custom animation effects | `set-animations`, `define-curve`, `define-effect` cover all of these | mostly yes; differences: seconds vs ms, named `[animation.beziers]/[animation.springs]` use `define-curve`, `scratchpad.blur_strength` missing |
 | `[effects] border/window/screen/screen_cast/cursor`, `max_fps`, `in_capture`, `border_unfocused`; `effects.preset.<name>` (`kind`, `shader`, `palette`, `padding`, `speed`, `animated`, `overlay`, `light.*`, `radius`); `effects.pool` (`choose`, `selection`); per-rule effect keys; output `screen_effect`; runtime effect actions | only custom GLES2 effects for transitions via `define-effect` and `:effect` | **no**: border/window/backdrop/screen/cursor effects, presets/pools, capture/max_fps config are a feature |
-| `[overview]` (`zoom`, `scroll_factor_horizontal`, `scroll_factor_vertical`, `background_blur`, `workspace_wallpaper`, `shortcuts`, `titles`, `close_buttons`, `shortcut_keys`, `right_button_pan`) | overview exists with fixed rendering constants | no setter; some behaviours (wallpaper/shortcut badges) absent |
+| `[overview]` (`zoom`, `scroll_factor_horizontal`, `scroll_factor_vertical`, `background_blur`, `workspace_wallpaper`, `shortcuts`, `titles`, `close_buttons`, `shortcut_keys`, `right_button_pan`) | `set-overview` owns `:zoom` (preview scale cap 0.1..0.75, default fit), `:titles` and `:close-buttons` (D354) | partial: background blur, wallpaper mirroring, shortcut badges/keys and wheel/pan navigation are refused by name until those behaviours exist; the no-op NIL/1.0 values are accepted |
 | `[overview.spread]` (`all_workspaces`, `all_outputs`, `workspace_strip`) | no spread overview | feature |
-| `[overview.switcher]` (`style`, `mru`, `show_caption`, `show_count`, `show_app_icon`, `colorize_icons`, `show_all_outputs`, `current_workspace_only`) | switcher exists (D51), no config | no |
+| `[overview.switcher]` (`style`, `mru`, `show_caption`, `show_count`, `show_app_icon`, `colorize_icons`, `show_all_outputs`, `current_workspace_only`) | `set-switcher` owns `:mru`, `:show-caption`, `:show-all-outputs` and `:current-workspace-only` (D354); the framework switcher reads the settings from `compositor-switcher-settings` and rattoon answers the active-workspace seam | partial: `:style` modes, `:show-count`, `:show-app-icon` and `:colorize-icons` are refused by name until those views and icons exist |
 | `[[security_context_rule]]` `match.sandbox_engine`, `match.app_id`, `allow_globals` | framework security-context globals exist; no config in rattoon | no; per-app grant feature |
 
 ---
@@ -1053,14 +1059,22 @@ Deferred to Phase 8/9: HDR/colour keys, screen effects.
      per-output visibility rules and restore metadata.
    - [x] Model change: `compositor-scratchpad` becomes a collection keyed by name; keep the
      implicit `default` pad and current commands compatible.
-2. [ ] **Overview and switcher config**
-   - [ ] `set-overview`: zoom, scroll-factor-horizontal/vertical, background-blur,
-     workspace-wallpaper, shortcuts, titles, close-buttons, shortcut-keys,
-     right-button-pan; wire the existing overview constants where the behaviour exists
-     and split off missing behaviours.
+2. [ ] **Overview and switcher config — PARTIAL (D354; ADR 0354).**
+   - [x] `set-overview`: `:zoom`, `:titles` and `:close-buttons` are wired (D354);
+     `:background-blur`, `:workspace-wallpaper`, `:shortcuts`/`:shortcut-keys`, nonzero
+     `:scroll-factor-horizontal`/`:scroll-factor-vertical` and `:right-button-pan` are
+     split off and refused by name until the overview has a blurred backdrop, wallpaper
+     mirroring, shortcut badges or wheel/touchpad/pan navigation. The no-op NIL/1.0
+     values are accepted; a live setter refreshes an open overview; reload resets.
    - [ ] Spread overview options and mode are a separate feature.
-   - [ ] Switcher options: style, mru, show-caption/count/app-icon, colorize-icons,
-     show-all-outputs, current-workspace-only.
+   - [x] Switcher options: `:mru`, `:show-caption`, `:show-all-outputs` and
+     `:current-workspace-only` are wired through the framework switcher settings and a
+     workspace seam (D354); `:style` modes, `:show-count`, `:show-app-icon` and
+     `:colorize-icons` are split off and refused by name until those views and icons
+     exist. Reload resets the switcher settings.
+   - [x] Tests added by D354: 1 in `wayland.test.config`, 3 in `wayland.test.rattoon`
+     and 2 in `wayland.test.switcher`; targeted run `config switcher rattoon`:
+     3 suites, 597 tests, 0 failed, 0 skipped; full-suite evidence is in ADR 0354.
 
 ### Phase 8 — General, session, animation extras
 
@@ -1117,7 +1131,13 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 ### How to resume in a later session
 
 1. Read `AGENTS.md` and the latest completed ADR
-   (`docs/adr/0344-submaps-extra-chord-kinds-and-layout-aware-ascii-fallback.md` for
+   (`docs/adr/0354-overview-and-switcher-settings.md` for Phase 7.2 overview and
+   switcher settings (D354), and `docs/adr/0353-threaded-vt-soak-fixes-and-walk.md` for
+   the threading soak record; `docs/umbriel-config-plan.md` carries the checklist),
+   then the relevant earlier slices:
+   `docs/adr/0345-named-scratchpads-with-options-per-output-visibility-and-restore-metadata.md`
+   for Phase 7.1 named scratchpads,
+   `docs/adr/0344-submaps-extra-chord-kinds-and-layout-aware-ascii-fallback.md` for
    Phase 6.2 submaps, mouse/wheel chords, modifier-only chords and layout-aware ASCII
    fallback,
    `docs/adr/0343-per-output-layout-defaults-and-workspace-layout-precedence.md` for
@@ -1184,11 +1204,14 @@ Do not start these as part of a configuration-only push; each is a subsystem:
 3. Take the next unchecked slice in plan order. Each Phase 0 decision is settled (gap
    classes, rule combination, workspace model, `Mod` alias): classes (a) and (b) have
    standing approval, while a class (c) slice needs explicit user approval before it
-   starts.
+   starts. Phases 1–6 are complete; Phase 7.2 landed in D354 with the missing
+   overview/switcher behaviours split off and refused by name; the next unchecked work is
+   Phase 8 (Xwayland/DRM, policy toggles, events/security and animation extras), with
+   Phase 9 subsystems still class (c).
 4. Implement one slice at a time: tests first or alongside, existing setter extended
    rather than a schema, `begin-configuration` reset for stateful options, new ADR
-   numbered by scanning `docs/adr/` (D345 is the latest existing number; the next is
-   D346), and docs updates (`docs/config-and-control.md` §5.1 setter table,
+   numbered by scanning `docs/adr/` (D354 is the latest existing number; the next is
+   D355), and docs updates (`docs/config-and-control.md` §5.1 setter table,
    `GLOSSARY.md`, `rattoon-architecture.html` when the configuration description
    changes).
 5. Verify with the commands below; record exact counts in the ADR; leave uncommitted
@@ -1201,20 +1224,22 @@ Suggested next slices (small, testable, high value):
    refused by name); Phase 4.3 is complete through D338, Phase 5
    input/pointer/focus/cursor config keys are complete through D337, and Phase 6 is
    complete through D344 (`Mod` remains explicit, no alias; submaps, mouse/wheel chords,
-   modifier-only chords and layout-aware ASCII fallback are in D344), and Phase 7.1 is
-   complete through D345 (named scratchpads with options, per-output visibility and
-   restore metadata). The next suggested slice is Phase 7.2 overview/switcher config.
-   Layer-rule `:backdrop-effect` and `:corner-radius` remain unwired
+   modifier-only chords and layout-aware ASCII fallback are in D344). Phase 7.1 landed in
+   D345 (named scratchpads with options, per-output visibility and restore metadata), and
+   Phase 7.2 landed in D354 (overview zoom/titles/close-buttons and switcher
+   MRU/captions/output scope/current-workspace filter, with the missing rendering and
+   navigation behaviours split off and refused by name); the spread overview and
+   `:overview-spread` gesture remain a feature gap. Layer-rule `:backdrop-effect` and
+   `:corner-radius` remain unwired
    (the window-rule effect keys landed in D338); Phase 3.1's stacking `:drop-zones` is a
    feature gap until stacking gains drop zones; a window-capture protocol producer for the
    `:is-cast-target` tracking seam also remains future work. Phase 5's deliberate gaps:
    no tiled move drag (window-drag-toggle floating only floats to tiled), no scrolling
    stretch-to-edge maximized special case, no overview card edge scroll, and
    `:x11-input-allow` is refused until an EIS/X11 backend exists.
-2. Later phases from the gap matrix (Phase 7 scratchpads/overview/switcher, Phase 8
-   general/events/security extras) in plan order under the (a)/(b) standing approval,
-   and Phase 9 large subsystems only once each is explicitly approved; each slice
-   carries its own ADR.
+2. Later phases from the gap matrix (Phase 8 general/events/security/animation extras) in
+   plan order under the (a)/(b) standing approval, and Phase 9 large subsystems only once
+   each is explicitly approved; each slice carries its own ADR.
 
 Verification per slice:
 

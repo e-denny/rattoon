@@ -286,6 +286,11 @@ with the test has nothing to close."
 (defun scene-overlay-children (compositor)
   (scene:node-children (scene:scene-overlay (cf:compositor-scene compositor))))
 
+(defun switcher-text-nodes (compositor)
+  "The text nodes currently in COMPOSITOR's overlay, in draw order."
+  (remove-if-not (lambda (node) (typep node 'scene:text-node))
+                 (scene-overlay-children compositor)))
+
 (defun root-children (compositor)
   (scene:node-children (scene:scene-root (cf:compositor-scene compositor))))
 
@@ -314,6 +319,57 @@ Returns the three surfaces as a list (A B C), in the order they were focused."
     (dolist (surface (list a b c))
       (cf:focus-surface compositor surface))
     (list a b c)))
+
+(deftest configured-mru-order-and-hidden-captions
+  (with-compositor (compositor)
+    (destructuring-bind (a b c) (three-windows compositor)
+      (declare (ignore a b))
+      (setf (compositor:compositor-switcher-settings compositor)
+            '(:mru t :show-caption t :show-all-outputs t
+              :current-workspace-only nil))
+      (let ((switcher (sw:start-switcher compositor)))
+        (ok (equal (list c b a) (sw:switcher-entries switcher))
+            ":mru T keeps the stack's most-recent-first order"))
+      (sw:cancel-switcher compositor)
+      (setf (compositor:compositor-switcher-settings compositor)
+            '(:mru nil :show-caption nil :show-all-outputs t
+              :current-workspace-only nil))
+      (let* ((switcher (sw:start-switcher compositor))
+             (layout (sw:switcher-layout switcher)))
+        (ok (equal (list a b c) (sw:switcher-entries switcher))
+            ":mru NIL and :show-caption NIL keep the cycle order")
+        (ok (null (getf layout :texts))
+            "with captions off the layout has no title text")
+        (ok (zerop (length (switcher-text-nodes compositor)))
+            "and the overlay draws no text nodes")
+        (ok (equal '("ALPHA" "BETA" "GAMMA") (sw:switcher-titles switcher))
+            "the stored titles stay available for a later layout")))))
+
+(deftest configured-output-scope-limits-the-switcher
+  (with-compositor (compositor :width 320 :height 240)
+    (let* ((second (compositor:make-output compositor :name "output-2"
+                                           :x 320 :y 0 :width 320 :height 240
+                                           :target t))
+           (a (window compositor :title "A" :x 0))
+           (b (window compositor :title "B" :x 20))
+           (c (window compositor :title "C" :x 340))
+           (d (window compositor :title "D" :x 360)))
+      (setf (compositor:surface-output c) second
+            (compositor:surface-output d) second)
+      (dolist (surface (list a b c d))
+        (cf:focus-surface compositor surface))
+      (setf (compositor:compositor-switcher-settings compositor)
+            '(:mru nil :show-caption t :show-all-outputs nil
+              :current-workspace-only nil))
+      (cf:inject-pointer-motion compositor 10 10)
+      (let ((switcher (sw:start-switcher compositor)))
+        (ok (equal (list a b) (sw:switcher-entries switcher))
+            "on the first output only its windows are listed"))
+      (sw:cancel-switcher compositor)
+      (cf:inject-pointer-motion compositor 330 10)
+      (let ((switcher (sw:start-switcher compositor)))
+        (ok (equal (list c d) (sw:switcher-entries switcher))
+            "on the second output only its windows are listed")))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The font

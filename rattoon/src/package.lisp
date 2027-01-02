@@ -167,6 +167,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:colour-palette-tab-bar-active-unfocused-text
    #:colour-palette-tab-bar-gap
    #:set-blur
+   #:set-overview
+   #:set-switcher
    #:compositor-blur-settings
    #:blur-settings-enabled
    #:blur-settings-radius
@@ -725,6 +727,8 @@ on a VT -- and START/STOP own the lifetime of both.")
                 #:set-decoration
                 #:set-colors
                 #:set-blur
+                #:set-overview
+                #:set-switcher
                 #:set-animations
                 #:define-curve
                 #:define-effect
@@ -756,6 +760,8 @@ on a VT -- and START/STOP own the lifetime of both.")
    #:set-decoration
    #:set-colors
    #:set-blur
+   #:set-overview
+   #:set-switcher
    #:set-animations
    #:define-curve
    #:define-effect

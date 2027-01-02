@@ -636,8 +636,12 @@ The session's colour vocabulary set by `SET-COLORS` — top-level background, te
 _Avoid_: colour scheme, theme, colour table (for the whole session)
 
 **Overview**:
-The modal view that tiles every **Workspace** of every **Output**, draws each arrangement scaled with **Snapshot**s, and lets a user select, drag or close windows; while up it owns keyboard and pointer except for configured bindings. Its colours come from the **Shared palette**.
+The modal view that tiles every **Workspace** of every **Output**, draws each arrangement scaled with **Snapshot**s, and lets a user select, drag or close windows; while up it owns keyboard and pointer except for configured bindings. Its colours come from the **Shared palette**, and `SET-OVERVIEW` controls its preview zoom cap, titles and close boxes (D354).
 _Avoid_: expose, activities
+
+**Window switcher**:
+The framework's modal overlay over the focus stack, one row per window with a snapshot and title; `SET-SWITCHER` controls its MRU order, captions, output scope and active-workspace filter (D354).
+_Avoid_: Alt+Tab UI, task list
 
 **Scratchpad**:
 A named set of **Window**s kept off every arrangement and shown together as **Floating frame**s on the selected **Workspace** of one **Output**. The implicit `default` pad always exists; `DEFINE-SCRATCHPAD` declares named pads with `:spawn-when-empty`, `:hide-when-empty`, `:proportional-size`, `:modal` and `:sticky`, and each member remembers its source output, workspace and floating state for restoring (D345).

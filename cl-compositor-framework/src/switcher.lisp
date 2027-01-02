@@ -130,17 +130,45 @@ The live state is ENTRIES (the windows in visit order), TITLES and SNAPSHOTS (on
 entry, in the same order), and INDEX (the highlighted row); SWITCHER-SELECTED answers
 the window under the highlight.  OPEN-P is true until the overlay is closed."))
 
+(defun switcher-setting (compositor key default)
+  "COMPOSITOR's switcher setting KEY, or DEFAULT when it was never named.
+
+The settings live in COMPOSITOR-SWITCHER-SETTINGS as a plist written by the compositor's
+SET-SWITCHER; NIL answers the pre-configuration defaults (D354)."
+  (let ((settings (and compositor (compositor:compositor-switcher-settings compositor))))
+    (if settings (getf settings key default) default)))
+
 (defun switcher-windows (compositor)
-  "The windows a switcher may visit, in visit order: least recently focused first.
+  "The windows a switcher may visit, in the configured order.
 
 The focus stack is history, most recent first, so its tail is what one tap of Tab
-chooses.  Reading it backwards makes the overlay's first row the window a tap would
-take, the second row what two taps would take, and so on; holding Tab then walks the
-same cycle tapping walks, and the key means the same thing whether or not the overlay
-is up.  Windows that are gone or no longer mapped are dropped here rather than at
+chooses.  By default reading it backwards makes the overlay's first row the window a tap
+would take, the second row what two taps would take, and so on; holding Tab then walks the
+same cycle tapping walks, and the key means the same thing whether or not the overlay is
+up.  :MRU T keeps the stack's own most-recent-first order instead.  :SHOW-ALL-OUTPUTS NIL
+limits the list to the output under the pointer (falling back to the primary one), and
+:CURRENT-WORKSPACE-ONLY asks COMPOSITOR via SWITCHER-WINDOW-IN-CURRENT-WORKSPACE-P for
+each window, so a compositor with workspaces can keep only each output's active workspace
+(D354).  Windows that are gone or no longer mapped are dropped here rather than at
 commit, so every row the person can see is a row that still exists."
-  (reverse (remove-if-not #'compositor:focusable-window-p
-                          (compositor:compositor-focus-stack compositor))))
+  (let* ((live (remove-if-not #'compositor:focusable-window-p
+                              (compositor:compositor-focus-stack compositor)))
+         (ordered (if (switcher-setting compositor :mru nil)
+                      live
+                      (reverse live)))
+         (scope-output (compositor:output-at
+                        compositor
+                        (compositor:compositor-cursor-x compositor)
+                        (compositor:compositor-cursor-y compositor)))
+         (all-outputs (switcher-setting compositor :show-all-outputs t))
+         (current-only (switcher-setting compositor :current-workspace-only nil)))
+    (remove-if-not
+     (lambda (surface)
+       (and (or all-outputs
+                (eq (compositor:surface-output-of compositor surface) scope-output))
+            (or (not current-only)
+                (compositor:switcher-window-in-current-workspace-p compositor surface))))
+     ordered)))
 
 (defun switcher-selected (switcher)
   "The window under SWITCHER's highlight, or NIL.
@@ -228,14 +256,17 @@ hangs off the edge is a bug."
          (output-width (compositor:compositor-width compositor))
          (output-height (compositor:compositor-height compositor))
          (snapshots (switcher-snapshots switcher))
+         (captions (switcher-setting compositor :show-caption t))
          ;; The picture column exists only if some row has a picture: a switcher over
          ;; windows with no buffers is a title-only switcher, gutter and all.
          (column (if (some #'identity snapshots) +switcher-thumbnail-width+ 0))
-         (gap (if (plusp column) +switcher-thumbnail-gap+ 0))
+         (gap (if (and (plusp column) captions) +switcher-thumbnail-gap+ 0))
          (available (max 1 (- output-width (* 2 (+ +switcher-padding+ 1)))))
          (text-available (max 1 (- available column gap)))
-         (texts (mapcar (lambda (title) (font:truncate-text title text-available))
-                        (switcher-titles switcher)))
+         (texts (if captions
+                    (mapcar (lambda (title) (font:truncate-text title text-available))
+                            (switcher-titles switcher))
+                    '()))
          ;; The row is as wide as the widest thing drawn in it: a highlight wider
          ;; than every title would look like a mistake.
          (text-width (reduce #'max texts :key #'font:text-width :initial-value 0))
@@ -333,7 +364,8 @@ SWITCHER."
           do (scene:scene-add-overlay-node
               scene (scene:make-text-node title :colour +switcher-text-colour+)
               :x (getf layout :text-x) :y row))
-    (setf (switcher-titles switcher) (getf layout :texts))
+    (when (getf layout :texts)
+      (setf (switcher-titles switcher) (getf layout :texts)))
     switcher))
 
 (defun move-highlight (switcher)

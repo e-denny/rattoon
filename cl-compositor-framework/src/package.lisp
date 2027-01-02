@@ -2270,10 +2270,12 @@ have reported.")
    #:compositor-keybindings
    #:compositor-consumed-keys
    #:compositor-switcher
+   #:compositor-switcher-settings
    #:compositor-input-method-contexts
    #:window-title
    #:switcher-key
    #:switcher-pointer-press
+   #:switcher-window-in-current-workspace-p
    #:focusable-window-p
    #:start-grab
    #:end-active-grab
@@ -2847,11 +2849,13 @@ START-SWITCHER; ADVANCE-SWITCHER lets its own policy move the selection.")
                 #:compositor-keybindings
                 #:compositor-consumed-keys
                 #:compositor-switcher
+                #:compositor-switcher-settings
                 #:compositor-input-method-contexts
                 #:window-title
                 #:focusable-window-p
                 #:switcher-key
                 #:switcher-pointer-press
+                #:switcher-window-in-current-workspace-p
                 #:start-grab
                 #:end-active-grab
                 #:add-keybinding
@@ -3229,6 +3233,8 @@ defines it.")
    ;; The modal-overlay seam, asked before a grab or a binding: a compositor's own
    ;; overlay answers it, as the framework's switcher does.
    #:switcher-key
+   #:compositor-switcher-settings
+   #:switcher-window-in-current-workspace-p
    #:window-node-p
    #:surface-scene-node
    #:surface-ever-mapped-p

@@ -503,6 +503,16 @@ Alt for both.  Ctrl is the layer the nested map has always used for a nudge.")
 ;; (configure-output "eDP-1" :cyclic-workspaces t :workspace-axis :vertical
 ;;                   :default-layout '(:scrolling :default-extent-fraction 1/2))
 
+;;; The overview and window switcher.  SET-OVERVIEW accepts :zoom (NIL to fit each
+;;; workspace into its tile, or 0.1 to 0.75 capping the preview scale), :titles (default
+;;; t) and :close-buttons (default t).  SET-SWITCHER accepts :mru, :show-caption,
+;;; :show-all-outputs and :current-workspace-only; its :style modes, position counter and
+;;; application-icon keys are refused until those views exist.  The unsupported overview
+;;; keys (background blur, wallpaper mirroring, shortcut badges, wheel/pan navigation)
+;;; are refused by name as well.
+;; (set-overview :zoom 0.5 :titles t :close-buttons t)
+;; (set-switcher :mru t :show-caption t :show-all-outputs t :current-workspace-only nil)
+
 ;;; Chrome: two-pixel rounded borders, a title bar that asks the client whether it draws
 ;;; its own, and the colours the active and inactive frames use.  :prefer-no-csd t asks
 ;;; clients to leave decorations to the compositor instead; :client-side t would say the

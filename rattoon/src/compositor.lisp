@@ -439,6 +439,10 @@ dynamic by clearing its persistence.  Returns the output."
    ;; selection.  It exists only between OVERVIEW-SHOW and OVERVIEW-HIDE, and the keyboard
    ;; and pointer are its while it does (OVERVIEW.lisp).
    (overview :initform nil :accessor compositor-overview)
+   ;; The overview's look and behaviour from SET-OVERVIEW: the preview scale cap, window
+   ;; titles and close boxes (D354).  NIL means the defaults that preserve the overview
+   ;; drawn before the setter existed.
+   (overview-settings :initform nil :accessor compositor-overview-settings)
    ;; Motion: the session's animation settings (the master switch, the default
    ;; duration and curve, and one table per event), the animations in flight, and the
    ;; reactor timer that ticks them.  TRANSITION-GROUPS are groups fading out whose

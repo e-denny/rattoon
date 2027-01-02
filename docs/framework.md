@@ -1073,7 +1073,12 @@ and framework seam landed with D281.*
   *rules* are the key list below: Tab walks (Shift walks backwards), a modifier press cancels
   nothing, Escape cancels and is consumed (Alt is down and Alt+Escape quits), any other press
   cancels and is not consumed, and the release that commits is not consumed either -- a client
-  that saw Alt go down must see it come up.
+  that saw Alt go down must see it come up.  `COMPOSITOR-SWITCHER-SETTINGS` is the
+  optional plist a compositor configures it with: `:mru` lists most recently focused
+  first instead of the cycle order, `:show-caption` gates the titles, `:show-all-outputs`
+  limits rows to the output under the pointer when false, and `:current-workspace-only`
+  asks `switcher-window-in-current-workspace-p` per window (the default answers true; a
+  compositor with workspaces supplies its own answer) (D354).
 - **Keybindings** come before the client (D33): the key path is grab, then table, then focused
   window. `(add-keybinding compositor key function :modifiers mask)` — exact mask match, so
   Alt+Escape does not fire with Alt+Shift held; `:reserved t` keeps a binding (the VT chord)

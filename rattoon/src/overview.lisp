@@ -75,6 +75,40 @@ At a grid of many groups a frame can be two pixels wide, and two pixels of pictu
 smudge that would eat the presses meant for the tile.")
 
 ;;; ---------------------------------------------------------------------------
+;;; Configuration
+;;; ---------------------------------------------------------------------------
+
+(defstruct (overview-settings (:constructor %make-overview-settings))
+  "The overview's look and behaviour from SET-OVERVIEW (D354).
+
+ZOOM is NIL to fit each workspace into its tile as large as the tile allows, or a
+number from 0.1 to 0.75 capping the preview scale.  TITLES controls window titles and
+tab labels in the tiles (workspace labels remain); CLOSE-BUTTONS controls the close
+boxes drawn in frames and the press target that closes a window.  Every default
+preserves the overview rattoon drew before the setter existed."
+  (zoom nil)
+  (titles t)
+  (close-buttons t))
+
+(setf (documentation 'overview-settings-zoom 'function)
+      "The largest preview scale in the overview, or NIL to fit the tile."
+      (documentation 'overview-settings-titles 'function)
+      "Whether the overview draws window titles and tab labels."
+      (documentation 'overview-settings-close-buttons 'function)
+      "Whether overview frames draw and hit-test their close box.")
+
+(defun overview-settings-of (compositor)
+  "COMPOSITOR's OVERVIEW-SETTINGS, creating the defaults on first use.
+
+A compositor with no overview configuration yet still has the defaults: fit the tile,
+draw titles and close boxes, which is the overview rattoon had before SET-OVERVIEW."
+  (if compositor
+      (or (compositor-overview-settings compositor)
+          (setf (compositor-overview-settings compositor)
+                (%make-overview-settings)))
+      (%make-overview-settings)))
+
+;;; ---------------------------------------------------------------------------
 ;;; The grid
 ;;; ---------------------------------------------------------------------------
 
@@ -129,14 +163,15 @@ moving to the next, following an output's WORKSPACE-AXIS."
                 collect (nth (+ (* row columns) column) rects))
           (subseq rects 0 (min count (length rects)))))))
 
-(defun overview-fit (area-width area-height box-width box-height)
+(defun overview-fit (area-width area-height box-width box-height &key (max-scale 1.0))
   "The scale and offset that fit AREA-WIDTH x AREA-HEIGHT inside a box, as three values.
 
 The scale, then the X and Y of the area's top-left corner inside the box.  The area
-keeps its shape and is centred, and it is never blown up past its own size: a tile larger
-than the area it shows would turn a small arrangement into a blurry one, and the tiles
-of a grid are usually smaller than the area anyway."
-  (let* ((scale (min 1.0
+keeps its shape and is centred, and it is never blown up past its own size or past
+MAX-SCALE (set by SET-OVERVIEW :ZOOM): a tile larger than the area it shows would turn
+a small arrangement into a blurry one, and the tiles of a grid are usually smaller than
+the area anyway."
+  (let* ((scale (min (float (min 1.0 max-scale))
                      (/ (float (max 1 box-width)) (max 1 area-width))
                      (/ (float (max 1 box-height)) (max 1 area-height))))
          (width (round (* area-width scale)))
@@ -224,7 +259,8 @@ away is not drawn."
                                         (max 1 (1- (- right left))) strip)
                             :shown (eq client shown)))))))
 
-(defun overview-tile-frames (workspace content rects)
+(defun overview-tile-frames (workspace content rects &key (max-scale 1.0)
+                                                        (close-buttons t))
   "The frames of RECTS placed inside CONTENT, one plist per frame.
 
 RECTS is what WORKSPACE-FRAME-RECTS answers -- (FRAME X Y WIDTH HEIGHT) in the workspace's
@@ -243,7 +279,8 @@ workspace."
          (area-height (fourth area)))
     (destructuring-bind (box-x box-y box-width box-height) content
       (multiple-value-bind (scale offset-x offset-y)
-          (overview-fit area-width area-height box-width box-height)
+          (overview-fit area-width area-height box-width box-height
+                        :max-scale max-scale)
         ;; The frame's chrome is scaled with the frame, which is what makes the picture
         ;; agree with the screen: a bar 26 pixels high on the screen is its own share of 26
         ;; in the tile, the client's rectangle is the one below it, and a decoration that
@@ -281,15 +318,18 @@ workspace."
                                                    (overview-bar-font decoration
                                                                       (fourth bar)))
                                   :tabs (overview-tab-rects rect clients shown)
-                                  :close (and clients
+                                  :close (and close-buttons clients
                                               (overview-close-rect rect close-size
                                                                    bar))))))))))
 
-(defun overview-tile (output workspace rect index multiple-output-p)
+(defun overview-tile (output workspace rect index multiple-output-p
+                      &key (zoom nil) (close-buttons t))
   "TILE for WORKSPACE on OUTPUT, drawn in RECT; INDEX is the tile's place in the grid.
 
-Returns a plist of the output, the workspace, the label, the tile's own rectangle, its
-frames, and its entries -- one per live client, in the order a key visits them."
+ZOOM caps the preview scale when non-NIL, and CLOSE-BUTTONS decides whether each frame
+carries a close box (D354).  Returns a plist of the output, the workspace, the label, the
+tile's own rectangle, its frames, and its entries -- one per live client, in the order a
+key visits them."
   (destructuring-bind (x y width height) rect
     (let* ((area (workspace-area workspace))
            (frames (overview-tile-frames
@@ -298,7 +338,9 @@ frames, and its entries -- one per live client, in the order a key visits them."
                           width (max 1 (- height +overview-label-height+)))
                     (workspace-frame-rects workspace
                                            (first area) (second area)
-                                           (third area) (fourth area))))
+                                           (third area) (fourth area))
+                    :max-scale (or zoom 1.0d0)
+                    :close-buttons close-buttons))
            (entries (loop for frame in frames
                           append (loop for client in (getf frame :clients)
                                        collect (list :tile index
@@ -332,11 +374,15 @@ keeps an overview from disagreeing with the screen (D146)."
                  (if (member axis '(:vertical :horizontal)) axis :horizontal)))
          (rects (overview-tile-rects (length slots) width height :axis axis))
          (multiple-output-p (rest (compositor-outputs compositor)))
+         (settings (overview-settings-of compositor))
          (tiles (loop for (output workspace) in slots
                       for rect in rects
                       for index from 0
                       collect (overview-tile output workspace rect index
-                                             multiple-output-p))))
+                                             multiple-output-p
+                                             :zoom (overview-settings-zoom settings)
+                                             :close-buttons
+                                             (overview-settings-close-buttons settings)))))
     (list :width width :height height :tiles tiles
           :entries (loop for tile in tiles append (getf tile :entries)))))
 
@@ -493,6 +539,7 @@ would change the draw list's order, and a changed order is a full repaint by def
          (scene (cf:compositor-scene compositor))
          (layout (overview-view-layout view))
          (palette (colour-palette-of compositor))
+         (titles-p (overview-settings-titles (overview-settings-of compositor)))
          (tile-lists (make-hash-table :test #'eq)))
     (labels ((children () (scene:node-children (scene:scene-overlay scene)))
            (remember (tile start)
@@ -529,7 +576,8 @@ would change the draw list's order, and a changed order is a full repaint by def
                                  (colour-palette-overview-frame palette))
               (overview-add-picture scene compositor frame (getf frame :content))
               (overview-add-tabs scene frame palette)
-              (overview-add-frame-title scene frame palette)
+              (when titles-p
+                (overview-add-frame-title scene frame palette))
               (let ((close (getf frame :close)))
                 (when close
                   (overview-add-rect scene close
@@ -1138,6 +1186,153 @@ This is the command a binding calls: (define-key \"Super+o\" (overview-toggle)).
   (if (and compositor (compositor-overview compositor))
       (progn (overview-hide compositor) nil)
       (overview-show compositor)))
+
+;;; ---------------------------------------------------------------------------
+;;; Configuring the overview and switcher
+;;; ---------------------------------------------------------------------------
+
+(defun overview-check-zoom (value)
+  "VALUE as an overview preview scale cap, or NIL to fit the tile.
+
+A scale must be a real number from 0.1 to 0.75, matching Umbriel's range; NIL clears the
+cap and returns to fitting each workspace into its tile as large as the tile allows."
+  (cond
+    ((null value) nil)
+    ((and (realp value) (<= 0.1 value 0.75)) (float value 1d0))
+    (t (error ":zoom must be a number from 0.1 to 0.75 or NIL, not ~S" value))))
+
+(defun set-overview (&rest options)
+  "Set the overview's look and behaviour and return the plist now in force.
+
+OPTIONS are :ZOOM, :TITLES and :CLOSE-BUTTONS, plus the Umbriel overview keys whose
+behaviour rattoon does not have yet.  :ZOOM is NIL (the default) to fit each workspace
+into its tile as large as the tile allows, or a number from 0.1 to 0.75 capping the
+preview scale.  :TITLES (default T) draws window titles and tab labels in the tiles;
+workspace labels remain.  :CLOSE-BUTTONS (default T) draws and hit-tests the close box
+on each frame.  An omitted key keeps its previous value and a reload restores every
+default.
+
+The remaining keys name behaviour rattoon does not implement yet and are refused by
+name when asked for: :BACKGROUND-BLUR (the overview is an opaque sheet with no blurred
+desktop behind it), :WORKSPACE-WALLPAPER (it draws the palette background rather than
+mirroring wallpapers), :SHORTCUTS and :SHORTCUT-KEYS (there are no shortcut badges),
+:SCROLL-FACTOR-HORIZONTAL and :SCROLL-FACTOR-VERTICAL (there is no wheel or touchpad
+overview navigation; the default 1.0 is accepted), and :RIGHT-BUTTON-PAN (there is no
+pan navigation).
+
+    (set-overview :zoom 0.5 :titles t :close-buttons nil)"
+  (let* ((compositor (config-compositor))
+         (settings (overview-settings-of compositor))
+         (zoom (overview-settings-zoom settings))
+         (titles (overview-settings-titles settings))
+         (close-buttons (overview-settings-close-buttons settings))
+         (unknown '()))
+    (loop for (key value) on options by #'cddr
+          do (case key
+               (:zoom (setf zoom (overview-check-zoom value)))
+               (:titles (setf titles (and value t)))
+               (:close-buttons (setf close-buttons (and value t)))
+               (:background-blur
+                (when value
+                  (error ":background-blur is not supported yet: rattoon's overview is an opaque sheet with no blurred desktop behind it")))
+               (:workspace-wallpaper
+                (when value
+                  (error ":workspace-wallpaper is not supported yet: rattoon's overview draws the palette background rather than mirroring wallpapers")))
+               (:shortcuts
+                (when value
+                  (error ":shortcuts is not supported yet: rattoon's overview has no shortcut badges")))
+               (:shortcut-keys
+                (unless (null value)
+                  (error ":shortcut-keys is not supported yet: rattoon's overview has no shortcut badges")))
+               ((:scroll-factor-horizontal :scroll-factor-vertical)
+                (unless (and (realp value) (= value 1))
+                  (error "~S is not supported yet: rattoon's overview has no wheel or touchpad navigation" key)))
+               (:right-button-pan
+                (when value
+                  (error ":right-button-pan is not supported yet: rattoon's overview has no pan navigation")))
+               (otherwise (push key unknown))))
+    (when unknown
+      (error "unknown overview option~P ~S; SET-OVERVIEW takes :zoom, :titles, :close-buttons, :background-blur, :workspace-wallpaper, :shortcuts, :shortcut-keys, :scroll-factor-horizontal, :scroll-factor-vertical and :right-button-pan"
+             (length unknown) (nreverse unknown)))
+    (setf (overview-settings-zoom settings) zoom
+          (overview-settings-titles settings) titles
+          (overview-settings-close-buttons settings) close-buttons)
+    (when (compositor-overview compositor)
+      (overview-refresh compositor))
+    (list :zoom zoom :titles titles :close-buttons close-buttons
+          :background-blur nil :workspace-wallpaper nil :shortcuts nil
+          :shortcut-keys nil :scroll-factor-horizontal 1.0d0
+          :scroll-factor-vertical 1.0d0 :right-button-pan nil)))
+
+(defun set-switcher (&rest options)
+  "Set the window switcher's behaviour and return the plist now in force.
+
+OPTIONS are :MRU, :SHOW-CAPTION, :SHOW-ALL-OUTPUTS and :CURRENT-WORKSPACE-ONLY,
+Umbriel's [overview.switcher] keys that map to what rattoon's switcher already does.
+:MRU (default NIL) keeps the focus stack's least-recently-focused-first cycle order so a
+tap of Tab lands on the next window; true lists the most recently focused first.
+:SHOW-CAPTION (default T) draws each row's title.  :SHOW-ALL-OUTPUTS (default T) lists
+windows of every output; nil limits the list to the output under the pointer (falling
+back to the primary one).  :CURRENT-WORKSPACE-ONLY (default NIL) keeps only windows in
+an output's active workspace, resolved through the framework's workspace seam.
+
+The remaining keys name behaviour rattoon does not have yet and are refused by name
+when asked for: :STYLE (rattoon has one row-with-thumbnail layout, not carousel, grid,
+compact and icons modes), :SHOW-COUNT (no position counter), :SHOW-APP-ICON and
+:COLORIZE-ICONS (the switcher draws no application icons).  An omitted key keeps its
+previous value and a reload restores the defaults.
+
+    (set-switcher :mru t :show-caption nil :show-all-outputs nil)"
+  (let* ((compositor (config-compositor))
+         (settings (or (cf:compositor-switcher-settings compositor) '()))
+         (mru (getf settings :mru nil))
+         (show-caption (getf settings :show-caption t))
+         (show-all-outputs (getf settings :show-all-outputs t))
+         (current-workspace-only (getf settings :current-workspace-only nil))
+         (unknown '()))
+    (loop for (key value) on options by #'cddr
+          do (case key
+               (:mru (setf mru (and value t)))
+               (:show-caption (setf show-caption (and value t)))
+               (:show-all-outputs (setf show-all-outputs (and value t)))
+               (:current-workspace-only
+                (setf current-workspace-only (and value t)))
+               (:style
+                (unless (null value)
+                  (error ":style is not supported yet: rattoon's switcher has one row-with-thumbnail layout, not carousel, grid, compact or icons modes")))
+               (:show-count
+                (when value
+                  (error ":show-count is not supported yet: rattoon's switcher draws no position counter")))
+               (:show-app-icon
+                (when value
+                  (error ":show-app-icon is not supported yet: rattoon's switcher draws no application icons")))
+               (:colorize-icons
+                (when value
+                  (error ":colorize-icons is not supported yet: rattoon's switcher draws no application icons")))
+               (otherwise (push key unknown))))
+    (when unknown
+      (error "unknown switcher option~P ~S; SET-SWITCHER takes :style, :mru, :show-caption, :show-count, :show-app-icon, :colorize-icons, :show-all-outputs and :current-workspace-only"
+             (length unknown) (nreverse unknown)))
+    (setf (cf:compositor-switcher-settings compositor)
+          (list :mru mru :show-caption show-caption
+                :show-all-outputs show-all-outputs
+                :current-workspace-only current-workspace-only))
+    (list :style nil :mru mru :show-caption show-caption :show-count nil
+          :show-app-icon nil :colorize-icons nil
+          :show-all-outputs show-all-outputs
+          :current-workspace-only current-workspace-only)))
+
+(defmethod cf:switcher-window-in-current-workspace-p
+    ((compositor rattoon-compositor) surface)
+  "Whether SURFACE belongs to a workspace its output is currently showing.
+
+The framework asks this when SET-SWITCHER :CURRENT-WORKSPACE-ONLY is on.  A window in a
+group workspace counts when any output shows a workspace that holds it; a window kept
+only on a scratchpad or in no workspace does not."
+  (let ((workspace (workspace-holding surface compositor)))
+    (and workspace
+         (let ((output (workspace-output workspace)))
+           (and output (output-selected-p output workspace))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; The seams that make it modal

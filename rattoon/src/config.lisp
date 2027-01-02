@@ -145,6 +145,8 @@ and the session keeps running."
           (compositor-hovered-title-bar-button compositor) nil
           (compositor-pressed-title-bar-button compositor) nil
           (compositor-blur-settings compositor) nil
+          (compositor-overview-settings compositor) nil
+          (cf:compositor-switcher-settings compositor) nil
           (compositor-animation-settings compositor) nil
           (compositor-gaps compositor) 0
           (compositor-margin compositor) 0
